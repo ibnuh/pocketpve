@@ -210,6 +210,7 @@ What the server writes there, each file atomically and with mode 600:
 | `channels.json` | Notification channels (ntfy, Telegram, Gotify, email, webhook) with their tokens and passwords, and the daily summary | Set the channels up again |
 | `auth.json` | Passkeys, the TOTP secret, hashed recovery codes | Every passkey and TOTP is gone; the password alone signs in. This is also the lockout escape |
 | `activity.jsonl` (+ `.1` to `.3`) | The activity log, rotated at 5 MB with 3 older files kept (20 MB at most) | The history is gone |
+| `temps.json` | Temperature history (a year of per-minute to per-day samples), saved every 5 minutes and on shutdown | The temperature charts start over |
 
 
 `auth.json`, `alerts.json` and `channels.json` hold secrets (the TOTP secret, the VAPID

@@ -1141,6 +1141,7 @@ last check is older than five minutes.
 | `channels.json` | Notification channels with their tokens and passwords, the daily summary | Set the channels up again |
 | `auth.json` | Passkeys, the TOTP secret, hashed recovery codes | Every passkey and TOTP is gone; the password alone signs in |
 | `activity.jsonl`, `.1` to `.3` | The activity log | The history is gone |
+| `temps.json` | Temperature history | The temperature charts start over |
 | your own files: `hosts.json`, `pve-root-ca.pem`, `ssh/` or `.ssh/` | Hosts, CA, SSH key and `known_hosts` | You set them up again |
 
 
