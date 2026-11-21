@@ -7,6 +7,7 @@ start when anything is wrong, and lists every problem at once.
 
 For the switches, `1`, `true`, `yes` and `on` count as on, in any case.
 
+- [Settings most people change](#settings-most-people-change)
 - [Proxmox connection](#proxmox-connection) · [Certificate trust](#certificate-trust)
 - [Sign-in](#sign-in) · [OpenID Connect](#openid-connect)
 - [Listening and reverse proxies](#listening-and-reverse-proxies)
@@ -16,6 +17,21 @@ For the switches, `1`, `true`, `yes` and `on` count as on, in any case.
 - [Data directory (`DATA_DIR`)](#data-directory)
 - [Variables outside the server](#variables-outside-the-server)
 - [How `.env` is parsed](#how-env-is-parsed)
+
+## Settings most people change
+
+Beyond the four `PVE_*` lines, `APP_PASSWORD` and `SESSION_SECRET`:
+
+| Variable | Why |
+|---|---|
+| `APP_ALLOWED_HOSTS` | The name you open PocketPVE under; anything else gets `421` |
+| `PROTECTED_VMIDS` | Guests the server will never stop or change, starting with the one PocketPVE runs in |
+| `TRUSTED_PROXIES` | Your reverse proxy's IP, when it runs on another machine |
+| `SSH_TARGET` | `root@<host>` for a real host shell, temperatures, the upgrade terminal and the reboot check |
+| `HOSTS_FILE` | [Several Proxmox hosts](#several-proxmox-hosts) |
+| `READ_ONLY` | No changes and no consoles at all |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_ALLOWED_*` | Sign in through your identity provider |
+| `DATA_DIR` | Where alerts, notification channels, passkeys and the activity log are kept (`./data`, `/data` in the image); [back it up](install.md#backing-up-data_dir) |
 
 ## Proxmox connection
 

@@ -164,7 +164,7 @@ A job that includes a protected guest must use snapshot mode and keep its backup
 - Password sign-in with a rate limit, signed `HttpOnly` cookies, CSRF and origin checks,
   a strict Content-Security-Policy, a Permissions-Policy and HSTS, `APP_ALLOWED_HOSTS`,
   `READ_ONLY`, `PROTECTED_VMIDS` and TLS pinning. Proxmox parameters sent twice are refused,
-  so the guards always check the value Proxmox uses. See the [security model](../README.md#security-model).
+  so the guards always check the value Proxmox uses. See the [security model](security.md).
 - **Passkeys** (face, fingerprint or screen lock), per address.
 - **Authenticator codes** (TOTP) with 10 hashed recovery codes; `AUTH_REQUIRE_2FA=1`
   turns password-only sign-in off.

@@ -1,0 +1,48 @@
+# Security model
+
+PocketPVE can power off guests and, with `SSH_TARGET`, open a root shell on your
+hypervisor. Treat its sign-in like a root password.
+
+This page describes how PocketPVE protects that access and what it expects from you.
+
+- **Private network only.** Reach it over a VPN or your LAN, never through a port forward.
+  There is one shared login, no user accounts or roles.
+- **The token stays on the server.** The browser talks only to PocketPVE's `/api`, which
+  checks each request before forwarding it to Proxmox; consoles are bridged by the server.
+  Writes to Proxmox users, tokens and ACLs are refused unless `ALLOW_ACCESS_WRITES=1`.
+- **Sign-in.** A password of at least 12 characters, rate limited, with an `HttpOnly`,
+  `SameSite=Strict` session cookie. Optional passkeys, authenticator codes
+  (with `AUTH_REQUIRE_2FA=1`, the password alone stops working once one of those is set up) and OpenID Connect with an
+  allow-list (`OIDC_ONLY=1` turns the password off). An optional app lock, enforced by the
+  server, locks idle sessions.
+- **Request hygiene.** A CSRF header on every write, same-origin websockets, a strict
+  Content-Security-Policy, a Permissions-Policy, HSTS over HTTPS, and `APP_ALLOWED_HOSTS`
+  against DNS rebinding. A Proxmox parameter may be sent only once, so the guards check the
+  value Proxmox uses. `X-Forwarded-For` is believed only from loopback and `TRUSTED_PROXIES`.
+- **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
+  the app asks: protected guests also cannot be put into HA rules, replication or a
+  pruning backup, and read-only mode also refuses reads that make the node connect to an
+  address from the request. Network changes that would cut a host off its management
+  address are refused.
+- **Agent tokens.** Shown once, stored as an HMAC (`DATA_DIR/agents.json`, mode 600), sent as
+  `Authorization: Bearer` (exempt from the CSRF header). They go through every guard above,
+  never reach consoles, shells, sign-in, security or token settings, and risky actions wait
+  for the owner's approval, then run exactly as asked, once. Making a token, or widening
+  one, needs a passkey or the password verified in the last 5 minutes; the owner is
+  notified when one is made, raised or revoked ([details](agents.md#security-model)).
+- **Outbound connections.** Notification channels keep their tokens on the server, speak
+  `https` (plain `http` only to a private address you allow), never connect to loopback or
+  link-local addresses and never follow redirects. Downloads onto a storage are fetched by
+  the Proxmox node itself, from its own network.
+- **TLS pinning.** The Proxmox certificate is checked against `PVE_FINGERPRINT` or
+  `PVE_CA_FILE`.
+- **Least privilege.** The default token from `pve-setup.sh` cannot touch the host's power,
+  users or guest hardware; add privileges only for the features you use. `SSH_TARGET`
+  gives anyone with the sign-in a shell as that user, whatever the token allows.
+- **Accountability.** The activity log records every action, sign-in and console with the
+  device and address, never request bodies or secrets.
+
+The details are in [install.md](install.md#passkeys-and-two-factor-sign-in) and
+[app-api.md](app-api.md). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+
+<!-- TODO(release-prep: security-audit): reconcile this summary with the security re-audit once it merges. -->

@@ -41,7 +41,7 @@ In scope, for example:
 Out of scope:
 
 - Anything that requires the app password: a logged-in user is meant to control the host
-  (see the security model in [README.md](README.md#security-model)).
+  (see the [security model](docs/security.md)).
 - Exposing PocketPVE to the internet, or running it with `PVE_INSECURE=1`, against the
   documentation.
 - Vulnerabilities in Proxmox VE itself; report those to Proxmox.
