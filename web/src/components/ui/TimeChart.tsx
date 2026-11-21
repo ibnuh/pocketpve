@@ -1,4 +1,5 @@
 import { Suspense, lazy } from "react";
+import type { ComponentType } from "react";
 import { Skeleton } from "./Skeleton.tsx";
 
 export interface TimeChartSeries {
@@ -32,7 +33,18 @@ export interface TimeChartProps {
   className?: string;
 }
 
-const Impl = lazy(() => import("./TimeChartImpl.tsx"));
+let Loaded: ComponentType<TimeChartProps> | null = null;
+const load = () =>
+  import("./TimeChartImpl.tsx").then((m) => {
+    Loaded = m.default;
+    return m;
+  });
+const Impl = lazy(load);
+
+/** Fetches the chart code ahead of time (the app calls this when idle). Once it is in, charts
+ *  render directly: a Suspense boundary would still suspend once and React reveals suspended
+ *  content in ~300 ms batches, which made every chart screen wait. */
+export const preloadTimeChart = (): Promise<unknown> => load().catch(() => undefined);
 
 /** Time-series line chart (uPlot, loaded on demand). Responsive, theme-aware, with a
  *  touch crosshair; the legend above the plot shows the values under the finger, or the
@@ -41,9 +53,13 @@ export function TimeChart(props: TimeChartProps) {
   const h = (props.height ?? 180) + 28;
   return (
     <div style={{ minHeight: h }} className={props.className}>
-      <Suspense fallback={<Skeleton className="w-full rounded-control" style={{ height: h }} />}>
-        <Impl {...props} />
-      </Suspense>
+      {Loaded ? (
+        <Loaded {...props} />
+      ) : (
+        <Suspense fallback={<Skeleton className="w-full rounded-control" style={{ height: h }} />}>
+          <Impl {...props} />
+        </Suspense>
+      )}
     </div>
   );
 }

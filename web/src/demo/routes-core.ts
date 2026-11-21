@@ -134,8 +134,24 @@ const TEMP_TF: Record<string, { step: number; span: number }> = {
   year: { step: 86400, span: 366 * 86400 },
 };
 
-/** The server's history, made up from the same curves as the live readings (a few weeks of it). */
+const tempCache = new Map<string, TempHistory>();
+
+/** The history changes once per bucket: build it once per host, timeframe and bucket (the
+ *  day view is 1,440 rows and would otherwise hold up every other request). */
 function tempHistory(h: DemoHost, tf: string, now: number): TempHistory {
+  const step = (TEMP_TF[tf] ?? TEMP_TF.hour!).step;
+  const key = `${h.id}:${tf}:${Math.floor(now / 1000 / step)}`;
+  let v = tempCache.get(key);
+  if (!v) {
+    if (tempCache.size > 20) tempCache.clear();
+    v = buildTempHistory(h, tf, now);
+    tempCache.set(key, v);
+  }
+  return v;
+}
+
+/** The server's history, made up from the same curves as the live readings (a few weeks of it). */
+function buildTempHistory(h: DemoHost, tf: string, now: number): TempHistory {
   const { step, span } = TEMP_TF[tf] ?? TEMP_TF.hour!;
   const series: TempSeries[] = [
     { key: "cpu:k10temp-pci-00c3", group: "cpu", label: "CPU", crit: 95 },

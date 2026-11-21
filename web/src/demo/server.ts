@@ -60,7 +60,9 @@ export class DemoServer {
       opts.latency ??
       ((method) => {
         const r = this.random();
-        return method === "GET" ? 80 + r * 220 : 150 + r * 250;
+        // Just enough to feel like a network (a write still shows its spinner); more only
+        // made every screen wait.
+        return method === "GET" ? 10 + r * 30 : 80 + r * 80;
       });
     this.store = opts.store;
     registerCore(this.router);

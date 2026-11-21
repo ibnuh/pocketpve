@@ -25,4 +25,9 @@ createRoot(root).render(
 );
 
 registerServiceWorker();
+
+// Charts (uPlot) load on demand so startup stays small; fetch their code once the first screen
+// is idle, so the first chart a user opens draws at once instead of waiting for the chunk.
+const whenIdle = (fn: () => void) => ("requestIdleCallback" in window ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
+window.addEventListener("load", () => whenIdle(() => void import("./components/ui/TimeChart.tsx").then((m) => m.preloadTimeChart())), { once: true });
 listenForNotificationClicks((url) => void router.navigate(url));
