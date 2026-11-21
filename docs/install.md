@@ -1,13 +1,17 @@
 # Installing PocketPVE
 
 Three steps: create an API token on the Proxmox host, run PocketPVE somewhere else on
-your network, put HTTPS in front of it and add it to your phone's home screen.
+your network, put HTTPS in front of it and add it to your phone's home screen. The
+[one-command install](#one-command-on-the-proxmox-host) does the first two from the
+Proxmox host shell.
 
 Each section says what was actually tested. "Verified" means it was run against a real
 Proxmox VE 9.2 host; "not verified" means it follows the documentation of the tool in
 question but nobody ran it for this guide.
 
 - [Requirements](#requirements)
+- [One command on the Proxmox host](#one-command-on-the-proxmox-host) (token, container
+  and install in one go)
 - [Step 1: create the API token](#step-1-create-the-api-token)
 - [Step 2: run PocketPVE](#step-2-run-pocketpve) (Docker, install script or by hand)
 - [Step 3: HTTPS and your phone](#step-3-https-and-your-phone) (Tailscale, Caddy, Nginx
@@ -38,6 +42,157 @@ as numbered steps for an agent, with the questions it must ask you first.
   - By hand: Node.js 24 or newer, pnpm, and for the SSH features `ssh` and `python3`.
 - **A private network.** PocketPVE can stop guests and open consoles. Reach it over your
   LAN, a VPN or a tailnet; do not publish it to the internet.
+
+## One command on the Proxmox host
+
+The quickest way: one script, run in the Proxmox host shell as root, creates the API token
+and a small container, installs PocketPVE in it and prints the address and password. You
+never copy a token secret. It does not install PocketPVE on the host itself.
+
+<!-- TODO(release-prep: public-urls): this URL works only once the repository is public. -->
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+```
+
+With flags, download it first, or add them after `_`:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh
+bash pve-install.sh --help
+bash -c "$(curl -fsSL .../scripts/pve-install.sh)" _ --ssh   # the same, without a file
+```
+
+It first shows what it will do and waits:
+
+```
+PocketPVE will be installed like this:
+
+  Container    CT 110 "pocketpve", unprivileged Debian, starts at boot
+  Resources    1 core, 1024 MiB memory, 6 GiB disk on local/local-lvm (template/disk)
+  Network      vmbr0, DHCP
+  Proxmox API  https://192.0.2.10:8006, token pocketpve@pve!pocketpve-110 (least privilege)
+  Login        a generated password, shown at the end
+  Port         8600
+
+Enter to install, e to change these, Ctrl-C to cancel:
+```
+
+`e` asks for each value in turn (Enter keeps it). Then it asks whether PocketPVE may
+SSH into the host as root (default no, see below), and:
+
+1. checks that it runs as root on a Proxmox VE host with `pct`, `pvesh`, `pveum` and `pveam`;
+2. downloads the Debian 13 standard template with `pveam` if no storage has it (Debian 12
+   if 13 is not offered);
+3. creates the container: unprivileged, `onboot=1`, tag `pocketpve`, the host's time zone,
+   and `nesting=1` (Proxmox warns that systemd 257 in Debian 13 may need it; with a Debian
+   12 template it stays off);
+4. runs [scripts/pve-setup.sh](../scripts/pve-setup.sh) with `--token-name pocketpve-<ctid>`:
+   the same user, role and ACL as [step 1](#step-1-create-the-api-token), and a token that
+   is unique to this container. If that token already exists, the script stops: it never
+   replaces or deletes an existing token;
+5. copies [install.sh](../install.sh) into the container with `pct push` and runs it with
+   `--yes`. The Proxmox address (the host's IP on the bridge, port 8006), the token, the
+   fingerprint of the host's certificate, the password and `PROTECTED_VMIDS=<ctid>` (so
+   PocketPVE can never stop its own container) go in through a mode-600 file that is
+   deleted at once, never on a command line;
+6. checks that the app answers, and prints:
+
+```
+==============================================================================
+  PocketPVE is ready
+==============================================================================
+  Open        http://192.0.2.50:8600
+  Password    xxxxx-xxxxx-xxxxx-xxxxx   (shown only now: save it)
+  Container   CT 110 (pocketpve), starts at boot
+  API token   pocketpve@pve!pocketpve-110
+  SSH         off (enable later: re-run with --ssh)
+==============================================================================
+```
+
+followed by the HTTPS, upgrade and removal commands. The password is generated (20 random
+letters and digits) unless you typed one or set `APP_PASSWORD`; it is stored only in
+`/opt/pocketpve/.env` in the container.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--ctid N` | next free ID | Container ID. An existing container is upgraded only if it carries the `pocketpve` tag |
+| `--hostname NAME` | `pocketpve` | Container host name |
+| `--cores N` | 1 | CPU cores |
+| `--memory MB` | 1024 | Memory in MiB (swap 512) |
+| `--disk GB` | 6 | Root disk in GiB |
+| `--storage NAME` | first active storage with content `rootdir` | Where the disk goes |
+| `--template-storage NAME` | first active storage with content `vztmpl` | Where the template goes |
+| `--bridge NAME` | `vmbr0` | Network bridge |
+| `--ip CIDR`, `--gateway IP` | DHCP | Static address, e.g. `--ip 192.0.2.50/24 --gateway 192.0.2.1` |
+| `--port N` | 8600 | PocketPVE's port in the container |
+| `--password PASS` | generated | Login password, 12+ characters, no spaces, quotes, `#`, `$` or backslashes. Prefer `APP_PASSWORD=... bash pve-install.sh` |
+| `--pve-url URL` | `https://<host IP on the bridge>:8006` | How the container reaches the Proxmox API |
+| `--root` | | A `root@pam!pocketpve-<ctid>` token: every feature works, and whoever gets it or the PocketPVE password controls the host |
+| `--strict` | | Least privilege without `Sys.Modify` |
+| `--ssh` / `--no-ssh` | ask, default no | Set up the SSH features without asking, or do not ask |
+| `--ref REF` | `main` | Branch, tag or commit to install |
+| `--local PATH` | | Install from a checkout or a source tarball on the host instead of GitHub (it is pushed into the container) |
+| `--yes` | | Ask nothing: take the defaults and the flags. Without a terminal and without `--yes` the script stops |
+| `--uninstall` | | Remove the container (see below) |
+
+While the repository is private, set `GITHUB_TOKEN` (a token that can read it) or use
+`--local` with a tarball (`git archive --format=tar.gz -o pocketpve.tar.gz HEAD`).
+
+**SSH features.** With `--ssh`, or "y" at the question, the script adds the key that
+`install.sh` created in the container to `/root/.ssh/authorized_keys` on the host (comment
+`pocketpve-<ctid> (PocketPVE ...)`), writes the host's own SSH host keys into the
+container's `known_hosts` (no trust on first use), sets `SSH_TARGET=root@<host IP>` and
+tests a login. That gives temperatures and a root node shell, and also gives **anyone with
+the PocketPVE password a root shell on the host**; see [SSH features](#ssh-features-root-shell-and-temperatures).
+Re-running with `--ssh` turns it on for an existing install.
+
+**Running it again** finds the container by its `pocketpve` tag (or `--ctid`), asks
+whether to upgrade it, and runs `install.sh` there again: `.env`, the password and the
+token stay as they are. With more than one tagged container, pass `--ctid`. To create a
+second install next to the first, answer "n" or pass a free `--ctid`. You can also
+upgrade from inside the container like any [install script](#option-b-install-script)
+install.
+
+**When something fails** after the container or token was made, the script lists what
+this run created and the commands to remove each; it removes nothing by itself. Run it
+again with the same `--ctid` once the cause is fixed.
+
+**Uninstalling.** `bash pve-install.sh --uninstall --ctid <ctid>` (or with no `--ctid`
+when only one container is tagged) shows what it will remove and asks: it stops and
+destroys the container with its disks, deletes the token recorded in the container's
+notes and removes its line from `authorized_keys`. The shared user `pocketpve@pve` and role
+`PocketPVE` stay; once no install uses them, `bash pve-setup.sh --remove` deletes them.
+By hand:
+
+```sh
+pct stop <ctid>; pct destroy <ctid> --purge
+pveum user token remove pocketpve@pve pocketpve-<ctid>   # root@pam with --root
+# and the line ending in "pocketpve-<ctid> (PocketPVE ..." in /root/.ssh/authorized_keys
+```
+
+**HTTPS.** For Tailscale in the container, which needs `/dev/net/tun`:
+
+```sh
+pct set <ctid> --dev0 /dev/net/tun && pct reboot <ctid>
+pct enter <ctid>
+curl -fsSL https://tailscale.com/install.sh | sh && tailscale up
+tailscale serve --bg 8600
+echo 'APP_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net' >> /opt/pocketpve/.env && systemctl restart pocketpve
+```
+
+Other options are in [step 3](#step-3-https-and-your-phone). The app port stays open on
+your LAN as plain HTTP; to close it, set `HOST=127.0.0.1` in `/opt/pocketpve/.env` and
+restart.
+
+Verified on PVE 9.2 with a Debian 13 template, piped into `bash` as in the one-liner, with
+`--local` and a least-privilege token: container and token creation, install, login and
+a Proxmox API call through the app, `--ssh` (temperatures read over SSH under the
+hardened unit), `/dev/net/tun` passthrough, a re-run as upgrade, `--uninstall`, and the
+refusals (an untagged existing container, a missing storage, no terminal without
+`--yes`). Not verified: the download from GitHub (the repository is private), the
+interactive prompts, `--root`, a static `--ip`, the Debian 12 fallback and the template
+download (the template was already present), Tailscale itself.
 
 ## Step 1: create the API token
 

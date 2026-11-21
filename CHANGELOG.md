@@ -129,6 +129,10 @@ on your network holds the API token and serves an installable app.
 ### Install
 
 - `scripts/pve-setup.sh` creates a least-privilege, strict or root API token.
+- `scripts/pve-install.sh`: one command in the Proxmox host shell creates a per-install
+  API token, an unprivileged Debian 13 container and the install, optionally with root
+  SSH for temperatures and the host shell; running it again upgrades, `--uninstall`
+  removes it.
 - `install.sh` for Debian and Ubuntu (a hardened systemd service or Docker Compose), a
   container image, `docker-compose.yml` and a systemd user unit.
 - Guides: [installation](docs/install.md), [configuration](docs/configuration.md),

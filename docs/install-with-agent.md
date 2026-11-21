@@ -50,6 +50,8 @@ Ask these questions, all at once, and wait for the answers. Suggest the default 
    - (b) an existing Linux box with Docker: `install.sh --docker`;
    - (c) a new LXC container on the Proxmox host, which you create and then use as (a).
      Ask for its VMID (or use the next free one), storage, bridge and network settings.
+     If you can run commands on the Proxmox host, `scripts/pve-install.sh` does steps 1 to 4
+     for this choice in one go; see "Shortcut for choice (c)" below.
 3. **How they will open it.**
    - Tailscale on the PocketPVE machine with `tailscale serve` (default; HTTPS with no
      further setup);
@@ -63,6 +65,27 @@ Ask these questions, all at once, and wait for the answers. Suggest the default 
 5. **SSH features (optional).** Should PocketPVE get a root shell on the node and read
    temperatures over SSH? It is useful, but anyone with the PocketPVE password then has root
    on the host. Default: no.
+
+## Shortcut for choice (c): one command on the Proxmox host
+
+`scripts/pve-install.sh` creates a per-container token (`pocketpve@pve!pocketpve-<ctid>`),
+an unprivileged Debian 13 container and the install, and passes the secrets into the
+container without printing them ([details and flags](install.md#one-command-on-the-proxmox-host)).
+After the person agrees to the container settings, run on the Proxmox host as root, with
+the output in a private file because it contains the generated password:
+
+```sh
+umask 077
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)" \
+  _ --yes --ctid <vmid> [--storage <storage>] [--bridge <bridge>] [--ssh] > /root/pocketpve-install.txt 2>&1
+grep -v '^  Password' /root/pocketpve-install.txt     # safe to show
+```
+
+Tell the person the password is on the `Password` line of `/root/pocketpve-install.txt` on the
+Proxmox host and to delete the file once it is saved. Pass `--ssh` only if they chose the SSH
+features in step 0. Protected guests other than the container itself (which is added
+automatically) go into `/opt/pocketpve/.env` in the container afterwards. Then continue with
+step 5.
 
 ## Step 1: create the API token on the Proxmox host
 

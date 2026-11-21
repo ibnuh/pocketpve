@@ -70,13 +70,30 @@ The full list, with the Proxmox privileges each feature needs, is in
 
 ## Quick start
 
-You need a Proxmox VE 9 host and somewhere else on the same network to run PocketPVE: a
+You need a Proxmox VE 9 host. PocketPVE itself runs somewhere else on the same network: a
 small Debian or Ubuntu LXC container or VM, or any Docker host. **Do not install it on the
 Proxmox host itself.** [docs/install.md](docs/install.md) explains every step and option;
 an AI agent with shell access can follow [docs/install-with-agent.md](docs/install-with-agent.md)
 for you.
 
 <!-- TODO(release-prep: public-urls): the raw.githubusercontent.com and ghcr.io URLs work only once the repository and image are public. -->
+
+### Easiest: one command on the Proxmox host
+
+In the Proxmox host shell, as root:
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+```
+
+It shows what it will do and waits for Enter: a new unprivileged Debian 13 container (1 core,
+1 GiB memory, 6 GiB disk, DHCP on `vmbr0`) and a least-privilege API token. Then it creates
+both, installs PocketPVE in the container and prints its address and a generated password.
+Running it again upgrades. `--root`, `--ssh`, `--ctid`, `--yes` and the other flags are in
+[the install guide](docs/install.md#one-command-on-the-proxmox-host). Then add HTTPS (step 3
+below).
+
+### Or step by step
 
 **1. Create an API token** on the Proxmox host, as root:
 
