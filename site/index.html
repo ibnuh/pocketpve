@@ -125,6 +125,7 @@
             <li><b>Needs attention:</b> a full or filling storage, a pending reboot, a guest that should be running</li>
             <li><b>Wake host:</b> switch a powered-off host on with Wake-on-LAN, even at another site</li>
             <li><b>Per host:</b> the classic dashboard with temperatures, top consumers and recent tasks; favourite guests first</li>
+            <li><b>Temperatures:</b> CPU, drives, board and devices, charted from an hour to a year with their peaks (read over SSH)</li>
           </ul>
         </div>
         <div class="feature-shot">
@@ -201,6 +202,7 @@
             <li><b>Backups:</b> back up now, protect the good ones, delete the rest</li>
             <li><b>Restore</b> over the guest, or as a new guest with its own ID and storage</li>
             <li><b>Coverage:</b> which guests have a recent backup, how many disks hold a copy, and what a job leaves out; create, edit and run backup jobs</li>
+            <li><b>Alerts</b> when a guest goes days without a backup, its only copies sit on a failing disk, or a job keeps failing</li>
           </ul>
         </div>
         <div class="feature-shot">
@@ -231,7 +233,7 @@
             <li><b>What it watches:</b> stopped guests, failed tasks and backups, full or filling storage, SMART, temperatures, pending reboots, unreachable hosts</li>
             <li><b>Push</b> to every phone that turned it on; iOS needs the app on the Home Screen</li>
             <li><b>Acknowledge, snooze</b> from an hour to a week, dismiss, or mute a subject for good</li>
-            <li><b>Channels:</b> ntfy, Telegram, Gotify, email or a webhook, plus an optional daily summary</li>
+            <li><b>Channels:</b> ntfy, Telegram, Gotify, email or a signed webhook, each with its own minimum severity, plus an optional daily summary</li>
           </ul>
         </div>
         <div class="feature-shot">
@@ -252,7 +254,7 @@
           <ul class="ticks">
             <li><b>Forecast:</b> &quot;full in ~32 d&quot; on the storage, its rows and Home, with a projection on the chart</li>
             <li><b>Alert</b> before it fills, not when it is already at 95%</li>
-            <li><b>Downloads:</b> ISO images, container templates and OCI images straight onto a storage</li>
+            <li><b>Downloads:</b> ISOs and templates from a URL (checksum optional) or the template catalogue, and Docker/OCI images as container templates</li>
             <li><b>Browser</b> for backups, ISOs, templates and disks, searchable</li>
           </ul>
         </div>
@@ -274,7 +276,7 @@
           <ul class="ticks">
             <li><b>Rules:</b> add, edit, reorder and delete, with macros, aliases and IP sets</li>
             <li><b>Block IP</b> as a rule at the top or through the guest&#39;s blocked set</li>
-            <li><b>Firewall log</b> for the guest and the node, parsed and filterable</li>
+            <li><b>Firewall log</b> for the guest and the node, parsed, filterable and tailing live</li>
             <li><b>Node and datacenter</b> rules shown read-only</li>
           </ul>
         </div>
@@ -295,9 +297,9 @@
           <p>Create a container or a VM, clone one, or give a guest more memory, without the desktop UI. The forms check what Proxmox would refuse before you send them.</p>
           <ul class="ticks">
             <li><b>Wizards</b> for containers (template, resources, network, password or SSH key) and VMs</li>
-            <li><b>Clone</b> into a new ID, also from a protected guest</li>
+            <li><b>Clone</b> into a new ID, also from a protected guest, or delete a guest you are done with</li>
             <li><b>Resize</b> CPU, memory and disks; edit tags, notes and start at boot</li>
-            <li><b>Network:</b> stage interface changes on the node, then apply or revert</li>
+            <li><b>Network:</b> stage interface edits and new bridges on the node, then apply or revert; a change that would cut the host off is refused</li>
           </ul>
         </div>
         <div class="feature-shot">
@@ -506,7 +508,7 @@
             <img src="assets/screens/activity-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Activity log for today: a snapshot, a console, a reboot, a failed start, a memory change, a snoozed alert and a passkey sign-in, each with its result and device.">
           </picture>
         </div>
-        <figcaption><b>Activity log</b><span>Every action, sign-in and console through PocketPVE, with the device it came from. Never secrets.</span></figcaption>
+        <figcaption><b>Activity log</b><span>Every action, sign-in and console through PocketPVE, with the device it came from. Search it, export it. Never secrets.</span></figcaption>
       </figure>
     </div>
     <!-- RAIL:END -->
@@ -526,7 +528,7 @@
         <li><b>Containers</b><span>A terminal attached straight to the container, rendered with xterm.js.</span></li>
         <li><b>VMs</b><span>Serial terminal when the VM has a serial port, or the graphical console through noVNC.</span></li>
         <li><b>Node</b><span>A root shell on the host itself, over SSH from your PocketPVE server.</span></li>
-        <li><b>Yours</b><span>Reorder the key bar, add F1 to F12 or your own keys, save snippets, and pick the colour scheme, font and size.</span></li>
+        <li><b>Yours</b><span>Pick a key bar layout (classic, inverted T, compact, split or a swipe pad), reorder it, add F1 to F12, your own keys and snippets, and choose the colour scheme, font and size.</span></li>
       </ul>
     </div>
     <figure class="console-shot">
@@ -726,7 +728,7 @@ Rules: never print or paste a secret (token secret, password, session secret, .e
       <div class="agent-copy">
         <ul class="ticks">
           <li><b>Scoped agent tokens</b>: read, operate or admin, limited to the hosts and guests you choose, with an expiry and a rate limit. Making one asks for your passkey or password again, and you are notified when one is made, raised or revoked</li>
-          <li><b>Approval on your phone</b>: stop, reboot, delete, rollback, network and firewall changes wait for you (push or your notification channel, 15 minute timeout); once approved, the server runs exactly that request, once</li>
+          <li><b>Approval on your phone</b>: stop, shutdown, reboot, delete, restore, rollback, network and firewall changes wait for you (push or your notification channel, 15 minute timeout); once approved, the server runs exactly that request, once</li>
           <li><b>An MCP endpoint</b> (<code>/api/mcp</code>, Streamable HTTP) with tools for guests, power, snapshots, backups, alerts, tasks and storage, plus the same token on the REST API for bots</li>
           <li><b>No shell tool</b>, on purpose: agents get the same guarded actions as the app, never a console, a command line or Proxmox users and tokens</li>
           <li><b>Every agent action</b> is in the activity log, with the token that made it</li>
@@ -769,7 +771,7 @@ Rules: never print or paste a secret (token secret, password, session secret, .e
     <div class="faq">
       <details>
         <summary>Does it handle several hosts, or a cluster?</summary>
-        <div><p>Both. One PocketPVE can look after several separate Proxmox installs, each with its own token, and opens on an all-hosts overview. A cluster counts as one host: its nodes show up together, with a node picker, quorum, HA and Ceph status, and guest migration. The SSH extras (temperatures, the root shell) cover one node per host.</p></div>
+        <div><p>Both. One PocketPVE can look after several separate Proxmox installs, each with its own token, and opens on an all-hosts overview. A cluster counts as one host: its nodes show up together, with a node picker, quorum, HA and Ceph status, and guest migration. The SSH extras (temperatures and their history, the upgrade terminal, the root shell) cover one node per host.</p></div>
       </details>
       <details>
         <summary>Can I create VMs or restore backups?</summary>
@@ -797,7 +799,7 @@ Rules: never print or paste a secret (token secret, password, session secret, .e
       </details>
       <details>
         <summary>Why do temperatures and the node shell need SSH?</summary>
-        <div><p>The Proxmox API does not report hardware temperatures, and it only offers a root shell to a password login, not to an API token. If you give PocketPVE an SSH key for the host, it can read <code>sensors</code> and open a root shell. Both are optional and off until you set them up.</p></div>
+        <div><p>The Proxmox API does not report hardware temperatures, and it only offers a root shell to a password login, not to an API token. If you give PocketPVE an SSH key for the host, it reads <code>sensors</code> once a minute and keeps a year of temperature history, runs the upgrade terminal, notices when the host needs a reboot, and opens a root shell. All of it is optional and off until you set it up.</p></div>
       </details>
       <details>
         <summary>Is this an official Proxmox product?</summary>
