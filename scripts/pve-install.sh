@@ -549,31 +549,37 @@ find_template() {
 }
 
 create_ct() {
-  local net="name=eth0,bridge=$BRIDGE,ip=$IP_CFG" desc
+  local net="name=eth0,bridge=$BRIDGE,ip=$IP_CFG" desc features=()
   [ "$IP_CFG" = "dhcp" ] || [ -z "$GATEWAY" ] || net="$net,gw=$GATEWAY"
   desc="PocketPVE, installed by scripts/pve-install.sh.
 API token: $(token_user)!pocketpve-$CTID
 Upgrade: run pve-install.sh again. Remove: pve-install.sh --uninstall --ctid $CTID"
+  # Nesting only where Proxmox asks for it: systemd 257 (Debian 13) warns without it.
+  # Debian 12 runs without it, and PocketPVE itself does not need it.
+  case "$TEMPLATE" in
+    */debian-12-*) ;;
+    *) features=(--features nesting=1) ;;
+  esac
   info "Creating CT $CTID"
-  # Debian 12/13 runs fine unprivileged without nesting (see docs/install.md), so it stays off.
   if ! pct create "$CTID" "$TEMPLATE" \
       --hostname "$HOSTNAME_CT" --cores "$CORES" --memory "$MEMORY" --swap "$SWAP" \
-      --rootfs "$STORAGE:$DISK" --net0 "$net" --unprivileged 1 --onboot 1 \
+      --rootfs "$STORAGE:$DISK" --net0 "$net" --unprivileged 1 --onboot 1 "${features[@]}" \
       --timezone host --tags "$TAG" --description "$desc" >"$LOG" 2>&1 </dev/null; then
     tail -n 20 "$LOG" >&2
     ct_exists "$CTID" && CREATED_CT=1
     die "pct create failed"
   fi
   CREATED_CT=1
-  grep -i 'warn' "$LOG" | sed 's/^/    /' >&2 || true
-  pct start "$CTID" </dev/null
+  # Proxmox's own warnings, not the LVM thin-pool notes it repeats on every create.
+  grep '^WARN:' "$LOG" | sed 's/^/    /' >&2 || true
+  pct start "$CTID" >"$LOG" 2>&1 </dev/null || { tail -n 20 "$LOG" >&2; die "pct start $CTID failed"; }
   ok "CT $CTID created and started"
 }
 
 wait_for_network() {
   local _
   if ! ct_running "$CTID"; then
-    pct start "$CTID" </dev/null
+    pct start "$CTID" >"$LOG" 2>&1 </dev/null || { tail -n 20 "$LOG" >&2; die "pct start $CTID failed"; }
   fi
   for _ in $(seq 1 60); do
     CT_IP="$(pct exec "$CTID" -- ip -4 -o addr show scope global </dev/null 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)"
@@ -648,6 +654,8 @@ run_install() {
         printf 'APP_PASSWORD=%s\n' "$PASSWORD"
         printf 'PORT=%s\n' "$PORT"
         printf 'POCKETPVE_LISTEN=0.0.0.0\n'
+        # PocketPVE must never stop or delete the container it runs in.
+        printf 'PROTECTED_VMIDS=%s\n' "$CTID"
       } >"$env_file"
     fi
     if [ -n "${GITHUB_TOKEN:-}" ]; then
