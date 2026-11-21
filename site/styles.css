@@ -469,10 +469,6 @@ td code { white-space: nowrap; }
   .toc { position: sticky; top: 80px; align-self: start; }
 }
 
-/* The guide page (header, body and footer) is wider than the rest of the site so commands fit on
-   one line; prose keeps its 72ch measure. */
-@media (min-width: 1000px) { .wrap-guide { max-width: calc(1360px + 2 * var(--gutter)); } }
-
 @media (max-width: 379px) { :root { --gutter: 16px; } .btn { padding: 0 16px; } .hero-phones .phone:nth-child(1) { --pw: 232px; } }
 
 /* One-command install, above the three steps */
@@ -485,3 +481,5 @@ td code { white-space: nowrap; }
 .quick-notes { display: grid; gap: 6px; padding-left: 18px; color: var(--fg-2); font-size: 14.5px; }
 .quick-notes code { padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--fg); }
 .steps-intro { margin-bottom: 24px; color: var(--fg-2); }
+/* One column for the install section: code a little wider than the text, not the whole page. */
+.install .quick-install, .install .steps-intro, .install .steps { max-width: 880px; }
