@@ -191,9 +191,11 @@ Verified on PVE 9.2 with a Debian 13 template, piped into `bash` as in the one-l
 a Proxmox API call through the app, `--ssh` (temperatures read over SSH under the
 hardened unit), `/dev/net/tun` passthrough, a re-run as upgrade, `--uninstall`, and the
 refusals (an untagged existing container, a missing storage, no terminal without
-`--yes`). Not verified: the download from GitHub (the repository is private), the
-interactive prompts, `--root`, a static `--ip`, the Debian 12 fallback and the template
-download (the template was already present), Tailscale itself.
+`--yes`); interactively through a terminal, as `bash -c "$(...)"`: changing the plan with
+`e`, cancelling, the SSH question, a failure inside the container (the list of what was
+created) followed by `--uninstall` without `--ctid`. Not verified: the download from GitHub
+(the repository is private), `--root`, `--strict`, a static `--ip`, the Debian 12 fallback
+and the template download (the template was already present), Tailscale itself.
 
 ## Step 1: create the API token
 
