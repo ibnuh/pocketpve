@@ -18,6 +18,7 @@ ask before anything destructive.
 - [Installation guide](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/install.md): API token, Docker, install script, systemd, HTTPS, reverse proxies, Tailscale, upgrades, backups, troubleshooting
 - [Configuration reference](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/configuration.md): every environment variable, the hosts file and the data directory
 - [.env.example](https://raw.githubusercontent.com/ibnuh/pocketpve/main/.env.example): commented settings template
+- [scripts/pve-install.sh](https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh): one command in the Proxmox host shell creates an unprivileged Debian 13 container, a per-install API token and the install inside it; run it again to upgrade, --uninstall removes it
 - [install.sh](https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh): installer for Debian 12/13 and Ubuntu 22.04+ (systemd service, or Docker Compose with --docker); --help lists every flag
 - [scripts/pve-setup.sh](https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-setup.sh): creates the least-privilege API token on the Proxmox host
 
@@ -25,6 +26,8 @@ ask before anything destructive.
 
 - [README](https://raw.githubusercontent.com/ibnuh/pocketpve/main/README.md): overview, features, security model, limitations
 - [Features](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/features.md): what the app does, by area, and the Proxmox privileges each feature needs
+- [AI agents](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/agents.md): agent tokens, the MCP endpoint, approvals and the REST API for bots
+- [Security model](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/security.md): sign-in, request checks, agent tokens and outbound connections
 - [App API](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/app-api.md): the server's HTTP API used by the app
 - [Security policy](https://raw.githubusercontent.com/ibnuh/pocketpve/main/SECURITY.md)
 
