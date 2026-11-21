@@ -164,6 +164,7 @@ yes_no() {
   local reply="" hint="[y/N]"
   [ "$2" = "y" ] && hint="[Y/n]"
   if ! can_prompt; then
+    [ "$ASSUME_YES" -eq 1 ] || die "no terminal to ask \"$1\" on. Pass --yes to accept the defaults."
     [ "$2" = "y" ]
     return
   fi
