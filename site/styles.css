@@ -22,6 +22,11 @@
   --bezel-edge: rgba(255, 255, 255, 0.17);
   --phone-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(0, 0, 0, 0.6);
   --grid: rgba(255, 255, 255, 0.045);
+  --hl-cmd: #7cb2ff;
+  --hl-flag: #c9a2f5;
+  --hl-str: #8fd18b;
+  --hl-var: #f2bd5c;
+  --hl-num: #f59b78;
 
   --r-chip: 6px;
   --r-control: 10px;
@@ -54,6 +59,11 @@
     --bezel-edge: rgba(15, 23, 32, 0.5);
     --phone-shadow: 0 30px 50px -24px rgba(15, 20, 28, 0.45);
     --grid: rgba(15, 23, 32, 0.05);
+  --hl-cmd: #1d5bd0;
+  --hl-flag: #7a3bbf;
+  --hl-str: #23743a;
+  --hl-var: #985700;
+  --hl-num: #b2461d;
   }
 }
 :root[data-theme="light"] {
@@ -76,6 +86,11 @@
   --bezel-edge: rgba(15, 23, 32, 0.5);
   --phone-shadow: 0 30px 50px -24px rgba(15, 20, 28, 0.45);
   --grid: rgba(15, 23, 32, 0.05);
+  --hl-cmd: #1d5bd0;
+  --hl-flag: #7a3bbf;
+  --hl-str: #23743a;
+  --hl-var: #985700;
+  --hl-num: #b2461d;
 }
 
 /* ---------- base ---------- */
@@ -159,7 +174,15 @@ h3 { font-size: 1.3rem; line-height: 1.2; letter-spacing: -0.015em; font-weight:
 
 /* ---------- code blocks ---------- */
 .code { position: relative; display: flex; align-items: stretch; min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface); }
-.code pre { flex: 1; min-width: 0; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.6; color: var(--fg); white-space: pre; scrollbar-width: thin; }
+.code pre { flex: 1; min-width: 0; padding: 14px 16px; font-size: 13.5px; line-height: 1.6; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Each line is a block (set by main.js) so a wrapped line hangs under the start of the line. */
+.code pre .ln { display: block; padding-left: 2ch; text-indent: -2ch; }
+.code pre .k, .code pre .a { color: var(--hl-cmd); }
+.code pre .f { color: var(--hl-flag); }
+.code pre .s { color: var(--hl-str); }
+.code pre .v { color: var(--hl-var); }
+.code pre .n { color: var(--hl-num); }
+.code pre .o { color: var(--fg-3); }
 .code pre code { padding: 0 !important; background: none !important; font-size: inherit; overflow-wrap: inherit !important; }
 .code pre .c { color: var(--fg-3); }
 .code pre .p { color: var(--fg-3); user-select: none; }
@@ -188,7 +211,6 @@ h3 { font-size: 1.3rem; line-height: 1.2; letter-spacing: -0.015em; font-weight:
 .hero .wrap { position: relative; display: grid; gap: 44px; padding-top: clamp(40px, 7vw, 88px); }
 .hero-copy { display: grid; gap: 22px; min-width: 0; }
 .hero-cmd { display: grid; gap: 8px; max-width: 640px; min-width: 0; }
-@media (max-width: 599px) { .hero-cmd pre { white-space: pre-wrap; overflow-wrap: anywhere; } }
 .hero-cmd small { color: var(--fg-3); font-size: 13px; }
 .hero-cmd small a { color: var(--fg-2); }
 .cta { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -456,7 +478,6 @@ td code { white-space: nowrap; }
 .quick-copy p { color: var(--fg-2); max-width: 60ch; }
 .quick-label { color: var(--accent) !important; font-family: var(--mono); font-size: 13px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
 .quick-cmd { display: grid; gap: 14px; min-width: 0; }
-.quick-cmd pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .quick-notes { display: grid; gap: 6px; padding-left: 18px; color: var(--fg-2); font-size: 14.5px; }
 .quick-notes code { padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--fg); }
 .steps-intro { margin-bottom: 24px; color: var(--fg-2); }

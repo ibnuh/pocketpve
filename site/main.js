@@ -38,6 +38,142 @@
     });
   if (lightQuery && lightQuery.addEventListener) lightQuery.addEventListener("change", syncToggle);
 
+  // ---- syntax highlighting ----------------------------------------------------------------
+  // A small shell and JSON highlighter: enough for the commands on these pages, no library.
+  // The text is unchanged (only wrapped in spans), so copying still takes code.textContent.
+  // Each line becomes its own block so a wrapped line gets a hanging indent.
+  function shellTokens(text, st) {
+    var out = [];
+    var i = 0;
+    function push(cls, s) {
+      out.push([cls, s]);
+      i += s.length;
+    }
+    var m;
+    while (i < text.length) {
+      var rest = text.slice(i);
+      var mode = st.stack[st.stack.length - 1];
+      if (mode === "dq") {
+        if ((m = /^[^"$\\]+/.exec(rest))) push("s", m[0]);
+        else if ((m = /^\\./.exec(rest))) push("s", m[0]);
+        else if (rest[0] === '"') {
+          st.stack.pop();
+          push("s", '"');
+        } else if (rest.slice(0, 2) === "$(") {
+          st.stack.push("sh");
+          st.cmd = true;
+          push("v", "$(");
+        } else if ((m = /^\$(\{[^}]*\}|[A-Za-z_]\w*|[?#@*0-9])/.exec(rest))) push("v", m[0]);
+        else push("s", rest[0]);
+        continue;
+      }
+      if ((m = /^\s+/.exec(rest))) push(null, m[0]);
+      else if (rest[0] === "#" && (i === 0 || /\s/.test(text[i - 1]))) push("c", rest);
+      else if ((m = /^'[^']*'?/.exec(rest))) {
+        push("s", m[0]);
+        st.cmd = false;
+      } else if (rest[0] === '"') {
+        st.stack.push("dq");
+        st.cmd = false;
+        push("s", '"');
+      } else if (rest.slice(0, 2) === "$(") {
+        st.stack.push("sh");
+        st.cmd = true;
+        push("v", "$(");
+      } else if (rest[0] === ")" && st.stack.length > 1) {
+        st.stack.pop();
+        push("v", ")");
+      } else if ((m = /^\$(\{[^}]*\}|[A-Za-z_]\w*|[?#@*0-9])/.exec(rest))) push("v", m[0]);
+      else if ((m = /^(&&|\|\||2>&1|[|;&]|>>?|<)/.exec(rest))) {
+        st.cmd = m[0] !== ">" && m[0] !== ">>" && m[0] !== "<" && m[0] !== "2>&1";
+        push("o", m[0]);
+      } else if ((m = /^\\$/.exec(rest))) push("o", m[0]);
+      else if ((m = /^[{}]/.exec(rest))) push("o", m[0]);
+      else if ((m = /^[^\s'"$|&;<>(){}]+/.exec(rest))) {
+        var w = m[0];
+        var a = /^([A-Za-z_]\w*)=/.exec(w);
+        if (st.cmd && a) {
+          push("v", a[0]);
+          if (w.length > a[0].length) push(null, w.slice(a[0].length));
+        } else if (st.cmd) {
+          st.cmd = false;
+          push("k", w);
+        } else if (/^--?[A-Za-z]/.test(w)) push("f", w);
+        else push(null, w);
+      } else push(null, rest[0]);
+    }
+    return out;
+  }
+  function jsonTokens(text) {
+    var out = [];
+    var re = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?|true|false|null)|([{}\[\],:])|(\s+|[^"\s{}\[\],:]+)/g;
+    var m;
+    while ((m = re.exec(text))) {
+      if (m[1]) {
+        out.push([m[2] ? "a" : "s", m[1]]);
+        if (m[2]) out.push(["o", m[2]]);
+      } else if (m[3]) out.push(["n", m[3]]);
+      else if (m[4]) out.push(["o", m[4]]);
+      else out.push([null, m[5]]);
+    }
+    return out;
+  }
+  function highlight(code) {
+    var block = code.closest(".code");
+    if (!block || block.classList.contains("prompt") || block.hasAttribute("data-plain")) return;
+    var src = code.textContent;
+    var lang = block.getAttribute("data-lang") || (/^\s*[\[{]/.test(src) ? "json" : "sh");
+    // Segments with their existing class (.c comments, .p prompts are kept as written).
+    var segs = [];
+    Array.prototype.forEach.call(code.childNodes, function (n) {
+      if (n.nodeType === 3) segs.push([null, n.nodeValue, false]);
+      else segs.push([n.className || null, n.textContent, true]);
+    });
+    // Split into lines.
+    var lines = [[]];
+    segs.forEach(function (s) {
+      var parts = s[1].split("\n");
+      parts.forEach(function (p, j) {
+        if (j > 0) lines.push([]);
+        if (p) lines[lines.length - 1].push([s[0], p, s[2]]);
+      });
+    });
+    var st = { stack: ["sh"], cmd: true };
+    var frag = document.createDocumentFragment();
+    lines.forEach(function (line, li) {
+      var cont = st.stack.length > 1 || st.cont;
+      if (!cont) st.cmd = true;
+      var el = document.createElement("span");
+      el.className = "ln";
+      line.forEach(function (s) {
+        var toks = s[2] ? [[s[0], s[1]]] : lang === "json" ? jsonTokens(s[1]) : shellTokens(s[1], st);
+        toks.forEach(function (t) {
+          if (!t[0]) el.appendChild(document.createTextNode(t[1]));
+          else {
+            var sp = document.createElement("span");
+            sp.className = t[0];
+            sp.textContent = t[1];
+            el.appendChild(sp);
+          }
+        });
+      });
+      var text = el.textContent;
+      st.cont = /\\$/.test(text);
+      // Wrapped parts hang two columns past the line's own indent.
+      var lead = /^ */.exec(text)[0].length;
+      if (lead) el.style.cssText = "padding-left:" + (lead + 2) + "ch;text-indent:-" + (lead + 2) + "ch";
+      if (li < lines.length - 1) el.appendChild(document.createTextNode("\n"));
+      frag.appendChild(el);
+    });
+    code.textContent = "";
+    code.appendChild(frag);
+    if (code.textContent !== src) {
+      // Never change what is copied: fall back to the original text.
+      code.textContent = src;
+    }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".code pre code"), highlight);
+
   // ---- copy buttons -----------------------------------------------------------------------
   var COPY_ICON =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
