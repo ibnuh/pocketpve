@@ -170,7 +170,7 @@ describe("ActivityLog", () => {
     dir = await mkdtemp(join(tmpdir(), "pp-activity-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   });
 
   it("appends JSON lines with mode 600 and reads them back after a restart", async () => {
@@ -271,7 +271,7 @@ describe("activity through the app", () => {
     dir = await mkdtemp(join(tmpdir(), "pp-activity-app-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   });
 
   async function setup() {

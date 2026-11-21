@@ -26,7 +26,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "pp-alerts-"));
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 });
 
 describe("store", () => {
@@ -406,7 +406,7 @@ describe("service and routes", () => {
       type Ov = { hosts: { id: string; alerts: { open: number; critical: number; items: { id: string }[] } | null }[] };
       const full = () => [{ type: "storage", storage: "local", node: "pve", status: "available", disk: 99, maxdisk: 100 }];
       for (const action of [null, "ack", "snooze"] as const) {
-        await rm(dir, { recursive: true, force: true });
+        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
         dir = await mkdtemp(join(tmpdir(), "pp-alerts-")); // a fresh store each round
         const { alerts, call } = await setup(full);
         await alerts.check();

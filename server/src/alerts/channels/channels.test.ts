@@ -46,7 +46,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "pp-channels-"));
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 });
 
 describe("request building", () => {

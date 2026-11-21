@@ -141,7 +141,7 @@ describe("storage filling up (checker and cache)", () => {
     dir = await mkdtemp(join(tmpdir(), "pp-forecast-"));
   });
   afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   });
 
   it("reads each storage's RRD once an hour, not on every check", async () => {

@@ -11,7 +11,7 @@ import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pocketpve-hosts-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }));
 
 const SECRET_A = "aaaaaaaa-1111-2222-3333-444444444444";
 const SECRET_B = "bbbbbbbb-1111-2222-3333-444444444444";

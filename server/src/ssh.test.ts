@@ -5,7 +5,7 @@ import { MAX_MUX_DIR, prepareMuxDir, sshArgs } from "./ssh.ts";
 
 // Short on purpose: the control socket path has to fit a Unix socket address.
 const base = mkdtempSync(join("/tmp", "pp-"));
-afterAll(() => rmSync(base, { recursive: true, force: true }));
+afterAll(() => rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }));
 const uid = process.getuid!();
 
 describe("prepareMuxDir", () => {
