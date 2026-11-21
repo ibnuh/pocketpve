@@ -1,0 +1,131 @@
+/** "Block this IP" on one guest: a DROP rule at the top for the address, or an entry in
+ *  the guest's `blocked` IP set (created with its DROP rule when missing). */
+import { Ban } from "lucide-react";
+import { useState } from "react";
+import { BLOCK_SET, blockComment, blockTargetError } from "../../lib/firewall-edit.ts";
+import { blockIp } from "../../lib/firewall-queries.ts";
+import type { BlockMethod } from "../../lib/firewall-queries.ts";
+import type { GuestRef } from "../../lib/guest-queries.ts";
+import { useOnOpen } from "../../lib/hooks.ts";
+import { toast } from "../../lib/toast.ts";
+import { BottomSheet, Button, Segmented, TextField } from "../ui/index.ts";
+import { Notice } from "../guest/shared.tsx";
+
+export interface BlockTarget {
+  g: GuestRef;
+  /** "web-01" */
+  name: string;
+  /** "CT 9000" */
+  who: string;
+}
+
+export function BlockIpSheet({
+  open,
+  onClose,
+  target,
+  ip,
+  block,
+  firewallOn,
+}: {
+  open: boolean;
+  onClose: () => void;
+  target: BlockTarget | undefined;
+  /** Prefilled address (from a log line); empty to type one. */
+  ip?: string | undefined;
+  block: string | undefined;
+  /** Whether the guest firewall is on (a block does nothing while it is off). */
+  firewallOn?: boolean | undefined;
+}) {
+  const [value, setValue] = useState(ip ?? "");
+  const [method, setMethod] = useState<BlockMethod>("rule");
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useOnOpen(open, () => {
+    setValue(ip ?? "");
+    setTried(false);
+    setBusy(false);
+  });
+
+  const error = blockTargetError(value);
+  const cidr = value.trim();
+
+  const submit = async () => {
+    setTried(true);
+    if (error || !target) return;
+    setBusy(true);
+    try {
+      const res = await blockIp(target.g, `Block ${cidr} on ${target.name}`, cidr, method, blockComment(new Date()));
+      if (res?.already)
+        toast(method === "rule" ? `${cidr} already has a DROP rule` : `${cidr} is already in ${BLOCK_SET}`, {
+          tone: "info",
+          ...(res.createdRule || res.enabledRule ? { detail: "Its DROP rule was added or switched on." } : {}),
+        });
+      if (res) onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      locked={busy}
+      title="Block an IP"
+      subtitle={target ? `${target.name} · ${target.who}` : undefined}
+      footer={
+        <div className="flex gap-3">
+          <Button full onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="danger" full loading={busy} disabled={!!block || !target} icon={<Ban size={16} aria-hidden />} onClick={() => void submit()}>
+            Block
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {block && <Notice tone="blocked">{block}</Notice>}
+        <TextField
+          label="IP address or CIDR"
+          value={value}
+          onChange={setValue}
+          error={tried || cidr ? (cidr ? error : tried ? error : undefined) : undefined}
+          mono
+          placeholder="203.0.113.7"
+          inputMode="text"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          onEnter={() => void submit()}
+        />
+        <div className="space-y-2">
+          <div className="text-13 font-medium text-fg-2">How</div>
+          <Segmented<BlockMethod>
+            className="w-full"
+            label="How to block"
+            items={[
+              { value: "rule", label: "DROP rule" },
+              { value: "ipset", label: `IP set ${BLOCK_SET}` },
+            ]}
+            value={method}
+            onChange={setMethod}
+          />
+          <p className="text-13 text-fg-2">
+            {method === "rule" ? (
+              <>Adds an enabled rule at the top: incoming, DROP, from this address. One rule per blocked address.</>
+            ) : (
+              <>
+                Adds the address to this guest&apos;s IP set <span className="font-mono">{BLOCK_SET}</span>. The set, and one DROP rule at the top for{" "}
+                <span className="font-mono">+{BLOCK_SET}</span>, are created when missing. Keeps the rule list short.
+              </>
+            )}
+          </p>
+        </div>
+        {firewallOn === false && (
+          <Notice tone="warn">This guest&apos;s firewall is off: the block is saved but takes effect only once the firewall is enabled.</Notice>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}

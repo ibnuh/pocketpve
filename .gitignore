@@ -1,0 +1,15 @@
+# Settings with secrets: only the example is tracked.
+.env
+.env.*
+!.env.example
+node_modules
+dist
+dist-perf
+perf-results
+# Runtime data: CA file, SSH key, known_hosts.
+data
+*.log
+logs
+shots
+# The in-browser demo (pnpm build:demo), built in CI.
+site/demo

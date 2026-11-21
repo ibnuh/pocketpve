@@ -1,0 +1,263 @@
+import { describe, expect, it } from "vitest";
+import {
+  computeCoverage,
+  diskProblems,
+  disksFor,
+  jobCovers,
+  mapperVg,
+  mountFor,
+  parseMounts,
+  parseVzdumpLog,
+  vmidList,
+  type CoverageInput,
+  type CovVolume,
+} from "./backups.ts";
+import { mapIncluded, mapJobs, mapStorages, mapVolumes } from "./backup-service.ts";
+
+const NOW = Date.UTC(2026, 10, 21, 8, 0, 0);
+const S = (daysAgo: number) => Math.floor(NOW / 1000 - daysAgo * 86_400);
+const SDA = { devpath: "/dev/sda", serial: "ZA1B2C3D", health: "PASSED", reallocated: 1272, pending: 40, uncorrectable: 40 };
+const SDB = { devpath: "/dev/sdb", serial: "WSC11K0A", health: "PASSED", reallocated: 0, pending: 0, uncorrectable: 0 };
+
+const vol = (storage: string, vmid: number | null, daysAgo: number, extra: Partial<CovVolume> = {}): CovVolume => ({
+  node: "proxmox",
+  storage,
+  volid: `${storage}:backup/vzdump-lxc-${vmid}-${daysAgo}.tar.zst`,
+  vmid,
+  ctime: S(daysAgo),
+  size: 1000,
+  protected: false,
+  ...extra,
+});
+
+function input(over: Partial<CoverageInput> = {}): CoverageInput {
+  return {
+    now: NOW,
+    guests: [
+      { vmid: 100, type: "lxc", name: "proxy", node: "proxmox", status: "running" },
+      { vmid: 103, type: "qemu", name: "work", node: "proxmox", status: "running" },
+      { vmid: 9000, type: "lxc", name: "test", node: "proxmox", status: "stopped" },
+      { vmid: 8000, type: "qemu", name: "tpl", node: "proxmox", template: true },
+    ],
+    storages: [
+      { storage: "usb-backups", type: "dir", content: ["backup"], path: "/mnt/usb-data/pve-backups", shared: false, disabled: false, nodes: [] },
+      { storage: "usb-data", type: "dir", content: ["images", "rootdir"], path: "/mnt/usb-data/pve", shared: false, disabled: false, nodes: [] },
+      { storage: "media2", type: "dir", content: ["images", "backup"], path: "/mnt/media2/pve", shared: false, disabled: false, nodes: [] },
+    ],
+    volumes: [vol("usb-backups", 100, 1), vol("usb-backups", 100, 2), vol("media2", 100, 3), vol("usb-backups", 103, 0.5), vol("usb-backups", 129, 1, { protected: true })],
+    unreadStorages: [],
+    jobs: [{ id: "weekly-usb", enabled: true, all: true, vmid: [], exclude: [9000], storage: "usb-backups", schedule: "02:00" }],
+    pools: {},
+    tasks: [],
+    runLogs: {},
+    excludedVolumes: [{ vmid: 100, id: "100:mp0", name: "/mnt/usb-data", reason: "not a volume" }],
+    devices: [
+      { node: "proxmox", storage: "usb-backups", source: "/dev/sda1", disks: [SDA] },
+      { node: "proxmox", storage: "usb-data", source: "/dev/sda1", disks: [SDA] },
+      { node: "proxmox", storage: "media2", source: "/dev/sdb", disks: [SDB] },
+    ],
+    deviceNote: null,
+    staleDays: 2,
+    ...over,
+  };
+}
+
+describe("backup coverage", () => {
+  it("finds the last backup, the copies and the job of each guest", () => {
+    const c = computeCoverage(input());
+    const g100 = c.guests.find((g) => g.vmid === 100)!;
+    expect(g100.last).toMatchObject({ storage: "usb-backups", at: S(1) });
+    expect(g100.count).toBe(3);
+    expect(g100.copies).toBe(2);
+    expect(g100.singleCopy).toBe(false);
+    expect(g100.onDegradedOnly).toBe(false); // one copy is on the healthy sdb
+    expect(g100.jobs).toEqual(["weekly-usb"]);
+    expect(g100.excludedVolumes).toEqual([{ id: "100:mp0", name: "/mnt/usb-data", reason: "not a volume" }]);
+
+    const g103 = c.guests.find((g) => g.vmid === 103)!;
+    expect(g103).toMatchObject({ copies: 1, singleCopy: true, onDegradedOnly: true, stale: false });
+  });
+
+  it("flags stale, unscheduled and excluded guests, never templates", () => {
+    const c = computeCoverage(input());
+    const g9000 = c.guests.find((g) => g.vmid === 9000)!;
+    expect(g9000).toMatchObject({ last: null, stale: true, noJob: true, excludedBy: ["weekly-usb"], ageDays: null });
+    const tpl = c.guests.find((g) => g.vmid === 8000)!;
+    expect(tpl).toMatchObject({ template: true, stale: false, noJob: false });
+    expect(c.summary).toMatchObject({ guests: 3, stale: 1, noJob: 1, singleCopy: 1, onDegradedOnly: 1, orphans: 1 });
+    // Older than the threshold.
+    expect(computeCoverage(input({ staleDays: 1, volumes: [vol("usb-backups", 103, 1.5)] })).guests.find((g) => g.vmid === 103)?.stale).toBe(true);
+  });
+
+  it("lists orphaned backups of guests that no longer exist", () => {
+    const c = computeCoverage(input());
+    expect(c.orphans).toHaveLength(1);
+    expect(c.orphans[0]).toMatchObject({ vmid: 129, bytes: 1000 });
+    expect(c.orphans[0]!.volumes[0]!.protected).toBe(true);
+  });
+
+  it("knows two storages on one disk are one place", () => {
+    const c = computeCoverage(input({ volumes: [vol("usb-backups", 103, 1), vol("usb-data", 103, 1, { volid: "usb-data:backup/other.tar.zst" })] }));
+    expect(c.guests.find((g) => g.vmid === 103)).toMatchObject({ copies: 1, singleCopy: true, onDegradedOnly: true });
+    expect(c.storages.find((s) => s.storage === "usb-data")).toMatchObject({ sameDeviceAs: ["usb-backups"], degraded: true, allowsBackup: false });
+    expect(c.storages.find((s) => s.storage === "media2")).toMatchObject({ sameDeviceAs: [], degraded: false });
+  });
+
+  it("counts the same file seen through two storages with one path once", () => {
+    // branch: `local` and `storage` are both /var/lib/vz; no device known.
+    const storages = [
+      { storage: "local", type: "dir", content: ["backup"], path: "/var/lib/vz", shared: false, disabled: false, nodes: [] },
+      { storage: "storage", type: "dir", content: ["backup"], path: "/var/lib/vz/", shared: false, disabled: false, nodes: [] },
+    ];
+    const c = computeCoverage(
+      input({
+        storages,
+        devices: [],
+        volumes: [
+          { ...vol("local", 100, 1), volid: "local:backup/vzdump-lxc-100-a.tar.zst" },
+          { ...vol("storage", 100, 1), volid: "storage:backup/vzdump-lxc-100-a.tar.zst" },
+        ],
+      }),
+    );
+    const g = c.guests.find((x) => x.vmid === 100)!;
+    expect(g).toMatchObject({ count: 1, copies: 1, singleCopy: true, onDegradedOnly: false });
+    expect(c.storages.find((s) => s.storage === "local")?.device).toBeNull();
+    expect(c.storages.find((s) => s.storage === "local")?.sameDeviceAs).toEqual(["storage"]);
+  });
+
+  it("reads job runs: failures per guest, the failure streak and the last attempt", () => {
+    const t = (upid: string, day: number, status: string, id = "") => ({ upid, node: "proxmox", id, status, starttime: S(day), endtime: S(day) + 600 });
+    const c = computeCoverage(
+      input({
+        tasks: [t("u1", 3, "job errors"), t("u2", 2, "job errors"), t("u3", 1, "job errors"), t("u4", 0.2, "OK", "9000"), t("u0", 4, "OK")],
+        runLogs: {
+          u3: [
+            { vmid: 100, ok: true },
+            { vmid: 110, ok: false, error: "no such logical volume pve/vm-110-disk-0" },
+          ],
+        },
+      }),
+    );
+    expect(c.failStreak).toBe(3);
+    expect(c.runs[0]).toMatchObject({ upid: "u4", vmid: 9000, ok: true });
+    expect(c.runs[1]).toMatchObject({ upid: "u3", vmid: null, ok: false, guests: 2, failed: [{ vmid: 110 }] });
+    expect(c.guests.find((g) => g.vmid === 9000)?.lastAttempt).toMatchObject({ ok: true, upid: "u4" });
+    expect(c.guests.find((g) => g.vmid === 100)?.lastAttempt).toMatchObject({ ok: true, upid: "u3" });
+    // A running job does not break or extend the streak.
+    expect(computeCoverage(input({ tasks: [{ upid: "r", node: "proxmox", id: "", starttime: S(0) }, t("u3", 1, "job errors")] })).failStreak).toBe(1);
+  });
+
+  it("says when a storage could not be read", () => {
+    expect(computeCoverage(input()).complete).toBe(true);
+    const c = computeCoverage(input({ unreadStorages: ["proxmox/media2"] }));
+    expect(c.complete).toBe(false);
+    expect(c.storages.find((s) => s.storage === "media2")?.readable).toBe(false);
+  });
+});
+
+describe("backup coverage helpers", () => {
+  it("parses a vzdump job log per guest", () => {
+    const lines = [
+      "INFO: starting new backup job: vzdump --mode snapshot --all 1",
+      "INFO: Starting Backup of VM 100 (lxc)",
+      "INFO: Finished Backup of VM 100 (00:00:33)",
+      "INFO: Starting Backup of VM 110 (qemu)",
+      "ERROR: Backup of VM 110 failed - no such logical volume pve/vm-110-disk-0",
+      "INFO: Starting Backup of VM 111 (lxc)",
+      "INFO: Backup job finished with errors",
+    ];
+    expect(parseVzdumpLog(lines)).toEqual([
+      { vmid: 100, ok: true },
+      { vmid: 110, ok: false, error: "no such logical volume pve/vm-110-disk-0" },
+      { vmid: 111, ok: false, error: "did not finish" },
+    ]);
+  });
+
+  it("maps a storage path to its mount and disks", () => {
+    const mounts = parseMounts("/dev/mapper/pve-root /\n/dev/sda1 /mnt/usb-data\n/dev/sdb /mnt/media2\nnone /sys/fs/pstore\n/dev/sdc1 /mnt/with\\x20space\n");
+    expect(mounts).toHaveLength(4);
+    expect(mountFor("/mnt/usb-data/pve-backups", mounts)?.source).toBe("/dev/sda1");
+    expect(mountFor("/mnt/usb-data-2/x", mounts)?.source).toBe("/dev/mapper/pve-root");
+    expect(mountFor("/var/lib/vz", mounts)?.source).toBe("/dev/mapper/pve-root");
+    expect(mountFor("/mnt/with space/pve", mounts)?.source).toBe("/dev/sdc1");
+    expect(mapperVg("/dev/mapper/pve-root")).toBe("pve");
+    expect(mapperVg("/dev/mapper/my--vg-data")).toBe("my-vg");
+    expect(mapperVg("/dev/sda1")).toBeNull();
+    const list = [
+      { devpath: "/dev/nvme0n1" },
+      { devpath: "/dev/nvme0n1p3", parent: "/dev/nvme0n1" },
+      { devpath: "/dev/sda" },
+      { devpath: "/dev/sda1", parent: "/dev/sda" },
+      { devpath: "/dev/sdb" },
+    ];
+    expect(disksFor("/dev/sda1", list, {})).toEqual(["/dev/sda"]);
+    expect(disksFor("/dev/sdb", list, {})).toEqual(["/dev/sdb"]);
+    expect(disksFor("/dev/mapper/pve-root", list, { pve: ["/dev/nvme0n1p3"] })).toEqual(["/dev/nvme0n1"]);
+    expect(disksFor("/dev/mapper/other-root", list, {})).toEqual([]);
+  });
+
+  it("names SMART problems", () => {
+    expect(diskProblems(SDA)).toEqual(["1272 reallocated sectors", "40 pending sectors", "40 uncorrectable sectors"]);
+    expect(diskProblems(SDB)).toEqual([]);
+    expect(diskProblems({ devpath: "/dev/sdc", serial: "", health: "FAILED" })).toEqual(["SMART FAILED"]);
+    expect(diskProblems({ devpath: "/dev/sdc", serial: "", health: "UNKNOWN" })).toEqual([]);
+  });
+
+  it("knows which guests a job covers", () => {
+    const g = { vmid: 103, node: "proxmox" };
+    const base = { id: "j", enabled: true, all: false, vmid: [], exclude: [] };
+    expect(jobCovers({ ...base, all: true }, g, {})).toBe(true);
+    expect(jobCovers({ ...base, all: true, exclude: [103] }, g, {})).toBe(false);
+    expect(jobCovers({ ...base, all: true, node: "other" }, g, {})).toBe(false);
+    expect(jobCovers({ ...base, vmid: [100, 103] }, g, {})).toBe(true);
+    expect(jobCovers({ ...base, pool: "prod" }, g, { prod: [103] })).toBe(true);
+    expect(jobCovers({ ...base, pool: "prod" }, g, {})).toBe(false);
+    expect(vmidList("100, 103;x 104")).toEqual([100, 103, 104]);
+  });
+
+  it("maps PVE answers", () => {
+    expect(mapStorages([{ storage: "local", type: "dir", content: "iso,backup", path: "/var/lib/vz" }, { storage: "pbs", type: "pbs", content: "backup" }])).toEqual([
+      { storage: "local", type: "dir", content: ["iso", "backup"], path: "/var/lib/vz", shared: false, disabled: false, nodes: [] },
+      { storage: "pbs", type: "pbs", content: ["backup"], shared: true, disabled: false, nodes: [] },
+    ]);
+    expect(mapJobs([{ id: "weekly-usb", all: 1, enabled: 1, schedule: "02:00", "next-run": 1795197600, type: "vzdump", exclude: "9000" }])[0]).toMatchObject({
+      id: "weekly-usb",
+      all: true,
+      enabled: true,
+      exclude: [9000],
+      nextRun: 1795197600,
+    });
+    expect(mapVolumes("proxmox", "local", [{ volid: "local:backup/a.tar.zst", vmid: 100, ctime: 5, size: 7, protected: 1, content: "backup" }, { volid: "local:iso/x.iso", content: "iso" }])).toEqual([
+      { node: "proxmox", storage: "local", volid: "local:backup/a.tar.zst", vmid: 100, ctime: 5, size: 7, protected: true },
+    ]);
+    expect(
+      mapIncluded({
+        children: [
+          { id: 113, children: [{ id: "113:mp1", name: "local-lvm:vm-113-disk-1", included: 0, reason: "disabled" }, { id: "113:rootfs", included: 1, reason: "rootfs" }] },
+        ],
+      }),
+    ).toEqual([{ vmid: 113, id: "113:mp1", name: "local-lvm:vm-113-disk-1", reason: "disabled" }]);
+  });
+});
+
+describe("backup alert info", () => {
+  it("names the failing disk that holds some guests' only backups", async () => {
+    const { backupsAlertInfo } = await import("./backups.ts");
+    const info = backupsAlertInfo(computeCoverage(input()));
+    expect(info.complete).toBe(true);
+    expect(info.guests.find((g) => g.vmid === 103)).toMatchObject({ lastStorage: "usb-backups", template: false });
+    expect(info.degradedDisks).toEqual([
+      {
+        id: "ZA1B2C3D",
+        devpath: "/dev/sda",
+        problems: ["1272 reallocated sectors", "40 pending sectors", "40 uncorrectable sectors"],
+        failing: false,
+        storages: ["usb-backups"],
+        guests: 1, // 103 only: 100 has a copy on sdb, 129 is an orphan
+      },
+    ]);
+    // Unknown disks or an unread storage: nothing to say about disks.
+    expect(backupsAlertInfo(computeCoverage(input({ devices: [] }))).degradedDisks).toBeNull();
+    expect(backupsAlertInfo(computeCoverage(input({ unreadStorages: ["proxmox/media2"] }))).degradedDisks).toBeNull();
+  });
+});

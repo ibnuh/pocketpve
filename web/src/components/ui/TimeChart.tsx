@@ -1,0 +1,49 @@
+import { Suspense, lazy } from "react";
+import { Skeleton } from "./Skeleton.tsx";
+
+export interface TimeChartSeries {
+  label: string;
+  /** Series colour slot. Assign in fixed order (1, 2, 3, 4); never more than four. */
+  color?: 1 | 2 | 3 | 4;
+  /** Soft area fill under the line (use for a single series). */
+  fill?: boolean;
+  /** Dashed line, for a projection beyond the measured data (null over the measured part,
+   *  its first value at the newest measured point). The idle legend shows that point. */
+  dash?: boolean;
+}
+
+export interface TimeChartProps {
+  /** Epoch SECONDS, ascending. */
+  x: number[];
+  /** One array per series, aligned with `x`. null = gap. */
+  y: (number | null | undefined)[][];
+  series: TimeChartSeries[];
+  /** Formats axis ticks and legend values, e.g. (v) => formatPercent(v). */
+  format: (value: number) => string;
+  /** The values are bytes or bytes per second: y ticks fall on powers of two
+   *  (512 MiB, 1 GiB, 2 GiB …) and are labelled without trailing zeros. */
+  yUnit?: "bytes" | "bytes/s";
+  /** Fixed y range. Default: 0 .. auto. One axis only: never mix units in one chart. */
+  yMin?: number;
+  yMax?: number;
+  height?: number;
+  /** Accessible summary, e.g. "CPU usage, last hour". */
+  label: string;
+  className?: string;
+}
+
+const Impl = lazy(() => import("./TimeChartImpl.tsx"));
+
+/** Time-series line chart (uPlot, loaded on demand). Responsive, theme-aware, with a
+ *  touch crosshair; the legend above the plot shows the values under the finger, or the
+ *  latest sample when idle. */
+export function TimeChart(props: TimeChartProps) {
+  const h = (props.height ?? 180) + 28;
+  return (
+    <div style={{ minHeight: h }} className={props.className}>
+      <Suspense fallback={<Skeleton className="w-full rounded-control" style={{ height: h }} />}>
+        <Impl {...props} />
+      </Suspense>
+    </div>
+  );
+}

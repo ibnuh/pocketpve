@@ -1,0 +1,260 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { resolve } from "node:path";
+import type { Writable } from "node:stream";
+import { WebSocket, type RawData } from "ws";
+import { sshEnv } from "./sensors.ts";
+
+// A local command (in production: ssh to the PVE host) on a real pseudo terminal, bridged to
+// a browser websocket in the same framing the PVE termproxy bridge uses. Node has no PTY API,
+// so the terminal lives in a small python helper that talks plain pipes.
+
+export const PTY_HELPER = resolve(import.meta.dirname, "../helpers/pty-bridge.py");
+const HIGH_WATER = 4 * 1024 * 1024;
+const MAX_QUEUED_BYTES = 64 * 1024;
+const MAX_STDERR = 4000;
+const MAX_DIM = 1000;
+const DEFAULT_SIZE = { cols: 80, rows: 24 };
+
+export type TermFrame = { type: "input"; data: Buffer } | { type: "resize"; cols: number; rows: number };
+
+/** Parses a browser frame: input `0:<utf8 byte length>:<data>` or resize `1:<cols>:<rows>:`. */
+export function parseTermFrame(frame: Buffer): TermFrame | null {
+  if (frame.length < 4 || frame[1] !== 0x3a) return null;
+  if (frame[0] === 0x30) {
+    // The data may itself contain ":" and multi-byte characters, so cut by byte length.
+    const colon = frame.indexOf(0x3a, 2);
+    if (colon < 3 || colon > 10) return null;
+    const digits = frame.subarray(2, colon).toString("latin1");
+    if (!/^\d+$/.test(digits)) return null;
+    const data = frame.subarray(colon + 1, colon + 1 + Number(digits));
+    return data.length ? { type: "input", data } : null;
+  }
+  if (frame[0] === 0x31) {
+    const m = /^1:(\d{1,4}):(\d{1,4}):$/.exec(frame.toString("latin1"));
+    if (!m) return null;
+    const cols = Number(m[1]);
+    const rows = Number(m[2]);
+    if (cols < 1 || cols > MAX_DIM || rows < 1 || rows > MAX_DIM) return null;
+    return { type: "resize", cols, rows };
+  }
+  return null;
+}
+
+/**
+ * The argv for an interactive login shell on the host, or for `remote` instead of the shell.
+ * `target` and `port` come validated from config; `remote` must be a fixed string.
+ */
+export function sshShellCommand(target: string, port: number | null, remote?: string): string[] {
+  return [
+    "ssh",
+    "-tt",
+    "-o", "BatchMode=yes",
+    "-o", "ConnectTimeout=8",
+    "-o", "ServerAliveInterval=30",
+    "-o", "ServerAliveCountMax=3",
+    ...(port ? ["-p", String(port)] : []),
+    "--",
+    target,
+    ...(remote ? [remote] : []),
+  ];
+}
+
+/** What the upgrade terminal runs on the host: always this, never anything from a request. */
+export const UPGRADE_COMMAND = "apt-get dist-upgrade";
+
+export function hasPython(python = "python3"): boolean {
+  const probe = spawnSync(python, ["-c", "import pty, termios, fcntl, select, signal"], { stdio: "ignore", timeout: 5000 });
+  return probe.status === 0;
+}
+
+/** The session gets what ssh needs and none of the server's secrets. */
+const shellEnv = (): NodeJS.ProcessEnv => ({ ...sshEnv(), TERM: "xterm-256color" });
+
+const toBuffer = (data: RawData): Buffer =>
+  Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+
+/** The last thing the command said on stderr, made safe to show. */
+function lastLine(stderr: string): string {
+  const lines = stderr
+    .replace(/[^\x20-\x7e\n]/g, "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return (lines.at(-1) ?? "").slice(0, 300);
+}
+
+export interface ShellOptions {
+  /** The command to run on the terminal, as an argv (no shell involved). */
+  command: string[];
+  /** Concurrent sessions; further ones are answered with an `error` frame. */
+  max?: number;
+  python?: string;
+  /** How long to wait for the browser's first resize before starting at 80x24. */
+  sizeWaitMs?: number;
+  /** Names the session in messages ("Node shell", "Upgrade"). */
+  name?: string;
+  /** For a command (not a shell): printed with its exit status on the terminal before closing. */
+  reportExit?: string;
+  /** Called when a session that got ready has ended. */
+  onEnd?: () => void;
+}
+
+export interface Shells {
+  attach(browser: WebSocket, label: string): void;
+  closeAll(): void;
+  readonly active: number;
+}
+
+export function createShells(options: ShellOptions): Shells {
+  const { command, max = 4, python = "python3", sizeWaitMs = 250, name = "Node shell", reportExit, onEnd } = options;
+  const children = new Set<ChildProcess>();
+  let active = 0;
+
+  function kill(child: ChildProcess): void {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    // The helper takes the whole session down on SIGTERM; SIGKILL is for a helper that hangs
+    // (the kernel then hangs up the terminal, which ends ssh as well).
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => child.kill("SIGKILL"), 3000);
+    timer.unref();
+    child.once("close", () => clearTimeout(timer));
+  }
+
+  function attach(browser: WebSocket, label: string): void {
+    const send = (message: object) => browser.readyState === WebSocket.OPEN && browser.send(JSON.stringify(message));
+    if (browser.readyState !== WebSocket.OPEN) return;
+    if (active >= max) {
+      console.warn(`console refuse ${label} (${active} shells already open)`);
+      send({
+        type: "error",
+        message:
+          max === 1 ? `${name} is already running in another window.` : `Too many shells are open (limit ${max}). Close one and try again.`,
+      });
+      return browser.close();
+    }
+
+    active++;
+    const started = Date.now();
+    console.log(`console open ${label}`);
+
+    let child: ChildProcess | undefined;
+    let stdin: Writable | undefined;
+    let control: Writable | undefined;
+    let ready = false;
+    let closed = false;
+    let stderr = "";
+    let size: { cols: number; rows: number } | null = null;
+    const queued: Buffer[] = [];
+    let queuedBytes = 0;
+    let sizeTimer: NodeJS.Timeout | undefined;
+
+    const close = (why?: string) => {
+      if (closed) return;
+      closed = true;
+      active--;
+      clearTimeout(sizeTimer);
+      if (child) kill(child);
+      if (browser.readyState === WebSocket.OPEN) browser.close();
+      else if (browser.readyState === WebSocket.CONNECTING) browser.terminate();
+      const secs = Math.round((Date.now() - started) / 1000);
+      console.log(`console close ${label} after ${secs}s${why ? ` (${why})` : ""}`);
+    };
+    const failWith = (message: string) => {
+      send({ type: "error", message });
+      close(message);
+    };
+
+    const output = (chunk: Buffer, source: { pause(): unknown; resume(): unknown; isPaused(): boolean }) => {
+      if (browser.readyState !== WebSocket.OPEN) return;
+      browser.send(chunk, { binary: true }, () => {
+        if (source.isPaused() && browser.bufferedAmount < HIGH_WATER / 4) source.resume();
+      });
+      // A slow phone link: stop reading, the helper and the terminal then hold the command back.
+      if (browser.bufferedAmount > HIGH_WATER && !source.isPaused()) source.pause();
+    };
+
+    function start(): void {
+      if (closed || child) return;
+      clearTimeout(sizeTimer);
+      const { cols, rows } = size ?? DEFAULT_SIZE;
+      // An argv array and no shell: nothing in `command` is ever interpreted.
+      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--stderr-pipe", "--", ...command], {
+        stdio: ["pipe", "pipe", "pipe", "pipe"],
+        env: shellEnv(),
+      });
+      child = proc;
+      children.add(proc);
+      stdin = proc.stdin!;
+      control = proc.stdio[3] as Writable;
+      // Writes race with the exit of the helper; an unhandled EPIPE would take the server down.
+      stdin.on("error", () => {});
+      control.on("error", () => {});
+
+      proc.stdout!.on("data", (chunk: Buffer) => {
+        if (!ready) {
+          // The first byte from the session is the sign that login worked.
+          ready = true;
+          stderr = "";
+          send({ type: "ready" });
+          for (const data of queued.splice(0)) stdin!.write(data);
+        }
+        output(chunk, proc.stdout!);
+      });
+      proc.stderr!.on("data", (chunk: Buffer) => {
+        if (!ready) {
+          if (stderr.length < MAX_STDERR) stderr += chunk.toString("utf8");
+          return;
+        }
+        // Later diagnostics ("Connection to host closed.") belong on the terminal.
+        output(Buffer.from(chunk.toString("utf8").replace(/\r?\n/g, "\r\n")), proc.stderr!);
+      });
+      proc.on("error", (e) => failWith(`Cannot start the shell helper: ${e.message}`));
+      proc.on("close", (code, signal) => {
+        children.delete(proc);
+        const how = signal ? `signal ${signal}` : `exit ${code}`;
+        if (ready) {
+          if (reportExit && browser.readyState === WebSocket.OPEN) {
+            const note = code === 0 ? "finished" : `ended with ${signal ? `signal ${signal}` : `exit status ${code}`}`;
+            browser.send(Buffer.from(`\r\n\x1b[1m--- ${reportExit} ${note} ---\x1b[0m\r\n`), { binary: true });
+          }
+          onEnd?.();
+          return close(how);
+        }
+        const said = lastLine(stderr);
+        failWith(said ? `${name} failed: ${said}` : `${name} ended before it was ready (${how})`);
+      });
+    }
+
+    browser.on("message", (data, isBinary) => {
+      if (isBinary || closed) return;
+      const frame = parseTermFrame(toBuffer(data));
+      if (!frame) return;
+      if (frame.type === "resize") {
+        size = frame;
+        if (control) control.write(`${frame.cols} ${frame.rows}\n`);
+        else start(); // the first resize is the size the session starts with
+      } else if (ready) {
+        stdin!.write(frame.data);
+      } else if (queuedBytes + frame.data.length <= MAX_QUEUED_BYTES) {
+        queuedBytes += frame.data.length;
+        queued.push(frame.data);
+      }
+    });
+    browser.on("close", () => close());
+    browser.on("error", () => close("browser socket error"));
+
+    sizeTimer = setTimeout(start, sizeWaitMs);
+  }
+
+  function closeAll(): void {
+    for (const child of children) kill(child);
+  }
+
+  return {
+    attach,
+    closeAll,
+    get active() {
+      return active;
+    },
+  };
+}

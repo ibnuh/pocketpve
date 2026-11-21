@@ -1,0 +1,136 @@
+# Changelog
+
+All notable changes to PocketPVE are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - unreleased
+
+The first release. PocketPVE is a phone-first web app for Proxmox VE: a small Node server
+on your network holds the API token and serves an installable app.
+
+<!-- TODO(release-prep: security-audit): parameter, header, PROTECTED_VMIDS and read-only hardening from main is folded in below; add any further re-audit changes. -->
+
+### Hosts and Home
+
+- A dashboard per host: CPU, memory, load, storage, temperatures, top consumers, recent
+  tasks and what needs attention.
+- Temperature history on the Metrics tab (CPU, drives, board and devices; hour to year,
+  with peaks). Proxmox keeps none, so PocketPVE samples the sensors over SSH once a minute
+  and keeps RRD-style rings in `DATA_DIR/temps.json`.
+- Several Proxmox hosts from one install (`HOSTS_FILE`), each with its own token,
+  certificate trust, SSH target, protected guests and Wake-on-LAN, with a host switcher and
+  an all-hosts Home (CPU, memory, guests, alerts, reboot required, full and soon-full
+  storage, stopped guests set to start at boot). Single-host `.env` setups work unchanged.
+- Favourite guests, starred per device.
+- Wake-on-LAN for a powered-off host, sent locally or through an SSH relay on the host's
+  LAN, offered on Home, in the host switcher and in Settings.
+
+### Guests
+
+- Guest list with filters, sorting and search by name, VMID, tag or IP tag.
+- Start, shut down, reboot and stop, with a confirmation that names the guest and node for
+  anything that can lose data, and a task pill that follows each action.
+- Guest detail: summary with addresses, graphs, configuration, snapshots, backups,
+  firewall and tasks; notes rendered as Markdown.
+- New container and New VM wizards, cloning, and deleting guests.
+- Editing start at boot, tags, notes, CPU, memory and disk size.
+- Snapshots (take, roll back, delete), backups (run now, delete), and restoring a backup
+  over its guest or as a new guest with its own VMID, storage, name and fresh MAC
+  addresses.
+- A Backups screen: per guest the last backup, its age, size and place, how many separate
+  disks hold a copy, which job covers it and what it leaves out; guests with no recent
+  backup or no job; backups of deleted guests (delete behind a typed confirm, protected
+  ones never); backup storages with the disk under them and its SMART trouble; recent runs
+  with each failed guest. Backup jobs can be created, edited, enabled or disabled, run now
+  and deleted, with schedule presets, the next runs in words and retention. Jobs that
+  include a protected guest must use snapshot mode and keep its backups.
+- Backup alerts: a guest not backed up in N days (default 2), only backups on a failing
+  disk, and a failed job's run count in a row.
+- Guest firewall editing: rules (add, edit, move, delete, with macros, aliases and IP
+  sets), "Block IP", guest aliases and IP sets, and the firewall log for a guest or node
+  with filters and a live tail. Node and datacenter rules are shown read-only.
+
+### Storage
+
+- Storage list and content browser.
+- Storage fill forecasts from Proxmox's storage history: "full in ~N days" on rows and
+  Home, a projection on the charts, and an alert rule.
+- Downloads onto a storage: ISO images, container templates and import files from a URL
+  (name and size checked first, optional checksum), the node's template catalogue, and
+  Docker/OCI images pulled as container templates (PVE 9), with download progress in the
+  task pill.
+
+### Node and clusters
+
+- Node screen: overview, graphs, services, disks with SMART and ZFS pools, network,
+  pending updates with changelogs, the system journal, and host reboot and shutdown.
+- An upgrade terminal (`apt-get dist-upgrade` over SSH) and a reboot-required check after
+  kernel or library updates.
+- Network changes: stage safe interface edits and new bridges, apply or revert pending
+  changes; the server refuses changes that would cut a host off its management address.
+- Clusters: a node picker, node names on guests, a Cluster tab with quorum, HA and Ceph
+  (read-only), and migrating guests (live for VMs, restart migration for containers).
+- Host temperatures over SSH, with an offer to install lm-sensors when it is missing.
+
+### Consoles
+
+- Terminals (xterm.js) for containers, serial VMs and the host, with an on-screen key bar,
+  and a graphical console (noVNC) for VMs. A real host shell over SSH with `SSH_TARGET`.
+- Terminal settings applied live: colour schemes, bundled JetBrains Mono and Fira Code,
+  size (also by pinch), line height, letter spacing, cursor, scrollback, bell, copy on
+  select, Alt as Meta and keep-awake; a customisable key bar with F1 to F12, custom keys
+  and saved snippets.
+- Key bar layouts (classic, laptop inverted T, compact, split, swipe pad) and a sticky Shift.
+
+### Alerts, tasks and activity
+
+- Alerts checked on the server every minute for every host: a guest that stopped on its
+  own, failed tasks and backups, full storage, storage forecasts, SMART trouble,
+  temperatures, a pending reboot and Proxmox going unreachable. Push notifications with the
+  app closed, and acknowledge, snooze, dismiss and mute per subject.
+- Notification channels sent by the server: ntfy, Telegram, Gotify, email (SMTP) and a
+  signed webhook, several at once, each with its own minimum severity, "send resolves", a
+  test button and a last-result line; retries with backoff, and a failing channel never
+  holds up another. Tokens and passwords stay on the server (`DATA_DIR/channels.json`,
+  mode 600); addresses must be `https` (or `http` to an allowed private address), loopback
+  and link-local are refused after DNS, and redirects are not followed. An optional daily
+  summary per host.
+- Tasks with their live log.
+- An activity log of everything done through PocketPVE (power actions, changes, consoles,
+  sign-ins, security and alert changes, Wake-on-LAN) in `DATA_DIR/activity.jsonl`, with
+  filters, search and an export; never request bodies or secrets. `ACTIVITY_LOG=0` turns it
+  off.
+
+### Sign-in and security
+
+- The server holds the API token and proxies a guarded subset of the Proxmox API: a
+  password with a rate limit, signed `HttpOnly` session cookies, CSRF and origin checks, a
+  strict Content-Security-Policy, `APP_ALLOWED_HOSTS`, `TRUSTED_PROXIES`,
+  `PROTECTED_VMIDS`, `READ_ONLY`, refusal of Proxmox permission changes unless
+  `ALLOW_ACCESS_WRITES`, and TLS pinning by fingerprint or CA. A Permissions-Policy on
+  every response and HSTS over HTTPS; Proxmox parameters sent twice (or with NUL bytes) are
+  refused; protected guests are also kept out of HA rules, replication and pruning backups;
+  read-only mode also refuses reads that make the node connect out.
+- Passkeys, authenticator codes (TOTP) with recovery codes, and `AUTH_REQUIRE_2FA`.
+- OpenID Connect sign-in with subject, e-mail or group allow-lists, and `OIDC_ONLY`.
+- A server-enforced app lock after 1 to 60 minutes in the background or idle.
+
+### The app
+
+- Installs to the home screen on iOS and Android; light and dark, nine colour themes,
+  accent colours and a text size.
+- Pull to refresh.
+- Fast start on a phone: the first screen's code is preloaded and everything else loads
+  when needed; screens poll only for what they show. On the server, hosts are read in
+  parallel through a shared cache, and static files are revalidated with ETags and served
+  compressed.
+
+### Install
+
+- `scripts/pve-setup.sh` creates a least-privilege, strict or root API token.
+- `install.sh` for Debian and Ubuntu (a hardened systemd service or Docker Compose), a
+  container image, `docker-compose.yml` and a systemd user unit.
+- Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
+  [features](docs/features.md), [installing with an AI agent](docs/install-with-agent.md)
+  and the [app API](docs/app-api.md).

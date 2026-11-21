@@ -1,0 +1,273 @@
+/** Terminal websocket client for `WS /api/console/term` (see docs/app-api.md, "Consoles").
+ *
+ *  - server -> browser: text frames are JSON control messages ({type:"ready"} /
+ *    {type:"error",message}), binary frames are raw terminal output;
+ *  - browser -> server: `0:<utf8 byte length>:<data>` (input), `1:<cols>:<rows>:` (resize).
+ *
+ *  No DOM imports: the socket is injected through a factory so the state machine is unit
+ *  tested with a fake. There is deliberately no auto-reconnect; the UI offers a button. */
+import { getHostId } from "./host.ts";
+
+const encoder = new TextEncoder();
+
+/** UTF-8 byte length of a string (NOT its .length: "é" is 2 bytes, "😀" is 4). */
+export function utf8Length(data: string): number {
+  return encoder.encode(data).length;
+}
+
+/** Keep input frames small. PVE's termproxy is believed to read into a fixed buffer of a
+ *  few KiB (not verified here); 1 KiB frames are safe either way and cost nothing. */
+export const MAX_INPUT_BYTES = 1024;
+
+/** Input frames for `data`: `0:<bytes>:<data>`, split on code-point boundaries so that no
+ *  frame carries more than `maxBytes` of payload (long pastes). */
+export function encodeInput(data: string, maxBytes: number = MAX_INPUT_BYTES): string[] {
+  if (!data) return [];
+  const frames: string[] = [];
+  let chunk = "";
+  let bytes = 0;
+  // for..of iterates code points, so a surrogate pair is never cut in half.
+  for (const ch of data) {
+    const n = utf8Length(ch);
+    if (bytes > 0 && bytes + n > maxBytes) {
+      frames.push(`0:${bytes}:${chunk}`);
+      chunk = "";
+      bytes = 0;
+    }
+    chunk += ch;
+    bytes += n;
+  }
+  if (bytes > 0) frames.push(`0:${bytes}:${chunk}`);
+  return frames;
+}
+
+/** Resize frame `1:<cols>:<rows>:`; undefined for sizes that make no sense. */
+export function encodeResize(cols: number, rows: number): string | undefined {
+  const c = Math.floor(cols);
+  const r = Math.floor(rows);
+  if (!Number.isFinite(c) || !Number.isFinite(r) || c < 2 || r < 1) return undefined;
+  return `1:${c}:${r}:`;
+}
+
+export type ControlMessage = { type: "ready" } | { type: "error"; message: string };
+
+/** Parse a text frame from the server. Unknown or malformed frames yield undefined. */
+export function parseControl(text: string): ControlMessage | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as { type?: unknown; message?: unknown };
+  if (o.type === "ready") return { type: "ready" };
+  if (o.type === "error") return { type: "error", message: typeof o.message === "string" && o.message ? o.message : "Console error" };
+  return undefined;
+}
+
+export interface TermTarget {
+  /** `upgrade` runs apt-get dist-upgrade on the node (SSH only). */
+  kind: "node" | "upgrade" | "lxc" | "qemu";
+  node: string;
+  vmid?: number | undefined;
+}
+
+/** Path + query of the terminal websocket (the caller prefixes ws(s)://host). */
+export function termSocketPath(target: TermTarget): string {
+  const q = new URLSearchParams({ kind: target.kind, node: target.node });
+  if ((target.kind === "lxc" || target.kind === "qemu") && target.vmid !== undefined) q.set("vmid", String(target.vmid));
+  return `/api/console/term?${q.toString()}`;
+}
+
+/** ws:// or wss:// URL on the page's own origin. It names the selected Proxmox host in
+ *  `?host=`, since browsers cannot set headers on a websocket. */
+export function wsUrl(path: string, loc: { protocol: string; host: string }, host: string | null = getHostId()): string {
+  const withHost = host ? `${path}${path.includes("?") ? "&" : "?"}host=${encodeURIComponent(host)}` : path;
+  return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${withHost}`;
+}
+
+export type TermState =
+  | { status: "idle" }
+  | { status: "connecting" }
+  | { status: "connected" }
+  | {
+      status: "closed";
+      /** Human reason, always set. */
+      reason: string;
+      /** True when the session had been established (so "ended"), false when it never got ready. */
+      wasConnected: boolean;
+    };
+
+/** The subset of WebSocket the client needs (lets tests inject a fake). */
+export interface SocketLike {
+  binaryType: string;
+  readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+  onclose: ((ev: { code?: number; reason?: string }) => void) | null;
+}
+
+export interface TermSocketOptions {
+  url: string;
+  createSocket: (url: string) => SocketLike;
+  onState: (state: TermState) => void;
+  /** Raw terminal output. Pass the bytes straight to xterm (it decodes UTF-8 across frames). */
+  onData: (bytes: Uint8Array) => void;
+  /** Give up when the server has not said "ready" after this long. Default 20 s. */
+  connectTimeoutMs?: number;
+}
+
+const OPEN = 1;
+
+/** One connection attempt at a time: idle -> connecting -> connected -> closed.
+ *  `connect()` from idle/closed starts a new attempt (the Reconnect button). */
+export class TermSocket {
+  private opts: TermSocketOptions;
+  private ws: SocketLike | undefined;
+  private current: TermState = { status: "idle" };
+  private size: { cols: number; rows: number } | undefined;
+  private serverError: string | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Bumped on every attempt so that events of an abandoned socket are ignored. */
+  private attempt = 0;
+
+  constructor(opts: TermSocketOptions) {
+    this.opts = opts;
+  }
+
+  get state(): TermState {
+    return this.current;
+  }
+
+  private setState(next: TermState): void {
+    this.current = next;
+    this.opts.onState(next);
+  }
+
+  connect(): void {
+    if (this.current.status === "connecting" || this.current.status === "connected") return;
+    const attempt = ++this.attempt;
+    this.serverError = undefined;
+    this.setState({ status: "connecting" });
+
+    let ws: SocketLike;
+    try {
+      ws = this.opts.createSocket(this.opts.url);
+    } catch (e) {
+      this.finish(attempt, e instanceof Error ? e.message : "Could not open the console connection");
+      return;
+    }
+    ws.binaryType = "arraybuffer";
+    this.ws = ws;
+    let opened = false;
+
+    this.timer = setTimeout(() => {
+      if (attempt !== this.attempt || this.current.status !== "connecting") return;
+      this.serverError = "Timed out waiting for the console";
+      this.closeSocket();
+      this.finish(attempt);
+    }, this.opts.connectTimeoutMs ?? 20_000);
+
+    ws.onopen = () => {
+      if (attempt !== this.attempt) return;
+      opened = true;
+      // The server queues frames sent before "ready": the size goes out as early as possible.
+      this.sendSize();
+    };
+    ws.onmessage = (ev) => {
+      if (attempt !== this.attempt) return;
+      const data = ev.data;
+      if (typeof data === "string") {
+        const msg = parseControl(data);
+        if (msg?.type === "ready") {
+          clearTimeout(this.timer);
+          if (this.current.status === "connecting") {
+            this.setState({ status: "connected" });
+            // Again after ready (and so after every reconnect): a new pty starts at 80x24.
+            this.sendSize();
+          }
+        } else if (msg?.type === "error") this.serverError = msg.message;
+        return;
+      }
+      if (data instanceof ArrayBuffer) this.opts.onData(new Uint8Array(data));
+      else if (ArrayBuffer.isView(data)) this.opts.onData(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    };
+    ws.onerror = () => {
+      // Always followed by onclose; nothing useful is exposed to scripts here.
+    };
+    ws.onclose = (ev) => {
+      if (attempt !== this.attempt) return;
+      const wasConnected = this.current.status === "connected";
+      let reason = this.serverError;
+      if (!reason) {
+        if (wasConnected) reason = ev.code === 1006 ? "Connection lost" : "Session ended";
+        else if (opened) reason = "The console closed before it was ready";
+        else reason = "Could not connect: the server refused the console or is unreachable";
+      }
+      this.finish(attempt, reason);
+    };
+  }
+
+  private finish(attempt: number, reason?: string): void {
+    if (attempt !== this.attempt) return;
+    clearTimeout(this.timer);
+    const wasConnected = this.current.status === "connected";
+    this.ws = undefined;
+    if (this.current.status === "closed") return;
+    this.setState({ status: "closed", reason: reason ?? this.serverError ?? "Connection closed", wasConnected });
+  }
+
+  private closeSocket(): void {
+    const ws = this.ws;
+    if (!ws) return;
+    try {
+      ws.close();
+    } catch {
+      // already closed
+    }
+  }
+
+  private sendSize(): void {
+    if (!this.size || !this.ws || this.ws.readyState !== OPEN) return;
+    const frame = encodeResize(this.size.cols, this.size.rows);
+    if (frame) this.ws.send(frame);
+  }
+
+  /** Terminal input (keys, paste). Dropped unless the session is established. */
+  send(data: string): boolean {
+    if (this.current.status !== "connected" || !this.ws || this.ws.readyState !== OPEN) return false;
+    for (const frame of encodeInput(data)) this.ws.send(frame);
+    return true;
+  }
+
+  /** Remember the size and tell the server when possible (also re-sent on ready). */
+  resize(cols: number, rows: number): void {
+    if (this.size && this.size.cols === cols && this.size.rows === rows) return;
+    this.size = { cols, rows };
+    this.sendSize();
+  }
+
+  /** Close for good (unmount). No state change is reported afterwards. */
+  dispose(): void {
+    this.attempt++;
+    clearTimeout(this.timer);
+    this.closeSocket();
+    this.ws = undefined;
+    this.current = { status: "idle" };
+  }
+
+  /** User-initiated disconnect: ends in `closed` with the given reason. */
+  disconnect(reason = "Disconnected"): void {
+    if (this.current.status !== "connecting" && this.current.status !== "connected") return;
+    const wasConnected = this.current.status === "connected";
+    this.attempt++; // events of the socket being closed are ignored from here on
+    clearTimeout(this.timer);
+    this.closeSocket();
+    this.ws = undefined;
+    this.setState({ status: "closed", reason, wasConnected });
+  }
+}

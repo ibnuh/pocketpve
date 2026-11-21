@@ -1,0 +1,176 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../app.ts";
+import { AppLock, REVERIFY_MS } from "../auth/applock.ts";
+import { loadConfig } from "../config.ts";
+import { createHostRegistry, makeHost } from "../hosts.ts";
+import type { Pve } from "../pve.ts";
+import { unavailable } from "../reboot.ts";
+import { COOKIE_NAME, readCookie, signSession, verifySession } from "../session.ts";
+
+const env = {
+  PVE_URL: "https://pve.test:8006",
+  PVE_TOKEN_ID: "root@pam!test",
+  PVE_TOKEN_SECRET: "secret",
+  APP_PASSWORD: "correct horse battery",
+  SESSION_SECRET: "0123456789abcdef".repeat(3),
+};
+
+afterEach(() => vi.useRealTimers());
+
+function setup(extra: Record<string, string> = {}, lock = new AppLock()) {
+  const config = loadConfig({ ...env, ...extra });
+  const pve: Pve = {
+    request: async () => ({ status: 200, data: [] }),
+    websocket: () => {
+      throw new Error("not used");
+    },
+    localNode: async () => "proxmox",
+    close: async () => {},
+  };
+  const app = createApp({
+    config,
+    hosts: createHostRegistry(config.hosts.map((h) => makeHost(h, { pve, rebootRequired: { read: async () => unavailable(1), invalidate: () => {} } }))),
+    vnc: async () => ({ id: "0".repeat(32), password: "pw" }),
+    distDir: "/nonexistent",
+    lock,
+  });
+  let cookie = "";
+  const take = (res: Response) => {
+    for (const line of res.headers.getSetCookie()) {
+      const v = readCookie(line.split(";")[0], COOKIE_NAME);
+      if (v !== undefined) cookie = v ? `${COOKIE_NAME}=${v}` : "";
+    }
+    return res;
+  };
+  const req = async (method: string, path: string, body?: unknown) =>
+    take(
+      await app.request(path, {
+        method,
+        headers: { cookie, "x-requested-with": "pocketpve", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    );
+  const signIn = async () => expect((await req("POST", "/api/auth/login", { password: env.APP_PASSWORD })).status).toBe(200);
+  return { app, config, lock, req, signIn, cookie: () => cookie, setCookie: (c: string) => void (cookie = c) };
+}
+
+describe("app lock", () => {
+  it("is off by default and turns on per session, in the signed cookie", async () => {
+    const s = setup();
+    await s.signIn();
+    expect(await (await s.req("GET", "/api/auth/me")).json()).toMatchObject({ locked: false, lock: { minutes: null } });
+    expect((await s.req("POST", "/api/lock/settings", { minutes: 7 })).status).toBe(400);
+    const on = await s.req("POST", "/api/lock/settings", { minutes: 5 });
+    expect(on.status).toBe(200);
+    expect(verifySession(s.config.sessionKey, s.cookie().split("=")[1])?.lock).toBe(5);
+    expect((await s.req("GET", "/api/overview")).status).toBe(200);
+  });
+
+  it("locks now, refuses every API call with 423, hides the hosts, and unlocks with the password", async () => {
+    const s = setup();
+    await s.signIn();
+    await s.req("POST", "/api/lock/settings", { minutes: 5 });
+    expect((await s.req("POST", "/api/lock/lock")).status).toBe(200);
+    for (const path of ["/api/overview", "/api/pve/cluster/resources", "/api/security", "/api/activity"]) expect((await s.req("GET", path)).status).toBe(423);
+    expect((await s.req("POST", "/api/pve/nodes/proxmox/qemu/101/status/start")).status).toBe(423);
+    const me = await (await s.req("GET", "/api/auth/me")).json();
+    expect(me).toEqual({ authenticated: true, locked: true, lock: { minutes: 5, locked: true, unlockedUntil: null }, unlock: { passkey: false, password: true, oidc: null } });
+    // Changing the lock is not a way out.
+    expect((await s.req("POST", "/api/lock/settings", { minutes: 0 })).status).toBe(423);
+    expect((await s.req("POST", "/api/lock/unlock", { password: "wrong password!!" })).status).toBe(403);
+    expect((await s.req("GET", "/api/overview")).status).toBe(423);
+    const ok = await s.req("POST", "/api/lock/unlock", { password: env.APP_PASSWORD });
+    expect(await ok.json()).toMatchObject({ ok: true, locked: false });
+    expect((await s.req("GET", "/api/overview")).status).toBe(200);
+  });
+
+  it("locks after the chosen minutes without activity; activity keeps it open", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
+    const s = setup();
+    await s.signIn();
+    await s.req("POST", "/api/lock/settings", { minutes: 1 });
+    vi.setSystemTime(Date.now() + 50_000);
+    expect((await s.req("GET", "/api/overview")).status).toBe(200);
+    vi.setSystemTime(Date.now() + 50_000);
+    expect((await s.req("GET", "/api/overview")).status).toBe(200);
+    // /me does not count as activity (it is what the app asks first after a resume).
+    vi.setSystemTime(Date.now() + 30_000);
+    expect(await (await s.req("GET", "/api/auth/me")).json()).toMatchObject({ locked: false });
+    vi.setSystemTime(Date.now() + 31_000);
+    expect((await s.req("GET", "/api/overview")).status).toBe(423);
+    // Sticky: a later request does not reopen it.
+    expect((await s.req("GET", "/api/overview")).status).toBe(423);
+  });
+
+  it("fails closed after a server restart", async () => {
+    const s = setup();
+    await s.signIn();
+    await s.req("POST", "/api/lock/settings", { minutes: 15 });
+    const restarted = setup({}, new AppLock());
+    restarted.setCookie(s.cookie());
+    expect((await restarted.req("GET", "/api/overview")).status).toBe(423);
+    // A session without the lock is not affected by the restart.
+    const plain = setup({}, new AppLock());
+    plain.setCookie(`${COOKIE_NAME}=${signSession(plain.config.sessionKey)}`);
+    expect((await plain.req("GET", "/api/overview")).status).toBe(200);
+  });
+
+  it("needs a recent verification to turn the lock off or make it longer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
+    const s = setup();
+    await s.signIn();
+    await s.req("POST", "/api/lock/settings", { minutes: 15 });
+    vi.setSystemTime(Date.now() + REVERIFY_MS + 1000);
+    expect((await s.req("GET", "/api/overview")).status).toBe(200);
+    // Stronger is fine; weaker is not, until the password (or a passkey) is given again.
+    expect((await s.req("POST", "/api/lock/settings", { minutes: 5 })).status).toBe(200);
+    const off = await s.req("POST", "/api/lock/settings", { minutes: 0 });
+    expect(off.status).toBe(403);
+    expect(await off.json()).toMatchObject({ need: "verify" });
+    expect((await s.req("POST", "/api/lock/unlock", { password: env.APP_PASSWORD })).status).toBe(200);
+    expect((await s.req("POST", "/api/lock/settings", { minutes: 0 })).status).toBe(200);
+    expect(verifySession(s.config.sessionKey, s.cookie().split("=")[1])?.lock).toBeUndefined();
+  });
+
+  it("keeps the lock across a new sign-in on the same device", async () => {
+    const s = setup();
+    await s.signIn();
+    await s.req("POST", "/api/lock/settings", { minutes: 5 });
+    await s.req("POST", "/api/lock/lock");
+    await s.signIn();
+    const session = verifySession(s.config.sessionKey, s.cookie().split("=")[1]);
+    expect(session?.lock).toBe(5);
+    // Signing in is a verification: the new session starts unlocked.
+    expect((await s.req("GET", "/api/overview")).status).toBe(200);
+  });
+
+  it("refuses a password unlock with OIDC_ONLY", async () => {
+    const s = setup({
+      APP_ALLOWED_HOSTS: "pp.test",
+      OIDC_ISSUER: "https://idp.test",
+      OIDC_CLIENT_ID: "x",
+      OIDC_ALLOWED_GROUPS: "g",
+      OIDC_ONLY: "1",
+    });
+    s.setCookie(`${COOKIE_NAME}=${signSession(s.config.sessionKey, undefined, "oidc", "sid1", { lock: 5 })}`);
+    const res = await s.app.request("/api/lock/unlock", {
+      method: "POST",
+      headers: { host: "pp.test", cookie: s.cookie(), "x-requested-with": "pocketpve", "content-type": "application/json" },
+      body: JSON.stringify({ password: env.APP_PASSWORD }),
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { message: string }).message).toMatch(/OIDC_ONLY/);
+  });
+
+  it("tells the consoles when a session locks", () => {
+    const lock = new AppLock();
+    const seen: string[] = [];
+    lock.onLock((sid) => seen.push(sid));
+    lock.verify("a");
+    lock.lock("a");
+    expect(seen).toEqual(["a"]);
+    expect(lock.state({ iat: 0, exp: 0, method: "password", sid: "a", lock: 5 }).locked).toBe(true);
+    lock.verify("a");
+    expect(lock.state({ iat: 0, exp: 0, method: "password", sid: "a", lock: 5 }).locked).toBe(false);
+  });
+});

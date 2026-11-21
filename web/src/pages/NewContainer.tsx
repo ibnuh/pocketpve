@@ -1,0 +1,345 @@
+import { Eye, EyeOff, PackageOpen } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { DockSpacer } from "../components/node/DockSpacer.tsx";
+import {
+  CoresStepper,
+  DiskFields,
+  FormSection,
+  MemoryStepper,
+  ReviewSheet,
+  VmidField,
+  scrollToFirstError,
+  useNewVmid,
+  useNodeLimits,
+} from "../components/guest/CreateParts.tsx";
+import {
+  DEFAULT_NET,
+  bridgesOf,
+  credentialErrors,
+  ctBody,
+  describeIp,
+  diskSizeError,
+  dnsNameError,
+  netErrors,
+  roomiestStorage,
+  sshKeyLines,
+  storagesFor,
+  volumeFile,
+} from "../components/guest/create.ts";
+import type { Ip4Mode, Ip6Mode, NetForm } from "../components/guest/create.ts";
+import { formatMiB } from "../components/guest/resources.ts";
+import { Notice } from "../components/guest/shared.tsx";
+import { pve, pvePath } from "../lib/api.ts";
+import { useContentOnStorages } from "../lib/download-queries.ts";
+import { formatBytes } from "../lib/format.ts";
+import { useNetwork } from "../lib/node-queries.ts";
+import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
+import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { Button, EmptyState, IconButton, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
+
+/**
+ * New container: one scrolling form in sections (template, identity, access, resources,
+ * disk, network), a review sheet with everything that will be sent, then
+ * `POST nodes/<node>/lxc` through runTask. Defaults follow PVE's own wizard.
+ */
+export default function NewContainer() {
+  const me = useSession();
+  const node = useNodeName();
+  const storagesQ = useNodeStorages(node);
+  const net = useNetwork(node);
+  const limits = useNodeLimits(node);
+  const vmid = useNewVmid();
+
+  const tmplStores = useMemo(() => storagesFor(storagesQ.data, "vztmpl").map((s) => s.storage), [storagesQ.data]);
+  const tmplQs = useContentOnStorages(node, tmplStores, "vztmpl");
+  const templates = useMemo(
+    () =>
+      tmplQs
+        .flatMap((q) => q.data ?? [])
+        .map((v) => v.volid)
+        .sort((a, b) => volumeFile(b).localeCompare(volumeFile(a), undefined, { numeric: true })),
+    [tmplQs],
+  );
+  const templatesLoading = !storagesQ.data || tmplQs.some((q) => q.isPending);
+
+  const diskStores = useMemo(() => storagesFor(storagesQ.data, "rootdir"), [storagesQ.data]);
+  const bridges = useMemo(() => bridgesOf(net.data), [net.data]);
+
+  const [params] = useSearchParams();
+  // `?template=<volid>` from the CT templates page preselects it.
+  const [ostemplate, setOstemplate] = useState(() => params.get("template") ?? "");
+  const [hostname, setHostname] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [sshKeys, setSshKeys] = useState("");
+  const [unprivileged, setUnprivileged] = useState(true);
+  const [nesting, setNesting] = useState(true);
+  const [cores, setCores] = useState(1);
+  const [memory, setMemory] = useState(512);
+  const [swap, setSwap] = useState(512);
+  const [storage, setStorage] = useState("");
+  const [diskGiB, setDiskGiB] = useState(8);
+  const [netForm, setNet] = useState<NetForm>(DEFAULT_NET);
+  const [start, setStart] = useState(true);
+  const [attempted, setAttempted] = useState(false);
+  const [review, setReview] = useState(false);
+
+  // Defaults that arrive with the data, until the user picks something.
+  useEffect(() => {
+    if (!templatesLoading && templates[0] && !templates.includes(ostemplate)) setOstemplate(templates[0]);
+  }, [ostemplate, templates, templatesLoading]);
+  useEffect(() => {
+    if (!storage && diskStores.length) setStorage(roomiestStorage(diskStores));
+  }, [storage, diskStores]);
+  useEffect(() => {
+    if (bridges.length && !bridges.includes(netForm.bridge)) setNet((n) => ({ ...n, bridge: bridges[0]! }));
+  }, [bridges, netForm.bridge]);
+
+  const setN = (patch: Partial<NetForm>) => setNet((n) => ({ ...n, ...patch }));
+  const block = mutationBlock(me, vmid.vmid);
+  const cred = credentialErrors(password, confirm, sshKeys);
+  const nErrs = netErrors(netForm);
+  const errors = {
+    vmid: vmid.error,
+    template: ostemplate ? undefined : "Pick a template.",
+    hostname: dnsNameError(hostname, true),
+    ...cred,
+    storage: storage ? undefined : "Pick a storage.",
+    disk: diskSizeError(diskGiB),
+    ...nErrs,
+  };
+  const invalid = Object.values(errors).some(Boolean);
+  const show = (key: keyof typeof errors, touched: boolean) => (attempted || touched ? errors[key] : undefined);
+
+  const openReview = () => {
+    setAttempted(true);
+    if (invalid) scrollToFirstError();
+    else setReview(true);
+  };
+
+  const keys = sshKeyLines(sshKeys).length;
+  const picked = diskStores.find((s) => s.storage === storage);
+
+  return (
+    <Page back="/guests" title="New container" subtitle={node ? `on ${node}` : undefined}>
+      {block && (
+        <Notice tone="blocked" className="mb-4">
+          {block}
+        </Notice>
+      )}
+
+      <FormSection title="Template">
+        {templatesLoading ? (
+          <Skeleton className="h-12 w-full" />
+        ) : templates.length === 0 ? (
+          <EmptyState
+            icon={<PackageOpen size={22} aria-hidden />}
+            title="No container templates"
+            description={`No storage on ${node ?? "this node"} holds a template yet. Download one first.`}
+            action={<Button to="/storage/library/templates">Get templates</Button>}
+          />
+        ) : (
+          <Select
+            label="Template"
+            value={ostemplate}
+            onChange={setOstemplate}
+            options={templates.map((t) => ({ value: t, label: volumeFile(t) }))}
+            error={show("template", false)}
+            hint={
+              <>
+                On {ostemplate.split(":")[0]}.{" "}
+                <Link to="/storage/library/templates" className="font-medium text-accent">
+                  More templates
+                </Link>
+              </>
+            }
+          />
+        )}
+      </FormSection>
+
+      <FormSection title="Identity">
+        <VmidField v={vmid} show={attempted} />
+        <TextField
+          label="Hostname"
+          value={hostname}
+          onChange={setHostname}
+          error={show("hostname", hostname !== "")}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          mono
+        />
+      </FormSection>
+
+      <FormSection title="Access">
+        <TextField
+          label="Root password"
+          type={showPw ? "text" : "password"}
+          value={password}
+          onChange={setPassword}
+          autoComplete="new-password"
+          error={show("password", password !== "")}
+          hint="At least 5 characters. Optional with an SSH key."
+          trailing={
+            <IconButton label={showPw ? "Hide password" : "Show password"} icon={showPw ? <EyeOff size={18} /> : <Eye size={18} />} onClick={() => setShowPw((v) => !v)} />
+          }
+        />
+        {password !== "" && (
+          <TextField
+            label="Confirm password"
+            type={showPw ? "text" : "password"}
+            value={confirm}
+            onChange={setConfirm}
+            autoComplete="new-password"
+            error={show("confirm", confirm !== "")}
+          />
+        )}
+        <Textarea
+          label="SSH public keys (optional)"
+          value={sshKeys}
+          onChange={setSshKeys}
+          rows={3}
+          mono
+          placeholder="ssh-ed25519 AAAA… you@phone"
+          error={show("keys", sshKeys !== "")}
+          hint="One key per line, added to root's authorized_keys."
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+        <Switch
+          label="Unprivileged container"
+          description="Root inside is not root on the host. Leave on unless the container needs host devices or NFS mounts."
+          checked={unprivileged}
+          onChange={setUnprivileged}
+        />
+        <Switch label="Nesting" description="Lets systemd and Docker run properly inside. PVE turns it on for new containers." checked={nesting} onChange={setNesting} />
+      </FormSection>
+
+      <FormSection title="Resources">
+        <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
+        <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
+        <MemoryStepper label="Swap" value={swap} onChange={setSwap} min={0} max={Math.min(limits.memMiB, 65536)} />
+      </FormSection>
+
+      <FormSection title="Root disk">
+        <DiskFields
+          storages={diskStores}
+          storage={storage}
+          onStorage={setStorage}
+          sizeGiB={diskGiB}
+          onSize={setDiskGiB}
+          emptyHint={`No storage on ${node ?? "this node"} holds container volumes.`}
+        />
+      </FormSection>
+
+      <FormSection title="Network">
+        <Select
+          label="Bridge"
+          value={netForm.bridge}
+          onChange={(v) => setN({ bridge: v })}
+          options={(bridges.length ? bridges : [netForm.bridge]).map((b) => ({ value: b, label: b }))}
+          error={show("bridge", false)}
+        />
+        <div>
+          <div className="mb-1.5 text-13 font-medium text-fg-2">IPv4</div>
+          <Segmented<Ip4Mode>
+            label="IPv4"
+            className="flex w-full"
+            value={netForm.ip4}
+            onChange={(v) => setN({ ip4: v })}
+            items={[
+              { value: "dhcp", label: "DHCP" },
+              { value: "static", label: "Static" },
+              { value: "none", label: "None" },
+            ]}
+          />
+        </div>
+        {netForm.ip4 === "static" && (
+          <>
+            <TextField label="IPv4 address" value={netForm.address4} onChange={(v) => setN({ address4: v })} placeholder="192.168.1.20/24" inputMode="decimal" mono error={show("address4", netForm.address4 !== "")} />
+            <TextField label="IPv4 gateway (optional)" value={netForm.gateway4} onChange={(v) => setN({ gateway4: v })} placeholder="192.168.1.1" inputMode="decimal" mono error={show("gateway4", netForm.gateway4 !== "")} />
+          </>
+        )}
+        <div>
+          <div className="mb-1.5 text-13 font-medium text-fg-2">IPv6</div>
+          <Segmented<Ip6Mode>
+            label="IPv6"
+            className="flex w-full"
+            value={netForm.ip6}
+            onChange={(v) => setN({ ip6: v })}
+            items={[
+              { value: "auto", label: "SLAAC" },
+              { value: "dhcp", label: "DHCP" },
+              { value: "static", label: "Static" },
+              { value: "none", label: "None" },
+            ]}
+          />
+        </div>
+        {netForm.ip6 === "static" && (
+          <>
+            <TextField label="IPv6 address" value={netForm.address6} onChange={(v) => setN({ address6: v })} placeholder="2001:db8::20/64" mono error={show("address6", netForm.address6 !== "")} autoCapitalize="off" />
+            <TextField label="IPv6 gateway (optional)" value={netForm.gateway6} onChange={(v) => setN({ gateway6: v })} placeholder="2001:db8::1" mono error={show("gateway6", netForm.gateway6 !== "")} autoCapitalize="off" />
+          </>
+        )}
+        <Switch label="Firewall" description="Apply the container's Proxmox firewall rules to this interface." checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />
+      </FormSection>
+
+      <FormSection title="Finish">
+        <Switch label="Start after creating" description="Boot the container as soon as it is created." checked={start} onChange={setStart} />
+      </FormSection>
+
+      <Button variant="primary" size="lg" full disabled={!!block} onClick={openReview}>
+        Review
+      </Button>
+      {attempted && invalid && <p className="mt-2 text-center text-13 text-err">Fix the marked fields first.</p>}
+      <div className="h-6" aria-hidden />
+      <DockSpacer />
+
+      <ReviewSheet
+        open={review}
+        onClose={() => setReview(false)}
+        title={`Create CT ${vmid.vmid ?? ""}`}
+        vmid={vmid.vmid}
+        node={node ?? ""}
+        createLabel={`Create CT ${vmid.vmid ?? ""}`}
+        taskLabel={`Create CT ${vmid.vmid ?? ""} (${hostname.trim()})`}
+        send={() =>
+          pve.post<string>(
+            pvePath("nodes", node ?? "", "lxc"),
+            ctBody({ vmid: vmid.vmid ?? 0, ostemplate, hostname, password, sshKeys, unprivileged, nesting, cores, memory, swap, storage, diskGiB, net: netForm, start }),
+          )
+        }
+        items={[
+          { label: "VMID", value: <span className="num">{vmid.vmid}</span> },
+          { label: "Hostname", value: hostname.trim(), mono: true },
+          { label: "Template", value: volumeFile(ostemplate), mono: true, wrap: true },
+          { label: "Root password", value: password ? "Set" : "Not set" },
+          { label: "SSH keys", value: keys ? `${keys} ${keys === 1 ? "key" : "keys"}` : "None" },
+          { label: "Unprivileged", value: unprivileged ? "Yes" : "No" },
+          { label: "Nesting", value: nesting ? "On" : "Off" },
+          { label: "Cores", value: <span className="num">{cores}</span> },
+          { label: "Memory", value: formatMiB(memory) },
+          { label: "Swap", value: swap ? formatMiB(swap) : "None" },
+          {
+            label: "Root disk",
+            value: (
+              <span className="num">
+                {diskGiB} GiB on {storage}
+                {toNum(picked?.avail) !== undefined ? ` (${formatBytes(toNum(picked?.avail))} free)` : ""}
+              </span>
+            ),
+            wrap: true,
+          },
+          { label: "Bridge", value: netForm.bridge, mono: true },
+          { label: "IPv4", value: describeIp(netForm, 4), mono: netForm.ip4 === "static" },
+          { label: "IPv6", value: describeIp(netForm, 6), mono: netForm.ip6 === "static" },
+          { label: "Firewall", value: netForm.firewall ? "On" : "Off" },
+          { label: "Start after", value: start ? "Yes" : "No" },
+        ]}
+      />
+    </Page>
+  );
+}

@@ -1,0 +1,280 @@
+/**
+ * What an agent token may do: scopes, the kinds of action that wait for the owner's approval,
+ * the Proxmox paths a token can never reach, and guest limits. Pure functions; the gate
+ * (gate.ts) and the passthrough call them, and the unit tests drive them directly.
+ *
+ * Everything fails closed: an action that is not listed needs the admin scope and approval,
+ * a path that is not on the read list needs admin, and a write whose target guests cannot be
+ * proven to be inside a token's guest limit is refused.
+ */
+import { volumeOwners } from "../pvepath.ts";
+
+export const SCOPES = ["read", "operate", "admin"] as const;
+export type Scope = (typeof SCOPES)[number];
+const RANK: Record<Scope, number> = { read: 0, operate: 1, admin: 2 };
+export const scopeAllows = (have: Scope, need: Scope) => RANK[have] >= RANK[need];
+
+/** Kinds of action an owner can make wait for approval, per token. */
+export const APPROVAL_KEYS = [
+  "start",
+  "stop",
+  "shutdown",
+  "reboot",
+  "snapshot",
+  "backup",
+  "rollback",
+  "delete",
+  "restore",
+  "network",
+  "firewall",
+  "nodePower",
+  "alerts",
+  "config",
+] as const;
+export type ApprovalKey = (typeof APPROVAL_KEYS)[number];
+
+/** Stop, shutdown, reboot, delete, restore, rollback, network, firewall (and anything unlisted) wait; start, snapshots, backups and alert actions do not. */
+export const DEFAULT_APPROVAL: Record<ApprovalKey, boolean> = {
+  start: false,
+  stop: true,
+  shutdown: true,
+  reboot: true,
+  snapshot: false,
+  backup: false,
+  rollback: true,
+  delete: true,
+  restore: true,
+  network: true,
+  firewall: true,
+  nodePower: true,
+  alerts: false,
+  config: true,
+};
+
+export interface ActionPolicy {
+  scope: Scope;
+  key: ApprovalKey;
+}
+
+const op = (key: ApprovalKey): ActionPolicy => ({ scope: "operate", key });
+const admin = (key: ApprovalKey): ActionPolicy => ({ scope: "admin", key });
+
+/** By the activity log's action name (describePve, and the alert routes). */
+const ACTIONS: Record<string, ActionPolicy> = {
+  "guest.start": op("start"),
+  "guest.resume": op("start"),
+  "guest.shutdown": op("shutdown"),
+  "guest.reboot": op("reboot"),
+  // A hard stop, suspend or reset is not a clean power action: admin.
+  "guest.stop": admin("stop"),
+  "guest.suspend": admin("stop"),
+  "guest.reset": admin("reboot"),
+  "snapshot.create": op("snapshot"),
+  "backup.create": op("backup"),
+  "alert.ack": op("alerts"),
+  "alert.unack": op("alerts"),
+  "alert.snooze": op("alerts"),
+  "alert.unsnooze": op("alerts"),
+  "alert.dismiss": admin("alerts"),
+  "snapshot.rollback": admin("rollback"),
+  "snapshot.delete": admin("delete"),
+  "guest.delete": admin("delete"),
+  "volume.delete": admin("delete"),
+  "guest.restore": admin("restore"),
+  "node.network": admin("network"),
+  "node.network-apply": admin("network"),
+  "node.network-revert": admin("network"),
+  "guest.firewall": admin("firewall"),
+  "node.firewall": admin("firewall"),
+  "cluster.firewall": admin("firewall"),
+  "node.reboot": admin("nodePower"),
+  "node.shutdown": admin("nodePower"),
+  "node.status": admin("nodePower"),
+  "node.startall": admin("nodePower"),
+  "node.stopall": admin("nodePower"),
+  "node.suspendall": admin("nodePower"),
+  "node.wake": admin("nodePower"),
+  "wol.send": admin("nodePower"),
+};
+
+/** The scope and approval kind of an action; anything unlisted is an admin "config" change. */
+export const actionPolicy = (action: string): ActionPolicy => ACTIONS[action] ?? admin("config");
+
+/** Whether a token's policy makes this action wait for the owner. */
+export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: string): boolean => policy[actionPolicy(action).key] !== false;
+
+/* ---------------------------------------------------------------- Proxmox paths */
+
+/**
+ * Path segments no token reaches, with any method and any scope: consoles and shells
+ * (termproxy, vncproxy, spiceproxy, the websockets, vncshell), migration tunnels, the QEMU
+ * monitor and sendkey (typing into a console), the guest agent (exec, file-read/-write,
+ * passwords), `execute` (a batch of arbitrary calls) and file-restore (reading files out of
+ * backups).
+ */
+const NEVER = new Set([
+  "termproxy",
+  "vncproxy",
+  "spiceproxy",
+  "vncwebsocket",
+  "vncshell",
+  "spiceshell",
+  "mtunnel",
+  "mtunnelwebsocket",
+  "monitor",
+  "sendkey",
+  "agent",
+  "execute",
+  "file-restore",
+]);
+
+export const NO_SHELL = "Consoles, shells and command execution are never available to agent tokens";
+
+/** Why a token may never call this Proxmox path (any method), or null. */
+export function pveForbidden(segments: readonly string[]): string | null {
+  const s = segments.map((x) => x.toLowerCase());
+  if (s[0] === "access") return "Proxmox users, tokens and permissions are not available to agent tokens";
+  if (s.some((x) => NEVER.has(x))) return NO_SHELL;
+  return null;
+}
+
+/** GETs a read or operate token may make: status, metrics, tasks and logs, configs, storage, snapshots. */
+const READ_PATHS: RegExp[] = [
+  /^version$/,
+  /^cluster\/(resources|status|tasks|log|nextid|options)$/,
+  /^cluster\/ha\/(status\/current|status\/manager_status|resources(\/[^/]+)?|groups|rules)$/,
+  /^cluster\/backup(\/[^/]+)?$/,
+  /^cluster\/backup-info\/not-backed-up$/,
+  /^cluster\/firewall\/macros$/,
+  /^nodes(\/[^/]+)?$/,
+  /^nodes\/[^/]+\/(status|rrddata|version|time|dns|netstat|syslog|journal|hosts)$/,
+  /^nodes\/[^/]+\/tasks(\/[^/]+(\/(log|status))?)?$/,
+  /^nodes\/[^/]+\/network(\/[^/]+)?$/,
+  /^nodes\/[^/]+\/storage(\/[^/]+(\/(status|rrddata|content(\/.+)?))?)?$/,
+  /^nodes\/[^/]+\/disks\/(list|smart|lvm|lvmthin|zfs|directory)$/,
+  /^nodes\/[^/]+\/services(\/[^/]+(\/state)?)?$/,
+  /^nodes\/[^/]+\/apt\/(update|versions)$/,
+  /^nodes\/[^/]+\/vzdump\/defaults$/,
+  /^nodes\/[^/]+\/(qemu|lxc)$/,
+  /^nodes\/[^/]+\/(qemu|lxc)\/\d+(\/(status(\/current)?|config|pending|rrddata|snapshot(\/[^/]+(\/config)?)?|firewall(\/(rules(\/\d+)?|options|log|refs|aliases|ipset(\/[^/]+)?))?))?$/,
+  /^storage(\/[^/]+)?$/,
+  /^pools(\/[^/]+)?$/,
+];
+
+/** Whether a GET is on the read list (admin tokens may read anything not forbidden). */
+export function isReadPath(segments: readonly string[]): boolean {
+  const p = segments.map((x) => x.toLowerCase()).join("/");
+  return READ_PATHS.some((re) => re.test(p));
+}
+
+/* ---------------------------------------------------------------- backups */
+
+/** Parameters an operate token may send with `POST nodes/<node>/vzdump`. */
+const OPERATE_VZDUMP = new Set(["vmid", "storage", "mode", "compress", "notes-template", "protected", "remove"]);
+const truthy = (v: unknown) => v !== undefined && v !== "" && !/^(0|false|no|off)$/i.test(String(v).trim());
+
+/**
+ * Extra rules for "back up now". Nobody may name a hook `script` (it runs on the host). An
+ * operate token backs up named guests in snapshot mode only, never removing or pruning old
+ * backups.
+ */
+export function vzdumpRefusal(params: Record<string, string>, scope: Scope): string | null {
+  if (params.script !== undefined) return "Backup hook scripts are not available to agent tokens";
+  if (scope === "admin") return null;
+  const extra = Object.keys(params).filter((k) => !OPERATE_VZDUMP.has(k));
+  if (extra.length) return `An operate token cannot set ${extra.join(", ")} on a backup (admin can)`;
+  if (!params.vmid) return "An operate token backs up named guests only (vmid)";
+  if (params.mode !== undefined && params.mode !== "snapshot") return "An operate token backs up in snapshot mode only";
+  if (truthy(params.remove)) return "An operate token cannot remove old backups";
+  return null;
+}
+
+/* ---------------------------------------------------------------- guest limits */
+
+export interface GuestLimitLike {
+  vmids: readonly number[];
+  tags: readonly string[];
+}
+
+/** The guests a request acts on, as far as it can be told. */
+export type Targets = { kind: "none" } | { kind: "guests"; vmids: number[] } | { kind: "unknown" };
+
+const ID = /^\d+$/;
+const idList = (v: string) => v.split(/[,;\s]+/).filter(Boolean).map((x) => (ID.test(x) ? Number(x) : Number.NaN));
+
+/**
+ * The guests a Proxmox request touches. A GET outside a guest path touches none (its listing
+ * is filtered instead); a write that names no guest, or names them in a way that cannot be
+ * listed (`all`, `pool`, `exclude`), is `unknown`.
+ */
+export function guestTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
+  const s = segments.map((x) => x.toLowerCase());
+  if (s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && segments[3] !== undefined) {
+    const id = ID.test(segments[3]) ? Number(segments[3]) : Number.NaN;
+    return Number.isFinite(id) ? { kind: "guests", vmids: [id] } : { kind: "unknown" };
+  }
+  if (method.toUpperCase() === "GET") {
+    // A task's log or status names its guest in the UPID (`UPID:node:pid:pstart:start:type:id:user:`).
+    if (s[0] === "nodes" && s[2] === "tasks" && segments[3]) {
+      const id = segments[3].split(":")[6];
+      return id && ID.test(id) && Number(id) >= 100 ? { kind: "guests", vmids: [Number(id)] } : { kind: "none" };
+    }
+    // A volume of a guest (disk, backup).
+    if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && segments[5]) {
+      const owners = volumeOwners(segments.slice(5).join("/"));
+      return owners.length ? { kind: "guests", vmids: owners } : { kind: "none" };
+    }
+    return { kind: "none" };
+  }
+  if (s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && segments.length === 3)
+    return params.vmid ? { kind: "guests", vmids: idList(params.vmid) } : { kind: "unknown" };
+  if (s[0] === "nodes" && s[2] === "vzdump") {
+    if (truthy(params.all) || params.pool || params.exclude || !params.vmid) return { kind: "unknown" };
+    return { kind: "guests", vmids: idList(params.vmid) };
+  }
+  if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && segments[5]) {
+    const owners = volumeOwners(segments.slice(5).join("/"));
+    return owners.length ? { kind: "guests", vmids: owners } : { kind: "unknown" };
+  }
+  return { kind: "unknown" };
+}
+
+/** A guest row (cluster/resources, nodes/<n>/qemu) inside a limit: its id is listed or it has a listed tag. */
+export function rowAllowed(limit: GuestLimitLike, vmid: number, tags: string | undefined): boolean {
+  if (limit.vmids.includes(vmid)) return true;
+  if (!limit.tags.length || !tags) return false;
+  return tags
+    .split(/[;,\s]+/)
+    .filter(Boolean)
+    .some((t) => limit.tags.includes(t.toLowerCase()));
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Whether one guest (its id, and its Proxmox tags when the caller knows them) is inside a limit. */
+export type GuestCheck = (vmid: number, tags?: string) => boolean;
+
+/**
+ * Drops guests outside the limit from listings: `cluster/resources`, `nodes/<n>/(qemu|lxc)`
+ * and task lists (a task of another guest). Other answers are returned as they are.
+ */
+export function filterListing(segments: readonly string[], data: unknown, allowed: GuestCheck): unknown {
+  if (!Array.isArray(data)) return data;
+  const p = segments.map((x) => x.toLowerCase()).join("/");
+  const guestRow = (r: Record<string, unknown>) => {
+    const id = typeof r.vmid === "number" ? r.vmid : Number(r.vmid);
+    return Number.isFinite(id) && allowed(id, typeof r.tags === "string" ? r.tags : undefined);
+  };
+  if (p === "cluster/resources") return data.filter((r) => isRecord(r) && (r.type === "qemu" || r.type === "lxc" ? guestRow(r) : true));
+  if (/^nodes\/[^/]+\/(qemu|lxc)$/.test(p)) return data.filter((r) => isRecord(r) && guestRow(r));
+  // Volumes of a storage: a guest's disks and backups carry its vmid.
+  if (/^nodes\/[^/]+\/storage\/[^/]+\/content$/.test(p))
+    return data.filter((r) => isRecord(r) && (r.vmid === undefined || r.vmid === null || r.vmid === "" ? true : guestRow(r)));
+  if (p === "cluster/tasks" || /^nodes\/[^/]+\/tasks$/.test(p))
+    return data.filter((r) => {
+      if (!isRecord(r)) return false;
+      const id = typeof r.id === "string" && ID.test(r.id) ? Number(r.id) : null;
+      return id === null || id < 100 || allowed(id);
+    });
+  return data;
+}

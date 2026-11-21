@@ -1,0 +1,148 @@
+/**
+ * Persistent alert data: VAPID keys, push subscriptions, settings and engine state, in one
+ * JSON file (`<DATA_DIR>/alerts.json`, mode 600). Writes are serialized and atomic (temp file
+ * in the same directory, fsync, rename). A file that exists but cannot be parsed is never
+ * overwritten: new VAPID keys would orphan every phone's subscription.
+ */
+import { randomBytes } from "node:crypto";
+import { chmod, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { normalizeAlert } from "./engine.ts";
+import { normalizeSettings } from "./settings.ts";
+import { emptyState, type AlertSettings, type EngineState } from "./types.ts";
+
+export interface StoredSubscription {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  createdAt: number;
+}
+
+export interface VapidKeys {
+  publicKey: string;
+  privateKey: string;
+}
+
+export interface StoreData {
+  version: 1;
+  vapid: VapidKeys;
+  subscriptions: StoredSubscription[];
+  settings: AlertSettings;
+  /** Engine state per Proxmox host id. */
+  engines: Record<string, EngineState>;
+}
+
+/** Engine state from before multi-host support; the service hands it to the first host. */
+export const LEGACY_ENGINE = "*";
+
+export const STORE_FILE = "alerts.json";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Fills what an older or hand-edited file lacks; drops what does not have the right shape. */
+function normalize(raw: Record<string, unknown>, file: string): StoreData {
+  const vapid = raw.vapid;
+  if (!isRecord(vapid) || typeof vapid.publicKey !== "string" || typeof vapid.privateKey !== "string")
+    throw new Error(`${file} has no VAPID keys; move it away to start over (phones must then enable push again)`);
+  const subscriptions = Array.isArray(raw.subscriptions)
+    ? raw.subscriptions.filter(
+        (s): s is StoredSubscription =>
+          isRecord(s) && typeof s.endpoint === "string" && isRecord(s.keys) && typeof s.keys.p256dh === "string" && typeof s.keys.auth === "string",
+      )
+    : [];
+  const engines: Record<string, EngineState> = {};
+  if (isRecord(raw.engines)) for (const [id, e] of Object.entries(raw.engines)) if (isRecord(e)) engines[id] = normalizeEngine(e);
+  if (isRecord(raw.engine) && !Object.keys(engines).length) engines[LEGACY_ENGINE] = normalizeEngine(raw.engine);
+  return {
+    version: 1,
+    vapid: { publicKey: vapid.publicKey, privateKey: vapid.privateKey },
+    subscriptions,
+    settings: normalizeSettings(raw.settings),
+    engines,
+  };
+}
+
+function normalizeEngine(e: Record<string, unknown>): EngineState {
+  const base = emptyState();
+  return {
+    // Alerts from older files get the fields added since (ackedAt, snoozedUntil) as defaults.
+    alerts: Array.isArray(e.alerts) ? e.alerts.map(normalizeAlert).filter((a) => a !== null) : base.alerts,
+    guests: isRecord(e.guests) ? (e.guests as Record<string, string>) : base.guests,
+    lastOkCheck: typeof e.lastOkCheck === "number" ? e.lastOkCheck : base.lastOkCheck,
+    taskCursor: typeof e.taskCursor === "number" ? e.taskCursor : base.taskCursor,
+    smart: isRecord(e.smart) ? (e.smart as EngineState["smart"]) : base.smart,
+    pveFailures: typeof e.pveFailures === "number" ? e.pveFailures : 0,
+  };
+}
+
+/** Writes `text` to `file` atomically with mode 600. */
+export async function writeAtomic(file: string, text: string): Promise<void> {
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  const fh = await open(tmp, "wx", 0o600);
+  try {
+    await fh.writeFile(text, "utf8");
+    await fh.sync();
+  } catch (e) {
+    await fh.close();
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
+  await fh.close();
+  try {
+    await rename(tmp, file);
+  } catch (e) {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
+  await chmod(file, 0o600).catch(() => {});
+}
+
+export class AlertStore {
+  readonly file: string;
+  data: StoreData;
+  private chain: Promise<void> = Promise.resolve();
+
+  private constructor(file: string, data: StoreData) {
+    this.file = file;
+    this.data = data;
+  }
+
+  /** Opens (or creates) the store. Throws when the directory is not writable or the file is damaged. */
+  static async open(dir: string, generateKeys: () => VapidKeys): Promise<AlertStore> {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const file = join(dir, STORE_FILE);
+    let text: string | null = null;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    if (text === null) {
+      const store = new AlertStore(file, {
+        version: 1,
+        vapid: generateKeys(),
+        subscriptions: [],
+        settings: normalizeSettings(undefined),
+        engines: {},
+      });
+      await store.save(); // also proves the directory is writable
+      return store;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error(`${file} is not valid JSON; fix it or move it away (phones must then enable push again)`);
+    }
+    if (!isRecord(parsed)) throw new Error(`${file} is not a JSON object`);
+    const store = new AlertStore(file, normalize(parsed, file));
+    await store.save(); // rewrites with mode 600 and fails early when the file became read-only
+    return store;
+  }
+
+  /** Saves the current data. Calls are serialized; each writes the newest data. */
+  save(): Promise<void> {
+    const next = this.chain.then(() => writeAtomic(this.file, `${JSON.stringify(this.data, null, 1)}\n`));
+    this.chain = next.catch(() => {});
+    return next;
+  }
+}

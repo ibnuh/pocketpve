@@ -1,0 +1,134 @@
+/**
+ * OpenID Connect sign-in and unlock (`/api/auth/oidc/*`). Both are browser navigations, not
+ * fetches: `start` redirects to the provider, the provider redirects back to `callback`,
+ * and that one redirects to the app (`/`, or `/?oidc_error=<code>` when it failed).
+ *
+ * Sign-in starts a session with method `oidc` and the user's subject and e-mail. Unlock
+ * (`?purpose=unlock`) asks the provider for a fresh login (prompt=login, max_age=0), needs
+ * the same browser to come back (the signed transaction cookie names the session), and for a
+ * session that signed in with OIDC the same subject. It starts no new session. A sign-in
+ * from a device whose app lock is on asks for a fresh login too, and keeps the lock.
+ */
+import { Hono } from "hono";
+import * as client from "openid-client";
+import { capValue } from "../activity/redact.ts";
+import { whoFromHeaders, whoFromSetCookie } from "../activity/device.ts";
+import type { AuthKit } from "../auth/kit.ts";
+import { requestIp } from "../auth/kit.ts";
+import { OidcError, TX_COOKIE, accessRefusal, signTx, txCookie, verifyTx, type OidcTx, type OidcUser } from "../auth/oidc.ts";
+import { OIDC_CALLBACK_PATH } from "../config.ts";
+import type { AppEnv, Ctx, Deps } from "../http.ts";
+import { isHttps } from "../http.ts";
+import { readCookie } from "../session.ts";
+import { currentSession, oidcHere, startSession } from "./auth.ts";
+
+const back = (c: Ctx, error?: OidcError["code"]) => c.redirect(error ? `/?oidc_error=${error}` : "/", 303);
+
+export function oidcRoutes(deps: Deps, kit: AuthKit) {
+  const { config } = deps;
+  const app = new Hono<AppEnv>();
+  const oidc = kit.oidc;
+  if (!oidc || !config.oidc) return app;
+  const cfg = config.oidc;
+
+  /** The redirect URI for this request: OIDC_REDIRECT_URI, or derived from the address in use. */
+  const redirectUri = (c: Ctx): string => {
+    if (cfg.redirectUri) return cfg.redirectUri.href;
+    // APP_ALLOWED_HOSTS is set (config.ts) and the global check already passed this host.
+    const host = (c.req.header("x-forwarded-host") ?? c.req.header("host") ?? "").split(",")[0]!.trim().toLowerCase();
+    const scheme = isHttps(c.env?.incoming) ? "https" : "http";
+    return `${scheme}://${host}${OIDC_CALLBACK_PATH}`;
+  };
+
+  /** The activity log line for an OIDC sign-in or unlock (the middleware skips GETs). */
+  const record = (c: Ctx, action: "signin" | "unlock", ok: boolean, user: OidcUser | undefined, error?: string, setCookie?: string) => {
+    const activity = deps.activity;
+    if (!activity) return;
+    try {
+      const ua = c.req.header("user-agent");
+      const who = setCookie ? whoFromSetCookie(config.sessionKey, setCookie, ua) : whoFromHeaders(config.sessionKey, c.req.header("cookie"), ua);
+      const shown = capValue(user?.email ?? user?.name ?? user?.sub, 120);
+      activity.record({
+        kind: "auth",
+        action,
+        ok,
+        ...(ok ? {} : { error: capValue(error, 200) as string | undefined }),
+        ip: requestIp(c, config),
+        ...who,
+        fields: { method: "oidc", ...(shown !== undefined ? { user: shown } : {}) },
+      });
+    } catch {
+      /* never let the log break a sign-in */
+    }
+  };
+
+  app.get("/start", async (c) => {
+    const purpose = c.req.query("purpose") === "unlock" ? "unlock" : "signin";
+    // OIDC_REDIRECT_URI names one address: the flow has to start there, where its cookie lives.
+    if (!oidcHere(c, config)) {
+      if (purpose === "unlock") return back(c, "failed");
+      return c.redirect(`${cfg.redirectUri!.origin}/api/auth/oidc/start`, 302);
+    }
+    const session = currentSession(c, config.sessionKey);
+    if (purpose === "unlock" && (!session?.sid || !session.lock)) return back(c, "expired");
+    // A device with the app lock on asks for a fresh login for a sign-in too: otherwise a
+    // locked phone would get a new, unlocked session from the provider's live SSO session.
+    const fresh = purpose === "unlock" || !!session?.lock;
+    const tx: OidcTx = {
+      state: client.randomState(),
+      nonce: client.randomNonce(),
+      verifier: client.randomPKCECodeVerifier(),
+      redirectUri: redirectUri(c),
+      purpose,
+      iat: Math.floor(Date.now() / 1000),
+      ...(fresh ? { fresh: true } : {}),
+      ...(session?.lock ? { lock: session.lock } : {}),
+      ...(purpose === "unlock" ? { sid: session!.sid! } : {}),
+      ...(purpose === "unlock" && session?.method === "oidc" && session.sub ? { sub: session.sub } : {}),
+    };
+    let url: URL;
+    try {
+      url = await oidc.authorizationUrl(tx, fresh);
+    } catch (e) {
+      console.warn((e as Error).message);
+      return back(c, "unavailable");
+    }
+    c.header("Set-Cookie", txCookie(signTx(config.sessionKey, tx), isHttps(c.env?.incoming)), { append: true });
+    return c.redirect(url.href, 302);
+  });
+
+  app.get("/callback", async (c) => {
+    const secure = isHttps(c.env?.incoming);
+    const tx = verifyTx(config.sessionKey, readCookie(c.req.header("cookie"), TX_COOKIE));
+    // Single use: the transaction cookie goes whatever happens next.
+    c.header("Set-Cookie", txCookie("", secure, 0), { append: true });
+    const query = new URL(c.req.url).searchParams;
+    const purpose = tx?.purpose ?? "signin";
+    let user: OidcUser | undefined;
+    try {
+      if (!tx || query.get("state") !== tx.state) throw new OidcError("expired", "The sign-in took too long or was started in another browser");
+      user = await oidc.finish(tx, query, tx.fresh === true);
+      const refusal = accessRefusal(cfg, user);
+      if (refusal) throw new OidcError("denied", refusal, user);
+      if (tx.purpose === "unlock") {
+        // The session cookie does not come with this request (see auth/oidc.ts): the signed
+        // transaction says which session asked, and which subject it signed in as.
+        if (!tx.sid) throw new OidcError("expired", "This is not a session that asked to unlock", user);
+        if (tx.sub !== undefined && tx.sub !== user.sub) throw new OidcError("denied", "Unlock with the account this session signed in with", user);
+        kit.lock.verify(tx.sid);
+        record(c, "unlock", true, user);
+        return back(c);
+      }
+      const cookie = startSession(c, kit, "oidc", { sub: user.sub, ...(user.email ? { email: user.email } : {}) }, tx.lock);
+      record(c, "signin", true, user, undefined, cookie);
+      return back(c);
+    } catch (e) {
+      const err = e instanceof OidcError ? e : new OidcError("failed", (e as Error).message);
+      console.warn(`OIDC ${purpose} refused: ${err.message}`);
+      record(c, purpose, false, err.user ?? user, err.message);
+      return back(c, err.code);
+    }
+  });
+
+  return app;
+}

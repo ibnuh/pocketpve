@@ -1,0 +1,88 @@
+import { Boxes, Database, Gauge, ListChecks, Server } from "lucide-react";
+import type { ReactNode } from "react";
+import { NavLink } from "react-router";
+import { cx } from "../lib/cx.ts";
+import { POLL_MS, SLOW_POLL_MS, isConsoleTask, isRunningTask, qk, useClusterTasks, useShellPoll } from "../lib/queries.ts";
+import { useOpenAlertCount } from "../lib/alerts.ts";
+
+interface Dest {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  end?: boolean;
+}
+
+const DESTS: Dest[] = [
+  { to: "/", label: "Home", icon: <Gauge size={22} aria-hidden />, end: true },
+  { to: "/guests", label: "Guests", icon: <Boxes size={22} aria-hidden /> },
+  { to: "/storage", label: "Storage", icon: <Database size={22} aria-hidden /> },
+  { to: "/tasks", label: "Tasks", icon: <ListChecks size={22} aria-hidden /> },
+  { to: "/node", label: "Node", icon: <Server size={22} aria-hidden /> },
+];
+
+/** Bottom tab bar on phones, left rail at >= 900 px. */
+export function BottomNav() {
+  // The badge alone polls slowly; screens that show tasks poll them every POLL_MS anyway.
+  const running = useClusterTasks({ interval: false }).data?.filter((t) => isRunningTask(t) && !isConsoleTask(t)).length ?? 0;
+  useShellPoll(qk.clusterTasks, running > 0 ? POLL_MS : SLOW_POLL_MS);
+  const alerts = useOpenAlertCount();
+  return (
+    <nav
+      aria-label="Main"
+      className={cx(
+        "fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/90 pb-sab backdrop-blur-md",
+        "wide:inset-y-0 wide:right-auto wide:w-20 wide:border-t-0 wide:border-r wide:pb-0 wide:pt-3",
+      )}
+    >
+      <ul className="mx-auto flex h-nav max-w-page items-stretch wide:h-auto wide:flex-col wide:gap-1">
+        {DESTS.map((d) => (
+          <li key={d.to} className="flex-1 wide:flex-none">
+            <NavLink
+              to={d.to}
+              end={d.end ?? false}
+              className={({ isActive }) =>
+                cx(
+                  "group relative flex h-full flex-col items-center justify-center gap-0.5 text-2xs font-medium transition-colors wide:h-16",
+                  isActive ? "text-accent" : "text-fg-2",
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <span
+                    className={cx(
+                      "relative flex h-7 w-14 items-center justify-center rounded-full transition-colors",
+                      isActive && "bg-accent-soft",
+                    )}
+                  >
+                    {d.icon}
+                    {d.to === "/" && alerts.count > 0 && (
+                      <span
+                        className={cx(
+                          "num absolute -top-1 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-10 font-bold",
+                          alerts.critical ? "bg-err-solid text-white" : "bg-warn text-surface",
+                        )}
+                        aria-label={`${alerts.count} open alert${alerts.count === 1 ? "" : "s"}`}
+                      >
+                        {alerts.count}
+                      </span>
+                    )}
+                    {d.to === "/tasks" && running > 0 && (
+                      <span
+                        className="num absolute -top-1 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-10 font-bold text-accent-fg"
+                        aria-label={`${running} running`}
+                      >
+                        {running}
+                      </span>
+                    )}
+                  </span>
+                  <span>{d.label}</span>
+                </>
+              )}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}

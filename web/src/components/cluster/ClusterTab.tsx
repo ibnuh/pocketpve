@@ -1,0 +1,348 @@
+import { Database, Info, ShieldCheck, TriangleAlert } from "lucide-react";
+import { cephTone, haTone, sidGuest } from "../../lib/cluster.ts";
+import type { HaRule } from "../../lib/cluster.ts";
+import {
+  useCephPools,
+  useCephStatus,
+  useHaResources,
+  useHaRules,
+  useHaStatus,
+  useIsCluster,
+  useLocalNode,
+  useMayHaveCeph,
+  useNodes,
+} from "../../lib/cluster-queries.ts";
+import { formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from "../../lib/format.ts";
+import { GUEST_KIND } from "../../lib/guests.ts";
+import { useClusterStatus } from "../../lib/node-queries.ts";
+import { useGuests } from "../../lib/queries.ts";
+import { Card, KeyValue, ListRow, Meter, MeterRow, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+
+/** HA and Ceph are changed in the PVE web UI on purpose: fencing and rebalancing surprises
+ *  are not something to trigger from a phone. */
+function ReadOnlyHint({ children }: { children: string }) {
+  return (
+    <p className="mt-2 flex gap-1.5 px-1 text-xs leading-snug text-fg-3">
+      <Info size={13} className="mt-px shrink-0" aria-hidden />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Cluster
+// ---------------------------------------------------------------------------------------
+
+export function ClusterCard() {
+  const status = useClusterStatus();
+  const nodes = useNodes() ?? [];
+  const local = useLocalNode();
+  const items = status.data ?? [];
+  const cluster = items.find((x) => x.type === "cluster");
+  const members = items.filter((x) => x.type === "node");
+  if (members.length < 2 && nodes.length < 2) return null;
+  const online = members.filter((n) => n.online).length;
+  const uptime = new Map(nodes.map((n) => [n.node, n]));
+  return (
+    <Section title="Cluster">
+      <Card pad="none">
+        <KeyValue
+          items={[
+            { label: "Name", value: cluster?.name, mono: true },
+            {
+              label: "Quorum",
+              value: cluster ? <StatusBadge tone={cluster.quorate ? "ok" : "err"} label={cluster.quorate ? "quorate" : "no quorum"} /> : undefined,
+            },
+            {
+              label: "Nodes online",
+              value: (
+                <span className={online < members.length ? "text-warn" : undefined}>
+                  {online} of {members.length}
+                </span>
+              ),
+            },
+            cluster?.version !== undefined && { label: "Config version", value: String(cluster.version) },
+          ]}
+        />
+      </Card>
+      <Card pad="none" className="mt-3">
+        {members.map((n) => {
+          const r = n.name ? uptime.get(n.name) : undefined;
+          return (
+            <ListRow
+              key={n.id ?? n.name}
+              to={n.name === local || !n.name ? "/node" : `/node?node=${encodeURIComponent(n.name)}`}
+              chevron
+              leading={<StatusDot tone={n.online ? "ok" : "err"} status={n.online ? "online" : "offline"} />}
+              title={
+                <span className="flex items-center gap-2">
+                  <span className="truncate font-mono">{n.name}</span>
+                  {n.name === local && <StatusBadge tone="accent" label="this node" />}
+                </span>
+              }
+              subtitle={
+                <span className="num">
+                  <span className="font-mono">{n.ip}</span>
+                  {n.online && r?.uptime ? ` · up ${formatUptime(r.uptime, true)}` : n.online ? "" : " · offline"}
+                </span>
+              }
+            />
+          );
+        })}
+      </Card>
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// HA
+// ---------------------------------------------------------------------------------------
+
+
+function ruleLine(r: HaRule): string {
+  if (r.kind === "group") return `${r.strict ? "restricted to" : "prefers"} ${r.nodes.join(", ") || "any node"}`;
+  if (r.kind === "node-affinity") return `${r.resources.join(", ")} ${r.strict ? "only on" : "prefer"} ${r.nodes.join(", ")}`;
+  if (r.kind === "resource-affinity") return `${r.resources.join(", ")} ${r.affinity === "negative" ? "kept apart" : "kept together"}`;
+  return r.resources.join(", ");
+}
+
+export function HaCard() {
+  const cluster = useIsCluster();
+  const status = useHaStatus(cluster);
+  const resources = useHaResources(cluster);
+  const rules = useHaRules(cluster);
+  const guests = useGuests().data;
+  if (!cluster) return null;
+  const s = status.data;
+  const res = resources.data ?? [];
+  if (!s && !resources.data) {
+    if (status.isError && resources.isError) return null;
+    return (
+      <Section title="High availability">
+        <Card pad="none">
+          <SkeletonRows count={3} />
+        </Card>
+      </Section>
+    );
+  }
+  const name = (sid: string) => {
+    const ref = sidGuest(sid);
+    const g = ref && guests?.find((x) => x.type === ref.type && x.vmid === ref.vmid);
+    return { ref, label: g?.name ?? (ref ? `${GUEST_KIND[ref.type].short} ${ref.vmid}` : sid) };
+  };
+  const services = new Map((s?.services ?? []).map((x) => [x.sid, x]));
+  const masterOk = s?.master && /^active/.test(s.master.status);
+  return (
+    <Section title="High availability">
+      <Card pad="none">
+        <KeyValue
+          items={[
+            s?.quorate !== undefined && {
+              label: "Quorum",
+              value: <StatusBadge tone={s.quorate ? "ok" : "err"} label={s.quorate ? "OK" : "no quorum"} />,
+            },
+            {
+              label: "Manager",
+              value: s?.master ? (
+                <span className={masterOk ? undefined : "text-warn"}>
+                  <span className="font-mono">{s.master.node}</span> · {s.master.status}
+                </span>
+              ) : res.length ? (
+                <span className="text-warn">no active manager</span>
+              ) : (
+                "idle (no HA resources)"
+              ),
+              wrap: true,
+            },
+            !!s?.fencing && { label: "Fencing", value: s.fencing },
+            { label: "Resources", value: String(res.length) },
+          ]}
+        />
+      </Card>
+      {s && s.lrms.length > 0 && (
+        <Card pad="none" className="mt-3">
+          {s.lrms.map((l) => {
+            const tone = /^active/.test(l.status) ? "ok" : /idle/.test(l.status) ? "off" : /wait|old timestamp|dead|fence/.test(l.status) ? "err" : "warn";
+            return (
+              <ListRow
+                key={l.node}
+                leading={<StatusDot tone={tone} status={l.status} />}
+                title={<span className="font-mono">{l.node}</span>}
+                subtitle={`Local resource manager: ${l.status}`}
+              />
+            );
+          })}
+        </Card>
+      )}
+      {res.length > 0 && (
+        <Card pad="none" className="mt-3">
+          {res.map((r) => {
+            const live = services.get(r.sid);
+            const { ref, label } = name(r.sid);
+            const state = live?.state || r.state;
+            return (
+              <ListRow
+                key={r.sid}
+                {...(ref ? { to: `/guests/${ref.type}/${ref.vmid}`, chevron: true } : {})}
+                leading={<StatusDot tone={haTone(state)} status={state} />}
+                title={label}
+                subtitle={
+                  <span className="num">
+                    <span className="font-mono">{r.sid}</span>
+                    {live?.node ? ` · on ${live.node}` : ""}
+                    {r.group ? ` · group ${r.group}` : ""}
+                  </span>
+                }
+                trailing={
+                  <span className="text-right text-xs">
+                    <span className="block text-fg">{state}</span>
+                    {state !== r.state && <span className="block text-fg-3">wants {r.state}</span>}
+                  </span>
+                }
+              />
+            );
+          })}
+        </Card>
+      )}
+      {rules.data && rules.data.length > 0 && (
+        <Card pad="none" className="mt-3">
+          {rules.data.map((r) => (
+            <ListRow
+              key={`${r.kind}/${r.id}`}
+              leading={<ShieldCheck size={18} className={r.disabled ? "text-fg-3" : "text-accent"} aria-hidden />}
+              title={
+                <span className="flex items-center gap-2">
+                  <span className="truncate font-mono">{r.id}</span>
+                  {r.disabled && <StatusBadge tone="off" label="disabled" />}
+                </span>
+              }
+              subtitle={<span className="font-mono">{ruleLine(r)}</span>}
+              trailing={<span className="text-xs text-fg-2">{r.kind === "group" ? "group" : r.kind.replace("-affinity", " affinity")}</span>}
+            />
+          ))}
+        </Card>
+      )}
+      <ReadOnlyHint>Read-only here. Add, move or remove HA resources and rules in the PVE web UI.</ReadOnlyHint>
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Ceph
+// ---------------------------------------------------------------------------------------
+
+export function CephCard() {
+  const may = useMayHaveCeph();
+  const local = useLocalNode();
+  const ceph = useCephStatus(may);
+  const pools = useCephPools(local, may && !!ceph.data);
+  const c = ceph.data;
+  // No Ceph (the status call fails with "binary not installed"): show nothing at all.
+  if (!c) return null;
+  const tone = cephTone(c.health);
+  const osdsDown = c.osds ? c.osds.total - c.osds.up : 0;
+  const osdsOut = c.osds ? c.osds.total - c.osds.in : 0;
+  const notClean = c.pgs ? c.pgs.total - c.pgs.clean : 0;
+  const monsOut = c.mons.total !== undefined ? c.mons.total - c.mons.quorum.length : 0;
+  return (
+    <Section title="Ceph">
+      <Card pad="none">
+        <div className="flex items-center gap-3 px-gutter py-3">
+          <Database size={20} className={tone === "ok" ? "text-ok" : tone === "err" ? "text-err" : "text-warn"} aria-hidden />
+          <span className="min-w-0 flex-1 text-15 font-semibold">{c.health.replace("HEALTH_", "Health ")}</span>
+          <StatusBadge tone={tone} label={tone === "ok" ? "healthy" : tone === "err" ? "error" : "warning"} />
+        </div>
+        {c.checks.map((ch) => (
+          <div key={ch.name} className={`flex gap-2 px-gutter py-2.5 text-13 leading-snug ${ch.severity === "HEALTH_ERR" ? "text-err" : "text-warn"}`}>
+            <TriangleAlert size={15} className="mt-0.5 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{ch.message}</span>
+          </div>
+        ))}
+        <KeyValue
+          className="border-t border-line"
+          items={[
+            c.osds && {
+              label: "OSDs",
+              value: (
+                <span className={osdsDown || osdsOut ? "text-warn" : undefined}>
+                  {c.osds.up} up · {c.osds.in} in · {c.osds.total} total
+                </span>
+              ),
+            },
+            {
+              label: "Monitors",
+              value: (
+                <span className={monsOut > 0 ? "text-warn" : undefined}>
+                  {c.mons.quorum.length ? `${c.mons.quorum.join(", ")} in quorum` : "none in quorum"}
+                  {monsOut > 0 ? ` · ${monsOut} out` : ""}
+                </span>
+              ),
+              wrap: true,
+            },
+            c.pgs && {
+              label: "Placement groups",
+              value: (
+                <span className={notClean ? "text-warn" : undefined}>
+                  {c.pgs.clean} of {c.pgs.total} active+clean
+                </span>
+              ),
+            },
+            ...(c.pgs && notClean ? c.pgs.states.filter((st) => st.name !== "active+clean").slice(0, 4).map((st) => ({ label: st.name, value: String(st.count), mono: true })) : []),
+          ]}
+        />
+        {c.usage && (
+          <div className="border-t border-line px-gutter py-3">
+            <MeterRow
+              label="Raw capacity"
+              value={ratio(c.usage.used, c.usage.total)}
+              detail={formatBytesPair(c.usage.used, c.usage.total)}
+              detailRight={c.usage.avail !== undefined ? `${formatBytes(c.usage.avail)} free` : undefined}
+            />
+          </div>
+        )}
+      </Card>
+      {pools.data && pools.data.length > 0 && (
+        <Card pad="none" className="mt-3">
+          {pools.data.map((p) => (
+            <div key={p.name} className="px-gutter py-3">
+              <div className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-15">{p.name}</span>
+                <span className="num shrink-0 text-xs text-fg-2">
+                  {p.size !== undefined ? `${p.size}/${p.minSize ?? "?"} replicas` : p.type}
+                  {p.pgs !== undefined ? ` · ${p.pgs} PGs` : ""}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-center gap-3">
+                <Meter value={p.percent} label={`${p.name} usage`} />
+                <span className="num w-[120px] shrink-0 text-right text-13">
+                  {formatBytes(p.used)} · {formatPercent(p.percent, 0)}
+                </span>
+              </div>
+            </div>
+          ))}
+        </Card>
+      )}
+      <ReadOnlyHint>Read-only here. Manage OSDs, pools and monitors in the PVE web UI.</ReadOnlyHint>
+    </Section>
+  );
+}
+
+/** The Node page's Cluster tab: membership, HA and Ceph. */
+export function ClusterTab() {
+  return (
+    <>
+      <ClusterCard />
+      <HaCard />
+      <CephCard />
+    </>
+  );
+}
+
+/** Whether the Node page should offer the Cluster tab. */
+export function useShowClusterTab(): boolean {
+  const cluster = useIsCluster();
+  const may = useMayHaveCeph();
+  const ceph = useCephStatus(may && !cluster);
+  return cluster || !!ceph.data;
+}
+

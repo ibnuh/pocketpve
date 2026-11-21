@@ -1,0 +1,23 @@
+# Allow-list: nothing enters the build context unless it is named here, so a local
+# .env, data/ (CA, SSH keys) or screenshots can never end up in an image layer.
+*
+
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!tsconfig.base.json
+!vite.config.ts
+!vitest.config.ts
+!server
+!web
+
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.log
+**/*.test.ts
+**/*.test.tsx

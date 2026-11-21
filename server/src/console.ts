@@ -1,0 +1,435 @@
+import { randomBytes } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
+import type { Config } from "./config.ts";
+import type { Host, Hosts } from "./hosts.ts";
+import { NODE_NAME, clientIp, hostAllowed, parseVmid } from "./http.ts";
+import { whoFromHeaders } from "./activity/device.ts";
+import type { Activity } from "./activity/log.ts";
+import type { ActivityGuest } from "./activity/types.ts";
+import { PveError } from "./pve.ts";
+import { COOKIE_NAME, readCookie, verifySession, type Session } from "./session.ts";
+import type { AppLock } from "./auth/applock.ts";
+
+const KEEPALIVE_MS = 30_000;
+const VNC_PENDING_MS = 30_000;
+const HIGH_WATER = 4 * 1024 * 1024;
+/** Browser frames: terminal input and resizes, VNC key/pointer events. All tiny. */
+export const MAX_BROWSER_FRAME = 1024 * 1024;
+/** Input a terminal holds before it is ready, and frames held while the node is looked up. */
+const MAX_QUEUED_BYTES = 64 * 1024;
+/** Open console websockets, and VNC sessions waiting for their browser. */
+export const MAX_CONSOLES = 16;
+export const MAX_PENDING_VNC = 8;
+/** Browser sockets are pinged this often and dropped when the previous ping went unanswered. */
+const HEARTBEAT_MS = 30_000;
+
+export type TermKind = "node" | "upgrade" | "lxc" | "qemu";
+export interface TermTarget {
+  kind: TermKind;
+  node: string;
+  vmid: number | null;
+}
+
+export function parseTermTarget(params: URLSearchParams): TermTarget | null {
+  const kind = params.get("kind");
+  const node = params.get("node") ?? "";
+  if ((kind !== "node" && kind !== "upgrade" && kind !== "lxc" && kind !== "qemu") || !NODE_NAME.test(node)) return null;
+  if (kind === "node" || kind === "upgrade") return params.has("vmid") ? null : { kind, node, vmid: null };
+  const vmid = parseVmid(params.get("vmid"));
+  return vmid === null ? null : { kind, node, vmid };
+}
+
+/** Browsers always send Origin on websocket handshakes; it must name the host we were reached on. */
+export function sameOrigin(headers: IncomingMessage["headers"]): boolean {
+  const origin = headers.origin;
+  if (!origin) return false;
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  const forwarded = headers["x-forwarded-host"];
+  const candidates = [headers.host, Array.isArray(forwarded) ? forwarded[0] : forwarded];
+  return candidates.some((h) => h?.split(",")[0]?.trim().toLowerCase() === originHost);
+}
+
+const toBuffer = (data: RawData): Buffer =>
+  Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+
+/** Forwards binary data and pauses the source while the sink is backed up (slow phone link). */
+function forward(from: WebSocket, to: WebSocket, data: Buffer): void {
+  if (to.readyState !== WebSocket.OPEN) return;
+  to.send(data, { binary: true }, () => {
+    if (from.isPaused && to.bufferedAmount < HIGH_WATER / 4) from.resume();
+  });
+  if (to.bufferedAmount > HIGH_WATER && !from.isPaused) from.pause();
+}
+
+function stop(ws: WebSocket | undefined): void {
+  if (!ws) return;
+  if (ws.readyState === WebSocket.OPEN) ws.close();
+  else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
+}
+
+const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+interface PendingVnc {
+  label: string;
+  host: Host;
+  node: string;
+  vmid: number;
+  upstream: WebSocket;
+  buffered: Buffer[];
+  timer: NodeJS.Timeout;
+}
+
+export interface ConsoleLimits {
+  maxConsoles?: number;
+  maxPendingVnc?: number;
+  heartbeatMs?: number;
+}
+
+/**
+/**
+ * Consoles for every host. A host's `shells`, when set, serve `kind=node` terminals for the node
+ * its URL points at (the machine its SSH target reaches); every other terminal goes through PVE
+ * termproxy. A host's `upgrades` serve `kind=upgrade` (apt-get dist-upgrade over SSH) for that
+ * node only: PVE's own termproxy `cmd=upgrade` gives an API token nothing but a login prompt, so
+ * there is no fallback. The websocket names its host in the `host` query parameter.
+ */
+export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimits = {}, activity: Activity | null = null, lock: AppLock | null = null) {
+  const { maxConsoles = MAX_CONSOLES, maxPendingVnc = MAX_PENDING_VNC, heartbeatMs = HEARTBEAT_MS } = limits;
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_BROWSER_FRAME });
+  // A phone that drops off the network never sends a close; without this its console (and
+  // one of the few SSH shells) would stay open until TCP gives up, which can take hours.
+  const alive = new WeakSet<WebSocket>();
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!alive.has(ws)) {
+        ws.terminate();
+        continue;
+      }
+      alive.delete(ws);
+      ws.ping();
+    }
+  }, heartbeatMs);
+  heartbeat.unref();
+  // App lock: the consoles of each locked-capable session, closed the moment it locks.
+  const bySid = new Map<string, Set<WebSocket>>();
+  lock?.onLock((sid) => {
+    for (const ws of bySid.get(sid) ?? []) ws.close(1008, "Locked");
+  });
+  const accept = (ws: WebSocket, session: Session) => {
+    ws.on("error", () => {}); // until a bridge attaches its own; an unhandled one would crash the server
+    alive.add(ws);
+    ws.on("pong", () => alive.add(ws));
+    const sid = session.sid;
+    if (!lock || !session.lock || !sid) return;
+    const set = bySid.get(sid) ?? new Set<WebSocket>();
+    set.add(ws);
+    bySid.set(sid, set);
+    ws.once("close", () => {
+      set.delete(ws);
+      if (!set.size && bySid.get(sid) === set) bySid.delete(sid);
+    });
+    // Typing in a console is activity; once the time is up the console closes instead.
+    ws.on("message", () => {
+      if (lock.state(session).locked) ws.close(1008, "Locked");
+      else lock.touch(session);
+    });
+  };
+  const pendingVnc = new Map<string, PendingVnc>();
+  const upstreams = new Set<WebSocket>();
+
+  function track(upstream: WebSocket): WebSocket {
+    upstreams.add(upstream);
+    upstream.once("close", () => upstreams.delete(upstream));
+    return upstream;
+  }
+
+  function session(label: string) {
+    const started = Date.now();
+    console.log(`console open ${label}`);
+    let done = false;
+    return (why?: string) => {
+      if (done) return;
+      done = true;
+      const secs = Math.round((Date.now() - started) / 1000);
+      console.log(`console close ${label} after ${secs}s${why ? ` (${why})` : ""}`);
+    };
+  }
+
+  /**
+   * In a cluster only the local node is behind the host's SSH target. Frames that arrive while
+   * that is looked up (the first resize) are held; `replay` hands them to whoever attached since.
+   */
+  async function localNodeHolding(browser: WebSocket, { pve }: Host): Promise<{ local: string | null; replay: () => void }> {
+    const early: [RawData, boolean][] = [];
+    let earlyBytes = 0;
+    const hold = (data: RawData, isBinary: boolean) => {
+      earlyBytes += toBuffer(data).length;
+      if (earlyBytes <= MAX_QUEUED_BYTES) early.push([data, isBinary]);
+    };
+    browser.on("message", hold);
+    const local = await pve.localNode();
+    browser.off("message", hold);
+    return { local, replay: () => early.forEach(([data, isBinary]) => browser.emit("message", data, isBinary)) };
+  }
+
+  async function openTerm(browser: WebSocket, host: Host, target: TermTarget): Promise<void> {
+    const { shells } = host;
+    if (target.kind === "upgrade") return openUpgrade(browser, host, target.node);
+    if (target.kind !== "node" || !shells) return bridgeTerm(browser, host, target);
+    const { local, replay } = await localNodeHolding(browser, host);
+    if (local === null || local === target.node) shells.attach(browser, `shell nodes/${target.node}`);
+    else void bridgeTerm(browser, host, target);
+    replay();
+  }
+
+  /** Never falls back to termproxy: with an API token that would be a login prompt, not apt. */
+  async function openUpgrade(browser: WebSocket, host: Host, node: string): Promise<void> {
+    const refuse = (message: string) => {
+      if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify({ type: "error", message }));
+      stop(browser);
+    };
+    const { upgrades } = host;
+    if (!upgrades) return refuse("Upgrading from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine).");
+    const { local, replay } = await localNodeHolding(browser, host);
+    if (local !== null && local !== node) return refuse(`Only ${local}, the node behind SSH_TARGET, can be upgraded from here.`);
+    upgrades.attach(browser, `upgrade nodes/${node}`);
+    replay();
+  }
+
+  async function bridgeTerm(browser: WebSocket, { pve }: Host, target: TermTarget): Promise<void> {
+    if (browser.readyState !== WebSocket.OPEN) return;
+    const base = target.kind === "node" ? `nodes/${target.node}` : `nodes/${target.node}/${target.kind}/${target.vmid}`;
+    const logClose = session(`term ${base}`);
+    let upstream: WebSocket | undefined;
+    let keepalive: NodeJS.Timeout | undefined;
+    let ready = false;
+    let closed = false;
+    let head = Buffer.alloc(0);
+    const queued: string[] = [];
+    let queuedBytes = 0;
+
+    const close = (why?: string) => {
+      if (closed) return;
+      closed = true;
+      clearInterval(keepalive);
+      stop(upstream);
+      stop(browser);
+      logClose(why);
+    };
+    const failWith = (message: string) => {
+      if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify({ type: "error", message }));
+      close(message);
+    };
+
+    browser.on("message", (data, isBinary) => {
+      if (isBinary) return;
+      const text = toBuffer(data).toString("utf8");
+      if (!/^[01]:/.test(text)) return; // only input and resize frames; the keepalive is ours
+      if (ready) upstream?.send(text);
+      else if (queuedBytes + text.length <= MAX_QUEUED_BYTES) {
+        queuedBytes += text.length;
+        queued.push(text);
+      }
+    });
+    browser.on("close", () => close());
+    browser.on("error", () => close("browser socket error"));
+
+    let ticket: { port: number | string; ticket: string; user: string };
+    try {
+      const { data } = await pve.request("POST", `${base}/termproxy`, { form: "" });
+      ticket = data as typeof ticket;
+      if (!ticket?.port || !ticket.ticket || !ticket.user) throw new Error("Proxmox returned no terminal ticket");
+    } catch (e) {
+      return failWith(errorMessage(e));
+    }
+    if (closed) return;
+
+    upstream = track(
+      pve.websocket(`${base}/vncwebsocket?port=${encodeURIComponent(ticket.port)}&vncticket=${encodeURIComponent(ticket.ticket)}`),
+    );
+    const up = upstream;
+    up.on("open", () => up.send(`${ticket.user}:${ticket.ticket}\n`));
+    up.on("message", (data) => {
+      const chunk = toBuffer(data);
+      if (ready) return forward(up, browser, chunk);
+      // termproxy answers the ticket line with "OK", alone or glued to the first output.
+      head = Buffer.concat([head, chunk]);
+      if (head.length < 2) return;
+      if (head.subarray(0, 2).toString("latin1") !== "OK") return failWith("Proxmox refused the terminal ticket");
+      ready = true;
+      browser.send(JSON.stringify({ type: "ready" }));
+      for (const text of queued.splice(0)) up.send(text);
+      keepalive = setInterval(() => up.readyState === WebSocket.OPEN && up.send("2"), KEEPALIVE_MS);
+      if (head.length > 2) forward(up, browser, head.subarray(2));
+    });
+    up.on("error", (e) => failWith(`Console connection failed: ${e.message}`));
+    up.on("close", () => (ready ? close() : failWith("Proxmox closed the console before it was ready")));
+  }
+
+  /** Opens the upstream VNC socket right away: PVE only waits about 10 s for a client on the port. */
+  async function vnc(host: Host, node: string, vmid: number): Promise<{ id: string; password: string }> {
+    const { pve } = host;
+    if (pendingVnc.size >= maxPendingVnc) throw new PveError(429, "Too many graphical consoles are being opened at once");
+    const base = `nodes/${node}/qemu/${vmid}`;
+    const { data } = await pve.request("POST", `${base}/vncproxy`, { form: "websocket=1" });
+    const proxy = data as { port?: number | string; ticket?: string; password?: string };
+    if (!proxy?.port || !proxy.ticket) throw new PveError(502, "Proxmox returned no VNC ticket");
+
+    const upstream = track(
+      pve.websocket(`${base}/vncwebsocket?port=${encodeURIComponent(proxy.port)}&vncticket=${encodeURIComponent(proxy.ticket)}`),
+    );
+    // Listen before the socket opens: the RFB greeting can arrive in the same tick as "open".
+    const buffered: Buffer[] = [];
+    upstream.on("message", (d) => buffered.push(toBuffer(d)));
+    await new Promise<void>((resolve, reject) => {
+      upstream.once("open", resolve);
+      upstream.once("error", (e) => reject(new PveError(502, `VNC connection failed: ${e.message}`)));
+    });
+
+    const id = randomBytes(16).toString("hex");
+    const entry: PendingVnc = {
+      label: `vnc ${base}`,
+      host,
+      node,
+      vmid,
+      upstream,
+      buffered,
+      timer: setTimeout(() => drop("not opened in time"), VNC_PENDING_MS),
+    };
+    const drop = (why: string) => {
+      if (pendingVnc.get(id) !== entry) return;
+      pendingVnc.delete(id);
+      clearTimeout(entry.timer);
+      upstream.terminate();
+      console.log(`console drop ${entry.label} (${why})`);
+    };
+    upstream.on("error", () => drop("upstream error"));
+    upstream.on("close", () => drop("upstream closed"));
+    pendingVnc.set(id, entry);
+    return { id, password: proxy.password ?? proxy.ticket };
+  }
+
+  function bridgeVnc(browser: WebSocket, entry: PendingVnc): void {
+    const { upstream } = entry;
+    const logClose = session(entry.label);
+    let closed = false;
+    const close = (why?: string) => {
+      if (closed) return;
+      closed = true;
+      stop(upstream);
+      stop(browser);
+      logClose(why);
+    };
+    upstream.removeAllListeners("message");
+    for (const chunk of entry.buffered.splice(0)) forward(upstream, browser, chunk);
+    upstream.on("message", (d) => forward(upstream, browser, toBuffer(d)));
+    browser.on("message", (d) => forward(browser, upstream, toBuffer(d)));
+    upstream.on("close", () => close());
+    upstream.on("error", (e) => close(e.message));
+    browser.on("close", () => close());
+    browser.on("error", () => close("browser socket error"));
+    if (upstream.readyState !== WebSocket.OPEN) close("upstream closed");
+  }
+
+  /**
+   * Activity log: one event when a console opens and one when it closes, with how long it
+   * was open. Hooked on the browser socket, so every kind of console and every way of ending
+   * one (closed tab, shell exit, refusal, heartbeat timeout, shutdown) is covered.
+   */
+  function logSession(ws: WebSocket, req: IncomingMessage, host: Host, term: string, node: string, guest: ActivityGuest | null): void {
+    if (!activity) return;
+    try {
+      const who = whoFromHeaders(config.sessionKey, req.headers.cookie, req.headers["user-agent"]);
+      const ip = clientIp(req.socket.remoteAddress, req.headers["x-forwarded-for"], config.trustedProxies);
+      const common = { kind: "console" as const, ok: true, host: host.id, hostName: host.name, node, ...(guest ? { guest } : {}), ...who, ip, fields: { term } };
+      const started = Date.now();
+      activity.record({ ...common, action: "console.open" });
+      ws.once("close", () => activity.record({ ...common, action: "console.close", durationS: Math.round((Date.now() - started) / 1000) }));
+    } catch {
+      /* never let the log break a console */
+    }
+  }
+
+  function reject(socket: Duplex, status: number, reason: string): void {
+    socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  }
+
+  function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    socket.on("error", () => {});
+    try {
+      upgrade(req, socket, head);
+    } catch (e) {
+      // Anything thrown here would otherwise take the whole server down (it runs outside Hono).
+      console.warn(`WS upgrade failed: ${errorMessage(e)}`);
+      reject(socket, 400, "Bad Request");
+    }
+  }
+
+  function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      return reject(socket, 400, "Bad Request");
+    }
+    const refuse = (status: number, reason: string) => {
+      console.warn(`WS ${url.pathname} ${status} ${reason}`);
+      reject(socket, status, reason);
+    };
+
+    if (!hostAllowed(config.allowedHosts, req.headers.host, req.headers["x-forwarded-host"])) return refuse(421, "Misdirected Request");
+    const session = verifySession(config.sessionKey, readCookie(req.headers.cookie, COOKIE_NAME));
+    if (!session) return refuse(401, "Unauthorized");
+    if (lock?.state(session).locked) return refuse(423, "Locked");
+    if (!sameOrigin(req.headers)) return refuse(403, "Forbidden");
+    if (config.readOnly) return refuse(403, "Forbidden");
+    if (wss.clients.size >= maxConsoles) return refuse(503, "Service Unavailable");
+
+    if (url.pathname === "/api/console/term") {
+      const target = parseTermTarget(url.searchParams);
+      // Browsers cannot set headers on a websocket, so the host comes in the query string.
+      const host = hosts.pick(url.searchParams.get("host"));
+      if (!target || !host) return refuse(400, "Bad Request");
+      return wss.handleUpgrade(req, socket, head, (ws) => {
+        accept(ws, session);
+        logSession(ws, req, host, target.kind, target.node, target.vmid !== null && (target.kind === "lxc" || target.kind === "qemu") ? { type: target.kind, vmid: target.vmid } : null);
+        void openTerm(ws, host, target).catch((e) => {
+          console.warn(`console term failed: ${errorMessage(e)}`);
+          ws.terminate();
+        });
+      });
+    }
+
+    const vncId = /^\/api\/console\/vnc\/([0-9a-f]{32})$/.exec(url.pathname)?.[1];
+    const entry = vncId ? pendingVnc.get(vncId) : undefined;
+    if (!vncId || !entry) return refuse(404, "Not Found");
+    pendingVnc.delete(vncId); // single use
+    clearTimeout(entry.timer);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      accept(ws, session);
+      logSession(ws, req, entry.host, "vnc", entry.node, { type: "qemu", vmid: entry.vmid });
+      bridgeVnc(ws, entry);
+    });
+  }
+
+  function closeAll(): void {
+    clearInterval(heartbeat);
+    for (const entry of pendingVnc.values()) clearTimeout(entry.timer);
+    pendingVnc.clear();
+    for (const ws of wss.clients) ws.terminate();
+    for (const ws of upstreams) ws.terminate();
+    for (const host of hosts.list) {
+      host.shells?.closeAll();
+      host.upgrades?.closeAll();
+    }
+  }
+
+  return { vnc, handleUpgrade, closeAll };
+}

@@ -1,0 +1,237 @@
+import { ApiError, errorMessage, pve, pvePath } from "./api.ts";
+import { getHostId } from "./host.ts";
+import { parseDownloadProgress } from "./download-progress.ts";
+import type { TaskLogLine, TaskStatus } from "./pve-types.ts";
+import { queryClient } from "./queries.ts";
+import { createStore, useStore } from "./store.ts";
+import { toast } from "./toast.ts";
+
+/** UPID:node:pid:pstart:starttime:type:id:user: (pid/pstart/starttime are hex). */
+export interface ParsedUpid {
+  node: string;
+  pid: number;
+  pstart: number;
+  /** Epoch seconds */
+  starttime: number;
+  type: string;
+  id: string;
+  user: string;
+}
+
+export function parseUpid(upid: string): ParsedUpid | undefined {
+  const p = upid.split(":");
+  if (p[0] !== "UPID" || p.length < 8) return undefined;
+  const [, node, pid, pstart, starttime, type, id] = p;
+  if (!node || !type) return undefined;
+  return {
+    node,
+    pid: Number.parseInt(pid ?? "", 16) || 0,
+    pstart: Number.parseInt(pstart ?? "", 16) || 0,
+    starttime: Number.parseInt(starttime ?? "", 16) || 0,
+    type,
+    id: id ?? "",
+    // user@realm, or user@realm!token: token ids contain no colon
+    user: p.slice(7).join(":").replace(/:$/, ""),
+  };
+}
+
+export function isUpid(v: unknown): v is string {
+  return typeof v === "string" && v.startsWith("UPID:") && parseUpid(v) !== undefined;
+}
+
+/** Human names for common PVE task types (fallback: the raw type). */
+const TASK_NAMES: Record<string, string> = {
+  qmstart: "Start VM",
+  qmstop: "Stop VM",
+  qmshutdown: "Shutdown VM",
+  qmreboot: "Reboot VM",
+  qmreset: "Reset VM",
+  qmsuspend: "Suspend VM",
+  qmresume: "Resume VM",
+  qmsnapshot: "Snapshot VM",
+  qmrollback: "Rollback VM",
+  qmdelsnapshot: "Delete VM snapshot",
+  qmclone: "Clone VM",
+  qmmigrate: "Migrate VM",
+  qmdestroy: "Destroy VM",
+  qmcreate: "Create VM",
+  qmrestore: "Restore VM",
+  qmconfig: "Configure VM",
+  vzstart: "Start CT",
+  vzstop: "Stop CT",
+  vzshutdown: "Shutdown CT",
+  vzreboot: "Reboot CT",
+  vzsuspend: "Suspend CT",
+  vzresume: "Resume CT",
+  vzsnapshot: "Snapshot CT",
+  vzrollback: "Rollback CT",
+  vzdelsnapshot: "Delete CT snapshot",
+  vzclone: "Clone CT",
+  vzdestroy: "Destroy CT",
+  vzcreate: "Create CT",
+  vzrestore: "Restore CT",
+  vzdump: "Backup",
+  vncproxy: "Console",
+  vncshell: "Shell",
+  spiceproxy: "SPICE console",
+  startall: "Start all guests",
+  stopall: "Stop all guests",
+  aptupdate: "Update package database",
+  srvstart: "Start service",
+  srvstop: "Stop service",
+  srvrestart: "Restart service",
+  srvreload: "Reload service",
+  imgdel: "Erase data",
+  imgcopy: "Copy data",
+  download: "Download",
+  ociregistrypull: "Pull OCI image",
+  "garbage-collection": "Garbage collection",
+  prune: "Prune backups",
+  resize: "Resize disk",
+  move_volume: "Move volume",
+};
+
+/** "Shutdown CT 104" from a task type and id. */
+export function describeTask(type: string | undefined, id?: string | null): string {
+  if (!type) return "Task";
+  const name = TASK_NAMES[type] ?? type;
+  return id ? `${name} ${id}` : name;
+}
+
+export interface TrackedTask {
+  upid: string;
+  label: string;
+  state: "running" | "ok" | "error";
+  /** PVE exit status text when finished ("OK" or the error). */
+  exit?: string;
+  startedAt: number;
+  /** 0-100 while a download runs, read from the wget lines in the task log. */
+  progress?: number;
+}
+
+const store = createStore<TrackedTask[]>([]);
+const POLL = 1000;
+const OK_LINGER = 4000;
+
+function patch(upid: string, change: Partial<TrackedTask>): void {
+  store.set((list) => list.map((t) => (t.upid === upid ? { ...t, ...change } : t)));
+}
+
+export function dismissTask(upid: string): void {
+  store.set((list) => list.filter((t) => t.upid !== upid));
+}
+
+/** Stops following every task (their polls end on the next tick): used on a host switch. */
+export function clearTrackedTasks(): void {
+  store.set([]);
+}
+
+/** Task types whose log shows wget progress, and how far each log has been read. */
+const PROGRESS_TYPES = new Set(["download"]);
+const logRead = new Map<string, number>();
+
+/** Reads the new log lines of a download and updates its percentage. Best effort. */
+async function readProgress(upid: string, node: string): Promise<void> {
+  const start = logRead.get(upid) ?? 0;
+  try {
+    const rows = await pve.get<TaskLogLine[]>(pvePath("nodes", node, "tasks", upid, "log"), { start, limit: 500 });
+    if (rows.length === 0) return;
+    logRead.set(upid, Math.max(start, ...rows.map((r) => Number(r.n) || 0)));
+    const pct = parseDownloadProgress(rows.map((r) => String(r.t ?? "")));
+    if (pct !== undefined) patch(upid, { progress: pct });
+  } catch {
+    // the status poll reports real trouble
+  }
+}
+
+async function poll(upid: string, node: string, failures = 0): Promise<void> {
+  if (!store.get().some((t) => t.upid === upid && t.state === "running")) return;
+  let delay = POLL;
+  try {
+    const s = await pve.get<TaskStatus>(pvePath("nodes", node, "tasks", upid, "status"));
+    if (s.status === "stopped") {
+      logRead.delete(upid);
+      const exit = s.exitstatus ?? "unknown";
+      const good = exit === "OK" || /^WARNINGS/i.test(exit);
+      patch(upid, { state: good ? "ok" : "error", exit });
+      // Everything PVE may have changed: guest state, task lists, snapshots...
+      void queryClient.invalidateQueries({ queryKey: ["pve"] });
+      if (good) setTimeout(() => dismissTask(upid), OK_LINGER);
+      return;
+    }
+    failures = 0;
+    if (PROGRESS_TYPES.has(parseUpid(upid)?.type ?? "")) await readProgress(upid, node);
+  } catch (e) {
+    // A refusal (task unknown, session gone) will not change by asking again: stop.
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+      patch(upid, { state: "error", exit: `Status unavailable: ${errorMessage(e)}` });
+      return;
+    }
+    // Transient network trouble: keep the pill and back off (max 10 s).
+    failures++;
+    delay = Math.min(10_000, POLL * 2 ** Math.min(failures, 4));
+  }
+  setTimeout(() => void poll(upid, node, failures), delay);
+}
+
+/** Follow a PVE task until it stops. Shows the progress pill above the bottom nav and
+ *  refreshes PVE queries when it finishes. Safe to call twice with the same UPID. */
+export function trackTask(upid: string, label?: string): void {
+  const parsed = parseUpid(upid);
+  if (!parsed) return;
+  if (store.get().some((t) => t.upid === upid)) return;
+  const item: TrackedTask = {
+    upid,
+    label: label ?? describeTask(parsed.type, parsed.id),
+    state: "running",
+    startedAt: Date.now(),
+  };
+  // Keep at most five pills, dropping finished ones first: evicting a running task would
+  // stop its poll, and with it the refresh when it ends.
+  store.set((list) => {
+    const next = [...list, item];
+    while (next.length > 5) {
+      const i = next.findIndex((t) => t.state !== "running");
+      if (i < 0) break;
+      next.splice(i, 1);
+    }
+    return next;
+  });
+  // The task list should show it right away too.
+  void queryClient.invalidateQueries({ queryKey: ["pve", "cluster", "tasks"] });
+  setTimeout(() => void poll(upid, parsed.node), 400);
+}
+
+/** Run a mutation and follow it: THE way to fire any PVE action.
+ *
+ *    await runTask("Shutdown web-01", () => pve.post(pvePath("nodes", node, "lxc", vmid, "status", "shutdown")));
+ *
+ *  - result is a UPID  -> tracked in the task pill, resolves with the UPID
+ *  - result is not one -> success toast with the label, PVE queries invalidated
+ *  - it throws         -> error toast with the server's message, resolves undefined
+ *    (pass `rethrow: true` to handle the error yourself, e.g. to show field errors) */
+export async function runTask<T>(
+  label: string,
+  action: () => Promise<T>,
+  opts: { rethrow?: boolean } = {},
+): Promise<T | undefined> {
+  const host = getHostId();
+  try {
+    const result = await action();
+    // A task started on a host the device has since switched away from cannot be followed here.
+    if (isUpid(result)) {
+      if (getHostId() === host) trackTask(result, label);
+    }
+    else {
+      toast(label, { tone: "ok" });
+      void queryClient.invalidateQueries({ queryKey: ["pve"] });
+    }
+    return result;
+  } catch (e) {
+    if (opts.rethrow) throw e;
+    toast(`${label} failed`, { tone: "error", detail: errorMessage(e) });
+    return undefined;
+  }
+}
+
+export const useTrackedTasks = (): TrackedTask[] => useStore(store);

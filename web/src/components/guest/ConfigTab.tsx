@@ -1,0 +1,288 @@
+import { ChevronDown, Disc, HardDrive, Network, Pencil } from "lucide-react";
+import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { cx } from "../../lib/cx.ts";
+import { useGuestConfig, useGuestPending } from "../../lib/guest-queries.ts";
+import { GUEST_KIND, guestName, parseTags } from "../../lib/guests.ts";
+import { Card, ErrorState, KeyValue, ListRow, Section, SkeletonRows, Switch, TagList } from "../ui/index.ts";
+import { useTagStyle } from "../../lib/tag-colors.ts";
+import { EditNotesSheet, EditTagsSheet, putConfig } from "./EditSheets.tsx";
+import { buildConfigView, pendingChanges } from "./parse.ts";
+import type { ParsedDisk, ParsedNet } from "./parse.ts";
+import { PendingCard } from "./PendingCard.tsx";
+import { EditResourcesSheet, ResizeDiskSheet } from "./ResourceSheets.tsx";
+import { resizableDisks } from "./resources.ts";
+import { Notice, SectionButton } from "./shared.tsx";
+import type { GuestTabProps } from "./shared.tsx";
+
+const DISK_KIND: Record<ParsedDisk["kind"], string> = {
+  disk: "disk",
+  rootfs: "root filesystem",
+  mountpoint: "mount point",
+  cdrom: "CD/DVD",
+  cloudinit: "cloud-init drive",
+  efi: "EFI vars",
+  tpm: "TPM state",
+  unused: "unused",
+};
+
+function Pill({ children }: { children: ReactNode }) {
+  return <span className="num inline-flex h-[18px] items-center rounded-chip bg-surface-3 px-1.5 text-2xs font-medium text-fg-2">{children}</span>;
+}
+
+/** Two-line device row: key + kind + size on top, the long identifier wrapping below. */
+function DeviceRow({
+  icon,
+  name,
+  kind,
+  right,
+  detail,
+  note,
+  pills,
+}: {
+  icon: ReactNode;
+  name: string;
+  kind?: string | undefined;
+  right?: ReactNode;
+  detail?: ReactNode;
+  note?: ReactNode;
+  pills: string[];
+}) {
+  return (
+    <div className="flex gap-3 px-gutter py-3">
+      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-control bg-surface-2 text-fg-2">{icon}</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="font-mono text-sm font-medium">{name}</span>
+          {kind && <span className="min-w-0 truncate text-xs text-fg-2">{kind}</span>}
+          {right !== undefined && <span className="num ml-auto shrink-0 text-sm font-medium">{right}</span>}
+        </div>
+        {detail && <div className="num mt-0.5 break-all font-mono text-13 leading-snug text-fg-2">{detail}</div>}
+        {note && <div className="num mt-0.5 break-words text-13 leading-snug text-fg-2">{note}</div>}
+        {pills.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {pills.map((p) => (
+              <Pill key={p}>{p}</Pill>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DiskRow({ d }: { d: ParsedDisk }) {
+  const empty = d.volume === "none";
+  return (
+    <DeviceRow
+      icon={d.kind === "cdrom" || d.kind === "cloudinit" ? <Disc size={16} aria-hidden /> : <HardDrive size={16} aria-hidden />}
+      name={d.key}
+      kind={d.bind ? "bind mount" : DISK_KIND[d.kind]}
+      right={d.size}
+      detail={empty ? "no media" : d.storage ? `${d.storage}:${d.volume}` : d.volume}
+      note={d.mountpoint && d.kind !== "rootfs" ? `mounted at ${d.mountpoint}` : undefined}
+      pills={d.flags}
+    />
+  );
+}
+
+function NetRow({ n }: { n: ParsedNet }) {
+  const pills = [
+    n.vlan && `VLAN ${n.vlan}`,
+    n.firewall !== undefined && (n.firewall ? "firewall on" : "firewall off"),
+    n.linkDown && "link down",
+    n.rate && `limit ${n.rate} MB/s`,
+    n.mtu && `MTU ${n.mtu}`,
+    ...n.extra,
+  ].filter((x): x is string => !!x);
+  const ip = [n.ip && `IPv4 ${n.ip}${n.gw ? ` via ${n.gw}` : ""}`, n.ip6 && `IPv6 ${n.ip6}${n.gw6 ? ` via ${n.gw6}` : ""}`].filter(Boolean).join(" · ");
+  return (
+    <DeviceRow
+      icon={<Network size={16} aria-hidden />}
+      name={n.key}
+      kind={[n.name, n.model].filter(Boolean).join(" · ")}
+      right={n.bridge}
+      detail={n.mac}
+      note={ip || undefined}
+      pills={pills}
+    />
+  );
+}
+
+export function ConfigTab({ g, gref, block }: GuestTabProps) {
+  const configQ = useGuestConfig(gref);
+  const pendingQ = useGuestPending(gref);
+  const tagStyle = useTagStyle();
+  const cfg = configQ.data;
+  const view = useMemo(() => (cfg ? buildConfigView(g.type, cfg) : undefined), [cfg, g.type]);
+  const pending = useMemo(() => pendingChanges(pendingQ.data), [pendingQ.data]);
+  const [sheet, setSheet] = useState<"notes" | "tags" | "resources" | "resize" | undefined>();
+  const [rawOpen, setRawOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const kind = GUEST_KIND[g.type];
+  const name = guestName(g);
+  const idLabel = `${kind.short} ${g.vmid}`;
+
+  if (!cfg || !view) {
+    return configQ.isError ? (
+      <ErrorState error={configQ.error} onRetry={() => void configQ.refetch()} retrying={configQ.isFetching} />
+    ) : (
+      <Card pad="none">
+        <SkeletonRows count={6} />
+      </Card>
+    );
+  }
+
+  const canResize = resizableDisks(g.type, cfg).length > 0;
+  const onboot = Number(cfg.onboot ?? 0) === 1;
+  const tags = parseTags(typeof cfg.tags === "string" ? cfg.tags : undefined);
+  const notes = typeof cfg.description === "string" ? cfg.description.replace(/\s+$/, "") : "";
+  const toggleBoot = async (next: boolean) => {
+    setSaving(true);
+    await putConfig(gref, `${name}: start at boot ${next ? "on" : "off"}`, "onboot", next ? 1 : 0);
+    await configQ.refetch();
+    setSaving(false);
+  };
+
+  return (
+    <>
+      <PendingCard g={g} gref={gref} pending={pending} block={block} />
+
+      <Section title="Quick settings">
+        {block && <Notice tone="blocked" className="mb-2.5">{block}</Notice>}
+        <Card pad="none">
+          <Switch
+            className="px-gutter"
+            label="Start at boot"
+            description={`Start this ${kind.long.toLowerCase()} when the host boots.`}
+            checked={onboot}
+            disabled={!!block || saving}
+            onChange={(v) => void toggleBoot(v)}
+          />
+          <ListRow
+            title="Tags"
+            subtitle={
+              tags.length ? (
+                <TagList tags={tags} tagStyle={tagStyle} className="whitespace-normal py-0.5" />
+              ) : (
+                "None"
+              )
+            }
+            trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+            onClick={() => setSheet("tags")}
+          />
+          <ListRow
+            title="Notes"
+            subtitle={notes ? notes.split("\n").find((l) => l.trim()) : "None"}
+            trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+            onClick={() => setSheet("notes")}
+          />
+        </Card>
+      </Section>
+
+      {view.groups
+        .filter((gr) => gr.title === "CPU" || gr.title === "Memory")
+        .map((gr) => (
+          <Section
+            key={gr.title}
+            title={gr.title}
+            action={<SectionButton onClick={() => setSheet("resources")}>Edit</SectionButton>}
+          >
+            <Card pad="none">
+              <KeyValue items={gr.rows} />
+            </Card>
+          </Section>
+        ))}
+
+      {view.disks.length > 0 && (
+        <Section
+          title={g.type === "lxc" ? "Storage" : "Disks"}
+          action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
+        >
+          <Card pad="none">
+            {view.disks.map((d) => (
+              <DiskRow key={d.key} d={d} />
+            ))}
+          </Card>
+        </Section>
+      )}
+
+      <Section title="Network">
+        <Card pad="none">
+          {view.nets.length === 0 ? (
+            <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
+          ) : (
+            view.nets.map((n) => <NetRow key={n.key} n={n} />)
+          )}
+        </Card>
+      </Section>
+
+      {view.groups
+        .filter((gr) => gr.title !== "CPU" && gr.title !== "Memory")
+        .map((gr) => (
+          <Section key={gr.title} title={gr.title}>
+            <Card pad="none">
+              <KeyValue items={gr.rows} />
+            </Card>
+          </Section>
+        ))}
+
+      {view.raw.length > 0 && (
+        <Section>
+          <Card pad="none">
+            <button
+              type="button"
+              aria-expanded={rawOpen}
+              onClick={() => setRawOpen(!rawOpen)}
+              className="pressable flex min-h-13 w-full items-center gap-3 px-gutter text-left"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-15 font-medium">Raw config</span>
+                <span className="num block text-13 text-fg-2">
+                  {view.raw.length} other {view.raw.length === 1 ? "setting" : "settings"}
+                </span>
+              </span>
+              <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform", rawOpen && "rotate-180")} aria-hidden />
+            </button>
+            {rawOpen && (
+              <dl className="divide-y divide-line">
+                {view.raw.map((r, i) => (
+                  <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
+                    <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
+                    <dd className="num mt-0.5 break-all font-mono text-13 leading-snug">{r.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </Card>
+        </Section>
+      )}
+      <p className="px-1 text-xs leading-relaxed text-fg-3">
+        CPU, memory and disk size can be changed here. Other hardware changes are made in the Proxmox desktop UI.
+      </p>
+
+      <EditNotesSheet open={sheet === "notes"} onClose={() => setSheet(undefined)} gref={gref} name={name} idLabel={idLabel} block={block} value={notes} />
+      <EditResourcesSheet
+        open={sheet === "resources"}
+        onClose={() => setSheet(undefined)}
+        g={g}
+        gref={gref}
+        cfg={cfg}
+        subtitle={`${name} · ${idLabel}`}
+        name={name}
+        block={block}
+      />
+      <ResizeDiskSheet
+        open={sheet === "resize"}
+        onClose={() => setSheet(undefined)}
+        g={g}
+        gref={gref}
+        cfg={cfg}
+        subtitle={`${name} · ${idLabel}`}
+        name={name}
+        block={block}
+      />
+      <EditTagsSheet open={sheet === "tags"} onClose={() => setSheet(undefined)} gref={gref} name={name} idLabel={idLabel} block={block} value={tags} />
+    </>
+  );
+}

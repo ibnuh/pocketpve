@@ -1,0 +1,331 @@
+import { ArrowDown, ArrowUp, Pencil, ShieldOff, ToggleLeft, ToggleRight, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { moveBody } from "../../lib/firewall-edit.ts";
+import {
+  firewallEnabled,
+  firewallPolicy,
+  isGroupRule,
+  nicLabel,
+  nicsWithoutFirewall,
+  referencedGroups,
+  ruleEnabled,
+  ruleMatch,
+  rulesSummary,
+  sortRules,
+} from "../../lib/firewall.ts";
+import type { FirewallRule } from "../../lib/firewall.ts";
+import {
+  deleteGuestRule,
+  moveGuestRule,
+  setGuestFirewall,
+  setGuestRule,
+  useClusterFirewallOptions,
+  useFirewallAliases,
+  useFirewallIpsets,
+  useFirewallOptions,
+  useFirewallRules,
+  useSecurityGroups,
+} from "../../lib/firewall-queries.ts";
+import type { FirewallScope } from "../../lib/firewall-queries.ts";
+import { guestApi, useGuestConfig } from "../../lib/guest-queries.ts";
+import { GUEST_KIND, guestName } from "../../lib/guests.ts";
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, KeyValue, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
+import { FirewallLog } from "../firewall/FirewallLog.tsx";
+import { GuestSets } from "../firewall/GuestSets.tsx";
+import { EnabledBadge, GroupList, PolicyValue, ReadOnlyRulesNote, RuleList, RuleSheet } from "../firewall/parts.tsx";
+import { RuleFormSheet } from "../firewall/RuleForm.tsx";
+import { useUrlParam } from "../node/url.ts";
+import { Notice, SectionButton } from "./shared.tsx";
+import type { GuestTabProps } from "./shared.tsx";
+
+type View = "rules" | "sets" | "log";
+const VIEWS: readonly View[] = ["rules", "sets", "log"];
+
+export function FirewallTab({ g, gref, block }: GuestTabProps) {
+  const scope = useMemo<FirewallScope>(() => ({ kind: "guest", g: gref }), [gref]);
+  const options = useFirewallOptions(scope);
+  const rules = useFirewallRules(scope);
+  const aliases = useFirewallAliases(scope);
+  const ipsets = useFirewallIpsets(scope);
+  const cluster = useClusterFirewallOptions();
+  const groups = useSecurityGroups();
+  const config = useGuestConfig(gref);
+  const [view, setView] = useUrlParam<View>("fw", "rules", VIEWS);
+  const [confirm, setConfirm] = useState<"enable" | "disable" | undefined>();
+  const [picked, setPicked] = useState<number | undefined>();
+  const [busyRule, setBusyRule] = useState(false);
+  const [form, setForm] = useState<{ rule?: FirewallRule } | undefined>();
+  const [deleting, setDeleting] = useState<FirewallRule | undefined>();
+  const [blockIp, setBlockIp] = useState<{ ip: string } | undefined>();
+
+  const kind = GUEST_KIND[g.type];
+  const name = guestName(g);
+  const who = `${kind.short} ${g.vmid}`;
+
+  if (!options.data) {
+    return options.isError ? (
+      <ErrorState error={options.error} onRetry={() => void options.refetch()} retrying={options.isFetching} />
+    ) : (
+      <div className="space-y-4">
+        <Skeleton className="h-28 rounded-card" />
+        <Card pad="none">
+          <SkeletonRows count={4} />
+        </Card>
+      </div>
+    );
+  }
+
+  const on = firewallEnabled(options.data);
+  const clusterOn = cluster.data ? firewallEnabled(cluster.data) : undefined;
+  const policyIn = firewallPolicy(options.data, "in");
+  const policyOut = firewallPolicy(options.data, "out");
+  const nics = nicsWithoutFirewall(config.data);
+  const nicKeys = config.data
+    ? Object.keys(config.data)
+        .filter((k) => /^net\d+$/.test(k))
+        .sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))
+    : undefined;
+  const list = sortRules(rules.data ?? []);
+  const rule = picked === undefined ? undefined : list.find((r) => r.pos === picked);
+  const used = referencedGroups(list);
+  const groupComments = new Map((groups.data ?? []).map((x) => [x.group, x.comment]));
+  const target = { g: gref, name, who };
+
+  const withRule = async (fn: () => Promise<unknown>) => {
+    setBusyRule(true);
+    try {
+      await fn();
+    } finally {
+      setBusyRule(false);
+      setPicked(undefined);
+    }
+  };
+  const toggleRule = (r: FirewallRule) => {
+    const enable = !ruleEnabled(r);
+    return withRule(() => setGuestRule(gref, `${enable ? "Enable" : "Disable"} rule #${r.pos} on ${name}`, r, enable));
+  };
+  const move = (r: FirewallRule, dir: "up" | "down") => {
+    const body = moveBody(r, dir, list.length);
+    if (!body) return;
+    return withRule(() => moveGuestRule(gref, `Move rule #${r.pos} ${dir} on ${name}`, r.pos, body));
+  };
+  const openSheet = (next: () => void) => {
+    setPicked(undefined);
+    next();
+  };
+
+  return (
+    <div>
+      {clusterOn === false && (
+        <Notice tone="warn" className="mb-3">
+          The datacenter firewall is off, so nothing on this page is applied. It is switched on in the Proxmox web interface (Datacenter, Firewall,
+          Options).
+        </Notice>
+      )}
+      {nics.length > 0 && (
+        <Notice tone={on ? "warn" : "info"} className="mb-3">
+          {nics.map(nicLabel).join(", ")} {nics.length === 1 ? "does" : "do"} not set <span className="font-mono">firewall=1</span>: the guest firewall
+          does not filter {nics.length === 1 ? "this network device" : "these network devices"}. Tick Firewall on the device in the Proxmox web
+          interface to change that.
+        </Notice>
+      )}
+
+      <Section title="Guest firewall" action={<Freshness className="text-xs" updatedAt={options.dataUpdatedAt} stale={options.isError} />}>
+        <Card pad="none">
+          <div className="flex min-h-14 items-center gap-3 px-gutter py-2.5">
+            <span className="min-w-0 flex-1">
+              <EnabledBadge on={on} />
+            </span>
+            <Button
+              size="sm"
+              variant={on ? "danger-soft" : "secondary"}
+              icon={on ? <ToggleLeft size={16} aria-hidden /> : <ToggleRight size={16} aria-hidden />}
+              disabled={!!block}
+              onClick={() => setConfirm(on ? "disable" : "enable")}
+            >
+              {on ? "Disable" : "Enable"}
+            </Button>
+          </div>
+          <KeyValue
+            items={[
+              { label: "Input policy", value: <PolicyValue {...policyIn} /> },
+              { label: "Output policy", value: <PolicyValue {...policyOut} /> },
+            ]}
+          />
+        </Card>
+        {block && (
+          <Notice tone="blocked" className="mt-2">
+            {block}
+          </Notice>
+        )}
+      </Section>
+
+      <Segmented<View>
+        label="Firewall sections"
+        className="mt-5 mb-4 w-full"
+        items={[
+          { value: "rules", label: "Rules" },
+          { value: "sets", label: "Sets & aliases" },
+          { value: "log", label: "Log" },
+        ]}
+        value={view}
+        onChange={(v) => setView(v)}
+      />
+
+      {view === "rules" && (
+        <>
+          <Section
+            title={rules.data ? rulesSummary(list) : "Rules"}
+            action={
+              <span className="flex items-center gap-3">
+                <SectionButton onClick={() => setBlockIp({ ip: "" })} disabled={!!block || !rules.data}>
+                  Block IP
+                </SectionButton>
+                <SectionButton onClick={() => setForm({})} disabled={!!block || !rules.data}>
+                  Add rule
+                </SectionButton>
+              </span>
+            }
+          >
+            {!rules.data ? (
+              rules.isError ? (
+                <ErrorState error={rules.error} onRetry={() => void rules.refetch()} retrying={rules.isFetching} />
+              ) : (
+                <Card pad="none">
+                  <SkeletonRows count={3} />
+                </Card>
+              )
+            ) : list.length === 0 ? (
+              <EmptyState
+                icon={<ShieldOff size={22} aria-hidden />}
+                title="No rules"
+                description={`With no rules the input policy (${policyIn.value}) decides for all incoming traffic once the firewall is on.`}
+              />
+            ) : (
+              <RuleList rules={list} onOpen={(r) => setPicked(r.pos)} />
+            )}
+          </Section>
+
+          {used.length > 0 && (
+            <Section title="Security groups">
+              <GroupList groups={used.map((name) => ({ name, comment: groupComments.get(name) }))} />
+            </Section>
+          )}
+
+          <ReadOnlyRulesNote>
+            Security groups, the firewall options and the node and datacenter firewall are changed in the Proxmox web interface.
+          </ReadOnlyRulesNote>
+        </>
+      )}
+
+      {view === "sets" && (
+        <GuestSets g={gref} scope={scope} subtitle={`${name} · ${who}`} who={`${who} on ${g.node}`} aliases={aliases.data} ipsets={ipsets.data} block={block} />
+      )}
+
+      {view === "log" && (
+        <div className="mt-4">
+          <FirewallLog
+            path={guestApi(gref, "firewall", "log")}
+            showGuest={false}
+            blockFor={() => ({ label: `DROP it on ${name} (${who})`, blocked: block })}
+            onBlock={(_, ip) => setBlockIp({ ip })}
+          />
+        </div>
+      )}
+
+      <RuleSheet rule={rule} onClose={() => setPicked(undefined)} subtitle={`${name} · ${who}`}>
+        {rule && (
+          <div className="pt-1">
+            {block && (
+              <Notice tone="blocked" className="mx-gutter mt-2 mb-1">
+                {block}
+              </Notice>
+            )}
+            {!isGroupRule(rule) && (
+              <SheetAction
+                icon={<Pencil size={18} aria-hidden />}
+                label="Edit rule"
+                description="Direction, match, addresses, log level, comment"
+                disabled={!!block || busyRule}
+                onClick={() => openSheet(() => setForm({ rule }))}
+              />
+            )}
+            <SheetAction
+              icon={<ArrowUp size={18} aria-hidden />}
+              label="Move up"
+              description={rule.pos === 0 ? "Already the first rule" : `Becomes rule #${rule.pos - 1}, checked earlier`}
+              disabled={!!block || busyRule || rule.pos === 0}
+              onClick={() => void move(rule, "up")}
+            />
+            <SheetAction
+              icon={<ArrowDown size={18} aria-hidden />}
+              label="Move down"
+              description={rule.pos >= list.length - 1 ? "Already the last rule" : `Becomes rule #${rule.pos + 1}, checked later`}
+              disabled={!!block || busyRule || rule.pos >= list.length - 1}
+              onClick={() => void move(rule, "down")}
+            />
+            <SheetAction
+              icon={ruleEnabled(rule) ? <ToggleLeft size={18} aria-hidden /> : <ToggleRight size={18} aria-hidden />}
+              label={ruleEnabled(rule) ? "Disable rule" : "Enable rule"}
+              description={ruleEnabled(rule) ? "The rule stays in the list but no longer matches" : "The rule matches traffic again"}
+              disabled={!!block || busyRule}
+              onClick={() => void toggleRule(rule)}
+            />
+            <SheetAction
+              icon={<Trash2 size={18} aria-hidden />}
+              label="Delete rule"
+              tone="danger"
+              disabled={!!block || busyRule}
+              onClick={() => openSheet(() => setDeleting(rule))}
+            />
+          </div>
+        )}
+      </RuleSheet>
+
+      <RuleFormSheet
+        open={!!form}
+        onClose={() => setForm(undefined)}
+        g={gref}
+        scope={scope}
+        subtitle={name}
+        rule={form?.rule}
+        digest={list[0]?.digest}
+        nics={nicKeys}
+        block={block}
+      />
+
+      <BlockIpSheet open={!!blockIp} onClose={() => setBlockIp(undefined)} target={target} ip={blockIp?.ip} block={block} firewallOn={on} />
+
+      <ConfirmSheet
+        open={!!deleting}
+        onClose={() => setDeleting(undefined)}
+        onConfirm={() => (deleting ? deleteGuestRule(gref, `Delete rule #${deleting.pos} on ${name}`, deleting) : undefined)}
+        title="Delete rule?"
+        subject={deleting ? `Rule #${deleting.pos}: ${deleting.action} ${ruleMatch(deleting)}` : ""}
+        subjectDetail={deleting?.comment ? `${deleting.comment} · ${who}` : `${who} on ${g.node}`}
+        message="The rules below it move up one place. This cannot be undone here."
+        confirmLabel={deleting ? `Delete rule #${deleting.pos}` : "Delete rule"}
+        tone="danger"
+        blocked={block}
+      />
+
+      <ConfirmSheet
+        open={!!confirm}
+        onClose={() => setConfirm(undefined)}
+        onConfirm={() => setGuestFirewall(gref, `${confirm === "disable" ? "Disable" : "Enable"} firewall of ${name}`, confirm === "enable", options.data?.digest)}
+        title={confirm === "disable" ? "Disable the firewall?" : "Enable the firewall?"}
+        subject={name}
+        subjectDetail={`${who} on ${g.node}`}
+        message={
+          confirm === "disable"
+            ? "None of this guest's rules apply any more and its traffic is no longer filtered. The rules themselves are kept."
+            : `This guest's rules start to apply. Incoming traffic that no rule accepts meets the input policy (${policyIn.value}), which can cut off access to the guest.`
+        }
+        confirmLabel={confirm === "disable" ? `Disable firewall of ${who}` : `Enable firewall of ${who}`}
+        tone={confirm === "disable" ? "danger" : "default"}
+        blocked={block}
+      />
+    </div>
+  );
+}

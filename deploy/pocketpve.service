@@ -1,0 +1,71 @@
+# PocketPVE as a systemd *user* service.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/pocketpve.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now pocketpve
+#   loginctl enable-linger "$USER"     # keep it running without an open login session
+#   journalctl --user -u pocketpve -f
+#
+# Adjust before installing:
+#   - WorkingDirectory: the checkout (with .env, node_modules and the built dist/).
+#   - The node path, in ExecStart *and* in PATH. systemd does not read your shell profile, so a
+#     version manager's shim is not on its PATH. Print the real binary with
+#         readlink -f "$(command -v node)"
+#     and use that (or a stable symlink to it, as below: mise keeps `26` pointing at the newest
+#     installed 26.x). With a distribution package it is simply /usr/bin/node.
+#   - PATH must also contain `ssh` and `python3` (the node shell and the temperature sensors).
+#   - DATA_DIR (default ./data, i.e. data/ in the checkout): the service writes alerts.json
+#     (alerts, push, VAPID keys), channels.json (notification channels), auth.json (passkeys,
+#     TOTP) and activity.jsonl there, mode 600.
+#     It must stay writable; back it up with .env.
+#
+# The SSH key for SSH_TARGET must be usable without a passphrase prompt: a user service has no
+# ssh-agent unless you provide one.
+
+[Unit]
+Description=PocketPVE (phone UI for Proxmox VE)
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/work/pocketpve
+Environment=NODE_ENV=production
+Environment=PATH=%h/.local/share/mise/installs/node/26/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/mise/installs/node/26/bin/node --env-file=.env server/src/index.ts
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+# Hardening. A user manager has no privileges to hand out, so only directives that work
+# without them are used. These are all seccomp filters and need nothing but NoNewPrivileges.
+# (PrivateDevices, ProtectKernelModules, ProtectKernelLogs, ProtectClock and
+# CapabilityBoundingSet fail at start with 218/CAPABILITIES in a user unit, ProtectHostname is
+# ignored, and MemoryDenyWriteExecute would break node's JIT.)
+NoNewPrivileges=yes
+UMask=0077
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# TCP to Proxmox and SSH; AF_UNIX for name resolution and an ssh-agent socket.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# File system sandboxing: OFF by default, because it breaks ssh. In a user unit each of these
+# directives puts the service in a user namespace where root-owned files appear to belong to
+# "nobody", and ssh then refuses its own configuration ("Bad owner or permissions on
+# /etc/ssh/ssh_config.d/..."), which takes the node shell and the temperature sensors with it.
+# Uncomment them only when SSH_TARGET is not used. The service writes only to DATA_DIR, so
+# ProtectSystem=strict needs ReadWritePaths for that directory.
+#PrivateTmp=yes
+#ProtectSystem=strict
+#ReadWritePaths=%h/work/pocketpve/data
+#ProtectHome=read-only
+#ProtectKernelTunables=yes
+#ProtectControlGroups=yes
+
+[Install]
+WantedBy=default.target

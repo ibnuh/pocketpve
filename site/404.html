@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found · PocketPVE</title>
+<meta name="robots" content="noindex">
+<!-- Self-contained on purpose: GitHub Pages serves this file at any path depth, so it
+     cannot use relative URLs for styles, images or links. -->
+<style>
+  :root { color-scheme: dark; --bg: #0b0d10; --surface: #14171c; --line: rgba(255,255,255,.16); --fg: #e9ebee; --fg-2: #a7adb7; --accent: #6aa5ff; --accent-fg: #071321; }
+  @media (prefers-color-scheme: light) { :root { color-scheme: light; --bg: #f1f3f5; --surface: #fff; --line: rgba(15,23,32,.22); --fg: #12161c; --fg-2: #465160; --accent: #1d5bd0; --accent-fg: #fff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--fg); font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: 100%; max-width: 440px; }
+  svg { display: block; width: 56px; height: 56px; border-radius: 13px; }
+  .code { margin: 28px 0 6px; color: var(--fg-2); font: 13px/1 ui-monospace, Menlo, Consolas, "Liberation Mono", monospace; letter-spacing: .06em; }
+  h1 { margin: 0; font-size: 2.1rem; line-height: 1.1; letter-spacing: -.03em; }
+  p { margin: 14px 0 0; color: var(--fg-2); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+  a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); font-weight: 600; text-decoration: none; }
+  a.primary { border-color: transparent; background: var(--accent); color: var(--accent-fg); }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PocketPVE"><rect width="512" height="512" rx="112" fill="#0b0d10"/><rect x="116" y="132" width="280" height="68" rx="20" fill="#1b1f26" stroke="#6aa5ff" stroke-width="12"/><rect x="116" y="222" width="280" height="68" rx="20" fill="#1b1f26" stroke="#6aa5ff" stroke-width="12"/><rect x="116" y="312" width="280" height="68" rx="20" fill="#1b1f26" stroke="#6aa5ff" stroke-width="12"/><circle cx="162" cy="166" r="13" fill="#3ecf6e"/><circle cx="162" cy="256" r="13" fill="#3ecf6e"/><circle cx="162" cy="346" r="13" fill="#f5b83d"/><rect x="204" y="158" width="150" height="16" rx="8" fill="#6aa5ff"/><rect x="204" y="248" width="104" height="16" rx="8" fill="#6aa5ff"/><rect x="204" y="338" width="128" height="16" rx="8" fill="#6aa5ff"/></svg>
+  <p class="code">404 · not found</p>
+  <h1>This guest does not exist.</h1>
+  <p>The page you asked for is not here. It may have moved, or the link was mistyped.</p>
+  <div class="row">
+    <!-- Absolute on purpose (see the comment above). The script corrects them on a custom domain. -->
+    <a class="primary" id="home" href="https://ibnuh.github.io/pocketpve/">PocketPVE home</a>
+    <a id="guide" href="https://ibnuh.github.io/pocketpve/install/">Installation guide</a>
+  </div>
+</main>
+<script>
+  (function () {
+    var onPages = /\.github\.io$/.test(location.hostname);
+    var first = location.pathname.split("/")[1] || "";
+    var base = onPages ? "/" + first + "/" : "/";
+    if (location.protocol.indexOf("http") !== 0) return;
+    document.getElementById("home").href = base;
+    document.getElementById("guide").href = base + "install/";
+  })();
+</script>
+</body>
+</html>

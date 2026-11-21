@@ -1,0 +1,222 @@
+import { spawn } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
+import { PTY_HELPER, UPGRADE_COMMAND, createShells, hasPython, parseTermFrame, sshShellCommand, type Shells } from "./shell.ts";
+
+// The bridge is exercised for real: the python helper runs /bin/sh on a pseudo terminal,
+// standing in for ssh. Skipped where python3 is missing (the server then falls back as well).
+const python = hasPython();
+
+const input = (text: string) => `0:${Buffer.byteLength(text)}:${text}`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+async function gone(pid: number, ms = 4000): Promise<boolean> {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(25)) if (!alive(pid)) return true;
+  return !alive(pid);
+}
+
+describe("parseTermFrame", () => {
+  const parse = (s: string) => parseTermFrame(Buffer.from(s));
+  it("cuts input by utf-8 byte length, colons included", () => {
+    expect(parse("0:2:hi")).toEqual({ type: "input", data: Buffer.from("hi") });
+    expect(parse("0:5:a:b:c")).toEqual({ type: "input", data: Buffer.from("a:b:c") });
+    expect(parse(input("é✓"))).toEqual({ type: "input", data: Buffer.from("é✓") });
+    expect(parse("0:2:hixx")).toEqual({ type: "input", data: Buffer.from("hi") });
+  });
+  it("accepts sane resizes only", () => {
+    expect(parse("1:100:30:")).toEqual({ type: "resize", cols: 100, rows: 30 });
+    for (const bad of ["1:0:30:", "1:100:30", "1:100:-3:", "1:99999:30:", "1:100:30:\n7 7", "2", "0::x", "0:x:y", "0:0:", "hello"])
+      expect([bad, parse(bad)]).toEqual([bad, null]);
+  });
+});
+
+describe("sshShellCommand", () => {
+  it("is a fixed argv with the target after --", () => {
+    expect(sshShellCommand("root@proxmox", null)).toEqual([
+      "ssh", "-tt", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", "--", "root@proxmox",
+    ]);
+    expect(sshShellCommand("root@proxmox", 2222).slice(-4)).toEqual(["-p", "2222", "--", "root@proxmox"]);
+  });
+  it("puts the fixed upgrade command after the target", () => {
+    expect(UPGRADE_COMMAND).toBe("apt-get dist-upgrade");
+    expect(sshShellCommand("root@proxmox", null, UPGRADE_COMMAND).slice(-3)).toEqual(["--", "root@proxmox", "apt-get dist-upgrade"]);
+  });
+});
+
+describe.skipIf(!python)("pty helper", () => {
+  const run = (args: string[]) => spawn("python3", [PTY_HELPER, ...args], { stdio: ["pipe", "pipe", "pipe", "pipe"] });
+  const exit = (child: ReturnType<typeof run>) =>
+    new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
+      let out = "";
+      let err = "";
+      child.stdout!.on("data", (d: Buffer) => (out += d.toString()));
+      child.stderr!.on("data", (d: Buffer) => (err += d.toString()));
+      child.on("close", (code) => resolve({ code, out, err }));
+    });
+
+  it("exits with the command's status and relays its output", async () => {
+    const res = await exit(run(["--size", "91x17", "--", "/bin/sh", "-c", "stty size; exit 7"]));
+    expect([res.code, res.out.trim()]).toEqual([7, "17 91"]);
+    expect((await exit(run(["--", "/bin/sh", "-c", "kill -TERM $$"]))).code).toBe(128 + 15);
+    expect((await exit(run(["--", "/nonexistent/command"]))).code).toBe(127);
+    expect((await exit(run(["--bogus"]))).code).toBe(64);
+  });
+
+  it("keeps stderr apart only when asked to", async () => {
+    const script = ["--", "/bin/sh", "-c", "echo on-terminal; echo on-stderr >&2"];
+    const merged = await exit(run(script));
+    expect([merged.out.includes("on-stderr"), merged.err]).toEqual([true, ""]);
+    const split = await exit(run(["--stderr-pipe", ...script]));
+    expect([split.out.trim(), split.err.trim()]).toEqual(["on-terminal", "on-stderr"]);
+  });
+
+  it.each(["close stdin", "SIGTERM", "SIGKILL"])("leaves no process behind on %s", async (how) => {
+    // The session ignores SIGHUP in a background job to make it hard.
+    const child = run(["--", "/bin/sh", "-c", "echo $$; (trap '' HUP; sleep 300) & echo $!; sleep 300"]);
+    let out = "";
+    child.stdout!.on("data", (d: Buffer) => (out += d.toString()));
+    while (out.trim().split(/\s+/).length < 2) await sleep(20);
+    const [shell, job] = out.trim().split(/\s+/).map(Number) as [number, number];
+    expect([alive(shell), alive(job)]).toEqual([true, true]);
+
+    if (how === "close stdin") child.stdin!.end();
+    else child.kill(how as NodeJS.Signals);
+    expect(await gone(shell)).toBe(true);
+    // A helper that is killed outright cannot clean up; the kernel's hangup still ends the session leader.
+    if (how !== "SIGKILL") expect(await gone(job)).toBe(true);
+    else process.kill(job, "SIGKILL");
+  });
+});
+
+describe.skipIf(!python)("shell bridge", () => {
+  let server: Server;
+  let wss: WebSocketServer;
+  let url: string;
+  let shells: Shells;
+  let next: { shells: Shells } | null = null;
+
+  beforeAll(async () => {
+    // Like a login over ssh, the session greets first: that output is what makes it "ready".
+    // (The prompt of this local sh goes to stderr, which the bridge keeps off the terminal until then.)
+    shells = createShells({ command: ["/bin/sh", "-c", "echo welcome; exec /bin/sh"], max: 2, sizeWaitMs: 100 });
+    wss = new WebSocketServer({ noServer: true });
+    server = createServer().on("upgrade", (req, socket, head) =>
+      wss.handleUpgrade(req, socket, head, (ws) => (next?.shells ?? shells).attach(ws, "shell test")),
+    );
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  });
+  afterAll(() => {
+    shells.closeAll();
+    server.close();
+  });
+
+  function open(onOpen?: (ws: WebSocket) => void) {
+    const ws = new WebSocket(url);
+    const control: { type: string; message?: string }[] = [];
+    let output = "";
+    let isClosed = false;
+    ws.on("message", (d, isBinary) => (isBinary ? (output += d.toString()) : control.push(JSON.parse(d.toString()))));
+    const closed = new Promise<void>((r) => ws.on("close", () => ((isClosed = true), r())));
+    if (onOpen) ws.on("open", () => onOpen(ws));
+    const waitFor = async (what: string, test: () => boolean) => {
+      for (const deadline = Date.now() + 5000; !test(); await sleep(15)) {
+        if (isClosed || Date.now() > deadline) throw new Error(`${what}: ${isClosed ? "closed" : "timed out"}; output ${JSON.stringify(output)}`);
+      }
+    };
+    return { ws, control, output: () => output, closed, waitFor, send: (text: string) => ws.send(input(text)) };
+  }
+
+  it("starts at the first resize, queues early input, resizes and passes utf-8 through", async () => {
+    const term = open((ws) => {
+      ws.send("1:100:30:");
+      ws.send(input("stty size; echo early-$((40+2))\n")); // before ready: queued
+      ws.send("2"); // not a frame we know
+      ws.send(Buffer.from(input("echo binary-frame\n"))); // binary frames are ignored
+    });
+    await term.waitFor("early command", () => term.output().includes("early-42"));
+    expect(term.control).toEqual([{ type: "ready" }]);
+    expect(term.output()).toMatch(/\b30 100\r?\n/);
+    expect(term.output()).not.toContain("binary-frame");
+
+    term.ws.send("1:132:43:");
+    term.send("stty size; echo resized\n");
+    await term.waitFor("resize", () => /\b43 132\r?\n[^]*resized\r?\n/.test(term.output()));
+
+    // 2 + 3 bytes of UTF-8 must reach the command intact: printf counts them.
+    term.send("printf '%s' 'é✓' | wc -c; echo count:$(printf '%s' 'é✓' | od -An -tx1 | tr -d ' \\n')\n");
+    await term.waitFor("utf-8", () => term.output().includes("count:c3a9e29c93"));
+
+    term.send("exit 3\n");
+    await term.closed;
+    expect(term.control).toEqual([{ type: "ready" }]);
+    expect(shells.active).toBe(0);
+  });
+
+  it("starts at 80x24 when no resize arrives", async () => {
+    // The quotes keep the echoed command line from matching the marker before the output does.
+    const term = open((ws) => ws.send(input('stty size; echo "si""zed"\n')));
+    try {
+      await term.waitFor("size", () => /\bsized\r\n/.test(term.output()));
+      expect(term.output()).toMatch(/\b24 80\r?\n/);
+    } finally {
+      term.ws.close();
+      await term.closed;
+    }
+  });
+
+  it("kills the session when the browser goes away", async () => {
+    const term = open((ws) => {
+      ws.send("1:80:24:");
+      ws.send(input("echo pid:$$:\n"));
+    });
+    await term.waitFor("pid", () => /pid:\d+:\r/.test(term.output()));
+    const pid = Number(/pid:(\d+):\r/.exec(term.output())![1]);
+    expect(alive(pid)).toBe(true);
+    term.ws.terminate();
+    expect(await gone(pid)).toBe(true);
+    for (const deadline = Date.now() + 2000; shells.active > 0 && Date.now() < deadline; ) await sleep(20);
+    expect(shells.active).toBe(0);
+  });
+
+  it("answers shells over the limit with an error frame", async () => {
+    const a = open((ws) => ws.send("1:80:24:"));
+    const b = open((ws) => ws.send("1:80:24:"));
+    await a.waitFor("ready", () => a.control.length > 0);
+    await b.waitFor("ready", () => b.control.length > 0);
+    const c = open();
+    await c.closed;
+    expect(c.control).toEqual([{ type: "error", message: expect.stringContaining("Too many shells") }]);
+    a.ws.close();
+    b.ws.close();
+    await Promise.all([a.closed, b.closed]);
+  });
+
+  it("reports stderr in an error frame when the command dies before any output", async () => {
+    next = { shells: createShells({ command: ["/bin/sh", "-c", "echo 'noise' >&2; echo 'root@host: Permission denied (publickey).' >&2; exit 255"], sizeWaitMs: 20 }) };
+    const term = open();
+    await term.closed;
+    expect(term.control).toEqual([{ type: "error", message: "Node shell failed: root@host: Permission denied (publickey)." }]);
+    expect(term.output()).toBe("");
+
+    next = { shells: createShells({ command: ["/bin/sh", "-c", "exit 9"], sizeWaitMs: 20 }) };
+    const silent = open();
+    await silent.closed;
+    expect(silent.control).toEqual([{ type: "error", message: "Node shell ended before it was ready (exit 9)" }]);
+
+    next = { shells: createShells({ command: ["/bin/sh"], python: "/nonexistent/python3", sizeWaitMs: 20 }) };
+    const noPython = open();
+    await noPython.closed;
+    expect(noPython.control[0]?.message).toMatch(/^Cannot start the shell helper/);
+    next = null;
+  });
+});

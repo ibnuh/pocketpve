@@ -1,0 +1,312 @@
+import { QueryClient, focusManager, keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { QueryKey, UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo } from "react";
+import { ApiError, app, pve, pvePath, setUnauthorizedHandler } from "./api.ts";
+import { reconcileHost, useHostId, withHost } from "./host.ts";
+import type {
+  AuthedMe,
+  ClusterResource,
+  GuestResource,
+  Me,
+  NodeRrdPoint,
+  NodeStatus,
+  PveTask,
+  RebootStatus,
+  Sensors,
+  TempHistory,
+  StorageResource,
+} from "./pve-types.ts";
+import { isGuest, isStorage } from "./pve-types.ts";
+import { formatUptime, shortPveVersion } from "./format.ts";
+
+/** Live data cadence. React Query pauses interval refetching while the tab is hidden
+ *  (refetchIntervalInBackground defaults to false) and refetches on focus/reconnect. */
+export const POLL_MS = 5000;
+export const SLOW_POLL_MS = 15000;
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // Do not let React Query pause requests on navigator.onLine=false (it is unreliable
+      // on phones, and a paused query would leave a spinner instead of an error).
+      networkMode: "always",
+      staleTime: 2000,
+      gcTime: 10 * 60_000,
+      // One quick retry for flaky mobile networks; never retry a refusal.
+      retry: (count, error) => {
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
+        return count < 1;
+      },
+      retryDelay: 800,
+      refetchOnWindowFocus: true,
+      refetchOnReconnect: true,
+    },
+    // Mutations hit a production hypervisor: never repeat one automatically.
+    mutations: { retry: false, networkMode: "always" },
+  },
+});
+
+/** Query keys. Later screens add their own under ["pve", ...] so that
+ *  `queryClient.invalidateQueries({ queryKey: ["pve"] })` refreshes everything PVE. */
+export const qk = {
+  me: ["me"] as const,
+  resources: ["pve", "cluster", "resources"] as const,
+  nodeStatus: (node: string) => ["pve", "nodes", node, "status"] as const,
+  nodeRrd: (node: string, timeframe: string) => ["pve", "nodes", node, "rrddata", timeframe] as const,
+  clusterTasks: ["pve", "cluster", "tasks"] as const,
+  nodeTasks: (node: string, params: Record<string, unknown>) => ["pve", "nodes", node, "tasks", params] as const,
+  sensors: ["host", "sensors"] as const,
+  rebootRequired: ["host", "reboot-required"] as const,
+};
+
+setUnauthorizedHandler(() => {
+  queryClient.setQueryData<Me>(qk.me, { authenticated: false });
+});
+
+/** Session + server configuration. Never 401s. The per-host fields (`node`,
+ *  `protectedVmids`, `features`, `pve`) are those of the selected host (lib/host.ts). */
+async function fetchMe({ signal }: { signal?: AbortSignal }): Promise<Me> {
+  const me = await app.get<Me>("auth/me", signal);
+  // Before any PVE request goes out: drop a stored host id the server does not have.
+  if (me.authenticated && !me.locked && me.hosts) reconcileHost(me.hosts.map((h) => h.id));
+  return me;
+}
+
+const ME_STALE_MS = 60_000;
+
+/** Starts `auth/me` at startup, while the route chunks are still loading; `useMe` then finds
+ *  it in flight or done instead of asking only once the shell renders. */
+export function prefetchMe(client: QueryClient = queryClient): Promise<void> {
+  return client.prefetchQuery({ queryKey: qk.me, queryFn: fetchMe, staleTime: ME_STALE_MS });
+}
+
+export function useMe(): UseQueryResult<Me> {
+  const hostId = useHostId();
+  return useQuery({
+    queryKey: qk.me,
+    queryFn: fetchMe,
+    select: useCallback((me: Me) => withHost(me, hostId), [hostId]),
+    staleTime: ME_STALE_MS,
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+/** `me` for screens behind the login gate (the shell guarantees it is loaded). */
+export function useSession(): AuthedMe | undefined {
+  const { data } = useMe();
+  return data?.authenticated && !data.locked ? data : undefined;
+}
+
+/** Guard helper for mutations: why the server would refuse this, or undefined if it is
+ *  allowed. Mirrors the server guards in docs/app-api.md:
+ *  - READ_ONLY refuses every non-GET under /api/pve (consoles are not under /api/pve).
+ *  - PROTECTED_VMIDS refuses every non-GET for that guest EXCEPT creating a snapshot,
+ *    cloning it and opening a console: pass kind "snapshot-create", "clone-source" or
+ *    "console" for those (a clone's NEW id is checked like any change). */
+export function mutationBlock(
+  me: AuthedMe | undefined,
+  vmid?: number,
+  kind: "change" | "snapshot-create" | "clone-source" | "console" = "change",
+): string | undefined {
+  if (!me) return "Not signed in";
+  if (kind === "console") return undefined;
+  if (me.readOnly) return "The server is in read-only mode (READ_ONLY=1).";
+  if (kind === "change" && vmid !== undefined && me.protectedVmids.includes(vmid))
+    return `Guest ${vmid} is protected on the server (PROTECTED_VMIDS): power, config and delete actions are refused. Snapshots and the console still work.`;
+  return undefined;
+}
+
+/**
+ * Keeps one query at most `ms` old while the app is visible, for the shell (connection pill,
+ * nav badges). Unlike a `refetchInterval` it never adds a request when a screen already polls
+ * the same query faster: it only fetches when the cached answer (or error) is older than `ms`.
+ * The query needs an enabled observer (the shell's own `useQuery` with `refetchInterval: false`).
+ */
+export function useShellPoll(queryKey: QueryKey, ms: number): void {
+  const client = useQueryClient();
+  const key = JSON.stringify(queryKey);
+  useEffect(() => {
+    const queryKey = JSON.parse(key) as QueryKey;
+    const timer = setInterval(() => void shellPollTick(client, queryKey, ms), shellPollCheckMs(ms));
+    return () => clearInterval(timer);
+  }, [client, key, ms]);
+}
+
+/** How often `useShellPoll` looks at the query's age. */
+export const shellPollCheckMs = (ms: number): number => Math.max(1000, Math.round(ms / 3));
+
+/** One check of `useShellPoll`: refetches when the query's last answer is about `ms` old. */
+export async function shellPollTick(client: QueryClient, queryKey: QueryKey, ms: number, now = Date.now()): Promise<boolean> {
+  if (!focusManager.isFocused()) return false; // hidden: refetchOnWindowFocus catches up on return
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  if (!query || query.state.fetchStatus !== "idle") return false;
+  const age = now - Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt);
+  // A little slack, so a check that lands just before the deadline does not wait a round.
+  if (age < ms - 1000) return false;
+  await client.refetchQueries({ queryKey, exact: true });
+  return true;
+}
+
+/** THE shared poll: every component reads cluster resources through this one query.
+ *  Screens poll it every POLL_MS; the shell passes `interval: false` and uses `useShellPoll`. */
+export function useResources<T = ClusterResource[]>(
+  select?: (data: ClusterResource[]) => T,
+  { interval = POLL_MS }: { interval?: number | false } = {},
+): UseQueryResult<T> {
+  return useQuery({
+    queryKey: qk.resources,
+    queryFn: ({ signal }) => pve.get<ClusterResource[]>("cluster/resources", undefined, signal),
+    refetchInterval: interval,
+    placeholderData: keepPreviousData,
+    ...(select ? { select } : {}),
+  });
+}
+
+const selectGuests = (data: ClusterResource[]): GuestResource[] => data.filter(isGuest);
+const selectStorages = (data: ClusterResource[]): StorageResource[] =>
+  data.filter(isStorage).sort((a, b) => a.storage.localeCompare(b.storage));
+
+export const useGuests = (): UseQueryResult<GuestResource[]> => useResources(selectGuests);
+export const useStorages = (): UseQueryResult<StorageResource[]> => useResources(selectStorages);
+
+/** One guest out of the shared poll (no extra request). */
+export function useGuest(type: string | undefined, vmid: number | undefined): GuestResource | undefined {
+  const { data } = useGuests();
+  return useMemo(() => data?.find((g) => g.vmid === vmid && g.type === type), [data, type, vmid]);
+}
+
+/** The node the app manages: `me.node`, falling back to the first node PVE reports. */
+export function useNodeName(): string | undefined {
+  const me = useSession();
+  const { data } = useResources((d) => d.find((r) => r.type === "node")?.node);
+  return me?.node ?? data ?? undefined;
+}
+
+/** `select` narrows what the caller re-renders on: React Query structurally shares the selected
+ *  value, so a poll that changes none of it does not notify. Pass a stable (module-level) one. */
+export function useNodeStatus<T = NodeStatus>(node: string | undefined, select?: (s: NodeStatus) => T): UseQueryResult<T> {
+  return useQuery({
+    queryKey: qk.nodeStatus(node ?? ""),
+    queryFn: ({ signal }) => pve.get<NodeStatus>(pvePath("nodes", node ?? "", "status"), undefined, signal),
+    enabled: !!node,
+    refetchInterval: POLL_MS,
+    placeholderData: keepPreviousData,
+    ...(select ? { select } : {}),
+  });
+}
+
+/** What a node screen's header shows, already formatted: the header re-renders only when
+ *  this text changes (uptime in hours/days moves rarely), not on every CPU/memory sample. */
+export interface NodeHeadline {
+  version: string;
+  uptime: string;
+  /** "Intel Core i5-8500T", without (R)/(TM) and the "CPU @ …" tail; absent when unknown. */
+  cpuModel?: string;
+}
+
+export function nodeHeadline(s: NodeStatus): NodeHeadline {
+  return {
+    version: shortPveVersion(s.pveversion),
+    uptime: formatUptime(s.uptime),
+    ...(s.cpuinfo?.model ? { cpuModel: s.cpuinfo.model.replace(/\((R|TM)\)/gi, "").replace(/\s+CPU.*$/, "") } : {}),
+  };
+}
+
+export type RrdTimeframe = "hour" | "day" | "week" | "month" | "year";
+
+export function useNodeRrd(node: string | undefined, timeframe: RrdTimeframe = "hour"): UseQueryResult<NodeRrdPoint[]> {
+  return useQuery({
+    queryKey: qk.nodeRrd(node ?? "", timeframe),
+    queryFn: ({ signal }) =>
+      pve.get<NodeRrdPoint[]>(pvePath("nodes", node ?? "", "rrddata"), { timeframe, cf: "AVERAGE" }, signal),
+    enabled: !!node,
+    staleTime: 30_000,
+    refetchInterval: timeframe === "hour" ? 60_000 : 5 * 60_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Recent tasks of the whole cluster (running ones have no `endtime`/`status`). */
+const sortTasks = (d: PveTask[]): PveTask[] => [...d].sort((a, b) => (b.starttime ?? 0) - (a.starttime ?? 0));
+
+export function useClusterTasks({ interval = POLL_MS }: { interval?: number | false } = {}): UseQueryResult<PveTask[]> {
+  return useQuery({
+    queryKey: qk.clusterTasks,
+    queryFn: ({ signal }) => pve.get<PveTask[]>("cluster/tasks", undefined, signal),
+    refetchInterval: interval,
+    placeholderData: keepPreviousData,
+    // Stable, so the sort runs once per answer instead of on every render of every observer.
+    select: sortTasks,
+  });
+}
+
+export interface NodeTasksParams {
+  limit?: number;
+  start?: number;
+  errors?: boolean;
+  vmid?: number;
+  typefilter?: string;
+  source?: "archive" | "active" | "all";
+}
+
+/** Task history of one node (paged, filterable). */
+export function useNodeTasks(node: string | undefined, params: NodeTasksParams = {}): UseQueryResult<PveTask[]> {
+  return useQuery({
+    queryKey: qk.nodeTasks(node ?? "", { ...params }),
+    queryFn: ({ signal }) =>
+      pve.get<PveTask[]>(pvePath("nodes", node ?? "", "tasks"), { source: "all", ...params }, signal),
+    enabled: !!node,
+    refetchInterval: SLOW_POLL_MS,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSensors(): UseQueryResult<Sensors> {
+  const me = useSession();
+  return useQuery({
+    queryKey: qk.sensors,
+    queryFn: ({ signal }) => app.get<Sensors>("host/sensors", signal),
+    enabled: !!me?.features.sensors,
+    refetchInterval: SLOW_POLL_MS,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Temperature history PocketPVE samples itself (Proxmox keeps none). */
+export function useTempHistory(timeframe: string, enabled = true): UseQueryResult<TempHistory> {
+  const me = useSession();
+  return useQuery({
+    queryKey: [...qk.sensors, "history", timeframe],
+    queryFn: ({ signal }) => app.get<TempHistory>(`host/sensors/history?timeframe=${encodeURIComponent(timeframe)}`, signal),
+    enabled: enabled && !!me?.features.sensors,
+    staleTime: 30_000,
+    refetchInterval: timeframe === "hour" || timeframe === "day" ? 60_000 : 5 * 60_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Whether the host needs a reboot (newer kernel installed, or Debian's reboot-required flag). */
+export function useRebootRequired(): UseQueryResult<RebootStatus> {
+  const me = useSession();
+  return useQuery({
+    queryKey: qk.rebootRequired,
+    queryFn: ({ signal }) => app.get<RebootStatus>("host/reboot-required", signal),
+    enabled: !!me,
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function isRunningTask(t: PveTask): boolean {
+  // Observed on PVE 9.2: nodes/{node}/tasks (source=active|all) lists a running task with
+  // status "RUNNING"; cluster/tasks lists it without a status.
+  return !t.endtime && (!t.status || t.status === "RUNNING");
+}
+export function isFailedTask(t: PveTask): boolean {
+  return !!t.status && t.status !== "OK" && t.status !== "RUNNING" && !/^WARNINGS/i.test(t.status);
+}
+/** Console sessions are tasks in PVE; they are noise in "what went wrong" summaries. */
+export function isConsoleTask(t: Pick<PveTask, "type">): boolean {
+  return t.type === "vncproxy" || t.type === "vncshell" || t.type === "spiceproxy" || t.type === "termproxy";
+}

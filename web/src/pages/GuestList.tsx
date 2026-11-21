@@ -1,0 +1,325 @@
+import { Ellipsis, Lock, Plus, SearchX, ShieldCheck } from "lucide-react";
+import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
+import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
+import { NewGuestSheet } from "../components/guest/NewGuestSheet.tsx";
+import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
+import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
+import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
+import { useLongPress } from "../lib/hooks.ts";
+import type { GuestResource } from "../lib/pve-types.ts";
+import { useGuests, useSession } from "../lib/queries.ts";
+import { useIsCluster } from "../lib/cluster-queries.ts";
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  ErrorState,
+  Freshness,
+  IconButton,
+  ListRow,
+  Meter,
+  Page,
+  SearchInput,
+  Select,
+  SkeletonRows,
+  StatusDot,
+  TagList,
+} from "../components/ui/index.ts";
+import { useTagStyle, type TagStyle } from "../lib/tag-colors.ts";
+
+type Filter = "all" | "running" | "stopped" | "qemu" | "lxc";
+type Sort = "name" | "vmid" | "cpu" | "mem";
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "running", label: "Running" },
+  { value: "stopped", label: "Stopped" },
+  { value: "qemu", label: "VMs" },
+  { value: "lxc", label: "CTs" },
+];
+const SORTS: { value: Sort; label: string }[] = [
+  { value: "name", label: "Name" },
+  { value: "vmid", label: "ID" },
+  { value: "cpu", label: "CPU" },
+  { value: "mem", label: "Memory" },
+];
+const isFilter = (v: string | null): v is Filter => FILTERS.some((f) => f.value === v);
+const isSort = (v: string | null): v is Sort => SORTS.some((s) => s.value === v);
+
+function matches(g: GuestResource, f: Filter): boolean {
+  switch (f) {
+    case "running":
+      return isRunning(g);
+    case "stopped":
+      return !isRunning(g);
+    case "qemu":
+    case "lxc":
+      return g.type === f;
+    default:
+      return true;
+  }
+}
+
+function MiniMetric({ label, value, warnAt, critAt }: { label: string; value: number | undefined; warnAt: number; critAt: number }) {
+  return (
+    <div className="flex items-center gap-1">
+      <span className="w-[26px] text-left text-2xs text-fg-3">{label}</span>
+      <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className="w-8 shrink-0" />
+      <span className="num w-9 text-right text-xs text-fg">{formatPercent(value)}</span>
+    </div>
+  );
+}
+
+interface RowProps {
+  g: GuestResource;
+  isProtected: boolean;
+  onMore: (id: string) => void;
+  /** Show the node name (clusters). */
+  showNode?: boolean;
+  tagStyle: TagStyle;
+}
+
+const GuestRow = memo(
+  function GuestRow({ g, isProtected, onMore, showNode, tagStyle }: RowProps) {
+    const running = isRunning(g);
+    const name = guestName(g);
+    const tags = parseTags(g.tags);
+    const ipTags = tags.filter(isIpTag);
+    const labelTags = tags.filter((t) => !isIpTag(t));
+    const press = useLongPress(() => onMore(g.id));
+    return (
+      <ListRow
+        className="row-cv row-cv-guest"
+        to={guestPath(g)}
+        pressProps={press}
+        leading={<StatusDot status={g.status ?? "unknown"} />}
+        title={
+          <span className="flex items-center gap-1.5">
+            <span className="truncate">{name}</span>
+            {isProtected && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
+            {g.lock && <Lock size={13} className="shrink-0 text-warn" aria-label={`locked: ${g.lock}`} />}
+          </span>
+        }
+        subtitle={
+          <span className="block text-xs leading-[18px]">
+            <span className="flex items-center gap-1.5 overflow-hidden">
+              <span className="num shrink-0 text-fg-2">
+                {GUEST_KIND[g.type].short} {g.vmid}
+                {showNode && <span className="font-mono text-fg-3"> {"·"} {g.node}</span>}
+                {running && g.uptime ? <span className="text-fg-3"> {"·"} {formatUptime(g.uptime, true)}</span> : null}
+              </span>
+              <TagList tags={ipTags} inline />
+            </span>
+            {labelTags.length > 0 && <TagList tags={labelTags} tagStyle={tagStyle} className="mt-0.5" />}
+          </span>
+        }
+        trailing={
+          running ? (
+            <div className="space-y-1.5">
+              <MiniMetric label="cpu" value={g.cpu} warnAt={0.8} critAt={0.95} />
+              <MiniMetric label="mem" value={ratio(g.mem, g.maxmem)} warnAt={0.85} critAt={0.95} />
+            </div>
+          ) : (
+            <span className="text-xs text-fg-3">{g.template ? "template" : (g.status ?? "unknown")}</span>
+          )
+        }
+        action={
+          <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={20} />} onClick={() => onMore(g.id)} />
+        }
+      />
+    );
+  },
+  (a, b) =>
+    a.isProtected === b.isProtected &&
+    a.onMore === b.onMore &&
+    a.showNode === b.showNode &&
+    a.tagStyle === b.tagStyle &&
+    a.g.node === b.g.node &&
+    a.g.id === b.g.id &&
+    a.g.status === b.g.status &&
+    a.g.name === b.g.name &&
+    a.g.cpu === b.g.cpu &&
+    a.g.mem === b.g.mem &&
+    a.g.maxmem === b.g.maxmem &&
+    a.g.tags === b.g.tags &&
+    a.g.lock === b.g.lock &&
+    a.g.template === b.g.template &&
+    // uptime ticks every poll; only its rendered text matters
+    formatUptime(a.g.uptime, true) === formatUptime(b.g.uptime, true),
+);
+
+export default function GuestList() {
+  const guests = useGuests();
+  const cluster = useIsCluster();
+  const me = useSession();
+  const tagStyle = useTagStyle();
+  const [params, setParams] = useSearchParams();
+  const [sheetId, setSheetId] = useState<string | undefined>();
+  const [creating, setCreating] = useState(false);
+
+  // Typed text is local; `?q=` follows after a pause or on blur (one router update, not one per key).
+  const [q, setQ, flushQ] = useDebouncedUrlParam("q");
+  const fParam = params.get("f");
+  const f: Filter = isFilter(fParam) ? fParam : "all";
+  const sParam = params.get("sort");
+  const sort: Sort = isSort(sParam) ? sParam : "name";
+  const tag = params.get("tag") ?? "";
+  const dq = useDeferredValue(q);
+
+  // Filter state lives in the URL (shareable, survives back) without adding history
+  // entries or resetting scroll.
+  const setParam = useCallback(
+    (key: string, value: string, fallback: string) => {
+      setParams(
+        () => {
+          const next = latestParams();
+          if (!value || value === fallback) next.delete(key);
+          else next.set(key, value);
+          return next;
+        },
+        { replace: true, preventScrollReset: true },
+      );
+    },
+    [setParams],
+  );
+
+  const all = guests.data;
+  const protectedSet = useMemo(() => new Set(me?.protectedVmids ?? []), [me?.protectedVmids]);
+
+  const tagOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of all ?? []) for (const t of parseTags(g.tags)) if (!isIpTag(t)) set.add(t);
+    if (tag) set.add(tag);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [all, tag]);
+
+  const counts = useMemo(() => {
+    const c: Record<Filter, number> = { all: 0, running: 0, stopped: 0, qemu: 0, lxc: 0 };
+    for (const g of all ?? []) for (const x of FILTERS) if (matches(g, x.value)) c[x.value]++;
+    return c;
+  }, [all]);
+
+  const shown = useMemo(() => {
+    const needle = dq.trim().toLowerCase();
+    const list = (all ?? []).filter((g) => {
+      if (!matches(g, f)) return false;
+      const tags = parseTags(g.tags);
+      if (tag && !tags.includes(tag)) return false;
+      if (!needle) return true;
+      return (
+        guestName(g).toLowerCase().includes(needle) ||
+        String(g.vmid).includes(needle) ||
+        (cluster && g.node.toLowerCase().includes(needle)) ||
+        tags.some((t) => t.toLowerCase().includes(needle))
+      );
+    });
+    const byName = (a: GuestResource, b: GuestResource) =>
+      guestName(a).localeCompare(guestName(b), undefined, { numeric: true }) || a.vmid - b.vmid;
+    switch (sort) {
+      case "vmid":
+        return list.sort((a, b) => a.vmid - b.vmid);
+      case "cpu":
+        return list.sort((a, b) => (b.cpu ?? 0) - (a.cpu ?? 0) || byName(a, b));
+      case "mem":
+        return list.sort((a, b) => (b.mem ?? 0) - (a.mem ?? 0) || byName(a, b));
+      default:
+        return list.sort(byName);
+    }
+  }, [all, dq, f, tag, sort, cluster]);
+
+  const onMore = useCallback((id: string) => setSheetId(id), []);
+  const sheetGuest = useMemo(() => all?.find((g) => g.id === sheetId), [all, sheetId]);
+  const filtered = q !== "" || f !== "all" || tag !== "";
+
+  const clear = () => {
+    setQ("");
+    setParams({}, { replace: true, preventScrollReset: true });
+  };
+
+  return (
+    <Page
+      title="Guests"
+      subtitle={
+        all ? (
+          <span className="num">
+            {filtered ? `${shown.length} of ${all.length}` : `${all.length} guests`}
+            {guests.isError && (
+              <>
+                {" · "}
+                <Freshness updatedAt={guests.dataUpdatedAt} stale />
+              </>
+            )}
+          </span>
+        ) : undefined
+      }
+      flush
+      actions={<IconButton label="New guest" icon={<Plus size={22} />} onClick={() => setCreating(true)} />}
+      toolbar={
+        <div className="space-y-2 pb-2">
+          <div className="flex items-center gap-2 px-gutter">
+            <SearchInput
+              value={q}
+              onChange={setQ}
+              onBlur={flushQ}
+              placeholder="Name, ID or tag"
+              label="Search guests"
+              className="min-w-0 flex-1"
+            />
+            <Select
+              compact
+              label="Sort by"
+              value={sort}
+              onChange={(v) => setParam("sort", v, "name")}
+              options={SORTS.map((s) => ({ value: s.value, label: `By ${s.value === "name" || s.value === "mem" ? s.label.toLowerCase() : s.label}` }))}
+              className="w-[116px] shrink-0"
+            />
+          </div>
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter py-0.5">
+            {FILTERS.map((x) => (
+              <Chip key={x.value} selected={f === x.value} count={all ? counts[x.value] : undefined} onClick={() => setParam("f", x.value, "all")}>
+                {x.label}
+              </Chip>
+            ))}
+            {tagOptions.length > 0 && <span className="h-5 w-px shrink-0 bg-line-strong" aria-hidden />}
+            {tagOptions.length > 0 && (
+              <Select
+                compact
+                label="Filter by tag"
+                value={tag}
+                onChange={(v) => setParam("tag", v, "")}
+                options={[{ value: "", label: "Any tag" }, ...tagOptions.map((t) => ({ value: t, label: `Tag: ${t}` }))]}
+                className="w-[132px] shrink-0"
+              />
+            )}
+          </div>
+        </div>
+      }
+    >
+      {!all ? (
+        guests.isError ? (
+          <ErrorState error={guests.error} onRetry={() => void guests.refetch()} retrying={guests.isFetching} />
+        ) : (
+          <Card pad="none" className="mx-gutter mt-3">
+            <SkeletonRows count={8} />
+          </Card>
+        )
+      ) : shown.length === 0 ? (
+        <EmptyState
+          icon={<SearchX size={22} aria-hidden />}
+          title={all.length === 0 ? "No guests on this host" : "No guest matches"}
+          description={all.length === 0 ? undefined : "Try another search or clear the filters."}
+          action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined}
+        />
+      ) : (
+        <Card pad="none" className="rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t">
+          {shown.map((g) => (
+            <GuestRow key={g.id} g={g} isProtected={protectedSet.has(g.vmid)} onMore={onMore} showNode={cluster} tagStyle={tagStyle} />
+          ))}
+        </Card>
+      )}
+      <GuestActionSheet guest={sheetGuest} onClose={() => setSheetId(undefined)} />
+      <NewGuestSheet open={creating} onClose={() => setCreating(false)} />
+    </Page>
+  );
+}

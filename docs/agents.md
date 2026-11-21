@@ -1,0 +1,291 @@
+# AI agents and bots
+
+PocketPVE can give an LLM agent (Claude Code, Claude Desktop, an n8n flow, a Telegram or
+"hermes"-style homelab bot) access to your Proxmox hosts **without handing it a Proxmox
+root token**. The agent gets a PocketPVE agent token instead. That token is limited to what
+you choose, it is checked by the same server guards as the app, it waits for your approval
+on a phone before anything risky runs, and everything it does is in the activity log.
+
+There are two ways in, with the same token and the same rules:
+
+- **MCP** (`POST /api/mcp`, Streamable HTTP): for MCP clients such as Claude Code and
+  Claude Desktop. The tools are listed [below](#mcp-tools).
+- **REST** (`/api/...` with `Authorization: Bearer ppa_…`): for scripts and bots. It is
+  the app's own API ([app-api.md](app-api.md)), restricted to the routes listed under
+  [What a token can reach](#what-a-token-can-reach).
+
+**No shell.** There is no tool or route that runs a command. Agent tokens can never open a
+console, a node shell, the upgrade terminal, a VNC or SPICE session, the QEMU monitor,
+`sendkey`, the guest agent (`agent/exec`, `file-read`, `file-write`, passwords),
+`nodes/<node>/execute`, backup file-restore, or Proxmox users, API tokens and ACLs (`access/*`).
+This holds for every scope, admin included, and cannot be switched on.
+
+## Setup
+
+1. In PocketPVE open **Settings > Agents > New token**.
+2. Give it a name the agent will be known by ("hermes", "claude"), pick a scope
+   ([Scopes](#scopes)), and optionally an expiry, the hosts and guests it may use, a rate
+   limit and which actions need your approval ([Approvals](#approvals)).
+3. Copy the token. **It is shown once**: PocketPVE keeps only a hash of it. The same screen
+   shows ready-made MCP snippets with your server's address filled in.
+4. Turn on push notifications on your phone (Settings > Notifications), or a notification
+   channel (ntfy, Telegram, Gotify, email, webhook), so approval requests reach you. They go
+   to every enabled channel as critical, whatever its minimum severity is set to.
+
+In the examples below, `https://pocket.example.com` is your PocketPVE address and
+`ppa_…` the token. Keep the token in an environment variable or a secret store, not in a
+file you commit.
+
+### Claude Code
+
+```sh
+claude mcp add --transport http pocketpve https://pocket.example.com/api/mcp \
+  --header "Authorization: Bearer $POCKETPVE_TOKEN"
+```
+
+(add `--scope user` to have it in every project).
+
+Or in a project's `.mcp.json` (Claude Code expands `${VAR}` from the environment; use your own
+variable name, not one of Claude's own credential variables):
+
+```json
+{
+  "mcpServers": {
+    "pocketpve": {
+      "type": "http",
+      "url": "https://pocket.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer ${POCKETPVE_TOKEN}" }
+    }
+  }
+}
+```
+
+Then ask, for example, "which of my guests are stopped?" or "snapshot CT 112 before I
+upgrade it".
+
+### Claude Desktop
+
+Use the `mcp-remote` bridge (needs Node.js). It connects from your own computer, so a
+PocketPVE on your LAN or tailnet works. In `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "pocketpve": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://pocket.example.com/api/mcp", "--header", "Authorization:${POCKETPVE_AUTH}"],
+      "env": { "POCKETPVE_AUTH": "Bearer ppa_…" }
+    }
+  }
+}
+```
+
+(`Authorization:${…}` without a space, with the space inside the variable: Claude Desktop
+does not escape spaces in `args`.) Restart Claude Desktop afterwards.
+
+### Any other MCP client
+
+- Transport: **Streamable HTTP**, URL `https://pocket.example.com/api/mcp`.
+- Header: `Authorization: Bearer ppa_…`.
+- The server is stateless and answers JSON (no SSE stream, no session id); `GET` and
+  `DELETE` on the endpoint answer `405`. Each POST is checked on its own, so a revoked token
+  stops working on its next call.
+
+### Plain HTTP (curl)
+
+```sh
+export PP=https://pocket.example.com
+export AUTH="Authorization: Bearer $POCKETPVE_TOKEN"
+
+# Who am I, and which hosts can I use?
+curl -s -H "$AUTH" $PP/api/agent/me
+
+# Guests on the first host (X-PocketPVE-Host picks another one)
+curl -s -H "$AUTH" "$PP/api/pve/cluster/resources?type=vm"
+
+# Start CT 112 on node pve (no CSRF header is needed with a Bearer token)
+curl -s -H "$AUTH" -X POST $PP/api/pve/nodes/pve/lxc/112/status/start
+# -> "UPID:pve:…"  (the task id), or, when it needs approval:
+# -> 202 {"approvalId":"Xy…","status":"pending","expiresAt":…,"message":"Waiting for the owner…"}
+
+# Wait (up to 60 s per call) for the owner's decision
+curl -s -H "$AUTH" "$PP/api/agent/approvals/Xy…?wait=60"
+# -> {"status":"executed","result":{"status":200,"upid":"UPID:pve:…"}, …}
+```
+
+Request bodies are JSON (`-H 'content-type: application/json' -d '{"snapname":"pre-upgrade"}'`).
+
+### Example: a homelab bot (Telegram, "hermes")
+
+A bot that answers "reboot jellyfin" in a Telegram chat, without ever holding a Proxmox
+credential:
+
+```python
+import os, time, requests
+
+PP = "https://pocket.example.com"
+H = {"Authorization": f"Bearer {os.environ['POCKETPVE_TOKEN']}"}
+
+def guest(name):
+    rows = requests.get(f"{PP}/api/pve/cluster/resources?type=vm", headers=H).json()
+    return next(r for r in rows if r.get("name") == name)
+
+def reboot(name, say):
+    g = guest(name)
+    r = requests.post(f"{PP}/api/pve/nodes/{g['node']}/{g['type']}/{g['vmid']}/status/reboot", headers=H)
+    if r.status_code == 202:
+        a = r.json()
+        say(f"Asked the owner to approve rebooting {name}…")
+        while True:
+            a = requests.get(f"{PP}/api/agent/approvals/{a['approvalId']}?wait=60", headers=H).json()
+            if a["status"] not in ("pending", "approved"):
+                break
+        if a["status"] != "executed":
+            return say(f"Not rebooted: {a['status']}")
+        upid = a["result"]["upid"]
+    elif r.ok:
+        upid = r.json()
+    else:
+        return say(f"Refused: {r.json()['message']}")
+    say(f"Rebooting {name} (task {upid})")
+```
+
+Your phone gets "Agent 'hermes' wants to reboot CT 112 jellyfin on proxmox"; you approve or
+deny it in the app. The bot never retries a refused or denied action on its own.
+
+## Scopes
+
+| Scope | May |
+|---|---|
+| `read` | Status, metrics (RRD), tasks and task logs, syslog, guest configs and snapshots, storage contents, alerts, the overview and storage forecasts. Only an allowlist of read paths ([`READ_PATHS`](../server/src/agents/policy.ts)); anything else needs `admin`. |
+| `operate` | `read`, plus start, shut down, reboot and resume a guest, create a snapshot, back up now (named guests, snapshot mode, never removing or pruning old backups), acknowledge and snooze alerts. |
+| `admin` | Also hard stop, suspend and reset a guest, and everything the app can do through the API, still under every server guard (`READ_ONLY`, `PROTECTED_VMIDS`, the management-interface guard, no `access/*` writes) and never the things under [No shell](#ai-agents-and-bots). |
+
+An action PocketPVE does not know is treated as `admin`, and needs approval.
+
+## Limits per token
+
+- **Expiry** (optional). An expired token is refused like a revoked one.
+- **Hosts**: every host, or a list. Routes that span every host (`/api/overview`,
+  `/api/activity`) are refused to a token limited to some hosts; `GET /api/alerts` lists
+  only its hosts' alerts.
+- **Guests**: every guest, or a list of VMIDs and/or Proxmox tags (a guest with any listed
+  tag is in). Guest paths of other guests are refused, guest listings
+  (`cluster/resources`, `nodes/<node>/qemu|lxc`, task lists, storage contents) leave them
+  out, and a write that cannot be shown to touch only allowed guests (a node-wide action,
+  `vzdump --all`, a pool) is refused. `/api/overview` is refused to it; `GET /api/alerts`
+  leaves out alerts about other guests, and it cannot acknowledge, snooze or dismiss
+  alerts (which guest an alert action is about is not known before it runs).
+- **Rate limit**: requests a minute (default 60; an MCP call counts once, whatever the
+  tool does inside). Over it: `429` with `Retry-After`.
+
+## Approvals
+
+Each token has a policy of which kinds of action wait for the owner. The defaults:
+
+| Waits for approval | Runs at once |
+|---|---|
+| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply, firewall changes, host power (reboot/shutdown, stop all, Wake-on-LAN), any other change | start, snapshot create, back up now, alert acknowledge/snooze, every read |
+
+You can change it per token in Settings > Agents. Then:
+
+1. The agent's call passes every check first (scope, limits, the Proxmox guards). A request
+   that would be refused anyway is refused, not queued.
+2. It is answered `202 { approvalId, status: "pending", expiresAt, message }`, and your
+   devices get a push: "Agent 'hermes' wants to reboot CT 112 jellyfin on proxmox". The
+   Approvals screen (a badge on Home, and Settings > Agents) shows it with its method,
+   path and the names of its parameters.
+3. **Approve** runs the stored request, exactly as it was sent (method, path, query, body,
+   host), once, as the token that asked, through every guard again, and records the task
+   UPID. **Deny** drops it. Nobody deciding within the token's timeout (15 minutes by
+   default) expires it. Revoking the token cancels its pending requests.
+4. The agent polls `GET /api/agent/approvals/:id` (`?wait=N` long-polls up to 60 s) and gets
+   `pending`, `approved` (running), `executed` (with `result.upid`), `failed` (with
+   `result.message`), `denied`, `expired` or `cancelled`. It cannot make a request run, and
+   cannot see another token's requests.
+
+Pending requests live in memory: a server restart drops them (they never run). A token may
+have at most 10 pending at once.
+
+## What a token can reach
+
+Default deny: a route is open to tokens only when listed here (`ROUTES` in
+`server/src/agents/service.ts`).
+
+| Route | Scope |
+|---|---|
+| `GET /api/agent/me`, `GET /api/agent/approvals`, `GET /api/agent/approvals/:id` | any |
+| `POST /api/mcp` | any (each tool checks its own) |
+| `GET /api/pve/*` | read paths: any; others: admin |
+| `POST/PUT/DELETE /api/pve/*` | by action (see [Scopes](#scopes)) |
+| `GET /api/alerts`, `/api/forecast/storage`, `/api/host/sensors`, `/api/host/reboot-required`, `/api/hosts/:id/status` | read |
+| `POST /api/alerts/ack`, `unack`, `snooze`, `unsnooze` | operate |
+| `POST /api/alerts/dismiss`, `POST /api/hosts/:id/wake`, `GET /api/activity` | admin |
+| `GET /api/overview` | read (tokens for every host only) |
+
+Never: `/api/auth/*`, `/api/lock/*`, `/api/security/*` (passkeys, TOTP, OIDC), the app lock,
+`/api/agents` and `/api/approvals` (tokens cannot make, change or approve tokens or
+requests), alert settings, push subscriptions and test pushes, `/api/console/*` and the
+console websockets, the lm-sensors install.
+
+## MCP tools
+
+| Tool | Scope | Does |
+|---|---|---|
+| `list_hosts` | read | Hosts the token may use, with their nodes |
+| `list_guests` | read | VMs and containers; filters `status`, `type`, `tag`, `search` |
+| `guest_status` | read | One guest's state, uptime, CPU, memory, disk, network, HA |
+| `guest_metrics` | read | Average and peak CPU, memory, network, disk IO over an hour, day or week |
+| `list_tasks` | read | Recent tasks, optionally one guest's or failed ones |
+| `task_log` | read | A task's status and log lines |
+| `list_alerts` | read | Open, acknowledged and snoozed alerts |
+| `ack_alert`, `snooze_alert` | operate | Acknowledge or snooze an alert |
+| `start_guest`, `shutdown_guest`, `reboot_guest` | operate | Power actions (UPID or "waiting for approval") |
+| `stop_guest` | admin | Hard stop |
+| `create_snapshot`, `list_snapshots` | operate / read | Snapshots |
+| `rollback_snapshot` | admin | Roll back to a snapshot |
+| `backup_guest`, `list_backups` | operate / read | Back up now (snapshot mode, keeps old backups); list archives |
+| `storage_status` | read | Storages with used/total and the fill forecast |
+| `node_status` | read | A node's CPU, memory, root disk, load, uptime, versions |
+| `approval_status` | read | A held request's state (`wait` up to 60 s) |
+
+Every tool is a REST call made inside the server as the same token, so it gets exactly the
+REST answer: a refusal is a tool error with the server's message, and a held action returns
+"Waiting for owner approval (id …). … Call approval_status …" with
+`structuredContent: { approvalId, status: "pending" }`.
+
+## Security model
+
+- **Least privilege.** Make one token per agent, with the smallest scope that works, an
+  expiry, and host and guest limits where you can. A read token cannot change anything.
+- **The same guards.** Tokens go through the same checks as the app: `READ_ONLY`,
+  `PROTECTED_VMIDS`, the management-interface guard, no Proxmox `access/*` writes, no
+  `nodes/<node>/execute`. An admin token cannot do anything your phone could not.
+- **A human in control.** Risky actions wait for you on your phone, and run only as they
+  were asked for, once.
+- **No shell, ever.** See [above](#ai-agents-and-bots). The MCP server has no command tool.
+- **Audit.** Everything an agent changes is in the activity log (Settings > Activity log),
+  with the token's name ("Rebooted CT 112 jellyfin on proxmox (agent “hermes”)"), as are
+  approval requests, approvals, denials, expiries, and tokens made, changed and revoked.
+  Request bodies are never logged.
+- **Making a token needs you, freshly.** Creating a token, or giving one more (a wider scope,
+  more hosts or guests, a higher rate limit, a later or no expiry, an action that no longer
+  waits for approval), needs a passkey or the password verified in the last 5 minutes, like
+  turning the app lock off; otherwise `403 { message: "Verify it is you first", need: "verify" }`.
+  A token outlives the session, so a stolen unlocked phone must not be able to mint one
+  quietly. Narrowing, renaming, revoking and deleting need no check. You are also notified
+  (push and every channel) when a token is created ("New agent token 'x' (operate) created
+  from Android Chrome"), its scope is raised, or it is revoked.
+- **Tokens outlive a password change.** Changing `APP_PASSWORD` or `SESSION_SECRET` ends
+  every session but not agent tokens: revoke them too if you think the app was misused.
+- **Revoking.** Settings > Agents > Revoke ends a token on its next request and cancels its
+  pending approvals. Delete removes it from the list. A lost or leaked token: revoke it.
+- **Storage.** `DATA_DIR/agents.json` (mode 600, written atomically) holds each token's
+  settings and an HMAC-SHA256 of the token with a random server pepper kept in the same file;
+  the token itself is never stored or logged. A damaged file stops the server (so a
+  revocation is never forgotten); delete it to remove every token.
+- **No CSRF exposure.** A request with `Authorization: Bearer` is authenticated by the token
+  alone, never by a cookie that came along, so it needs no `X-Requested-With`; a browser
+  cannot attach that header to a cross-site request.
+- **Transport.** Serve PocketPVE over HTTPS (or a tailnet) when an agent reaches it over a
+  network: the token is a password.

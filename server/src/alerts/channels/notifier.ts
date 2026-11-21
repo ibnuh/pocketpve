@@ -1,0 +1,313 @@
+/**
+ * Channel delivery: settings and secrets in `DATA_DIR/channels.json` (mode 600, atomic, apart
+ * from alerts.json so the alert settings routes can never return a secret), fan-out of the
+ * checker's notifications, test sends and the daily summary.
+ *
+ * Every channel runs on its own: a channel that throws, hangs or keeps failing never delays
+ * another one or the checker (`dispatch` returns at once; the checker never awaits it).
+ */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { writeAtomic } from "../store.ts";
+import type { Severity } from "../types.ts";
+import {
+  applyChannelPatch,
+  applyGlobalPatch,
+  CHANNEL_KINDS,
+  defaultChannel,
+  defaultChannelsData,
+  normalizeChannelsData,
+  publicChannels,
+  type ChannelKind,
+  type ChannelsData,
+  type LastResult,
+  type PublicChannels,
+  type StoredChannel,
+} from "./config.ts";
+import { DeliveryError, MAX_RETRIES, realSendDeps, scrub, sendOnce, withRetry, type Message, type SendDeps } from "./send.ts";
+import { buildSummary, localParts, summaryDue, type SummaryHost } from "./summary.ts";
+
+export const CHANNELS_FILE = "channels.json";
+/** More messages than this from one check go to a channel as one. */
+export const MAX_PER_CHECK = 3;
+export const SUMMARY_TICK_MS = 30_000;
+/** "Send test" (a channel or the summary): at most one per channel per TEST_GAP_MS, and TEST_BURST in TEST_WINDOW_MS overall. */
+export const TEST_GAP_MS = 5_000;
+export const TEST_BURST = 10;
+export const TEST_WINDOW_MS = 10 * 60_000;
+
+const rank = (s: Severity) => (s === "critical" ? 2 : 1);
+
+/** Does this channel want this message? */
+export function wants(ch: StoredChannel, m: Message): boolean {
+  if (m.kind === "resolve") {
+    // Recovery from "unreachable" always goes out, like the push.
+    if (!ch.sendResolved && m.alert?.rule !== "unreachable") return false;
+  }
+  return rank(m.severity) >= rank(ch.minSeverity);
+}
+
+/** Many messages at once become one (a host coming back with ten stopped guests). */
+export function batchFor(list: Message[]): Message[] {
+  if (list.length <= MAX_PER_CHECK) return list;
+  const shown = list.slice(0, 10).map((m) => `• ${m.title}`);
+  if (list.length > 10) shown.push(`… and ${list.length - 10} more`);
+  return [
+    {
+      kind: "batch",
+      severity: list.some((m) => m.severity === "critical" && m.kind !== "resolve") ? "critical" : "warning",
+      title: `${list.length} alert updates`,
+      body: shown.join("\n"),
+      path: "/alerts",
+    },
+  ];
+}
+
+export interface NotifierOptions {
+  dir: string;
+  send?: Partial<SendDeps>;
+  /** What the daily summary reports, per host. */
+  summarySource?: () => { hosts: SummaryHost[]; multi: boolean };
+  warn?: (message: string) => void;
+}
+
+export class Notifier {
+  readonly file: string;
+  data: ChannelsData;
+  /** False when the file exists but could not be read: nothing is saved over it. */
+  readonly writable: boolean;
+  private readonly deps: SendDeps;
+  private readonly warn: (m: string) => void;
+  private summarySource: NotifierOptions["summarySource"];
+  private chain: Promise<void> = Promise.resolve();
+  private timer: NodeJS.Timeout | null = null;
+  private summaryRunning = false;
+  private tests: { key: string; at: number }[] = [];
+  /** In-flight deliveries (tests wait for them). */
+  readonly inflight = new Set<Promise<void>>();
+
+  private constructor(file: string, data: ChannelsData, writable: boolean, opts: NotifierOptions) {
+    this.file = file;
+    this.data = data;
+    this.writable = writable;
+    this.deps = { ...realSendDeps(), ...opts.send };
+    this.warn = opts.warn ?? ((m) => console.warn(m));
+    this.summarySource = opts.summarySource;
+  }
+
+  static async open(opts: NotifierOptions): Promise<Notifier> {
+    const file = join(opts.dir, CHANNELS_FILE);
+    let text: string | null = null;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    if (text === null) return new Notifier(file, defaultChannelsData(), true, opts);
+    try {
+      const n = new Notifier(file, normalizeChannelsData(JSON.parse(text)), true, opts);
+      await n.save(); // mode 600 again, and fails early when the file became read-only
+      return n;
+    } catch (e) {
+      (opts.warn ?? console.warn)(`alerts: ${file} cannot be read (${(e as Error).name}); notification channels are off until it is fixed or moved away`);
+      return new Notifier(file, defaultChannelsData(), false, opts);
+    }
+  }
+
+  setSummarySource(source: NotifierOptions["summarySource"]) {
+    this.summarySource = source;
+  }
+
+  save(): Promise<void> {
+    if (!this.writable) return Promise.reject(new Error(`${CHANNELS_FILE} is damaged; fix it or move it away`));
+    const next = this.chain.then(() => writeAtomic(this.file, `${JSON.stringify(this.data, null, 1)}\n`));
+    this.chain = next.catch(() => {});
+    return next;
+  }
+
+  private saveQuietly() {
+    if (this.writable) void this.save().catch((e: Error) => this.warn(`alerts: cannot save ${CHANNELS_FILE}: ${e.message}`));
+  }
+
+  view(): PublicChannels {
+    return publicChannels(this.data);
+  }
+
+  /* -------------------------------------------------------------- settings */
+
+  async update(kind: ChannelKind, patch: unknown) {
+    const result = applyChannelPatch(kind, this.data.channels[kind] as StoredChannel<typeof kind>, patch);
+    if ("errors" in result) return result;
+    (this.data.channels as Record<ChannelKind, StoredChannel>)[kind] = result.channel as StoredChannel;
+    if (result.changed.length) await this.save();
+    return { view: this.view(), changed: result.changed };
+  }
+
+  /** Forgets the channel's settings and secrets. */
+  async remove(kind: ChannelKind) {
+    (this.data.channels as Record<ChannelKind, StoredChannel>)[kind] = defaultChannel(kind) as StoredChannel;
+    this.data.summary.channels = this.data.summary.channels.filter((k) => k !== kind);
+    await this.save();
+    return this.view();
+  }
+
+  async updateGlobal(patch: unknown, now = this.deps.now()) {
+    const result = applyGlobalPatch(this.data, patch);
+    if ("errors" in result) return result;
+    const before = this.data.summary;
+    this.data.appUrl = result.appUrl;
+    this.data.summary = result.summary;
+    // A summary turned on (or moved) to a time already past today starts tomorrow.
+    if (result.summary.enabled && (!before.enabled || before.time !== result.summary.time)) {
+      const { date, time } = localParts(now);
+      this.data.summaryLastDate = time >= result.summary.time ? date : this.data.summaryLastDate === date ? null : this.data.summaryLastDate;
+    }
+    if (result.changed.length) await this.save();
+    return { view: this.view(), changed: result.changed };
+  }
+
+  /* -------------------------------------------------------------- delivery */
+
+  private record(kind: ChannelKind | "summary", last: LastResult) {
+    if (kind === "summary") this.data.summaryLast = last;
+    else this.data.channels[kind].last = last;
+    this.saveQuietly();
+  }
+
+  /** One message on one channel, with retries (none for tests). Never throws. */
+  private async deliver(kind: ChannelKind, ch: StoredChannel, m: Message, retries = MAX_RETRIES): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await withRetry(() => sendOnce(kind, ch, m, this.data.appUrl, this.deps), { retries, sleep: this.deps.sleep });
+      return { ok: true };
+    } catch (e) {
+      const detail = scrub(e instanceof DeliveryError ? e.message : "internal error", ch);
+      if (!(e instanceof DeliveryError)) this.warn(`alerts: ${kind}: unexpected error while sending (${(e as Error)?.name ?? "error"})`);
+      return { ok: false, detail };
+    }
+  }
+
+  private track(p: Promise<void>) {
+    this.inflight.add(p);
+    void p.finally(() => this.inflight.delete(p));
+  }
+
+  /** Waits for the deliveries started so far (tests, shutdown). */
+  async idle(): Promise<void> {
+    while (this.inflight.size) await Promise.allSettled([...this.inflight]);
+  }
+
+  /** Channels that may send now: on and complete. */
+  private ready(kind: ChannelKind): StoredChannel | null {
+    const ch = this.data.channels[kind] as StoredChannel;
+    if (!ch.enabled) return null;
+    return ch;
+  }
+
+  /**
+   * Hands the checker's notifications to every enabled channel. Returns at once; each channel
+   * filters (severity, resolves), batches and sends on its own, in order.
+   */
+  dispatch(messages: readonly Message[]): void {
+    if (!messages.length) return;
+    for (const kind of CHANNEL_KINDS) {
+      let run: Promise<void>;
+      try {
+        const live = this.ready(kind);
+        if (!live) continue;
+        // A copy: a settings change while retrying does not mix two configurations.
+        const ch = structuredClone(live);
+        const list = batchFor(messages.filter((m) => wants(ch, m)));
+        if (!list.length) continue;
+        run = (async () => {
+          for (const m of list) {
+            const r = await this.deliver(kind, ch, m);
+            this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
+            if (!r.ok) this.warn(`alerts: ${kind} delivery failed: ${r.detail}`);
+          }
+        })().catch((e: unknown) => this.warn(`alerts: ${kind}: ${(e as Error)?.name ?? "error"}`));
+      } catch (e) {
+        this.warn(`alerts: ${kind}: cannot prepare the message (${(e as Error)?.name ?? "error"})`);
+        continue;
+      }
+      this.track(run);
+    }
+  }
+
+  /** Counts a test send; false (and nothing counted) when it comes too soon. */
+  allowTest(key: ChannelKind | "summary", now = this.deps.now()): boolean {
+    this.tests = this.tests.filter((t) => now - t.at < TEST_WINDOW_MS);
+    if (this.tests.length >= TEST_BURST || this.tests.some((t) => t.key === key && now - t.at < TEST_GAP_MS)) return false;
+    this.tests.push({ key, at: now });
+    return true;
+  }
+
+  /** "Send test": one attempt, enabled or not, so it can be tried before turning it on. */
+  async test(kind: ChannelKind): Promise<{ ok: boolean; detail?: string; missing?: string[] }> {
+    const ch = structuredClone(this.data.channels[kind] as StoredChannel);
+    const missing = publicChannels(this.data).channels.find((c) => c.kind === kind)?.missing ?? [];
+    if (missing.length) return { ok: false, missing };
+    const m: Message = {
+      kind: "test",
+      severity: "warning",
+      title: "PocketPVE test",
+      body: "This channel works: PocketPVE alerts will arrive here.",
+      path: "/settings#notifications",
+    };
+    const r = await this.deliver(kind, ch, m, 0);
+    this.record(kind, { at: this.deps.now(), ok: r.ok, test: true, ...(r.detail ? { detail: r.detail } : {}) });
+    return r;
+  }
+
+  /* -------------------------------------------------------------- daily summary */
+
+  /** Sends the summary to its channels. `test`: now, to every chosen channel that is complete, on or off. */
+  async sendSummary(test = false): Promise<{ sent: ChannelKind[]; failed: { kind: ChannelKind; detail: string }[]; skipped: ChannelKind[] }> {
+    const source = this.summarySource?.() ?? { hosts: [], multi: false };
+    const message = buildSummary(source.hosts, source.multi);
+    const view = publicChannels(this.data);
+    const sent: ChannelKind[] = [];
+    const failed: { kind: ChannelKind; detail: string }[] = [];
+    const skipped: ChannelKind[] = [];
+    await Promise.all(
+      this.data.summary.channels.map(async (kind) => {
+        const ch = structuredClone(this.data.channels[kind] as StoredChannel);
+        const pub = view.channels.find((c) => c.kind === kind);
+        if (pub?.missing.length || (!test && !ch.enabled)) return void skipped.push(kind);
+        const r = await this.deliver(kind, ch, message, test ? 0 : MAX_RETRIES);
+        if (r.ok) sent.push(kind);
+        else failed.push({ kind, detail: r.detail ?? "failed" });
+      }),
+    );
+    const at = this.deps.now();
+    this.record("summary", { at, ok: !failed.length && sent.length > 0, ...(failed.length ? { detail: failed.map((f) => `${f.kind}: ${f.detail}`).join(", ") } : !sent.length ? { detail: "no channel" } : {}), ...(test ? { test: true } : {}) });
+    return { sent, failed, skipped };
+  }
+
+  /** Sends today's summary when it is due. */
+  async tick(now = this.deps.now()): Promise<void> {
+    if (this.summaryRunning || !this.writable || !summaryDue(this.data.summary, this.data.summaryLastDate, now)) return;
+    this.summaryRunning = true;
+    try {
+      // Marked first: a crash while sending must not send it twice.
+      this.data.summaryLastDate = localParts(now).date;
+      await this.save();
+      const r = await this.sendSummary(false);
+      if (r.failed.length) this.warn(`alerts: daily summary failed on ${r.failed.map((f) => `${f.kind} (${f.detail})`).join(", ")}`);
+    } catch (e) {
+      this.warn(`alerts: daily summary: ${(e as Error).message}`);
+    } finally {
+      this.summaryRunning = false;
+    }
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.tick(), SUMMARY_TICK_MS);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}

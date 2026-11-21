@@ -1,0 +1,204 @@
+/**
+ * Agent API tokens and the approvals they wait for (docs/agents.md). Owner-side only: the
+ * token itself is shown once, right after it is made, and never stored in the browser.
+ */
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { app, request } from "./api.ts";
+
+export type Scope = "read" | "operate" | "admin";
+export const SCOPES: Scope[] = ["read", "operate", "admin"];
+
+export const SCOPE_TEXT: Record<Scope, { label: string; description: string }> = {
+  read: { label: "Read", description: "Status, metrics, tasks, alerts and logs. No changes." },
+  operate: { label: "Operate", description: "Read, plus start, shut down, reboot, snapshots, backups now and acknowledging alerts." },
+  admin: { label: "Admin", description: "Everything the app can do, under the same server guards. Never consoles, shells or security settings." },
+};
+
+export type ApprovalKey =
+  | "start"
+  | "stop"
+  | "shutdown"
+  | "reboot"
+  | "snapshot"
+  | "backup"
+  | "rollback"
+  | "delete"
+  | "restore"
+  | "network"
+  | "firewall"
+  | "nodePower"
+  | "alerts"
+  | "config";
+
+export const APPROVAL_TEXT: Record<ApprovalKey, { label: string; description?: string }> = {
+  start: { label: "Start" },
+  stop: { label: "Stop", description: "Hard stop and suspend" },
+  shutdown: { label: "Shut down" },
+  reboot: { label: "Reboot", description: "Also reset" },
+  snapshot: { label: "Create snapshot" },
+  backup: { label: "Back up now" },
+  rollback: { label: "Roll back a snapshot" },
+  delete: { label: "Delete", description: "Guests, snapshots and volumes" },
+  restore: { label: "Restore a backup" },
+  network: { label: "Network changes", description: "Edit, apply and revert" },
+  firewall: { label: "Firewall changes" },
+  nodePower: { label: "Host power", description: "Reboot or shut down a node, stop all, Wake-on-LAN" },
+  alerts: { label: "Alert actions", description: "Acknowledge, snooze, dismiss" },
+  config: { label: "Any other change", description: "Configuration, storage, services ..." },
+};
+
+export interface GuestLimit {
+  vmids: number[];
+  tags: string[];
+}
+
+export interface AgentToken {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: Scope;
+  hosts: string[] | null;
+  guests: GuestLimit | null;
+  ratePerMin: number;
+  approval: Record<ApprovalKey, boolean>;
+  approvalTimeoutMin: number;
+  createdAt: number;
+  expiresAt: number | null;
+  revokedAt: number | null;
+  lastUsedAt: number | null;
+  lastIp: string | null;
+  status: "active" | "expired" | "revoked";
+}
+
+export interface AgentsState {
+  tokens: AgentToken[];
+  hosts: { id: string; name: string }[];
+  scopes: Scope[];
+  approvalKeys: ApprovalKey[];
+  defaults: { approval: Record<ApprovalKey, boolean>; ratePerMin: number; approvalTimeoutMin: number };
+  pending: number;
+}
+
+export type TokenSettings = Pick<AgentToken, "name" | "scope" | "hosts" | "guests" | "ratePerMin" | "approval" | "approvalTimeoutMin" | "expiresAt">;
+
+export type ApprovalStatus = "pending" | "approved" | "executed" | "failed" | "denied" | "expired" | "cancelled";
+
+export interface Approval {
+  id: string;
+  tokenId: string;
+  tokenName: string;
+  hostId: string;
+  hostName: string;
+  action: string;
+  summary: string;
+  guest?: { type: "qemu" | "lxc"; vmid: number; name?: string };
+  node?: string;
+  paramKeys: string[];
+  method: string;
+  path: string;
+  status: ApprovalStatus;
+  createdAt: number;
+  expiresAt: number;
+  decidedAt: number | null;
+  result: { status: number; upid?: string; data?: unknown; message?: string } | null;
+}
+
+export const agentKeys = { tokens: ["agents"] as const, approvals: ["approvals"] as const };
+
+export function useAgents() {
+  return useQuery({ queryKey: agentKeys.tokens, queryFn: ({ signal }) => app.get<AgentsState>("agents", signal) });
+}
+
+/** Polls every 10 s while the app is visible (react-query pauses hidden tabs). */
+export function useApprovals() {
+  return useQuery({
+    queryKey: agentKeys.approvals,
+    queryFn: ({ signal }) => app.get<{ approvals: Approval[]; pending: number }>("approvals", signal),
+    refetchInterval: 10_000,
+  });
+}
+
+/** Requests waiting for the owner, for badges. */
+export function usePendingApprovals(): number {
+  return useApprovals().data?.pending ?? 0;
+}
+
+function useInvalidate() {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: agentKeys.tokens });
+    void qc.invalidateQueries({ queryKey: agentKeys.approvals });
+  };
+}
+
+export function useCreateToken() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (s: TokenSettings) => app.post<{ token: AgentToken; secret: string }>("agents", s),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateToken() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, settings }: { id: string; settings: Partial<TokenSettings> }) =>
+      request<AgentToken>("PUT", `/api/agents/${encodeURIComponent(id)}`, { body: settings }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRevokeToken() {
+  const invalidate = useInvalidate();
+  return useMutation({ mutationFn: (id: string) => app.post<AgentToken>(`agents/${encodeURIComponent(id)}/revoke`), onSuccess: invalidate });
+}
+
+export function useDeleteToken() {
+  const invalidate = useInvalidate();
+  return useMutation({ mutationFn: (id: string) => request<{ removed: boolean }>("DELETE", `/api/agents/${encodeURIComponent(id)}`), onSuccess: invalidate });
+}
+
+export function useDecideApproval() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: "approve" | "deny" }) => app.post<Approval>(`approvals/${encodeURIComponent(id)}/${decision}`),
+    onSuccess: invalidate,
+  });
+}
+
+/** Actions whose approval goes through a confirm step (they take something down or undo work). */
+export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|volume\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;
+
+/** "/api/pve/..." -> the MCP endpoint and config snippets for this origin. */
+export function mcpSnippets(origin: string, token: string) {
+  const url = `${origin}/api/mcp`;
+  return {
+    url,
+    claudeCode: `claude mcp add --transport http pocketpve ${url} --header "Authorization: Bearer ${token}"`,
+    json: JSON.stringify({ mcpServers: { pocketpve: { type: "http", url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2),
+    /** Claude Desktop speaks stdio to local servers: the mcp-remote bridge carries the header. */
+    desktop: JSON.stringify(
+      {
+        mcpServers: {
+          pocketpve: {
+            command: "npx",
+            args: ["-y", "mcp-remote", url, "--header", "Authorization:${POCKETPVE_AUTH}"],
+            env: { POCKETPVE_AUTH: `Bearer ${token}` },
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  };
+}
+
+/** Comma/space separated ids and tags from the guest-limit fields; null when both are empty. */
+export function parseGuestLimit(ids: string, tags: string): GuestLimit | null | { error: string } {
+  const idParts = ids.split(/[\s,;]+/).filter(Boolean);
+  const tagParts = tags.split(/[\s,;]+/).filter(Boolean);
+  if (!idParts.length && !tagParts.length) return null;
+  if (!idParts.every((p) => /^\d{3,9}$/.test(p))) return { error: "Guest ids are numbers like 104" };
+  if (!tagParts.every((t) => /^[A-Za-z0-9_.+-]{1,64}$/.test(t))) return { error: "Tags are letters, digits and _.+-" };
+  return { vmids: idParts.map(Number), tags: tagParts };
+}

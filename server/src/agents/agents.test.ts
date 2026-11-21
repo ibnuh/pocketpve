@@ -1,0 +1,651 @@
+import type { IncomingMessage } from "node:http";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createApp } from "../app.ts";
+import { loadConfig } from "../config.ts";
+import { createHostRegistry, makeHost } from "../hosts.ts";
+import type { Pve } from "../pve.ts";
+import { unavailable } from "../reboot.ts";
+import { signSession } from "../session.ts";
+import { AppLock } from "../auth/applock.ts";
+import type { ActivityInput } from "../activity/types.ts";
+import type { ActivityLog } from "../activity/log.ts";
+import { AgentStore, parseSettings, type TokenSettings } from "./tokens.ts";
+import { DEFAULT_APPROVAL, actionPolicy, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
+import type { AlertsDep } from "../routes/alerts.ts";
+
+const env = {
+  PVE_URL: "https://pve.test:8006",
+  PVE_TOKEN_ID: "root@pam!test",
+  PVE_TOKEN_SECRET: "secret",
+  APP_PASSWORD: "correct horse",
+  SESSION_SECRET: "0123456789abcdef".repeat(3),
+  PROTECTED_VMIDS: "103",
+};
+
+const UPID = "UPID:pve:0000ABCD:0000ABCD:65000000:vzstart:112:root@pam!test:";
+const RESOURCES = [
+  { type: "lxc", vmid: 112, name: "jellyfin", node: "pve", status: "stopped", tags: "media" },
+  { type: "qemu", vmid: 113, name: "nas", node: "pve", status: "running", tags: "storage" },
+  { type: "qemu", vmid: 103, name: "home", node: "pve", status: "running" },
+  { type: "storage", storage: "local", node: "pve", id: "storage/pve/local" },
+];
+
+const settings = (over: Partial<TokenSettings> = {}): TokenSettings => ({
+  name: "hermes",
+  scope: "operate",
+  hosts: null,
+  guests: null,
+  ratePerMin: 600,
+  approval: { ...DEFAULT_APPROVAL },
+  approvalTimeoutMin: 15,
+  expiresAt: null,
+  ...over,
+});
+
+function setup(extra: Record<string, string> = {}) {
+  const config = loadConfig({ ...env, ...extra });
+  const calls: string[] = [];
+  const pve: Pve = {
+    request: async (method, path, options) => {
+      calls.push(`${method} ${path}${options?.form ? ` [${options.form}]` : ""}`);
+      if (method === "GET" && path.startsWith("cluster/resources")) return { status: 200, data: RESOURCES };
+      if (method === "GET" && path === "nodes") return { status: 200, data: [{ node: "pve", status: "online" }] };
+      if (method === "GET") return { status: 200, data: { status: "running" } };
+      return { status: 200, data: UPID };
+    },
+    websocket: () => {
+      throw new Error("not used");
+    },
+    localNode: async () => "pve",
+    close: async () => {},
+  };
+  const events: ActivityInput[] = [];
+  const pushes: { title: string; body: string; url: string }[] = [];
+  const alerts = {
+    list: () => ({ open: [{ id: "default/guestStopped:qemu/113", host: "default", title: "nas stopped", url: "/guests/qemu/113?host=default" }], acknowledged: [], snoozed: [], recent: [], hosts: [{ id: "default" }] }),
+    act: async (id: string) => ({ alert: { id, title: "nas stopped" } }),
+    notify: (n: { title: string; body: string; url: string }) => pushes.push(n),
+    settings: () => ({}),
+    publicKey: () => "k",
+    devices: () => 0,
+    handledGuests: () => new Set<string>(),
+  } as unknown as AlertsDep;
+  const agentStore = AgentStore.memory();
+  // The owner's session verified a factor just now (sign-in); `stale` is one that did not.
+  const lock = new AppLock();
+  lock.verify("owner-sid");
+  const app = createApp({
+    config,
+    hosts: createHostRegistry(
+      config.hosts.map((h) =>
+        makeHost(h, { pve, rebootRequired: { read: async () => ({ ...unavailable(1), available: true, required: false, source: "api" }), invalidate: () => {} } }),
+      ),
+    ),
+    vnc: async () => ({ id: "0".repeat(32), password: "pw" }),
+    distDir: "/nonexistent",
+    agentStore,
+    alerts,
+    lock,
+    activity: { record: (e: ActivityInput) => events.push(e) } as unknown as ActivityLog,
+  });
+  const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "owner-sid")}`;
+  const staleCookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "stale-sid")}`;
+  const raw = (method: string, path: string, headers: Record<string, string>, body?: unknown) =>
+    app.request(
+      path,
+      { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) },
+      { incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+    );
+  /** As the owner's browser session. */
+  const owner = (method: string, path: string, body?: unknown) => raw(method, path, { cookie, "x-requested-with": "pocketpve" }, body);
+  /** As a session that has not verified a factor in the last 5 minutes. */
+  const stale = (method: string, path: string, body?: unknown) =>
+    raw(method, path, { cookie: staleCookie, "x-requested-with": "pocketpve", "user-agent": "Mozilla/5.0 (Linux; Android 15) Chrome/140.0" }, body);
+  /** As an agent token: no cookie, no CSRF header. */
+  const as = (secret: string) => (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+    raw(method, path, { authorization: `Bearer ${secret}`, ...headers }, body);
+  const token = async (over: Partial<TokenSettings> = {}) => {
+    const made = await agentStore.create(settings(over));
+    if ("error" in made) throw new Error(made.error);
+    return { ...made, call: as(made.secret) };
+  };
+  const writes = () => calls.filter((c) => !c.startsWith("GET"));
+  return { app, config, calls, writes, events, pushes, agentStore, owner, stale, lock, raw, as, token };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("token store", () => {
+  let dir = "";
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    dir = "";
+  });
+
+  it("keeps only an HMAC of the token, in a mode-600 file", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pp-agents-"));
+    const store = await AgentStore.open(dir);
+    const made = await store.create(settings());
+    if ("error" in made) throw new Error(made.error);
+    expect(made.secret).toMatch(/^ppa_[A-Za-z0-9_-]{43}$/);
+    const text = await readFile(join(dir, "agents.json"), "utf8");
+    expect(text).not.toContain(made.secret);
+    expect(text).not.toContain(made.secret.slice(8));
+    expect(text).toContain(made.token.hash);
+    expect((await stat(join(dir, "agents.json"))).mode & 0o777).toBe(0o600);
+    // A fresh process reads it back and still knows the token.
+    const again = await AgentStore.open(dir);
+    expect(again.verify(made.secret)?.id).toBe(made.token.id);
+    expect(again.verify(`${made.secret.slice(0, -1)}${made.secret.endsWith("A") ? "B" : "A"}`)).toBeNull();
+  });
+
+  it("refuses revoked, expired and malformed tokens", async () => {
+    const store = AgentStore.memory();
+    const a = await store.create(settings());
+    const b = await store.create(settings({ name: "short", expiresAt: Date.now() + 1000 }));
+    if ("error" in a || "error" in b) throw new Error("create");
+    expect(store.verify(a.secret)).not.toBeNull();
+    await store.revoke(a.token.id);
+    expect(store.verify(a.secret)).toBeNull();
+    expect(store.live(a.token.id)).toBeNull();
+    expect(store.verify(b.secret, Date.now() + 2000)).toBeNull();
+    expect(store.verify("ppa_short")).toBeNull();
+    expect(store.verify(a.secret.replace("ppa_", "ppb_"))).toBeNull();
+  });
+
+  it("checks settings", () => {
+    expect(parseSettings({ name: "" }, null, ["default"])).toHaveProperty("errors.name");
+    expect(parseSettings({ name: "x", scope: "root" }, null, ["default"])).toHaveProperty("errors.scope");
+    expect(parseSettings({ name: "x", hosts: ["nope"] }, null, ["default"])).toHaveProperty("errors.hosts");
+    expect(parseSettings({ name: "x", guests: { vmids: [], tags: [] } }, null, ["default"])).toHaveProperty("errors.guests");
+    expect(parseSettings({ name: "x", expiresAt: 1 }, null, ["default"])).toHaveProperty("errors.expiresAt");
+    expect(parseSettings({ name: "x", approval: { shell: false } }, null, ["default"])).toHaveProperty("errors.approval");
+    const ok = parseSettings({ name: " bot ", scope: "admin", guests: { vmids: [112], tags: ["Media"] }, approval: { start: true } }, null, ["default"]);
+    expect(ok).toMatchObject({ settings: { name: "bot", scope: "admin", guests: { vmids: [112], tags: ["media"] }, approval: { start: true, stop: true } } });
+  });
+});
+
+describe("policy", () => {
+  it("files actions under scopes and approval kinds, failing closed", () => {
+    expect(actionPolicy("guest.start")).toEqual({ scope: "operate", key: "start" });
+    expect(actionPolicy("guest.reboot")).toEqual({ scope: "operate", key: "reboot" });
+    expect(actionPolicy("guest.shutdown").scope).toBe("operate");
+    for (const a of ["guest.stop", "guest.suspend", "guest.reset"]) expect(actionPolicy(a).scope, a).toBe("admin");
+    expect(actionPolicy("snapshot.rollback").scope).toBe("admin");
+    expect(actionPolicy("pve.write")).toEqual({ scope: "admin", key: "config" });
+    expect(actionPolicy("guest.agent")).toEqual({ scope: "admin", key: "config" });
+    for (const a of ["guest.stop", "guest.reboot", "guest.shutdown", "guest.delete", "guest.restore", "snapshot.rollback", "snapshot.delete", "volume.delete", "node.network-apply", "guest.firewall", "node.reboot", "node.stopall", "pve.write"])
+      expect(needsApproval(DEFAULT_APPROVAL, a), a).toBe(true);
+    for (const a of ["guest.start", "snapshot.create", "backup.create", "alert.ack"]) expect(needsApproval(DEFAULT_APPROVAL, a), a).toBe(false);
+  });
+
+  it("never lets a token near consoles, shells, command execution or Proxmox users", () => {
+    for (const p of [
+      "nodes/pve/termproxy",
+      "nodes/pve/vncshell",
+      "nodes/pve/qemu/100/vncproxy",
+      "nodes/pve/lxc/100/termproxy",
+      "nodes/pve/qemu/100/vncwebsocket",
+      "nodes/pve/qemu/100/spiceproxy",
+      "nodes/pve/qemu/100/monitor",
+      "nodes/pve/qemu/100/sendkey",
+      "nodes/pve/qemu/100/agent/exec",
+      "nodes/pve/qemu/100/agent/file-read",
+      "nodes/pve/execute",
+      "nodes/pve/storage/pbs/file-restore/download",
+      "access/users",
+      "ACCESS/ticket",
+    ])
+      expect(pveForbidden(p.split("/")), p).not.toBeNull();
+    expect(pveForbidden("nodes/pve/qemu/100/status/start".split("/"))).toBeNull();
+  });
+
+  it("keeps read tokens to status, metrics, tasks and logs", () => {
+    for (const p of ["cluster/resources", "nodes/pve/status", "nodes/pve/tasks/UPID:x/log", "nodes/pve/lxc/112/rrddata", "nodes/pve/qemu/100/snapshot", "nodes/pve/storage/local/content", "nodes/pve/syslog"])
+      expect(isReadPath(p.split("/")), p).toBe(true);
+    for (const p of ["nodes/pve/subscription", "nodes/pve/qemu/100/cloudinit/dump", "nodes/pve/report", "cluster/config/join"]) expect(isReadPath(p.split("/")), p).toBe(false);
+  });
+
+  it("finds the guests a request acts on", () => {
+    expect(guestTargets("POST", "nodes/pve/lxc/112/status/stop".split("/"), {})).toEqual({ kind: "guests", vmids: [112] });
+    expect(guestTargets("POST", "nodes/pve/vzdump".split("/"), { vmid: "112,113" })).toEqual({ kind: "guests", vmids: [112, 113] });
+    expect(guestTargets("POST", "nodes/pve/vzdump".split("/"), { all: "1" })).toEqual({ kind: "unknown" });
+    expect(guestTargets("POST", "nodes/pve/stopall".split("/"), {})).toEqual({ kind: "unknown" });
+    expect(guestTargets("GET", "cluster/resources".split("/"), {})).toEqual({ kind: "none" });
+  });
+
+  it("keeps operate backups harmless", () => {
+    expect(vzdumpRefusal({ vmid: "112", mode: "snapshot", remove: "0" }, "operate")).toBeNull();
+    expect(vzdumpRefusal({ vmid: "112", "prune-backups": "keep-last=0" }, "operate")).not.toBeNull();
+    expect(vzdumpRefusal({ vmid: "112", mode: "stop" }, "operate")).not.toBeNull();
+    expect(vzdumpRefusal({ all: "1" }, "operate")).not.toBeNull();
+    expect(vzdumpRefusal({ vmid: "112", script: "/x" }, "admin")).not.toBeNull();
+  });
+
+  it("filters listings to the allowed guests", () => {
+    const allowed = (id: number) => id === 112;
+    expect((filterListing(["cluster", "resources"], RESOURCES, allowed) as unknown[]).length).toBe(2); // 112 and the storage
+    const tasks = [{ id: "112" }, { id: "113" }, { id: "" }];
+    expect(filterListing(["cluster", "tasks"], tasks, allowed)).toEqual([{ id: "112" }, { id: "" }]);
+  });
+});
+
+describe("Bearer authentication", () => {
+  it("answers a valid token without a cookie or CSRF header, and records last use", async () => {
+    const t = setup();
+    const { call, token } = await t.token({ scope: "read" });
+    const res = await call("GET", "/api/pve/cluster/resources");
+    expect(res.status).toBe(200);
+    expect(token.lastUsedAt).not.toBeNull();
+    expect(token.lastIp).toBe("10.0.0.9");
+  });
+
+  it("is token-only: a bad token is 401 even with a valid session cookie", async () => {
+    const t = setup();
+    const res = await t.raw("GET", "/api/pve/version", { authorization: "Bearer ppa_" + "x".repeat(43), cookie: `pp_session=${signSession(t.config.sessionKey)}` });
+    expect(res.status).toBe(401);
+  });
+
+  it("is 401 for a revoked token", async () => {
+    const t = setup();
+    const { call, token } = await t.token();
+    expect((await t.owner("POST", `/api/agents/${token.id}/revoke`)).status).toBe(200);
+    expect((await call("GET", "/api/pve/version")).status).toBe(401);
+  });
+
+  it("rate limits per token", async () => {
+    const t = setup();
+    const { call } = await t.token({ ratePerMin: 2 });
+    expect((await call("GET", "/api/pve/version")).status).toBe(200);
+    expect((await call("GET", "/api/pve/version")).status).toBe(200);
+    const res = await call("GET", "/api/pve/version");
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("never reaches auth, security, lock, console, token or notification routes, whatever the scope", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    const routes: [string, string][] = [
+      ["POST", "/api/auth/login"],
+      ["GET", "/api/auth/me"],
+      ["POST", "/api/auth/logout"],
+      ["GET", "/api/security"],
+      ["POST", "/api/security/totp/disable"],
+      ["POST", "/api/security/passkeys/options"],
+      ["POST", "/api/lock/lock"],
+      ["PUT", "/api/lock/settings"],
+      ["POST", "/api/auth/oidc/start"],
+      ["GET", "/api/console/term"],
+      ["POST", "/api/console/vnc"],
+      ["GET", "/api/agents"],
+      ["POST", "/api/agents"],
+      ["POST", "/api/approvals/x/approve"],
+      ["GET", "/api/alerts/settings"],
+      ["PUT", "/api/alerts/settings"],
+      ["POST", "/api/alerts/push/subscription"],
+      ["POST", "/api/alerts/test"],
+      ["POST", "/api/alerts/mute"],
+      ["GET", "/api/alerts/channels"],
+      ["PUT", "/api/alerts/channels"],
+      ["PUT", "/api/alerts/channels/ntfy"],
+      ["DELETE", "/api/alerts/channels/ntfy"],
+      ["POST", "/api/alerts/channels/ntfy/test"],
+      ["POST", "/api/alerts/summary/test"],
+      ["POST", "/api/host/sensors/install"],
+      ["GET", "/api/something-new"],
+      ["POST", "/api/pve/nodes/pve/termproxy"],
+      ["POST", "/api/pve/nodes/pve/qemu/100/vncproxy"],
+      ["POST", "/api/pve/nodes/pve/qemu/100/agent/exec"],
+      ["POST", "/api/pve/access/users"],
+      ["GET", "/api/pve/access/users"],
+    ];
+    for (const [method, path] of routes) expect((await call(method, path, method === "GET" ? undefined : {})).status, `${method} ${path}`).toBe(403);
+    expect(t.writes()).toEqual([]);
+  });
+});
+
+describe("scopes and guards", () => {
+  it("a read token reads and gets 403 on every write", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "read" });
+    expect((await call("GET", "/api/pve/nodes/pve/lxc/112/status/current")).status).toBe(200);
+    for (const path of ["/api/pve/nodes/pve/lxc/112/status/start", "/api/pve/nodes/pve/lxc/112/snapshot", "/api/pve/nodes/pve/vzdump"])
+      expect((await call("POST", path, { vmid: "112" })).status, path).toBe(403);
+    expect((await call("POST", "/api/alerts/ack", { id: "default/x" })).status).toBe(403);
+    expect((await call("GET", "/api/pve/nodes/pve/subscription")).status).toBe(403);
+    expect(t.writes()).toEqual([]);
+  });
+
+  it("an operate token starts at once and cannot do admin things", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "operate" });
+    const res = await call("POST", "/api/pve/nodes/pve/lxc/112/status/start");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toBe(UPID);
+    expect((await call("DELETE", "/api/pve/nodes/pve/lxc/112")).status).toBe(403);
+    expect((await call("POST", "/api/pve/nodes/pve/lxc/112/status/stop")).status).toBe(403);
+    expect((await call("PUT", "/api/pve/nodes/pve/lxc/112/config", { memory: 1024 })).status).toBe(403);
+    expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/start"]);
+  });
+
+  it("the server guards still apply under an admin token", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin", approval: Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"] });
+    const res = await call("POST", "/api/pve/nodes/pve/qemu/103/status/stop");
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { message: string }).message).toMatch(/protected/i);
+    expect((await call("POST", "/api/pve/nodes/pve/execute", {})).status).toBe(403);
+    expect(t.writes()).toEqual([]);
+    const ro = setup({ READ_ONLY: "1" });
+    const tok = await ro.token({ scope: "admin" });
+    expect((await tok.call("POST", "/api/pve/nodes/pve/lxc/112/status/start")).status).toBe(403);
+    expect(ro.writes()).toEqual([]);
+  });
+
+  it("a guard refusal is never held for approval", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    expect((await call("POST", "/api/pve/nodes/pve/qemu/103/status/reboot")).status).toBe(403);
+    expect(t.pushes).toEqual([]);
+  });
+
+  it("host and guest limits", async () => {
+    const t = setup();
+    const { call } = await t.token({ guests: { vmids: [112], tags: ["storage"] } });
+    expect((await call("POST", "/api/pve/nodes/pve/lxc/112/status/start")).status).toBe(200);
+    expect((await call("POST", "/api/pve/nodes/pve/qemu/113/status/start")).status).toBe(200); // by tag
+    expect((await call("POST", "/api/pve/nodes/pve/qemu/103/status/start")).status).toBe(403);
+    expect((await call("POST", "/api/pve/nodes/pve/vzdump", { all: 1 })).status).toBe(403);
+    const list = (await (await call("GET", "/api/pve/cluster/resources")).json()) as { vmid?: number }[];
+    expect(list.map((r) => r.vmid).filter(Boolean)).toEqual([112, 113]);
+    const other = await t.token({ hosts: ["elsewhere"] as string[] }).catch(() => null);
+    expect(other).not.toBeNull(); // the store does not check ids; the routes do
+    expect((await other!.call("GET", "/api/pve/version")).status).toBe(403);
+    expect((await other!.call("GET", "/api/overview")).status).toBe(403);
+    // Spanning every guest: no overview, alerts only about its guests, no alert actions.
+    expect((await call("GET", "/api/overview")).status).toBe(403);
+    const alerts = (await (await call("GET", "/api/alerts")).json()) as { open: { id: string }[] };
+    expect(alerts.open.map((a) => a.id)).toEqual(["default/guestStopped:qemu/113"]);
+    const only112 = await t.token({ name: "only112", guests: { vmids: [112], tags: [] } });
+    expect(((await (await only112.call("GET", "/api/alerts")).json()) as { open: unknown[] }).open).toEqual([]);
+    expect((await call("POST", "/api/alerts/ack", { id: "default/guestStopped:qemu/113" })).status).toBe(403);
+  });
+});
+
+describe("approvals", () => {
+  async function held(t: ReturnType<typeof setup>, call: ReturnType<ReturnType<typeof setup>["as"]>) {
+    const res = await call("POST", "/api/pve/nodes/pve/lxc/112/status/reboot", { timeout: 30 });
+    expect(res.status).toBe(202);
+    const body = (await res.json()) as { approvalId: string; status: string };
+    expect(body.status).toBe("pending");
+    return body.approvalId;
+  }
+
+  it("holds a risky request, pushes, and runs exactly the stored request once on approve", async () => {
+    const t = setup();
+    const { call } = await t.token();
+    const id = await held(t, call);
+    expect(t.writes()).toEqual([]);
+    expect(t.pushes).toEqual([{ title: "Approval needed", body: "Agent 'hermes' wants to reboot CT 112 jellyfin on pve.test", url: `/approvals?id=${id}` }]);
+    expect(t.events.some((e) => e.action === "approval.request" && e.agent === "hermes")).toBe(true);
+    // The agent sees it pending.
+    const poll = await (await call("GET", `/api/agent/approvals/${id}`)).json();
+    expect(poll).toMatchObject({ id, status: "pending", summary: "reboot CT 112 jellyfin on pve.test" });
+    expect(poll).not.toHaveProperty("request");
+
+    const approved = await t.owner("POST", `/api/approvals/${id}/approve`);
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toMatchObject({ status: "executed", result: { status: 200, upid: UPID } });
+    expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/reboot [timeout=30]"]);
+    // Once only.
+    expect((await t.owner("POST", `/api/approvals/${id}/approve`)).status).toBe(409);
+    expect(t.writes()).toHaveLength(1);
+    expect(await (await call("GET", `/api/agent/approvals/${id}`)).json()).toMatchObject({ status: "executed", result: { upid: UPID } });
+    // The run is logged as the agent's, naming the approval.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(t.events.some((e) => e.action === "guest.reboot" && e.agent === "hermes" && e.ok && e.fields?.approval === id)).toBe(true);
+  });
+
+  it("a replay of an approved request is refused", async () => {
+    const t = setup();
+    const { call, token } = await t.token();
+    const id = await held(t, call);
+    await t.owner("POST", `/api/approvals/${id}/approve`);
+    // Even an internal request carrying the approval cannot run it again, nor a different one.
+    const again = await t.app.agents.dispatch(
+      new Request("http://pocketpve.internal/api/pve/nodes/pve/lxc/112/status/reboot", { method: "POST", body: JSON.stringify({ timeout: 30 }), headers: { "content-type": "application/json" } }),
+      { tokenId: token.id, ip: "x", approvalId: id },
+    );
+    expect(again.status).toBe(409);
+    const other = await t.app.agents.dispatch(new Request("http://pocketpve.internal/api/pve/nodes/pve/lxc/112/status/shutdown", { method: "POST" }), { tokenId: token.id, ip: "x", approvalId: id });
+    expect(other.status).toBe(409);
+    expect(t.writes()).toHaveLength(1);
+  });
+
+  it("deny: nothing runs, the agent sees denied, it is logged", async () => {
+    const t = setup();
+    const { call } = await t.token();
+    const id = await held(t, call);
+    expect((await t.owner("POST", `/api/approvals/${id}/deny`)).status).toBe(200);
+    expect((await t.owner("POST", `/api/approvals/${id}/approve`)).status).toBe(409);
+    expect(await (await call("GET", `/api/agent/approvals/${id}`)).json()).toMatchObject({ status: "denied" });
+    expect(t.writes()).toEqual([]);
+    expect(t.events.some((e) => e.action === "approval.deny")).toBe(true);
+  });
+
+  it("expires after the token's timeout, and is logged", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const t = setup();
+    const { call } = await t.token({ approvalTimeoutMin: 1 });
+    const id = await held(t, call);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await (await call("GET", `/api/agent/approvals/${id}`)).json()).toMatchObject({ status: "expired" });
+    expect((await t.owner("POST", `/api/approvals/${id}/approve`)).status).toBe(409);
+    expect(t.writes()).toEqual([]);
+    expect(t.events.some((e) => e.action === "approval.expire" && e.fields?.approval === id)).toBe(true);
+  });
+
+  it("revoking the token cancels its pending requests, and an approval of a revoked token never runs", async () => {
+    const t = setup();
+    const { call, token } = await t.token();
+    const id = await held(t, call);
+    await t.owner("POST", `/api/agents/${token.id}/revoke`);
+    expect((await t.owner("GET", "/api/approvals")).status).toBe(200);
+    expect((await t.owner("POST", `/api/approvals/${id}/approve`)).status).toBe(409);
+    expect(t.writes()).toEqual([]);
+  });
+
+  it("only the token that asked can see an approval", async () => {
+    const t = setup();
+    const a = await t.token();
+    const b = await t.token({ name: "other" });
+    const id = await held(t, a.call);
+    expect((await b.call("GET", `/api/agent/approvals/${id}`)).status).toBe(404);
+  });
+
+  it("long-polls until a decision", async () => {
+    const t = setup();
+    const { call } = await t.token();
+    const id = await held(t, call);
+    const poll = call("GET", `/api/agent/approvals/${id}?wait=5`);
+    setTimeout(() => void t.owner("POST", `/api/approvals/${id}/deny`), 20);
+    expect(await (await poll).json()).toMatchObject({ status: "denied" });
+  });
+
+  it("alert actions follow the policy too", async () => {
+    const t = setup();
+    const { call } = await t.token({ approval: { ...DEFAULT_APPROVAL, alerts: true } });
+    const res = await call("POST", "/api/alerts/ack", { id: "default/guestStopped:qemu/113" });
+    expect(res.status).toBe(202);
+    const { approvalId } = (await res.json()) as { approvalId: string };
+    expect(await (await t.owner("POST", `/api/approvals/${approvalId}/approve`)).json()).toMatchObject({ status: "executed", result: { status: 200 } });
+    const free = await t.token({ name: "free" });
+    expect((await free.call("POST", "/api/alerts/ack", { id: "default/guestStopped:qemu/113" })).status).toBe(200);
+  });
+});
+
+describe("owner routes", () => {
+  it("creates a token, shows the secret once, and lists it without", async () => {
+    const t = setup();
+    const res = await t.owner("POST", "/api/agents", { name: "hermes", scope: "read" });
+    expect(res.status).toBe(201);
+    const made = (await res.json()) as { secret: string; token: { id: string } };
+    expect(made.secret).toMatch(/^ppa_/);
+    const listed = await (await t.owner("GET", "/api/agents")).text();
+    expect(listed).not.toContain(made.secret);
+    expect(listed).not.toContain('"hash"');
+    expect((await t.as(made.secret)("GET", "/api/agent/me")).status).toBe(200);
+    expect(t.events.some((e) => e.action === "agent.create")).toBe(true);
+    expect((await t.owner("DELETE", `/api/agents/${made.token.id}`)).status).toBe(200);
+    expect((await t.as(made.secret)("GET", "/api/agent/me")).status).toBe(401);
+  });
+
+  it("making or widening a token needs a fresh verification; narrowing and revoking do not", async () => {
+    const t = setup();
+    const refused = await t.stale("POST", "/api/agents", { name: "sneaky", scope: "admin" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ message: "Verify it is you first", need: "verify" });
+    expect(t.agentStore.list()).toEqual([]);
+
+    const { token } = await t.token({ scope: "read", hosts: ["default"], guests: { vmids: [112], tags: [] }, ratePerMin: 10, expiresAt: Date.now() + 86_400_000 });
+    const widen: unknown[] = [
+      { scope: "operate" },
+      { hosts: null },
+      { guests: null },
+      { guests: { vmids: [112, 113], tags: [] } },
+      { ratePerMin: 20 },
+      { expiresAt: null },
+      { approval: { stop: false } },
+    ];
+    for (const body of widen) expect((await t.stale("PUT", `/api/agents/${token.id}`, body)).status, JSON.stringify(body)).toBe(403);
+    expect(token.scope).toBe("read");
+    expect(token.approval.stop).toBe(true);
+    // Narrowing, renaming and revoking need nothing.
+    expect((await t.stale("PUT", `/api/agents/${token.id}`, { name: "renamed", ratePerMin: 5, approval: { start: true } })).status).toBe(200);
+    // After a fresh check (an unlock while unlocked counts) the same session may widen.
+    t.lock.verify("stale-sid");
+    expect((await t.stale("PUT", `/api/agents/${token.id}`, { scope: "operate", approval: { stop: false } })).status).toBe(200);
+    expect(token.scope).toBe("operate");
+    expect((await t.stale("POST", `/api/agents/${token.id}/revoke`)).status).toBe(200);
+  });
+
+  it("tells the owner when a token is made, its scope raised, or revoked", async () => {
+    const t = setup();
+    const made = (await (await t.owner("POST", "/api/agents", { name: "x", scope: "operate" })).json()) as { token: { id: string } };
+    await t.owner("PUT", `/api/agents/${made.token.id}`, { scope: "admin" });
+    await t.owner("PUT", `/api/agents/${made.token.id}`, { ratePerMin: 5 });
+    await t.owner("POST", `/api/agents/${made.token.id}/revoke`);
+    expect(t.pushes.map((p) => p.body)).toEqual([
+      "New agent token 'x' (operate) created from Unknown device",
+      "Agent token 'x' raised from operate to admin from Unknown device",
+      "Agent token 'x' (admin) revoked from Unknown device",
+    ]);
+    t.lock.verify("stale-sid");
+    await t.stale("POST", "/api/agents", { name: "y", scope: "read" });
+    expect(t.pushes.at(-1)?.body).toBe("New agent token 'y' (read) created from Android Chrome");
+  });
+
+  it("needs a session", async () => {
+    const t = setup();
+    expect((await t.raw("GET", "/api/agents", {})).status).toBe(401);
+    expect((await t.raw("GET", "/api/agent/me", { cookie: `pp_session=${signSession(t.config.sessionKey)}` })).status).toBe(403);
+  });
+});
+
+describe("MCP", () => {
+  async function connect(t: ReturnType<typeof setup>, secret: string) {
+    const client = new Client({ name: "test", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(new URL("http://localhost/api/mcp"), {
+      requestInit: { headers: { authorization: `Bearer ${secret}` } },
+      fetch: async (url, init) => {
+        const u = new URL(String(url));
+        return t.app.request(u.pathname, init as RequestInit, { incoming: { url: u.pathname, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage });
+      },
+    });
+    await client.connect(transport);
+    return client;
+  }
+
+  it("lists the tools, with schemas, and no shell", async () => {
+    const t = setup();
+    const { secret } = await t.token({ scope: "read" });
+    const client = await connect(t, secret);
+    const { tools } = await client.listTools();
+    const names = tools.map((x) => x.name).sort();
+    expect(names).toEqual(
+      [
+        "list_hosts",
+        "list_guests",
+        "guest_status",
+        "guest_metrics",
+        "list_tasks",
+        "task_log",
+        "list_alerts",
+        "ack_alert",
+        "snooze_alert",
+        "start_guest",
+        "shutdown_guest",
+        "reboot_guest",
+        "stop_guest",
+        "create_snapshot",
+        "list_snapshots",
+        "rollback_snapshot",
+        "backup_guest",
+        "list_backups",
+        "storage_status",
+        "node_status",
+        "approval_status",
+      ].sort(),
+    );
+    expect(names.some((n) => /exec|shell|command|console|run/.test(n))).toBe(false);
+    const start = tools.find((x) => x.name === "start_guest")!;
+    expect(start.description).toBeTruthy();
+    expect(start.inputSchema.properties).toHaveProperty("vmid");
+    await client.close();
+  });
+
+  it("calls list_guests through a read token", async () => {
+    const t = setup();
+    const { secret } = await t.token({ scope: "read" });
+    const client = await connect(t, secret);
+    const res = (await client.callTool({ name: "list_guests", arguments: { status: "running" } })) as { content: { text: string }[]; isError?: boolean };
+    expect(res.isError).toBeFalsy();
+    const data = JSON.parse(res.content[0]!.text) as { guests: { vmid: number }[] };
+    expect(data.guests.map((g) => g.vmid)).toEqual([103, 113]);
+    // A write through a read token is refused, as a tool error.
+    const refused = (await client.callTool({ name: "start_guest", arguments: { vmid: 112 } })) as { content: { text: string }[]; isError?: boolean };
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toMatch(/operate scope/);
+    expect(t.writes()).toEqual([]);
+    await client.close();
+  });
+
+  it("a held tool call says it waits for approval, and approval_status follows it", async () => {
+    const t = setup();
+    const { secret } = await t.token({ approval: { ...DEFAULT_APPROVAL, start: true } });
+    const client = await connect(t, secret);
+    const res = (await client.callTool({ name: "start_guest", arguments: { vmid: 112 } })) as { content: { text: string }[]; structuredContent?: { approvalId: string } };
+    expect(res.content[0]!.text).toMatch(/waiting for owner approval \(id .+\).*approval_status/is);
+    const id = res.structuredContent!.approvalId;
+    expect(t.writes()).toEqual([]);
+    await t.owner("POST", `/api/approvals/${id}/approve`);
+    expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/start"]);
+    const status = (await client.callTool({ name: "approval_status", arguments: { id } })) as { content: { text: string }[] };
+    expect(JSON.parse(status.content[0]!.text)).toMatchObject({ status: "executed", upid: UPID });
+    await client.close();
+  });
+
+  it("refuses a session cookie and an unknown token", async () => {
+    const t = setup();
+    expect((await t.owner("POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(401);
+    expect((await t.raw("POST", "/api/mcp", { authorization: "Bearer nope" }, {})).status).toBe(401);
+  });
+});

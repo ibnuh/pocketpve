@@ -1,0 +1,175 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
+import type { AppEnv, Deps } from "./http.ts";
+import { fail, hostAllowed, isHttps } from "./http.ts";
+import { HOST_HEADER } from "./hosts.ts";
+import { activityMiddleware } from "./activity/middleware.ts";
+import { activityRoutes } from "./routes/activity.ts";
+import { alertRoutes } from "./routes/alerts.ts";
+import { authRoutes, currentSession } from "./routes/auth.ts";
+import { createAuthKit } from "./auth/kit.ts";
+import { AuthStore } from "./auth/store.ts";
+import { securityRoutes } from "./routes/security.ts";
+import { lockRoutes } from "./routes/lock.ts";
+import { oidcRoutes } from "./routes/oidc.ts";
+import { sameOrigin } from "./console.ts";
+import { consoleRoutes } from "./routes/console.ts";
+import { overviewRoutes } from "./routes/overview.ts";
+import { forecastRoutes } from "./routes/forecast.ts";
+import { backupRoutes } from "./routes/backups.ts";
+import { pveRoutes } from "./routes/pve.ts";
+import { sensorRoutes } from "./routes/sensors.ts";
+import { wolRoutes } from "./routes/wol.ts";
+import { serveSpa } from "./static.ts";
+import { createAgents, type Agents } from "./agents/service.ts";
+import { AgentStore } from "./agents/tokens.ts";
+import { agentRoutes, ownerAgentRoutes } from "./routes/agents.ts";
+import { mcpRoutes } from "./agents/mcp.ts";
+
+export const CSRF_HEADER = "x-requested-with";
+export const CSRF_VALUE = "pocketpve";
+/** Request bodies: PVE parameters are small; the login body is a password. */
+export const MAX_BODY = 256 * 1024;
+export const MAX_LOGIN_BODY = 4 * 1024;
+/** A passkey assertion: a signature, authenticator data and client data, all small. */
+export const MAX_PASSKEY_BODY = 16 * 1024;
+
+const tooLarge = bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ message: "Request body too large" }, 413) });
+const loginTooLarge = bodyLimit({ maxSize: MAX_LOGIN_BODY, onError: (c) => c.json({ message: "Request body too large" }, 413) });
+const passkeyTooLarge = bodyLimit({ maxSize: MAX_PASSKEY_BODY, onError: (c) => c.json({ message: "Request body too large" }, 413) });
+
+/**
+ * `'self'` in connect-src covers same-origin websockets in current browsers, but older
+ * iOS Safari wants the ws(s) origin spelled out, so it is added when the Host is plain.
+ */
+function csp(host: string | undefined): string {
+  const ws = host && /^[A-Za-z0-9.-]+(:\d+)?$/.test(host) ? ` ws://${host} wss://${host}` : "";
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'", // xterm.js and uPlot set inline styles
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    `connect-src 'self'${ws}`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+/** Browser features the app never uses. Passkeys, the clipboard (consoles) and fullscreen stay allowed. */
+export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), midi=(), display-capture=()";
+
+export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
+  const { config } = deps;
+  const app = new Hono<AppEnv>();
+  const auth = createAuthKit(config, deps.auth ?? AuthStore.memory(), deps.lock);
+  const agents = createAgents({
+    store: deps.agentStore ?? AgentStore.memory(),
+    hosts: deps.hosts,
+    config,
+    activity: deps.activity,
+    notify: deps.alerts && !("unavailable" in deps.alerts) ? deps.alerts.notify : undefined,
+  });
+
+  app.use(async (c, next) => {
+    const started = Date.now();
+    await next();
+    c.header("Content-Security-Policy", csp(c.req.header("x-forwarded-host") ?? c.req.header("host")));
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("Cross-Origin-Opener-Policy", "same-origin");
+    c.header("Permissions-Policy", PERMISSIONS_POLICY);
+    // Only on a response that came over HTTPS (directly or through the proxy): browsers ignore it on http.
+    if (isHttps(c.env?.incoming)) c.header("Strict-Transport-Security", "max-age=31536000");
+    if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
+    // Path only: query strings and bodies never reach the log.
+    if (c.res.status >= 400) console.warn(`${c.req.method} ${c.req.path} ${c.res.status} ${Date.now() - started}ms`);
+  });
+  app.use(compress());
+
+  // Before everything else, the SPA included: a page reached through a rebound DNS name gets nothing.
+  app.use(async (c, next) => {
+    // The health probe is exempt so container and systemd checks can use any local address.
+    // An internal request (an MCP tool, an approved request) never crossed the network.
+    if (c.req.path !== "/api/health" && !c.env?.agentCall && !hostAllowed(config.allowedHosts, c.req.header("host"), c.req.header("x-forwarded-host")))
+      return fail(c, 421, "This host name is not served here (APP_ALLOWED_HOSTS)");
+    await next();
+  });
+
+  app.onError((err, c) => {
+    console.error(`${c.req.method} ${c.req.path} failed:`, err);
+    return fail(c, 500, "Internal server error");
+  });
+
+  app.get("/api/health", (c) => c.json({ ok: true }));
+
+  // Agent tokens (Authorization: Bearer ppa_…): authenticated before the CSRF check, which
+  // they skip (a browser cannot attach the header cross-site), and kept to their allowlist.
+  app.use("/api/*", agents.authenticate);
+  app.use("/api/*", async (c, next) => {
+    if (c.get("agent")) return next();
+    const safe = c.req.method === "GET" || c.req.method === "HEAD";
+    if (!safe && c.req.header(CSRF_HEADER) !== CSRF_VALUE) return fail(c, 403, "Missing X-Requested-With header");
+    // Defence in depth next to the header: a browser that names a foreign Origin is refused.
+    if (!safe && c.req.header("origin") !== undefined && !sameOrigin({ origin: c.req.header("origin"), host: c.req.header("host"), "x-forwarded-host": c.req.header("x-forwarded-host") }))
+      return fail(c, 403, "Cross-origin request refused");
+    await next();
+  });
+  app.use("/api/auth/login", loginTooLarge);
+  app.use("/api/auth/passkey/*", passkeyTooLarge);
+  app.use("/api/lock/*", passkeyTooLarge);
+  app.use("/api/*", tooLarge);
+  if (deps.activity) app.use("/api/*", activityMiddleware(deps.activity, deps));
+
+  app.route("/api/auth/oidc", oidcRoutes(deps, auth));
+  app.route("/api/auth", authRoutes(deps, auth));
+  // Answers a locked session too: it is how one unlocks.
+  app.route("/api/lock", lockRoutes(auth));
+
+  app.use("/api/*", async (c, next) => {
+    if (c.get("agent")) return next();
+    const session = currentSession(c, config.sessionKey);
+    if (!session) return fail(c, 401, "unauthenticated");
+    // The app lock: a locked session gets nothing until it unlocks. A refused request is
+    // not activity; an accepted one moves the lock timer on.
+    if (auth.lock.state(session).locked) return fail(c, 423, "This device is locked");
+    auth.lock.touch(session);
+    c.set("session", session);
+    await next();
+  });
+  app.route("/api/security", securityRoutes(auth));
+  // Token management and approvals: the owner's session only. What agents call themselves.
+  app.route("/api", ownerAgentRoutes(deps, agents, auth.lock));
+  app.route("/api/agent", agentRoutes(deps, agents));
+  app.route("/api/mcp", mcpRoutes(deps, agents));
+  // Not tied to one host: a stale X-PocketPVE-Host must not hide the log.
+  app.route("/api/activity", activityRoutes(deps.activity));
+  // Every route below works on one Proxmox host: the one the request names, or the first.
+  app.use("/api/*", async (c, next) => {
+    const host = deps.hosts.pick(c.req.header(HOST_HEADER));
+    if (!host) return fail(c, 400, "Unknown Proxmox host (X-PocketPVE-Host)");
+    c.set("host", host);
+    await next();
+  });
+  app.use("/api/*", agents.hostGate);
+
+  app.route("/api/pve", pveRoutes(deps, agents));
+  app.route("/api/console", consoleRoutes(deps));
+  app.route("/api/host", sensorRoutes(deps));
+  app.route("/api/hosts", wolRoutes(deps));
+  if (deps.alerts) app.route("/api/alerts", alertRoutes(deps.alerts));
+  app.route("/api/overview", overviewRoutes(deps));
+  if (deps.forecasts) app.route("/api/forecast", forecastRoutes(deps.forecasts));
+  if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups));
+  app.all("/api/*", (c) => fail(c, 404, "Not found"));
+
+  app.all("*", serveSpa(deps.distDir));
+  agents.setDispatch((req, env) => app.fetch(req, env));
+  return Object.assign(app, { agents });
+}

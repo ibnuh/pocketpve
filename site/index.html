@@ -1,0 +1,823 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PocketPVE: run your Proxmox VE hosts from your phone</title>
+<meta name="description" content="PocketPVE is an open-source, self-hosted web app for running Proxmox VE from a phone: every host at a glance, guests, alerts with push, snapshots and backups, firewall, storage forecasts and a console you can type in. No cloud, no account.">
+<!-- Canonical and social URLs must be absolute. Placeholder: change the origin here (and in install/index.html, robots.txt) if the site moves to a custom domain. -->
+<link rel="canonical" href="https://ibnuh.github.io/pocketpve/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PocketPVE">
+<meta property="og:title" content="PocketPVE: run your Proxmox VE hosts from your phone">
+<meta property="og:description" content="Open-source, self-hosted, phone-first. Every host at a glance, alerts with push, guests, snapshots, firewall and a console you can type in. No cloud, no account.">
+<meta property="og:url" content="https://ibnuh.github.io/pocketpve/">
+<meta property="og:image" content="https://ibnuh.github.io/pocketpve/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PocketPVE running on a phone, showing a Proxmox node dashboard and guest list.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="PocketPVE: run your Proxmox VE hosts from your phone">
+<meta name="twitter:description" content="Open-source, self-hosted, phone-first. No cloud, no account.">
+<meta name="twitter:image" content="https://ibnuh.github.io/pocketpve/assets/og.png">
+<meta name="theme-color" content="#0b0d10" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f1f3f5" media="(prefers-color-scheme: light)">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<script>document.documentElement.classList.add("js");try{var t=localStorage.getItem("pp-site-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="styles.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="PocketPVE home"><img src="assets/icon.svg" width="28" height="28" alt="">PocketPVE</a>
+    <nav class="nav" aria-label="Sections">
+      <a href="demo/">Demo</a>
+      <a href="#features">Features</a>
+      <a href="#console">Console</a>
+      <a href="#security">Security</a>
+      <a href="#install">Install</a>
+      <a href="#agent-install">Agents</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="icon-btn" href="https://github.com/ibnuh/pocketpve" aria-label="PocketPVE on GitHub">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.5a10.5 10.5 0 0 0-3.32 20.46c.53.1.72-.23.72-.5v-1.8c-2.92.64-3.54-1.4-3.54-1.4-.48-1.21-1.17-1.54-1.17-1.54-.95-.65.07-.64.07-.64 1.06.08 1.61 1.09 1.61 1.09.94 1.6 2.46 1.14 3.06.87.1-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.1-.26-.47-1.33.11-2.78 0 0 .88-.28 2.89 1.08a10 10 0 0 1 5.26 0c2-1.36 2.88-1.08 2.88-1.08.58 1.45.22 2.52.11 2.78.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.96v2.9c0 .28.19.6.73.5A10.5 10.5 0 0 0 12 1.5Z"/></svg>
+    </a>
+    <button class="icon-btn theme-toggle" type="button" aria-label="Switch between dark and light theme">
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap">
+    <div class="hero-copy">
+      <p class="eyebrow"><span class="dot" aria-hidden="true"></span>Open source · self-hosted · MIT</p>
+      <h1 id="hero-title">Your Proxmox hosts, run from your phone.</h1>
+      <p class="lede">PocketPVE is a small web app you host on your own network and add to your home screen. See every host at a glance, get a push when something breaks, restart a guest, snapshot before you change it, and open a console you can actually type in. No cloud, no account.</p>
+      <div class="hero-cmd">
+        <div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | bash</code></pre></div>
+        <small>Run as root in a Debian or Ubuntu VM or container. Or use <a href="#install">Docker or a manual install</a>.</small>
+      </div>
+      <div class="cta">
+        <a class="btn btn-primary" href="install/">Installation guide</a>
+        <a class="btn btn-secondary" href="demo/">Try the live demo</a>
+      </div>
+    </div>
+    <div class="hero-phones">
+      <figure class="phone">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="assets/screens/home-hosts-light.webp" type="image/webp" data-scheme="light">
+          <source srcset="assets/screens/home-hosts-dark.webp" type="image/webp">
+          <img src="assets/screens/home-hosts-dark.jpg" width="780" height="1688" fetchpriority="high" decoding="async" alt="All-hosts Home: Home lab and Office running with CPU, memory and root usage, a storage at 91% that fills in about 32 days, a pending reboot on Office, and the Lab host down with a Wake host button.">
+        </picture>
+      </figure>
+      <figure class="phone">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="assets/screens/guests-light.webp" type="image/webp" data-scheme="light">
+          <source srcset="assets/screens/guests-dark.webp" type="image/webp">
+          <img src="assets/screens/guests-dark.jpg" width="780" height="1688" decoding="async" alt="Guest list with a search field, status filters and one row per VM or container showing live CPU and memory bars.">
+        </picture>
+      </figure>
+      <figure class="phone">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="assets/screens/alerts-light.webp" type="image/webp" data-scheme="light">
+          <source srcset="assets/screens/alerts-dark.webp" type="image/webp">
+          <img src="assets/screens/alerts-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Alerts: a host not answering, a storage 91% full, a pending reboot and a failed VM start, with one snoozed alert.">
+        </picture>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<div class="facts-band">
+  <ul class="facts">
+    <li><b>One small Node process</b>No database, nothing to maintain</li>
+    <li><b>Every host, one app</b>Several Proxmox installs and clusters</li>
+    <li><b>Token stays on your server</b>The browser never sees it</li>
+    <li><b>No cloud, no telemetry</b>Installs to iOS and Android home screens</li>
+  </ul>
+</div>
+
+<section class="section" id="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">What it does</p>
+      <h2 id="features-title">The things you reach for when you are away from your desk.</h2>
+      <p class="lede">Built around one thumb and a small screen. Every screenshot here is the real app running against demo data. <a href="demo/">Try it yourself</a>: the demo runs entirely in your browser, with three made-up hosts you can start, stop, snapshot and break.</p>
+    </div>
+
+    <div class="tour">
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">01 · Home</p>
+          <h3>Is everything healthy? One glance, every host.</h3>
+          <p>Open the app and the first screen answers it: one card per Proxmox host, with the things that need you on top. Numbers refresh in place, so nothing jumps while you read.</p>
+          <ul class="ticks">
+            <li><b>All hosts:</b> CPU, memory, guests and open alerts for each install, clusters included</li>
+            <li><b>Needs attention:</b> a full or filling storage, a pending reboot, a guest that should be running</li>
+            <li><b>Wake host:</b> switch a powered-off host on with Wake-on-LAN, even at another site</li>
+            <li><b>Per host:</b> the classic dashboard with temperatures, top consumers and recent tasks; favourite guests first</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/home-hosts-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/home-hosts-dark.webp" type="image/webp">
+                <img src="assets/screens/home-hosts-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="All-hosts Home: Home lab and Office running with CPU, memory and root usage, a storage at 91% that fills in about 32 days, a pending reboot on Office, and the Lab host down with a Wake host button.">
+              </picture>
+            </figure>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">02 · Guests</p>
+          <h3>Every VM and container in one fast list.</h3>
+          <p>No tree to expand. Type a few letters of a name, an ID or a tag and the list narrows as you type. Tags that look like IP addresses are shown as addresses.</p>
+          <ul class="ticks">
+            <li><b>Live</b> CPU and memory per guest, coloured when they run hot</li>
+            <li><b>Filters</b> for running, stopped, VMs, containers and tags</li>
+            <li><b>Sort</b> by name, ID, CPU or memory</li>
+            <li><b>Lock and protection</b> markers, so you know before you tap</li>
+            <li><b>New container or VM</b>, clone, and change CPU, memory, disks and tags from the Config tab</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <figure class="phone">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="assets/screens/guests-search-light.webp" type="image/webp" data-scheme="light">
+              <source srcset="assets/screens/guests-search-dark.webp" type="image/webp">
+              <img src="assets/screens/guests-search-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Guest list filtered by a search for part of an IP address, showing the matching containers with CPU and memory usage.">
+            </picture>
+          </figure>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">03 · Power actions and tasks</p>
+          <h3>One thumb to act. A second tap for anything destructive.</h3>
+          <p>Start, shut down, reboot and stop sit in a sheet at the bottom of the screen, where your thumb already is. Actions that can lose data name the guest and ask again.</p>
+          <ul class="ticks">
+            <li><b>Confirmation</b> that shows exactly which guest on which node</li>
+            <li><b>Progress pill</b> for every action, from start to result</li>
+            <li><b>Task history</b> with the real Proxmox log, tailing live while it runs</li>
+            <li><b>Failures</b> stay visible with the error text, not a spinner that vanishes</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <div class="duo">
+            <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-confirm-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/guest-confirm-dark.webp" type="image/webp">
+                <img src="assets/screens/guest-confirm-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Confirmation sheet asking whether to stop container 112, naming the guest and the node, with Cancel and a red Stop button.">
+              </picture>
+            </figure>
+            <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/task-running-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/task-running-dark.webp" type="image/webp">
+                <img src="assets/screens/task-running-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Guest list with a progress pill above the tab bar showing a reboot task in progress.">
+              </picture>
+            </figure>
+          </div>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">04 · Snapshots and backups</p>
+          <h3>Snapshot before you touch it. Roll back when it breaks.</h3>
+          <p>The two things worth doing before an upgrade are both one tap from the guest. Rolling back, deleting and restoring ask you to confirm, and every operation shows up as a task you can follow.</p>
+          <ul class="ticks">
+            <li><b>Snapshots:</b> create, roll back and delete, with name and description</li>
+            <li><b>Backups:</b> back up now, protect the good ones, delete the rest</li>
+            <li><b>Restore</b> over the guest, or as a new guest with its own ID and storage</li>
+            <li><b>Coverage:</b> which guests have a recent backup, how many disks hold a copy, and what a job leaves out; create, edit and run backup jobs</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <div class="duo">
+            <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-snapshots-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/guest-snapshots-dark.webp" type="image/webp">
+                <img src="assets/screens/guest-snapshots-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Snapshots tab for a container: a Take snapshot button and two named snapshots with dates and descriptions, followed by the current state.">
+              </picture>
+            </figure>
+            <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/backups-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/backups-dark.webp" type="image/webp">
+                <img src="assets/screens/backups-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Backups screen: needs attention lists 3 guests without a backup from the last 2 days, 2 guests in no backup job, 15 guests with backups in one place only and the backups of a deleted guest.">
+              </picture>
+            </figure>
+          </div>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">05 · Alerts</p>
+          <h3>Hear about it before you go looking.</h3>
+          <p>The server checks every host once a minute and pushes to your phone, even with the app closed, or sends it wherever you already look. Each alert names its host and opens the right screen.</p>
+          <ul class="ticks">
+            <li><b>What it watches:</b> stopped guests, failed tasks and backups, full or filling storage, SMART, temperatures, pending reboots, unreachable hosts</li>
+            <li><b>Push</b> to every phone that turned it on; iOS needs the app on the Home Screen</li>
+            <li><b>Acknowledge, snooze</b> from an hour to a week, dismiss, or mute a subject for good</li>
+            <li><b>Channels:</b> ntfy, Telegram, Gotify, email or a webhook, plus an optional daily summary</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/alerts-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/alerts-dark.webp" type="image/webp">
+                <img src="assets/screens/alerts-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Alerts: a host not answering, a storage 91% full, a pending reboot and a failed VM start, with one snoozed alert.">
+              </picture>
+            </figure>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">06 · Storage</p>
+          <h3>Know when a disk fills up, weeks ahead.</h3>
+          <p>PocketPVE fits a trend to Proxmox&#39;s own storage history, ignoring one-off cleanups and backup spikes, and tells you when each storage will be full.</p>
+          <ul class="ticks">
+            <li><b>Forecast:</b> &quot;full in ~32 d&quot; on the storage, its rows and Home, with a projection on the chart</li>
+            <li><b>Alert</b> before it fills, not when it is already at 95%</li>
+            <li><b>Downloads:</b> ISO images, container templates and OCI images straight onto a storage</li>
+            <li><b>Browser</b> for backups, ISOs, templates and disks, searchable</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/storage-forecast-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/storage-forecast-dark.webp" type="image/webp">
+                <img src="assets/screens/storage-forecast-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Storage local-zfs at 91% with a forecast card: full in about 32 days at 2.4 GiB a day, and a dashed projection on the month chart.">
+              </picture>
+            </figure>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">07 · Firewall</p>
+          <h3>Block an address from the sofa.</h3>
+          <p>Each guest&#39;s firewall is a tab: rules you can read at a glance, and the log next to them, tailing live. Spot a noisy address, tap it, block it.</p>
+          <ul class="ticks">
+            <li><b>Rules:</b> add, edit, reorder and delete, with macros, aliases and IP sets</li>
+            <li><b>Block IP</b> as a rule at the top or through the guest&#39;s blocked set</li>
+            <li><b>Firewall log</b> for the guest and the node, parsed and filterable</li>
+            <li><b>Node and datacenter</b> rules shown read-only</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-firewall-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/guest-firewall-dark.webp" type="image/webp">
+                <img src="assets/screens/guest-firewall-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Firewall tab for container 112: firewall enabled with a DROP input policy, six rules with comments, and Block IP and Add rule buttons.">
+              </picture>
+            </figure>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="feature-copy">
+          <p class="kicker">08 · Create and change</p>
+          <h3>New container on the train.</h3>
+          <p>Create a container or a VM, clone one, or give a guest more memory, without the desktop UI. The forms check what Proxmox would refuse before you send them.</p>
+          <ul class="ticks">
+            <li><b>Wizards</b> for containers (template, resources, network, password or SSH key) and VMs</li>
+            <li><b>Clone</b> into a new ID, also from a protected guest</li>
+            <li><b>Resize</b> CPU, memory and disks; edit tags, notes and start at boot</li>
+            <li><b>Network:</b> stage interface changes on the node, then apply or revert</li>
+          </ul>
+        </div>
+        <div class="feature-shot">
+          <div class="duo">
+            <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/create-ct-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/create-ct-dark.webp" type="image/webp">
+                <img src="assets/screens/create-ct-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="New container form: a Debian 13 template, VMID 130, hostname web-02 and a root password.">
+              </picture>
+            </figure>
+            <figure class="phone">
+              <picture>
+                <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-config-light.webp" type="image/webp" data-scheme="light">
+                <source srcset="assets/screens/guest-config-dark.webp" type="image/webp">
+                <img src="assets/screens/guest-config-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Config tab of a container: start at boot, tags, notes, cores, memory, swap and disks, each with an Edit link.">
+              </picture>
+            </figure>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section rule" id="more" aria-labelledby="more-title">
+  <div class="wrap gallery">
+    <div class="gallery-head">
+      <div>
+        <p class="kicker">Go deeper</p>
+        <h2 id="more-title">Past the power button.</h2>
+        <p>Guests, tasks, storage, the node and your own settings. Swipe through.</p>
+      </div>
+      <div class="rail-nav" aria-hidden="true">
+        <button type="button" data-rail="-1" tabindex="-1" aria-label="Previous"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button type="button" data-rail="1" tabindex="-1" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button>
+      </div>
+    </div>
+    <!-- RAIL:START (slides are swapped between .spec text panels and real captures as app screens land; see site/scripts/capture.mjs) -->
+    <div class="rail" tabindex="0" role="group" aria-label="More screens, scroll sideways">
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/home-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/home-dark.webp" type="image/webp">
+            <img src="assets/screens/home-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Dashboard of one host: favourite guests, then CPU, memory, load and CPU temperature, and storage meters for the root filesystem and the backups share.">
+          </picture>
+        </div>
+        <figcaption><b>One host in detail</b><span>Vitals, temperatures, storage with its forecast, and your favourite guests first.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-detail-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/guest-detail-dark.webp" type="image/webp">
+            <img src="assets/screens/guest-detail-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Summary of container 112: status running, its IP address and tag, Shutdown, Reboot, Stop and Console buttons, and live CPU, memory, root disk, swap, network and disk IO.">
+          </picture>
+        </div>
+        <figcaption><b>Guest at a glance</b><span>Live CPU, memory, disk and network rates, with power and console one tap away.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-metrics-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/guest-metrics-dark.webp" type="image/webp">
+            <img src="assets/screens/guest-metrics-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Metrics tab for a container with a timeframe switch and line charts for CPU and memory over the last hour.">
+          </picture>
+        </div>
+        <figcaption><b>History charts</b><span>CPU, memory, network and disk over the last hour, day, week, month or year.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-config-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/guest-config-dark.webp" type="image/webp">
+            <img src="assets/screens/guest-config-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Config tab showing start at boot, tags, notes, cores, memory, swap and the root filesystem and mount points of a container.">
+          </picture>
+        </div>
+        <figcaption><b>Readable configuration</b><span>Hardware and options in plain words, each with an Edit link.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-backups-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/guest-backups-dark.webp" type="image/webp">
+            <img src="assets/screens/guest-backups-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Backups tab for a container: a Back up now button and daily backups with size, storage and age; one is marked protected.">
+          </picture>
+        </div>
+        <figcaption><b>A guest's backups</b><span>Back up now, protect the good ones, restore over the guest or as a new one.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/tasks-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/tasks-dark.webp" type="image/webp">
+            <img src="assets/screens/tasks-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Task list grouped into running, today and yesterday, each task with its result, guest, user and duration; one failed start shows its error text.">
+          </picture>
+        </div>
+        <figcaption><b>Task history</b><span>Everything that ran on the node, grouped by day, with failures spelled out.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/task-log-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/task-log-dark.webp" type="image/webp">
+            <img src="assets/screens/task-log-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Detail of a running backup task with its status, guest, user and start time, a Stop task button and the live log output underneath.">
+          </picture>
+        </div>
+        <figcaption><b>Live task log</b><span>The real Proxmox log, tailing while the task runs.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/storage-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/storage-dark.webp" type="image/webp">
+            <img src="assets/screens/storage-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Storage list: a total usage bar, then three storages with their type, usage, free space and content types; one is flagged at 91% used.">
+          </picture>
+        </div>
+        <figcaption><b>Storage overview</b><span>Every storage with usage, free space, what it holds and when it will be full.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/storage-detail-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/storage-detail-dark.webp" type="image/webp">
+            <img src="assets/screens/storage-detail-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Detail of a backup storage with a usage history chart and a searchable list of backups grouped by guest.">
+          </picture>
+        </div>
+        <figcaption><b>Content browser</b><span>Backups grouped by guest, ISOs, templates and disks, searchable.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/node-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/node-dark.webp" type="image/webp">
+            <img src="assets/screens/node-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Node overview: a notice that two guests are not in any backup job, then live CPU, memory, swap, root filesystem and load average.">
+          </picture>
+        </div>
+        <figcaption><b>Node overview</b><span>What needs attention first, then live CPU, memory, swap and root filesystem.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/node-disks-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/node-disks-dark.webp" type="image/webp">
+            <img src="assets/screens/node-disks-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Disks tab listing three SSDs with SMART status passed and remaining life, and a ZFS pool at 84% used.">
+          </picture>
+        </div>
+        <figcaption><b>Disks and SMART</b><span>Physical disks with health and wear, and the pools built on them.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/node-services-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/node-services-dark.webp" type="image/webp">
+            <img src="assets/screens/node-services-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Services tab listing system services such as pveproxy, pvedaemon and pvestatd, each marked running.">
+          </picture>
+        </div>
+        <figcaption><b>Services</b><span>The Proxmox and system services and whether they are running.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/node-updates-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/node-updates-dark.webp" type="image/webp">
+            <img src="assets/screens/node-updates-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Updates tab: four updates available, a Reboot required notice for a newer kernel, Reboot node, Refresh package lists and Upgrade buttons, then the pending packages with their old and new versions.">
+          </picture>
+        </div>
+        <figcaption><b>Updates and reboots</b><span>Pending packages with changelogs, an upgrade terminal, and a banner when a new kernel needs a reboot.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/node-logs-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/node-logs-dark.webp" type="image/webp">
+            <img src="assets/screens/node-logs-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Logs tab showing the last lines of the system journal with a filter field and a unit selector.">
+          </picture>
+        </div>
+        <figcaption><b>System journal</b><span>The host's journal, filterable, following live if you want.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/settings-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/settings-dark.webp" type="image/webp">
+            <img src="assets/screens/settings-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Security settings: two passkeys, authenticator codes turned on, and the app lock.">
+          </picture>
+        </div>
+        <figcaption><b>Passkeys and app lock</b><span>Sign in with face or fingerprint, add authenticator codes or OIDC, and lock the app when you put the phone down.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/themes-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/themes-dark.webp" type="image/webp">
+            <img src="assets/screens/themes-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Appearance settings: system, dark or light mode and a grid of colour themes.">
+          </picture>
+        </div>
+        <figcaption><b>Themes</b><span>Light and dark, nine colour themes, accent colours and a text size, per device.</span></figcaption>
+      </figure>
+      <figure class="slide">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/activity-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/activity-dark.webp" type="image/webp">
+            <img src="assets/screens/activity-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Activity log for today: a snapshot, a console, a reboot, a failed start, a memory change, a snoozed alert and a passkey sign-in, each with its result and device.">
+          </picture>
+        </div>
+        <figcaption><b>Activity log</b><span>Every action, sign-in and console through PocketPVE, with the device it came from. Never secrets.</span></figcaption>
+      </figure>
+    </div>
+    <!-- RAIL:END -->
+  </div>
+</section>
+
+<section class="section console" id="console" aria-labelledby="console-title">
+  <div class="wrap">
+    <div class="console-copy">
+      <p class="kicker">Console</p>
+      <h2 id="console-title">A console you can actually type in.</h2>
+      <p>Phone keyboards have no Esc, no Tab, no Ctrl and no arrow keys, which is most of what a shell needs. PocketPVE puts them in a bar above the keyboard, so you can quit vim, complete a path and interrupt a command without fighting your phone.</p>
+      <div class="keys" role="group" aria-label="Keys in the accessory bar">
+        <kbd>Esc</kbd><kbd>Tab</kbd><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd aria-label="Left">←</kbd><kbd aria-label="Down">↓</kbd><kbd aria-label="Up">↑</kbd><kbd aria-label="Right">→</kbd><kbd>Snippets</kbd><kbd>Paste</kbd><kbd>^C</kbd><kbd>^D</kbd><kbd>^Z</kbd><kbd>^L</kbd><kbd>F1</kbd><kbd>…</kbd>
+      </div>
+      <ul class="console-list">
+        <li><b>Containers</b><span>A terminal attached straight to the container, rendered with xterm.js.</span></li>
+        <li><b>VMs</b><span>Serial terminal when the VM has a serial port, or the graphical console through noVNC.</span></li>
+        <li><b>Node</b><span>A root shell on the host itself, over SSH from your PocketPVE server.</span></li>
+        <li><b>Yours</b><span>Reorder the key bar, add F1 to F12 or your own keys, save snippets, and pick the colour scheme, font and size.</span></li>
+      </ul>
+    </div>
+    <figure class="console-shot">
+      <!-- CONSOLE:START -->
+      <div class="phone">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="assets/screens/console-light.webp" type="image/webp" data-scheme="light">
+          <source srcset="assets/screens/console-dark.webp" type="image/webp">
+          <img src="assets/screens/console-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Terminal session in container 112 named media, showing a few shell commands and their output. Below it, two rows of extra keys: Esc, Tab, Ctrl, Alt, the four arrows and a keyboard toggle, then Snippets, Paste, Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-L.">
+        </picture>
+      </div>
+      <!-- CONSOLE:END -->
+    </figure>
+  </div>
+</section>
+
+<section class="section" id="security" aria-labelledby="security-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">Security model</p>
+      <h2 id="security-title">It manages your hypervisor, so it is careful by default.</h2>
+      <p class="lede">Your phone talks only to the PocketPVE server on your network. That server is the only thing that holds a Proxmox credential, and you decide how much that credential can do.</p>
+    </div>
+
+    <div class="flow" role="img" aria-label="Diagram: your phone connects over HTTPS with a session cookie to PocketPVE on your network, which holds the API token and connects to the Proxmox VE API over pinned TLS.">
+      <div class="flow-node"><span class="mono">Browser</span><b>Your phone</b><p>Holds a signed session cookie. Never the API token.</p></div>
+      <div class="flow-link"><span>HTTPS</span><span>password, then cookie</span></div>
+      <div class="flow-node core"><span class="mono">Your network</span><b>PocketPVE server</b><p>Keeps the token, checks every request, refuses what you told it to refuse.</p></div>
+      <div class="flow-link"><span>pinned TLS</span><span>API token</span></div>
+      <div class="flow-node"><span class="mono">Port 8006</span><b>Proxmox VE API</b><p>Sees a least-privilege token, not root's password.</p></div>
+    </div>
+
+    <div class="sec-grid">
+      <dl class="sec-list">
+        <div><dt>The token never leaves your server</dt><dd>The browser calls PocketPVE, and PocketPVE calls Proxmox. The API token is not in the page, the cookie or any response.</dd></div>
+        <div><dt>Sign-in your way</dt><dd>A password with a rate limit, plus passkeys, authenticator codes or your own OpenID Connect provider. Sessions are HttpOnly, SameSite=Strict cookies, and an app lock closes idle ones on the server.</dd></div>
+        <div><dt>TLS pinned to your Proxmox</dt><dd>Trust the Proxmox CA file or a certificate fingerprint. Verification is not switched off to make self-signed certificates work.</dd></div>
+        <div><dt>Protected guests</dt><dd>List the VMIDs that must never be stopped, such as the VM that runs PocketPVE. The server refuses, whatever the UI is asked to do.</dd></div>
+        <div><dt>Read-only mode</dt><dd>One setting turns every write and every console off. Useful for a wall display or a first look.</dd></div>
+        <div><dt>Nothing phones home</dt><dd>No cloud relay, no telemetry, no account. A helper script creates a token with only the privileges you need.</dd></div>
+        <div><dt>An activity log</dt><dd>Every action, console and sign-in through PocketPVE, with the device and address it came from. Never passwords, codes or tokens.</dd></div>
+        <!-- TODO(release-prep: security-audit): check these claims against the security re-audit once it merges. -->
+      </dl>
+      <figure class="sec-shot">
+        <div class="phone">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="assets/screens/guest-protected-light.webp" type="image/webp" data-scheme="light">
+            <source srcset="assets/screens/guest-protected-dark.webp" type="image/webp">
+            <img src="assets/screens/guest-protected-dark.jpg" width="780" height="1688" loading="lazy" decoding="async" alt="Action sheet for a protected VM: the power actions are disabled with a note that the guest is protected on the server, while details and console stay available.">
+          </picture>
+        </div>
+        <figcaption>A protected guest: power actions are refused by the server and disabled in the app.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section rule" id="why" aria-labelledby="why-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">Why it exists</p>
+      <h2 id="why-title">The gap between a status page and the desktop UI.</h2>
+      <p class="lede">Before writing this we went through what is available for managing Proxmox from a phone. Each option is good at something. None covered all of this at once.</p>
+    </div>
+    <ul class="why-list">
+      <li><h3>Snapshots and real management</h3><p>The official mobile options cover the basics well, but stop short of snapshots and the deeper day-to-day management. PocketPVE treats snapshots, backups and task logs as first-class screens.</p></li>
+      <li><h3>Any phone, no purchase</h3><p>The most capable native apps are paid and iOS-only. PocketPVE is a web app under the MIT license, and installs to the home screen on both iOS and Android.</p></li>
+      <li><h3>Management, without the weight</h3><p>Self-hosted alternatives tend to be either monitoring dashboards that cannot act, or multi-cluster control panels with a database and a learning curve. This is one process, with no database, for the few hosts a homelab has.</p></li>
+      <li><h3>A usable console</h3><p>Typing into a remote console on a phone is painful almost everywhere, because the keys a shell needs are missing. The accessory key bar exists for exactly that.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="section install" id="install" aria-labelledby="install-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">Install</p>
+      <h2 id="install-title">Three steps, about ten minutes.</h2>
+      <p class="lede">Run it anywhere on your network that can reach the Proxmox API on port 8006: a container, a small VM, or the box next to it.</p>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <h3>Create an API token</h3>
+        <p>Run the helper on your Proxmox host. It creates a dedicated user and a least-privilege token (monitoring, power, snapshots, backups and consoles), then prints the values to paste into your configuration. Creating or changing guests needs <a href="install/#token">more privileges</a>.</p>
+        <div class="code"><pre><code data-cmd="token"><span class="c"># on the Proxmox host, as root</span>
+curl -fsSLO https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-setup.sh
+bash pve-setup.sh</code></pre></div>
+      </div>
+      <div class="step">
+        <h3>Run PocketPVE</h3>
+        <div class="tabs" data-tabs>
+          <section class="panel" id="tab-docker">
+            <h4>Docker</h4>
+            <div class="code"><pre><code data-cmd="docker">mkdir pocketpve &amp;&amp; cd pocketpve
+curl -fsSLO https://raw.githubusercontent.com/ibnuh/pocketpve/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/.env.example -o .env
+<span class="c"># fill in .env, then</span>
+docker compose up -d</code></pre></div>
+            <p>The image is <code>ghcr.io/ibnuh/pocketpve</code>. It runs as a non-root user with a read-only filesystem and listens on port 8600.</p>
+          </section>
+          <section class="panel" id="tab-script">
+            <h4>Install script</h4>
+            <div class="code"><pre><code data-cmd="script">curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | bash</code></pre></div>
+            <p>Run as root on Debian 12 or 13, or Ubuntu 22.04 or newer, in a VM or container (not on the Proxmox host). It sets up Node.js and a systemd service, asks for your token, and upgrades in place when you run it again.</p>
+          </section>
+          <section class="panel" id="tab-manual">
+            <h4>Manual</h4>
+            <div class="code"><pre><code data-cmd="manual">git clone https://github.com/ibnuh/pocketpve.git &amp;&amp; cd pocketpve
+pnpm install --frozen-lockfile &amp;&amp; pnpm build
+cp .env.example .env   <span class="c"># fill it in</span>
+pnpm start</code></pre></div>
+            <p>Needs Node.js 24 or newer and pnpm. There is no database and no other service to run.</p>
+          </section>
+        </div>
+      </div>
+      <div class="step">
+        <h3>Open it on your phone</h3>
+        <p>Put HTTPS in front of it (Tailscale Serve is the shortest route), open the address, sign in, and choose <b>Add to Home Screen</b>. It then opens full screen like any other app.</p>
+        <p><a class="more" href="install/">Read the full installation guide <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section rule agent-install" id="agent-install" aria-labelledby="agent-install-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">Install it with your agent</p>
+      <h2 id="agent-install-title">Paste one prompt. Your AI agent does the setup.</h2>
+      <p class="lede">Copy this into Claude Code, Codex or a homelab agent that can run shell commands. It asks you a few questions, then follows the documented install, step by step.</p>
+    </div>
+    <div class="agent-grid">
+      <!-- TODO(release-prep: public-urls): the repository is private for now; the links in this prompt are the future public URLs. -->
+      <div class="code prompt" data-copy="raw" data-copy-label="Copy prompt"><pre><code>Install PocketPVE (https://github.com/ibnuh/pocketpve), a phone-first web app for Proxmox VE, for me. Follow the guide written for agents:
+https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/install-with-agent.md
+
+Before you change anything, ask me:
+1. My Proxmox host's address, and how you can run commands on it (SSH as root, you run on it, or I paste commands for you).
+2. Where PocketPVE should run: an existing Debian/Ubuntu VM or LXC (install.sh), a Linux box with Docker (install.sh --docker), or a new LXC container that you create on the Proxmox host.
+3. How I will open it: Tailscale (tailscale serve), my reverse proxy (which name?), or only on my LAN.
+4. Which VMIDs PocketPVE must never stop or change. Always include the guest PocketPVE itself runs in.
+5. Whether to turn on the SSH features (a root shell on the node and temperatures) with SSH_TARGET.
+
+Then:
+- On the Proxmox host, create the least-privilege API token with scripts/pve-setup.sh (not --root). Keep its output in a file with mode 600 and use the PVE_FINGERPRINT it prints.
+- Install with install.sh --yes (add --docker if I chose Docker), with APP_PASSWORD generated by openssl rand -hex 16, PROTECTED_VMIDS, and SSH_TARGET if I said yes. The installer writes .env with mode 600 and generates SESSION_SECRET.
+- Set up HTTPS the way I chose and set APP_ALLOWED_HOSTS to that name.
+- Verify that /api/health answers {"ok":true} and that a login with the password answers 200.
+- Tell me the URL and which file holds the password.
+
+Rules: never print or paste a secret (token secret, password, session secret, .env contents) into this chat. Never expose PocketPVE or port 8600 to the internet: no port forwards, no tailscale funnel. Do not install it on the Proxmox host itself. Stop and ask me before anything destructive: creating or destroying guests, rotating or removing tokens, overwriting files, uninstalling.</code></pre></div>
+      <aside class="agent-notes" aria-label="What the agent will do">
+        <h3>What it will ask you</h3>
+        <ul class="ticks">
+          <li>Your Proxmox host and how to reach it</li>
+          <li>Where to run PocketPVE: VM or LXC, Docker, or a new container</li>
+          <li>How you open it: Tailscale, your reverse proxy, or LAN only</li>
+          <li>Which guests must never be stopped</li>
+          <li>Whether to enable the root shell and temperatures over SSH</li>
+        </ul>
+        <h3>What it will do</h3>
+        <ul class="ticks">
+          <li>Create a <b>least-privilege token</b> and pin the Proxmox certificate</li>
+          <li>Install with the same script you would run, and write <code>.env</code> with mode 600</li>
+          <li>Check the health endpoint and a real login, then hand you the URL</li>
+        </ul>
+        <p class="agent-fine">It is told never to paste secrets into the chat, never to expose port 8600 to the internet, and to stop and ask before anything destructive. You still approve what it runs. The procedure it follows is <a href="https://github.com/ibnuh/pocketpve/blob/main/docs/install-with-agent.md">docs/install-with-agent.md</a>; agents can also start from <a href="llms.txt">llms.txt</a>.</p>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<section class="section agents" id="agents" aria-labelledby="agents-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">Then let your agents use it</p>
+      <h2 id="agents-title">Your homelab agents, without a root token.</h2>
+      <p class="lede">Let Claude, a Telegram bot or an n8n flow check on and operate Proxmox through PocketPVE without ever holding a Proxmox credential. You stay in control: risky actions wait for your tap.</p>
+    </div>
+    <div class="agent-grid">
+      <div class="agent-copy">
+        <ul class="ticks">
+          <li><b>Scoped agent tokens</b>: read, operate or admin, limited to the hosts and guests you choose, with an expiry and a rate limit. Making one asks for your passkey or password again, and you are notified when one is made, raised or revoked</li>
+          <li><b>Approval on your phone</b>: stop, reboot, delete, rollback, network and firewall changes wait for you (push or your notification channel, 15 minute timeout); once approved, the server runs exactly that request, once</li>
+          <li><b>An MCP endpoint</b> (<code>/api/mcp</code>, Streamable HTTP) with tools for guests, power, snapshots, backups, alerts, tasks and storage, plus the same token on the REST API for bots</li>
+          <li><b>No shell tool</b>, on purpose: agents get the same guarded actions as the app, never a console, a command line or Proxmox users and tokens</li>
+          <li><b>Every agent action</b> is in the activity log, with the token that made it</li>
+        </ul>
+        <div class="code" data-copy="raw" data-copy-label="Copy config"><pre><code>{
+  "mcpServers": {
+    "pocketpve": {
+      "type": "http",
+      "url": "https://pocketpve.example.lan/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${POCKETPVE_AGENT_TOKEN}"
+      }
+    }
+  }
+}</code></pre></div>
+      </div>
+      <figure class="approval-demo" aria-label="Illustration of an approval request">
+        <div class="approval" role="img" aria-label="Approval request: agent homelab-bot wants to reboot CT 112 media on Home lab, with Deny and Approve buttons.">
+          <div class="approval-head"><span class="approval-dot" aria-hidden="true"></span><span class="mono">Approval needed · 15 min left</span></div>
+          <p class="approval-title">Agent <b>homelab-bot</b> wants to reboot <b>CT 112 media</b></p>
+          <dl class="approval-meta">
+            <div><dt>Host</dt><dd>Home lab</dd></div>
+            <div><dt>Agent</dt><dd>homelab-bot</dd></div>
+            <div><dt>Request</dt><dd class="mono">POST …/lxc/112/status/reboot</dd></div>
+          </dl>
+          <div class="approval-actions"><span class="approval-btn">Deny</span><span class="approval-btn primary">Approve</span></div>
+        </div>
+        <figcaption>Illustration with invented names. The request runs only after you approve it, exactly as shown.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="faq" aria-labelledby="faq-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">FAQ</p>
+      <h2 id="faq-title">What it does not do, and other fair questions.</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary>Does it handle several hosts, or a cluster?</summary>
+        <div><p>Both. One PocketPVE can look after several separate Proxmox installs, each with its own token, and opens on an all-hosts overview. A cluster counts as one host: its nodes show up together, with a node picker, quorum, HA and Ceph status, and guest migration. The SSH extras (temperatures, the root shell) cover one node per host.</p></div>
+      </details>
+      <details>
+        <summary>Can I create VMs or restore backups?</summary>
+        <div><p>Yes: there are wizards for new containers and VMs, cloning, resizing CPU, memory and disks, and restoring a backup over its guest or as a new one. Those need more Proxmox privileges than the default token has; the install guide lists them, and Proxmox names any missing one when you try.</p></div>
+      </details>
+      <details>
+        <summary>Does it replace the Proxmox web UI?</summary>
+        <div><p>No. It covers what you want from a phone, quickly and with one hand. Users and permissions, storage and SDN configuration, HA and Ceph management, Proxmox Backup Server and the datacenter firewall stay in the Proxmox web interface, which remains the complete tool. PocketPVE does not change how it works.</p></div>
+      </details>
+      <details>
+        <summary>Which Proxmox VE versions work?</summary>
+        <div><p>It is developed and tested against Proxmox VE 9.2, so 9.x is the well-trodden path. 8.x should work, and the setup script handles its older privilege names, but nobody has verified it yet.</p></div>
+      </details>
+      <details>
+        <summary>Do I have to expose it to the internet?</summary>
+        <div><p>No, and you should not need to. It is meant to live on your LAN or on a private network such as Tailscale or WireGuard. There is no relay service and nothing to sign up for.</p></div>
+      </details>
+      <details>
+        <summary>Is it a native app? Is it in an app store?</summary>
+        <div><p>It is an installable web app (a PWA). On iOS use Share, then Add to Home Screen, in Safari. On Android use Install app in Chrome. There is no store listing and no purchase. Installing it, push notifications and passkeys all need HTTPS, which Tailscale Serve gives you in one command.</p></div>
+      </details>
+      <details>
+        <summary>What does it need to run?</summary>
+        <div><p>One small Node.js process and a few environment variables. There is no database. The Docker image works on anything that runs containers, including a Proxmox LXC.</p></div>
+      </details>
+      <details>
+        <summary>Why do temperatures and the node shell need SSH?</summary>
+        <div><p>The Proxmox API does not report hardware temperatures, and it only offers a root shell to a password login, not to an API token. If you give PocketPVE an SSH key for the host, it can read <code>sensors</code> and open a root shell. Both are optional and off until you set them up.</p></div>
+      </details>
+      <details>
+        <summary>Is this an official Proxmox product?</summary>
+        <div><p>No. PocketPVE is an independent open-source project and is not affiliated with or endorsed by Proxmox Server Solutions GmbH. Proxmox is their registered trademark.</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section rule" aria-labelledby="closing-title">
+  <div class="wrap closing">
+    <h2 id="closing-title">Next time something needs a restart, reach for your phone.</h2>
+    <p class="lede">Free, MIT licensed, and running entirely on hardware you own.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="install/">Installation guide</a>
+      <a class="btn btn-secondary" href="demo/">Try the live demo</a>
+      <a class="btn btn-secondary" href="https://github.com/ibnuh/pocketpve">Source on GitHub</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-top">
+      <a class="brand" href="./"><img src="assets/icon.svg" width="28" height="28" alt="">PocketPVE</a>
+      <nav aria-label="Footer">
+        <a href="install/">Installation guide</a>
+        <a href="https://github.com/ibnuh/pocketpve">GitHub</a>
+        <a href="https://github.com/ibnuh/pocketpve/issues">Issues</a>
+        <a href="https://github.com/ibnuh/pocketpve/blob/main/LICENSE">MIT License</a>
+      </nav>
+    </div>
+    <p class="legal">PocketPVE is an independent open-source project released under the MIT License. It is not affiliated with, endorsed by or sponsored by Proxmox Server Solutions GmbH. Proxmox is a registered trademark of Proxmox Server Solutions GmbH. This site sets no cookies and loads nothing from third parties.</p>
+  </div>
+</footer>
+</body>
+</html>

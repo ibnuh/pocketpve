@@ -1,0 +1,141 @@
+import { CircleSlash, FileQuestion } from "lucide-react";
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import { LogViewer } from "../components/tasks/LogViewer.tsx";
+import { TaskStatusBadge } from "../components/tasks/TaskStatus.tsx";
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, KeyValue, Page, SkeletonRows } from "../components/ui/index.ts";
+import { ApiError, pve, pvePath } from "../lib/api.ts";
+import { formatDateTime, formatDuration } from "../lib/format.ts";
+import { useNow } from "../lib/hooks.ts";
+import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
+import { taskInfo, taskOutcome } from "../lib/task-names.ts";
+import { useTaskEndTime, useTaskLog, useTaskStatus } from "../lib/task-queries.ts";
+import { parseUpid, runTask } from "../lib/tasks.ts";
+
+export default function TaskDetail() {
+  const { upid = "" } = useParams();
+  // The node comes from the UPID itself, not from the session.
+  const parsed = parseUpid(upid);
+  const me = useSession();
+  const guests = useGuests().data;
+  const status = useTaskStatus(upid, parsed);
+  const s = status.data;
+  const running = s?.status === "running";
+  const stopped = s?.status === "stopped";
+  const endtime = useTaskEndTime(upid, parsed, stopped);
+  const log = useTaskLog(upid, parsed, running, !!s);
+  const now = useNow(running ? 1000 : 60_000);
+  const [confirmStop, setConfirmStop] = useState(false);
+
+  if (!parsed) {
+    return (
+      <Page back="/tasks" title="Task">
+        <EmptyState
+          icon={<FileQuestion size={22} aria-hidden />}
+          title="Not a valid task ID"
+          description="This link does not contain a Proxmox task ID (UPID)."
+          action={<Button to="/tasks">All tasks</Button>}
+        />
+      </Page>
+    );
+  }
+
+  const info = taskInfo({ type: s?.type ?? parsed.type, id: s?.id ?? parsed.id }, guests);
+  const user = s?.user ?? parsed.user;
+  const start = s?.starttime ?? parsed.starttime;
+  const exit = stopped ? (s?.exitstatus ?? "unknown") : undefined;
+  const outcome = taskOutcome(exit);
+  const elapsed = running ? Math.max(0, Math.floor(now / 1000) - start) : endtime !== undefined ? endtime - start : undefined;
+  const notFound = !s && status.error instanceof ApiError && status.error.status >= 400 && status.error.status < 500;
+
+  return (
+    <Page
+      back="/tasks"
+      title={info.title}
+      subtitle={
+        <span className="num">
+          {[info.guest?.name?.trim() ? info.guestLabel : undefined, formatDateTime(start)].filter(Boolean).join(" · ")}
+        </span>
+      }
+      flush
+    >
+      {!s ? (
+        notFound ? (
+          <EmptyState
+            icon={<FileQuestion size={22} aria-hidden />}
+            title="Task not found"
+            description={`${parsed.node} does not know this task. Old tasks are removed from the history after a while.`}
+            action={<Button to="/tasks">All tasks</Button>}
+          />
+        ) : status.isError ? (
+          <ErrorState error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
+        ) : (
+          <Card pad="none" className="mx-gutter mt-3">
+            <SkeletonRows count={4} />
+          </Card>
+        )
+      ) : (
+        <>
+          <div className="px-gutter pb-4 pt-3">
+            <Card pad="none">
+              <KeyValue
+                items={[
+                  { label: "Status", value: <TaskStatusBadge status={exit} /> },
+                  outcome !== "running" && outcome !== "ok" && {
+                    label: "Exit status",
+                    value: <span className={outcome === "error" ? "text-err" : "text-warn"}>{exit}</span>,
+                    wrap: true,
+                  },
+                  info.vmid !== undefined && {
+                    label: "Guest",
+                    value: info.guestPath ? (
+                      <Link to={info.guestPath} className="font-medium text-accent">
+                        {info.guest?.name?.trim() ? `${info.guest.name.trim()} · ${info.guestLabel}` : info.guestLabel}
+                      </Link>
+                    ) : (
+                      `${info.guestLabel} (no longer exists)`
+                    ),
+                  },
+                  { label: "User", value: user, wrap: true },
+                  { label: "Node", value: parsed.node, mono: true },
+                  { label: "Started", value: formatDateTime(start) },
+                  running
+                    ? { label: "Elapsed", value: formatDuration(elapsed) }
+                    : { label: "Ended", value: endtime !== undefined ? formatDateTime(endtime) : undefined },
+                  !running && { label: "Duration", value: formatDuration(elapsed) },
+                  { label: "Process ID", value: s.pid ?? parsed.pid, mono: true },
+                  { label: "UPID", value: <span className="text-2xs text-fg-2">{upid}</span>, mono: true, wrap: true },
+                ]}
+              />
+            </Card>
+            {running && (
+              <Button
+                variant="danger-soft"
+                full
+                className="mt-3"
+                icon={<CircleSlash size={18} aria-hidden />}
+                onClick={() => setConfirmStop(true)}
+              >
+                Stop task
+              </Button>
+            )}
+          </div>
+          <LogViewer log={log} running={running} />
+        </>
+      )}
+      <ConfirmSheet
+        open={confirmStop}
+        onClose={() => setConfirmStop(false)}
+        onConfirm={() =>
+          runTask(`Stop requested: ${info.title}`, () => pve.del<null>(pvePath("nodes", parsed.node, "tasks", upid)))
+        }
+        title="Stop this task?"
+        subject={info.title}
+        subjectDetail={[info.guestLabel, `on ${parsed.node}`].filter(Boolean).join(" ")}
+        message="The task is aborted where it is. What it was doing stays unfinished: a backup is discarded, a restore or migration can leave the guest locked."
+        confirmLabel="Stop task"
+        blocked={mutationBlock(me)}
+      />
+    </Page>
+  );
+}

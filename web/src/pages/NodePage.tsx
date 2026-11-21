@@ -1,0 +1,152 @@
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { ClusterTab, useShowClusterTab } from "../components/cluster/ClusterTab.tsx";
+import { NodePicker } from "../components/cluster/NodePicker.tsx";
+import { DockSpacer } from "../components/node/DockSpacer.tsx";
+import { DisksTab } from "../components/node/DisksTab.tsx";
+import { FirewallTab } from "../components/node/FirewallTab.tsx";
+import { LogsTab } from "../components/node/LogsTab.tsx";
+import { MetricsTab } from "../components/node/MetricsTab.tsx";
+import { NetworkTab } from "../components/node/NetworkTab.tsx";
+import { OverviewTab } from "../components/node/OverviewTab.tsx";
+import { ServicesTab } from "../components/node/ServicesTab.tsx";
+import { UpdatesTab } from "../components/node/UpdatesTab.tsx";
+import { useUrlParam } from "../components/node/url.ts";
+import { useAptUpdates } from "../lib/node-queries.ts";
+import { useSelectedNode } from "../lib/cluster-queries.ts";
+import { nodeHeadline, useNodeStatus, useResources } from "../lib/queries.ts";
+import { ErrorState, Page, Skeleton, StatusDot, Tabs } from "../components/ui/index.ts";
+import type { TabItem } from "../components/ui/index.ts";
+
+const TABS = ["overview", "metrics", "services", "disks", "network", "firewall", "updates", "logs", "cluster"] as const;
+type Tab = (typeof TABS)[number];
+const LABEL: Record<Tab, string> = {
+  overview: "Overview",
+  metrics: "Metrics",
+  services: "Services",
+  disks: "Disks",
+  network: "Network",
+  firewall: "Firewall",
+  updates: "Updates",
+  logs: "Logs",
+  cluster: "Cluster",
+};
+/** Query parameters that belong to one tab and must not leak into the next. */
+const TAB_PARAMS = ["tf", "q", "service", "wrap", "follow"];
+
+/** Only while no node is known yet: the shared resources poll's loading/error state. */
+function NoNodeYet() {
+  const resources = useResources();
+  return resources.isError ? (
+    <ErrorState error={resources.error} onRetry={() => void resources.refetch()} retrying={resources.isFetching} />
+  ) : (
+    <Skeleton className="h-64 rounded-card" />
+  );
+}
+
+export default function NodePage() {
+  // Which node: `?node=` in a cluster (kept across tabs), else the node PVE_URL points at.
+  const [nodeParam, setNodeParam] = useUrlParam<string>("node", "");
+  const { node, local, isLocal, nodes } = useSelectedNode(nodeParam || undefined);
+  const showCluster = useShowClusterTab();
+  // The header text only: CPU/memory samples in the same answer do not re-render the page.
+  const status = useNodeStatus(node, nodeHeadline);
+  const updates = useAptUpdates(node);
+  const [tab, setTabParam] = useUrlParam<Tab>("tab", "overview", TABS);
+  // Tab-specific controls (the log filter) render into the sticky toolbar through this.
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const s = status.data;
+
+  const setTab = (next: Tab) => {
+    if (next === tab) return;
+    setTabParam(next, { drop: TAB_PARAMS });
+    window.scrollTo(0, 0);
+  };
+
+  // The tab strip scrolls sideways: keep the active tab in view (deep links, back).
+  useEffect(() => {
+    document.querySelector('[role="tablist"] [aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+    // The Updates count arrives later and widens the strip: run again when it does.
+  }, [tab, updates.data?.length]);
+
+  const pickNode = (next: string) => {
+    if (next === node) return;
+    setNodeParam(next === local ? "" : next, { drop: TAB_PARAMS });
+    window.scrollTo(0, 0);
+  };
+  const shownTab: Tab = tab === "cluster" && !showCluster ? "overview" : tab;
+  const nodeRow = nodes.find((n) => n.node === node);
+  const offline = !!nodeRow && nodeRow.status !== "online";
+
+  const items: TabItem<Tab>[] = TABS.filter((v) => v !== "cluster" || showCluster).map((value) => {
+    const item: TabItem<Tab> = { value, label: LABEL[value] };
+    if (value === "updates" && updates.data?.length) item.count = updates.data.length;
+    return item;
+  });
+
+  // The header re-renders when its text changes; the tab body only when what it shows
+  // changes (each tab subscribes to its own queries).
+  const tabBody = useMemo(
+    () =>
+      !node ? null : shownTab === "cluster" ? (
+        <ClusterTab />
+      ) : (
+        // Keyed by node: switching nodes starts every tab afresh (selected service, filters).
+        <Fragment key={node}>
+          {tab === "metrics" ? (
+            <MetricsTab node={node} />
+          ) : tab === "services" ? (
+            <ServicesTab node={node} />
+          ) : tab === "disks" ? (
+            <DisksTab node={node} />
+          ) : tab === "network" ? (
+            <NetworkTab node={node} />
+          ) : tab === "firewall" ? (
+            <FirewallTab node={node} />
+          ) : tab === "updates" ? (
+            <UpdatesTab node={node} />
+          ) : tab === "logs" ? (
+            <LogsTab node={node} slot={slot} />
+          ) : (
+            <OverviewTab node={node} />
+          )}
+        </Fragment>
+      ),
+    [shownTab, node, tab, slot],
+  );
+
+  return (
+    <Page
+      wide={shownTab === "metrics" || shownTab === "logs"}
+      title={
+        <span className="flex items-center gap-2">
+          <StatusDot tone={offline ? "err" : s ? "ok" : status.isError ? "err" : "off"} status={offline ? "offline" : s ? "online" : "unknown"} />
+          <span className="truncate">{node ?? "Node"}</span>
+        </span>
+      }
+      subtitle={
+        offline ? (
+          "Node offline"
+        ) : s ? (
+          <span className="num">
+            PVE {s.version} {"·"} up {s.uptime}
+            {nodes.length > 1 && isLocal ? " · this node" : ""}
+          </span>
+        ) : status.isError ? (
+          "Not reachable"
+        ) : (
+          "Connecting…"
+        )
+      }
+      toolbar={
+        <>
+          <NodePicker nodes={nodes} value={node} local={local} onChange={pickNode} />
+          <Tabs label="Node sections" items={items} value={shownTab} onChange={setTab} />
+          <div ref={setSlot} />
+        </>
+      }
+    >
+      {!node ? <NoNodeYet /> : tabBody}
+      <DockSpacer />
+    </Page>
+  );
+}

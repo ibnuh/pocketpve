@@ -1,0 +1,162 @@
+import { ChevronRight, CircleAlert, CircleCheck, CloudOff, LoaderCircle, WifiOff, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import { cx } from "../lib/cx.ts";
+import { useOnline } from "../lib/hooks.ts";
+import { SLOW_POLL_MS, qk, useResources, useShellPoll } from "../lib/queries.ts";
+import { dismissTask, useTrackedTasks } from "../lib/tasks.ts";
+import type { TrackedTask } from "../lib/tasks.ts";
+import { useConsoleBarHeight } from "./console/bar-inset.ts";
+import { useVisualViewport } from "./console/useVisualViewport.ts";
+import type { VisibleArea } from "./console/useVisualViewport.ts";
+import { Freshness, Toaster } from "./ui/index.ts";
+
+function TaskPill({ task }: { task: TrackedTask }) {
+  const running = task.state === "running";
+  const failed = task.state === "error";
+  return (
+    <div
+      className={cx(
+        "pointer-events-auto relative flex w-full max-w-[420px] animate-pop-in items-stretch overflow-hidden rounded-card border bg-surface-2 shadow-pop",
+        failed ? "border-err/50" : task.state === "ok" ? "border-ok/40" : "border-line-strong",
+      )}
+    >
+      <Link
+        to={`/tasks/${encodeURIComponent(task.upid)}`}
+        className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-1"
+        aria-label={`${task.label}: ${running ? "running" : failed ? `failed, ${task.exit ?? ""}` : "done"}. Open task`}
+      >
+        {running ? (
+          <LoaderCircle size={18} className="shrink-0 animate-spin text-accent" aria-hidden />
+        ) : failed ? (
+          <CircleAlert size={18} className="shrink-0 text-err" aria-hidden />
+        ) : (
+          <CircleCheck size={18} className="shrink-0 text-ok" aria-hidden />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium leading-snug">{task.label}</span>
+          <span className={cx("block truncate text-xs leading-snug", failed ? "text-err" : "text-fg-2")}>
+            {running ? (task.progress !== undefined ? <span className="num">{task.progress}%</span> : "Running…") : failed ? (task.exit ?? "Failed") : "Done"}
+          </span>
+        </span>
+        <ChevronRight size={16} className="shrink-0 text-fg-3" aria-hidden />
+      </Link>
+      {!running && (
+        <button
+          type="button"
+          aria-label="Dismiss"
+          onClick={() => dismissTask(task.upid)}
+          className="flex w-11 shrink-0 items-center justify-center border-l border-line text-fg-3 active:bg-surface-3"
+        >
+          <X size={16} />
+        </button>
+      )}
+      {running && (
+        <span className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-track" aria-hidden>
+          {task.progress !== undefined ? (
+            <span className="block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${task.progress}%` }} />
+          ) : (
+            <span className="block h-full w-2/5 animate-indeterminate rounded-full bg-accent" />
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** "Server unreachable / offline" pill. Data on screen stays; this says how old it is. */
+function ConnectionPill() {
+  const online = useOnline();
+  // Screens that show resources poll them every POLL_MS; elsewhere (all-hosts Home, Settings)
+  // the pill checks the server every SLOW_POLL_MS on its own.
+  const res = useResources(undefined, { interval: false });
+  useShellPoll(qk.resources, SLOW_POLL_MS);
+  const failing = res.isError || (res.failureCount > 0 && res.isFetching);
+  // With no data at all the page itself shows an ErrorState; do not say it twice.
+  if (online && (!failing || !res.data)) return null;
+  return (
+    <div
+      role="status"
+      className="pointer-events-auto flex w-full max-w-[420px] items-center gap-2.5 rounded-card border border-warn/40 bg-surface-2 py-1.5 pl-3 pr-1.5 shadow-pop"
+    >
+      {online ? (
+        <CloudOff size={18} className="shrink-0 text-warn" aria-hidden />
+      ) : (
+        <WifiOff size={18} className="shrink-0 text-warn" aria-hidden />
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium leading-snug">
+          {online ? "Server unreachable" : "You are offline"}
+        </span>
+        <span className="block truncate text-xs leading-snug text-fg-2">
+          {res.dataUpdatedAt ? <Freshness updatedAt={res.dataUpdatedAt} className="text-fg-2" /> : "No data yet"}
+        </span>
+      </span>
+      <button
+        type="button"
+        onClick={() => void res.refetch()}
+        disabled={res.isFetching}
+        className="h-9 shrink-0 rounded-control px-3 text-13 font-medium text-accent active:bg-surface-3 disabled:opacity-50"
+      >
+        {res.isFetching ? "Retrying…" : "Retry"}
+      </button>
+    </div>
+  );
+}
+
+/** The dock layers' bottom edge: 8px above whatever they float over — the nav's visual
+ *  top edge (its height plus the 1px border, then the safe area) or, on a console screen,
+ *  the frame's key bar, which carries its own safe area — and above the on-screen
+ *  keyboard: it covers the nav and the safe area, but not the key bar, which sits on top
+ *  of it already. Wide screens have a left rail instead of the bottom nav, so there only
+ *  the safe area and 1rem matter. */
+function dockBottom(nav: boolean, bar: number, area: VisibleArea): string {
+  const kb = Math.max(0, window.innerHeight - area.top - area.height);
+  if (bar > 0) return `calc(${(kb + bar).toFixed(2)}px + 8px)`;
+  if (kb > 0) return `calc(${kb}px + 8px)`;
+  if (!nav) return "calc(var(--sab) + 8px)"; // a console still connecting: no key bar yet
+  if (window.innerWidth >= 900) return "calc(var(--sab) + 1rem)"; // the `wide` breakpoint
+  return "calc(var(--spacing-nav-outer) + var(--sab) + 8px)";
+}
+
+/** Floating stack above the bottom nav: connection state, tracked tasks, toasts.
+ *  Non-blocking: only the pills themselves take pointer events. The toasts sit in their
+ *  own layer above modal sheets (z-50), so a toast fired while one is open stays visible;
+ *  the pills stay under it, dimmed with the page behind. */
+export function Dock({ nav }: { nav: boolean }) {
+  const tasks = useTrackedTasks();
+  const bar = useConsoleBarHeight();
+  const area = useVisualViewport();
+  const bottom = dockBottom(nav, bar, area);
+  // How tall the toast stack is: the pill layer sits on top of it with the same 8px gap
+  // the single column gave them (an empty stack keeps its gap too).
+  const toastLayer = useRef<HTMLDivElement>(null);
+  const [toastH, setToastH] = useState(0);
+  useEffect(() => {
+    const el = toastLayer.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setToastH(el.getBoundingClientRect().height));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <>
+      <div
+        className={cx("pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2 px-3", nav && "wide:left-20")}
+        style={{ bottom: `calc(${bottom} + ${toastH}px + 8px)` }}
+      >
+        <ConnectionPill />
+        {tasks.map((t) => (
+          <TaskPill key={t.upid} task={t} />
+        ))}
+      </div>
+      <div
+        ref={toastLayer}
+        className={cx("pointer-events-none fixed inset-x-0 z-[55] flex flex-col items-center px-3", nav && "wide:left-20")}
+        style={{ bottom }}
+      >
+        <Toaster />
+      </div>
+    </>
+  );
+}

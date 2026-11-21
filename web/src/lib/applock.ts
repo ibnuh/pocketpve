@@ -1,0 +1,173 @@
+/**
+ * The app lock, client side (docs/app-api.md#app-lock). The server is the one that enforces
+ * it: it knows the timeout from the session cookie, tracks activity per session, and answers
+ * 423 once the device is locked. This module is the face of it:
+ * - idle while visible: no touch or key for N minutes locks (the polls would keep the
+ *   server's timer going, so the server cannot see this kind of idle);
+ * - hidden: the screen is covered at once (so the app switcher's snapshot shows nothing),
+ *   and coming back after N minutes locks;
+ * - a 423 from any call shows the lock screen.
+ * The chosen timeout is also kept in localStorage, so a new sign-in on this device turns
+ * the lock back on.
+ */
+import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
+import { useEffect } from "react";
+import { app, setLockedHandler } from "./api.ts";
+import { loadWebAuthn, passkeysSupported } from "./auth.ts";
+import type { LockState, LockedMe, Me } from "./pve-types.ts";
+import { qk, queryClient } from "./queries.ts";
+
+export const LOCK_CHOICES = [1, 5, 15, 60] as const;
+const PREF_KEY = "pocketpve.lockMinutes";
+
+export function lockPreference(): number | null {
+  try {
+    const v = Number(localStorage.getItem(PREF_KEY));
+    return (LOCK_CHOICES as readonly number[]).includes(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePreference(minutes: number): void {
+  try {
+    if (minutes) localStorage.setItem(PREF_KEY, String(minutes));
+    else localStorage.removeItem(PREF_KEY);
+  } catch {
+    /* private mode: the server cookie still has it */
+  }
+}
+
+/** Shows the lock screen now and drops what the app had loaded. */
+export function showLocked(): void {
+  const prev = queryClient.getQueryData<Me>(qk.me);
+  if (prev?.authenticated && !prev.locked) {
+    const placeholder: LockedMe = {
+      authenticated: true,
+      locked: true,
+      lock: { minutes: prev.lock?.minutes ?? null, locked: true, unlockedUntil: null },
+      // Until /me answers with what this server offers.
+      unlock: { passkey: false, password: false, oidc: null },
+    };
+    queryClient.setQueryData<Me>(qk.me, placeholder);
+  }
+  for (const key of [["pve"], ["host"], ["security"], ["activity"], ["overview"], ["alerts"]]) queryClient.removeQueries({ queryKey: key });
+  void queryClient.invalidateQueries({ queryKey: qk.me });
+}
+
+setLockedHandler(showLocked);
+
+/** "Lock now". */
+export async function lockNow(): Promise<void> {
+  showLocked();
+  await app.post("lock/lock").catch(() => {});
+  await queryClient.invalidateQueries({ queryKey: qk.me });
+}
+
+export interface UnlockResult {
+  ok: boolean;
+  need?: "totp";
+}
+
+const unlocked = () => queryClient.invalidateQueries({ queryKey: qk.me });
+
+export async function unlockWithPassword(password: string, code?: string): Promise<UnlockResult> {
+  const res = await app.post<UnlockResult>("lock/unlock", code ? { password, code } : { password });
+  if (res.ok) await unlocked();
+  return res;
+}
+
+/** Passkey with user verification (Face ID, fingerprint, device PIN). */
+export async function unlockWithPasskey(): Promise<void> {
+  const [optionsJSON, { startAuthentication }] = await Promise.all([
+    app.post<PublicKeyCredentialRequestOptionsJSON>("lock/passkey/options"),
+    loadWebAuthn(),
+  ]);
+  const response = await startAuthentication({ optionsJSON });
+  await app.post("lock/unlock", { response });
+  await unlocked();
+}
+
+/** Verifies without being locked (before turning the lock off or making it longer). */
+export const verifyWithPassword = (password: string, code?: string) => app.post<UnlockResult>("lock/unlock", code ? { password, code } : { password });
+export async function verifyWithPasskey(): Promise<void> {
+  const [optionsJSON, { startAuthentication }] = await Promise.all([
+    app.post<PublicKeyCredentialRequestOptionsJSON>("lock/passkey/options"),
+    loadWebAuthn(),
+  ]);
+  await app.post("lock/unlock", { response: await startAuthentication({ optionsJSON }) });
+}
+
+/** Sets this device's timeout (0 = off). Throws ApiError 403 `need: verify` for a weaker one. */
+export async function setLockMinutes(minutes: number): Promise<LockState> {
+  const state = await app.post<LockState>("lock/settings", { minutes });
+  savePreference(minutes);
+  await queryClient.invalidateQueries({ queryKey: qk.me });
+  return state;
+}
+
+export const canUsePasskey = (lockedMe: LockedMe) => lockedMe.unlock.passkey && passkeysSupported();
+
+// ---- Watcher -------------------------------------------------------------------------------
+
+const COVER = "ppCover";
+const cover = (on: boolean) => {
+  if (on) document.documentElement.dataset[COVER] = "";
+  else delete document.documentElement.dataset[COVER];
+};
+
+/**
+ * Mounted by the shell while the app is unlocked. `minutes` null means the lock is off on
+ * this device; the stored preference is then applied once (a new sign-in on this device).
+ */
+export function useAppLockWatcher(minutes: number | null): void {
+  useEffect(() => {
+    if (minutes !== null) return;
+    const wanted = lockPreference();
+    if (wanted) void setLockMinutes(wanted).catch(() => {});
+  }, [minutes]);
+
+  useEffect(() => {
+    cover(false);
+    if (!minutes) return;
+    const limit = minutes * 60_000;
+    let lastInput = Date.now();
+    let hiddenAt: number | null = document.visibilityState === "hidden" ? Date.now() : null;
+    const input = () => {
+      lastInput = Date.now();
+    };
+    const check = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastInput >= limit) void lockNow();
+    };
+    const visibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        cover(true);
+        return;
+      }
+      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      // Timers are throttled in the background, so the time away is measured, not counted.
+      if (away >= limit) void lockNow();
+      else {
+        lastInput = Date.now();
+        cover(false);
+        // The server may have locked it meanwhile (it measures from the last request).
+        void queryClient.invalidateQueries({ queryKey: qk.me });
+      }
+    };
+    const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+    for (const e of events) window.addEventListener(e, input, { passive: true, capture: true });
+    document.addEventListener("visibilitychange", visibility);
+    const hide = () => cover(true);
+    window.addEventListener("pagehide", hide);
+    const timer = setInterval(check, 10_000);
+    return () => {
+      for (const e of events) window.removeEventListener(e, input, { capture: true });
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", hide);
+      clearInterval(timer);
+      cover(false);
+    };
+  }, [minutes]);
+}

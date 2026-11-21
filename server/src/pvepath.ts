@@ -1,0 +1,295 @@
+// Pure helpers for the PVE passthrough: path validation, body encoding and the write guard.
+
+/** Characters PVE uses in path segments: ids, UPIDs (`:`, `@`, `!`), storage and volume names. */
+const SEGMENT = /^[A-Za-z0-9._:@!+=,~-]+$/;
+/** Volume names after `nodes/<n>/storage/<s>/content/` are file names a user may have copied onto
+ *  the storage by hand ("Debian (1).iso"): anything but control characters, `/` and `\`. */
+const VOLUME_SEGMENT = /^[^\u0000-\u001f\u007f/\\]+$/;
+const isVolumeSegment = (segments: string[], i: number) =>
+  i >= 5 && segments[0] === "nodes" && segments[2] === "storage" && segments[4] === "content";
+
+/**
+ * Splits the raw (still percent-encoded) path after `/api/pve/` into decoded segments.
+ * Each segment is decoded exactly once and must then be plain: that rules out `..`,
+ * encoded slashes, double encoding and anything that could re-root the upstream URL.
+ */
+export function parsePvePath(raw: string): string[] | null {
+  if (!raw || raw.length > 1024) return null;
+  const segments: string[] = [];
+  for (const part of raw.split("/")) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(part);
+    } catch {
+      return null;
+    }
+    if (decoded === "." || decoded === "..") return null;
+    if (!SEGMENT.test(decoded) && !(isVolumeSegment(segments, segments.length) && VOLUME_SEGMENT.test(decoded)))
+      return null;
+    segments.push(decoded);
+  }
+  return segments;
+}
+
+export const encodePvePath = (segments: string[]) => segments.map(encodeURIComponent).join("/");
+
+/** JSON object to x-www-form-urlencoded the way PVE expects it. */
+export function toForm(body: unknown): string {
+  if (body === null || body === undefined) return "";
+  if (typeof body !== "object" || Array.isArray(body)) throw new TypeError("request body must be a JSON object");
+  const form = new URLSearchParams();
+  for (const [key, value] of Object.entries(body)) {
+    if (value === null || value === undefined) continue;
+    if (typeof value === "boolean") form.append(key, value ? "1" : "0");
+    else if (typeof value === "string" || typeof value === "number") form.append(key, String(value));
+    else if (Array.isArray(value) && value.every((v) => typeof v === "string" || typeof v === "number"))
+      form.append(key, value.join(","));
+    else throw new TypeError(`unsupported value for "${key}"`);
+  }
+  return form.toString();
+}
+
+/**
+ * The parameters PVE will see: the form body and the query string together. PVE reads both and
+ * lets the query string win, and it joins a repeated name into one multi-value: either way the
+ * guards could look at a different value than the one PVE uses. So a name may appear once, in
+ * one of the two places, and a value may not hold a NUL (PVE's multi-value separator). Returns
+ * the parameters, or the refusal message.
+ */
+export function mergeParams(form: string, query: string): Record<string, string> | string {
+  const params: Record<string, string> = Object.create(null);
+  for (const source of [form, query])
+    for (const [k, v] of new URLSearchParams(source)) {
+      const name = JSON.stringify(k.slice(0, 64));
+      if (Object.hasOwn(params, k)) return `Parameter ${name} is sent more than once (body and query string, or twice)`;
+      if (k.includes("\0") || v.includes("\0")) return `Parameter ${name} contains a NUL character`;
+      params[k] = v;
+    }
+  return params;
+}
+
+/**
+ * Reads that make the node itself connect to an address named in the request: URL metadata for
+ * a download, OCI registry tags, NFS/CIFS/PBS/iSCSI/GlusterFS scans and ACME directories. They
+ * change nothing, but they let a session probe the network around the Proxmox host, so
+ * READ_ONLY refuses them along with the writes that use them.
+ */
+const NETWORK_SCANS = new Set(["nfs", "cifs", "pbs", "iscsi", "glusterfs"]);
+export function isOutboundRead(segments: string[]): boolean {
+  const s = segments.map((x) => x.toLowerCase());
+  if (s[0] === "nodes" && s.length === 3 && (s[2] === "query-url-metadata" || s[2] === "query-oci-repo-tags")) return true;
+  if (s[0] === "nodes" && s.length === 4 && s[2] === "scan" && NETWORK_SCANS.has(s[3]!)) return true;
+  return s[0] === "cluster" && s[1] === "acme" && s.length === 3 && (s[2] === "meta" || s[2] === "tos");
+}
+
+export interface GuardInput {
+  method: string;
+  segments: string[];
+  /** The request parameters (body and query string merged, values as PVE receives them). */
+  body?: unknown;
+  readOnly: boolean;
+  protectedVmids: readonly number[];
+  /** `ALLOW_ACCESS_WRITES=1`: let writes under `access/` (users, tokens, ACLs, realms) through. */
+  allowAccessWrites?: boolean;
+}
+
+/** Guest sub-paths that stay allowed on a protected guest (POST only). */
+const PROTECTED_ALLOWED = new Set(["snapshot", "termproxy", "vncproxy"]);
+/** Bulk actions that take guests down; `vms` (comma list) limits them, absent means all. */
+const BULK_DOWN = new Set(["stopall", "suspendall", "migrateall", "shutdown", "suspend", "migrate"]);
+/** Guest config keys whose value is a volume (`scsi0`, `mp1`, `rootfs`, `unused2`, ...). */
+const DISK_KEY = /^(ide|sata|scsi|virtio|efidisk|tpmstate|unused|mp|rootfs)\d*$/;
+/** Parameters that name a guest on routes outside `nodes/<node>/(qemu|lxc)/<vmid>`. */
+const GUEST_PARAMS = ["vmid", "newid", "target-vmid"];
+
+const params = (body: unknown): Record<string, unknown> =>
+  body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+
+const present = (v: unknown) => v !== undefined && v !== null && v !== "";
+const truthy = (v: unknown) => present(v) && !/^(0|false|no|off)$/i.test(String(v).trim());
+
+/** A comma/space separated id list; anything that is not plain digits becomes NaN (fails closed). */
+function idList(value: unknown): number[] {
+  const list = Array.isArray(value) ? value.map(String) : String(value).split(/[,;\s]+/);
+  return list.filter((v) => v !== "").map((v) => (/^\d+$/.test(v) ? Number(v) : Number.NaN));
+}
+
+function bulkTargets(body: unknown): number[] | null {
+  const vms = params(body).vms;
+  return present(vms) ? idList(vms) : null;
+}
+
+/**
+ * Guests a volume id belongs to: disks (`vm-103-disk-0`, `base-`, `subvol-`, `basevol-`),
+ * directory layouts (`local:103/...`), vzdump archives and PBS snapshots (`backup/vm/103/...`).
+ */
+export function volumeOwners(volid: string): number[] {
+  const owners: number[] = [];
+  const patterns = [
+    /(?:^|[/:])(?:vm|base|subvol|basevol)-(\d+)-/g,
+    /(?:^|[/:])vzdump-(?:qemu|lxc|openvz)-(\d+)-/g,
+    /^[^:/]+:(\d+)\//g,
+    /(?:^|[/:])backup\/(?:vm|ct)\/(\d+)(?:\/|$)/g,
+  ];
+  for (const re of patterns) for (const m of volid.matchAll(re)) owners.push(Number(m[1]));
+  return owners;
+}
+
+/**
+ * Whether a vzdump run or backup job selects a protected guest. `null` when the request does
+ * not touch the selection at all (a backup job edit that only changes, say, the schedule).
+ */
+function backupSelectsProtected(p: Record<string, unknown>, protectedVmids: readonly number[], needsSelection: boolean): boolean | null {
+  const bad = (id: number) => !Number.isFinite(id) || protectedVmids.includes(id);
+  if (truthy(p.all)) {
+    // "all" covers every guest that is not excluded, so each protected one must be excluded.
+    const excluded = new Set(present(p.exclude) ? idList(p.exclude) : []);
+    return !protectedVmids.every((id) => excluded.has(id));
+  }
+  if (present(p.pool)) return true; // pool members are not known here
+  if (present(p.vmid)) return idList(p.vmid).some(bad);
+  // A job edit that changes the exclude list or deletes settings (`delete=exclude,mode`) may
+  // pull a protected guest into an existing all-guests job or reset its mode: not knowable here.
+  if (present(p.exclude) || present(p.delete)) return true;
+  return needsSelection ? true : null;
+}
+
+/** Whether a guest config key that holds a volume (`scsi0`, `rootfs`, `mp1`) names a volume
+ *  of a protected guest. */
+function diskOfProtected(p: Record<string, unknown>, isProtected: (id: number) => boolean): boolean {
+  for (const [key, value] of Object.entries(p))
+    if (DISK_KEY.test(key) && volumeOwners(String(value).split(",")[0] ?? "").some(isProtected)) return true;
+  return false;
+}
+
+/** Returns the refusal message, or null when the request may go to PVE. */
+export function guardDecision(input: GuardInput): string | null {
+  const method = input.method.toUpperCase();
+  if (method === "GET") return null;
+  if (input.readOnly) return "PocketPVE is in read-only mode";
+
+  const s = input.segments.map((x) => x.toLowerCase());
+
+  // A stolen session must not be able to mint lasting credentials (users, API tokens, ACLs,
+  // passwords, TFA, realms) or log in to PVE as someone else.
+  if (s[0] === "access" && !input.allowAccessWrites)
+    return "Changing Proxmox users, tokens and permissions is disabled in PocketPVE (ALLOW_ACCESS_WRITES)";
+  // `execute` runs a list of arbitrary API calls on the node, which would walk straight past every guard.
+  if (s[0] === "nodes" && s.length === 3 && s[2] === "execute") return "nodes/<node>/execute is not available through PocketPVE";
+
+  if (input.protectedVmids.length === 0) return null;
+  const isProtected = (id: number) => input.protectedVmids.includes(id);
+  const bad = (id: number) => !Number.isFinite(id) || isProtected(id);
+  const p = params(input.body);
+
+  if (s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && s[3] !== undefined) {
+    // Compare numerically ("0103" is 103) and treat anything that is not plain digits as protected.
+    const vmid = /^\d+$/.test(s[3]) ? Number(s[3]) : Number.NaN;
+    // A clone only reads its source, so a protected guest may be cloned; the new id is
+    // checked below like any other target.
+    const clone = method === "POST" && s.length === 5 && s[4] === "clone";
+    if (bad(vmid)) {
+      const allowed = method === "POST" && s.length === 5 && (PROTECTED_ALLOWED.has(s[4]!) || clone);
+      if (!allowed) return `Guest ${s[3]} is protected (PROTECTED_VMIDS)`;
+    }
+    // The clone's new id must be given and must not name a protected guest (fail closed).
+    if (clone && (!present(p.newid) || idList(p.newid).some(bad) || idList(p.newid).length !== 1))
+      return "That would overwrite a protected guest (PROTECTED_VMIDS)";
+    // Moving a disk to another guest changes that guest's configuration.
+    if (present(p["target-vmid"]) && idList(p["target-vmid"]).some(bad))
+      return "That would change a protected guest (PROTECTED_VMIDS)";
+    // Attaching a protected guest's disk to another guest.
+    if (diskOfProtected(p, isProtected)) return "That disk belongs to a protected guest (PROTECTED_VMIDS)";
+    return null;
+  }
+
+  // Creating a guest with a protected id (restore with force=1) overwrites it, and a new
+  // guest must not be handed a protected guest's disk (`scsi0=local-lvm:vm-103-disk-0`).
+  if (s[0] === "nodes" && s.length === 3 && (s[2] === "qemu" || s[2] === "lxc") && method === "POST") {
+    if (!present(p.vmid) || idList(p.vmid).some(bad)) return "That would overwrite a protected guest (PROTECTED_VMIDS)";
+    if (diskOfProtected(p, isProtected)) return "That disk belongs to a protected guest (PROTECTED_VMIDS)";
+    return null;
+  }
+
+  const bulk =
+    (s[0] === "nodes" && s.length === 3 && BULK_DOWN.has(s[2]!)) ||
+    (s[0] === "cluster" && s[1] === "bulk-action" && s[2] === "guest" && s.length === 4 && BULK_DOWN.has(s[3]!));
+  if (bulk) {
+    const targets = bulkTargets(input.body);
+    if (targets === null || targets.some(bad)) return "This bulk action would include a protected guest (PROTECTED_VMIDS)";
+    return null;
+  }
+
+  // Backups: a protected guest may be backed up, but only in snapshot mode (stop and suspend
+  // take it down), and neither a one-off run nor a job may prune (remove=0): pruning, by the
+  // job's retention or the storage's, would delete the guest's older backups.
+  const vzdump = s[0] === "nodes" && s.length === 3 && s[2] === "vzdump";
+  const backupJob = s[0] === "cluster" && s[1] === "backup" && (s.length === 2 || s.length === 3) && method !== "DELETE";
+  if (vzdump || backupJob) {
+    const selects = backupSelectsProtected(p, input.protectedVmids, vzdump || method === "POST");
+    const changesMode = present(p.mode) || present(p["prune-backups"]) || present(p.remove);
+    if (selects === true || (selects === null && changesMode)) {
+      if (String(p.mode ?? "") !== "snapshot")
+        return "A backup that includes a protected guest must use mode=snapshot (PROTECTED_VMIDS)";
+      if (present(p["prune-backups"]))
+        return "A backup that includes a protected guest cannot override the retention (PROTECTED_VMIDS)";
+      // Runs and jobs prune by default (remove=1); they must opt out so the guest's old backups stay.
+      if (!present(p.remove) || truthy(p.remove))
+        return "A backup that includes a protected guest must not prune old backups (send remove=0) (PROTECTED_VMIDS)";
+      // `delete=remove` (or mode) would bring the default back after the check.
+      if (present(p.delete) && String(p.delete).split(/[,;\s]+/).some((k) => ["mode", "remove"].includes(k.trim().toLowerCase())))
+        return "A backup that includes a protected guest must keep mode=snapshot and remove=0 (PROTECTED_VMIDS)";
+    }
+    return null;
+  }
+
+  // Volumes: never delete or unprotect a protected guest's disks or backups.
+  if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && s.length >= 6) {
+    const volid = input.segments.slice(5).join("/");
+    if (volumeOwners(volid).some(isProtected)) {
+      if (method === "DELETE") return "This volume belongs to a protected guest (PROTECTED_VMIDS)";
+      if (method === "PUT" && present(p.protected) && !truthy(p.protected))
+        return "This volume belongs to a protected guest and stays protected (PROTECTED_VMIDS)";
+    }
+    // A copy named for a protected guest (`target=vm-103-disk-9`) shows up in its configuration.
+    if (method === "POST" && present(p.target) && volumeOwners(String(p.target)).some(isProtected))
+      return "That would add a volume to a protected guest (PROTECTED_VMIDS)";
+  }
+  if (s[0] === "nodes" && s[2] === "storage" && s[4] === "prunebackups" && s.length === 5 && method === "DELETE") {
+    if (!present(p.vmid) || idList(p.vmid).some(bad)) return "Pruning would include a protected guest's backups (PROTECTED_VMIDS)";
+    return null;
+  }
+
+  // HA can stop, migrate or remove a guest on its own.
+  if (s[0] === "cluster" && s[1] === "ha" && s[2] === "resources") {
+    const sid = s.length >= 4 ? s[3] : String(p.sid ?? "");
+    const m = /^(?:vm:|ct:)?(\d+)$/.exec(sid ?? "");
+    if (!(s.length === 3 && method !== "POST") && (!m || isProtected(Number(m[1]))))
+      return "HA changes to a protected guest are not allowed (PROTECTED_VMIDS)";
+    return null;
+  }
+
+  // HA rules (PVE 9) place and move the guests they list in `resources` ("vm:103,ct:104").
+  if (s[0] === "cluster" && s[1] === "ha" && s[2] === "rules" && present(p.resources)) {
+    const ids = String(p.resources)
+      .split(/[,;\s]+/)
+      .filter(Boolean)
+      .map((r) => /^(?:vm:|ct:)?(\d+)$/.exec(r)?.[1]);
+    if (ids.some((id) => id === undefined || isProtected(Number(id)))) return "HA rules for a protected guest are not allowed (PROTECTED_VMIDS)";
+    return null;
+  }
+
+  // Storage replication jobs (`<vmid>-<n>`) snapshot the guest's disks and copy them away.
+  const replication =
+    (s[0] === "cluster" && s[1] === "replication" && s.length <= 3) || (s[0] === "nodes" && s[2] === "replication" && s.length >= 4);
+  if (replication) {
+    const id = s[0] === "cluster" ? (s.length === 3 ? s[2] : String(p.id ?? "")) : s[3];
+    const m = /^(\d+)-\d+$/.exec(id ?? "");
+    if (!m || isProtected(Number(m[1]))) return "Replication of a protected guest is not changed here (PROTECTED_VMIDS)";
+    return null;
+  }
+
+  for (const key of GUEST_PARAMS)
+    if (present(p[key]) && idList(p[key]).some(bad)) return "That would change a protected guest (PROTECTED_VMIDS)";
+  return null;
+}

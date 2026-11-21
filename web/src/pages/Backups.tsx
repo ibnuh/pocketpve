@@ -1,0 +1,577 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Archive, ArchiveX, CircleCheck, Copy, HardDrive, Lock, RotateCw, ShieldAlert, Trash2, TriangleAlert } from "lucide-react";
+import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { Link } from "react-router";
+import { AllowBackupSheet } from "../components/backup/AllowBackupSheet.tsx";
+import { JobsList } from "../components/backup/JobsList.tsx";
+import { DockSpacer } from "../components/node/DockSpacer.tsx";
+import { useUrlParam } from "../components/node/url.ts";
+import { app, pve } from "../lib/api.ts";
+import {
+  coverageKey,
+  excludedReason,
+  filterGuests,
+  guestTone,
+  useCoverage,
+  type BackupVolume,
+  type Coverage,
+  type GuestCoverage,
+  type GuestFilter,
+  type StorageCoverage,
+} from "../lib/backups.ts";
+import { formatBytes, formatDateTime, formatDuration, formatRelative } from "../lib/format.ts";
+import { GUEST_KIND } from "../lib/guests.ts";
+import { mutationBlock, useSession } from "../lib/queries.ts";
+import { volumePath } from "../lib/storage-queries.ts";
+import { runTask } from "../lib/tasks.ts";
+import {
+  BottomSheet,
+  Button,
+  Card,
+  Chip,
+  ConfirmSheet,
+  EmptyState,
+  ErrorState,
+  Freshness,
+  IconButton,
+  KeyValue,
+  ListRow,
+  Page,
+  Section,
+  Select,
+  SkeletonRows,
+  StatusBadge,
+  StatusDot,
+  Tabs,
+} from "../components/ui/index.ts";
+
+type Tab = "coverage" | "jobs" | "runs";
+const TABS: Tab[] = ["coverage", "jobs", "runs"];
+const DAYS = ["1", "2", "3", "7", "14"] as const;
+type Days = (typeof DAYS)[number];
+
+const label = (g: Pick<GuestCoverage, "type" | "vmid" | "name">) => g.name || `${GUEST_KIND[g.type].short} ${g.vmid}`;
+const kind = (g: Pick<GuestCoverage, "type" | "vmid">) => `${GUEST_KIND[g.type].short} ${g.vmid}`;
+const ago = (s: number | undefined | null) => (s ? formatRelative(s * 1000) : "never");
+
+// ---------------------------------------------------------------------------------------
+// What needs attention
+// ---------------------------------------------------------------------------------------
+
+function Finding({ tone, icon, title, children, action }: { tone: "warn" | "err" | "ok"; icon: ReactNode; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
+  const color = tone === "err" ? "bg-err-soft text-err" : tone === "warn" ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok";
+  return (
+    <div className={`flex items-start gap-3 px-gutter py-3 ${color}`}>
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <div className="min-w-0 flex-1">
+        <div className="text-15 font-semibold leading-snug">{title}</div>
+        {children && <div className="mt-0.5 text-13 leading-snug">{children}</div>}
+        {action && <div className="mt-2">{action}</div>}
+      </div>
+    </div>
+  );
+}
+
+function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilter) => void; onTab: (t: Tab) => void }) {
+  const s = c.summary;
+  const failingDisks = new Map<string, { name: string; problems: string[]; storages: Set<string> }>();
+  for (const st of c.storages)
+    for (const d of st.device?.disks ?? [])
+      if (d.problems.length && st.backups > 0) {
+        const e = failingDisks.get(d.devpath) ?? { name: d.devpath.replace(/^\/dev\//, ""), problems: d.problems, storages: new Set<string>() };
+        e.storages.add(st.storage);
+        failingDisks.set(d.devpath, e);
+      }
+  const lastJob = c.runs.find((r) => r.vmid === null && r.ok !== null);
+  const items: ReactNode[] = [];
+  if (s.onDegradedOnly)
+    for (const d of failingDisks.values())
+      items.push(
+        <Finding key={`disk-${d.name}`} tone="err" icon={<HardDrive size={18} aria-hidden />} title={<>The only backups of <span className="num">{s.onDegradedOnly}</span> {s.onDegradedOnly === 1 ? "guest are" : "guests are"} on failing disk {d.name}</>}>
+          {[...d.storages].join(", ")} {d.storages.size === 1 ? "is" : "are"} on {d.name}: {d.problems.join(", ")}. If it dies, these backups go with it. Add a backup storage on another disk and a job that writes there.
+        </Finding>,
+      );
+  if (c.failStreak > 0 && lastJob)
+    items.push(
+      <Finding
+        key="streak"
+        tone="err"
+        icon={<TriangleAlert size={18} aria-hidden />}
+        title={c.failStreak === 1 ? "The last backup job run failed" : <>The last <span className="num">{c.failStreak}</span> backup job runs failed</>}
+        action={
+          <Button size="sm" variant="secondary" to={`/tasks/${encodeURIComponent(lastJob.upid)}`}>
+            Open the log
+          </Button>
+        }
+      >
+        {lastJob.failed.length
+          ? `Last run (${formatDateTime(lastJob.starttime)}): ${lastJob.failed.map((f) => `${f.vmid}: ${f.error ?? "failed"}`).join("; ")}`
+          : `Last run ${formatDateTime(lastJob.starttime)}: ${lastJob.status ?? "failed"}`}
+      </Finding>,
+    );
+  if (s.stale)
+    items.push(
+      <Finding key="stale" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.stale}</span> {s.stale === 1 ? "guest has" : "guests have"} no backup from the last {c.staleDays} {c.staleDays === 1 ? "day" : "days"}</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("stale")}>Show them</Button>} />,
+    );
+  if (s.noJob)
+    items.push(
+      <Finding key="nojob" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.noJob}</span> {s.noJob === 1 ? "guest is" : "guests are"} not in any backup job</>} action={<div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => onFilter("nojob")}>Show them</Button><Button size="sm" variant="secondary" onClick={() => onTab("jobs")}>Jobs</Button></div>} />,
+    );
+  if (s.singleCopy && s.singleCopy !== s.onDegradedOnly)
+    items.push(
+      <Finding key="single" tone="warn" icon={<Copy size={18} aria-hidden />} title={<><span className="num">{s.singleCopy}</span> {s.singleCopy === 1 ? "guest has" : "guests have"} backups in one place only</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("single")}>Show them</Button>}>
+        All their backups sit on one disk or storage. A second copy elsewhere survives losing it.
+      </Finding>,
+    );
+  if (s.orphans)
+    items.push(
+      <Finding key="orphans" tone="warn" icon={<Archive size={18} aria-hidden />} title={<>Backups of <span className="num">{s.orphans}</span> deleted {s.orphans === 1 ? "guest" : "guests"} ({formatBytes(s.orphanBytes)})</>}>
+        Listed below under Orphaned backups. Keep them if you may need them; delete them to free the space.
+      </Finding>,
+    );
+  if (!items.length)
+    items.push(<Finding key="ok" tone="ok" icon={<CircleCheck size={18} aria-hidden />} title="Every guest has a recent backup, in a job, in more than one place" />);
+  return (
+    <Section title="Needs attention">
+      <Card pad="none" className="overflow-hidden">
+        {items}
+      </Card>
+      {!c.complete && <p className="mt-2 text-13 leading-snug text-warn">A backup storage could not be read: ages and copies may look worse than they are.</p>}
+      {c.deviceNote && <p className="mt-2 text-13 leading-snug text-fg-2">{c.deviceNote} Failing-disk warnings are skipped.</p>}
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Guests
+// ---------------------------------------------------------------------------------------
+
+function GuestSheet({ g, onClose, c }: { g: GuestCoverage | null; onClose: () => void; c: Coverage }) {
+  if (!g) return <BottomSheet open={false} onClose={onClose} />;
+  const failing = g.storages.flatMap((s) =>
+    (c.storages.find((x) => x.storage === s)?.device?.disks ?? []).filter((d) => d.problems.length).map((d) => `${d.devpath.replace(/^\/dev\//, "")} (${s})`),
+  );
+  return (
+    <BottomSheet open onClose={onClose} title={label(g)} subtitle={`${kind(g)} on ${g.node}`} pad="none">
+      <KeyValue
+        className="border-y border-line"
+        items={[
+          { label: "Last backup", value: g.last ? `${formatDateTime(g.last.at)} (${ago(g.last.at)})` : "None found" },
+          g.last && { label: "Size", value: formatBytes(g.last.size) },
+          { label: "Backups", value: g.count ? `${g.count} · ${formatBytes(g.bytes)}` : "0" },
+          { label: "Where", value: g.storages.join(", ") || "–", wrap: true },
+          { label: "Copies", value: g.copies === 0 ? "none" : g.copies === 1 ? "one place only" : `${g.copies} places` },
+          failing.length > 0 && { label: "Failing disk", value: failing.join(", ") },
+          { label: "Jobs", value: g.jobs.length ? g.jobs.join(", ") : g.template ? "template" : "none", mono: g.jobs.length > 0 },
+          g.excludedBy.length > 0 && { label: "Excluded by", value: g.excludedBy.join(", "), mono: true },
+          g.lastAttempt && {
+            label: "Last attempt",
+            value: (
+              <Link to={`/tasks/${encodeURIComponent(g.lastAttempt.upid)}`} className="text-accent">
+                {g.lastAttempt.ok ? "OK" : `Failed: ${g.lastAttempt.error ?? ""}`} · {ago(g.lastAttempt.at)}
+              </Link>
+            ),
+            wrap: true,
+          },
+        ]}
+      />
+      {g.excludedVolumes.length > 0 && (
+        <div className="px-gutter pt-4">
+          <div className="mb-1.5 text-13 font-medium text-fg-2">Not in its backups</div>
+          <ul className="space-y-1.5 text-13 leading-snug">
+            {g.excludedVolumes.map((v) => (
+              <li key={v.id}>
+                <span className="font-mono">{v.id.split(":")[1] ?? v.id}</span> <span className="font-mono text-fg-2">{v.name}</span>
+                <span className="text-warn"> · {excludedReason(v.reason)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="px-gutter py-4">
+        <Button full variant="secondary" to={`/guests/${g.type}/${g.vmid}?tab=backups`}>
+          Backups of {label(g)}
+        </Button>
+      </div>
+    </BottomSheet>
+  );
+}
+
+function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter; setFilter: (f: GuestFilter) => void }) {
+  const [open, setOpen] = useState<GuestCoverage | null>(null);
+  const list = filterGuests(c.guests, filter);
+  const counts = {
+    attention: filterGuests(c.guests, "attention").length,
+    stale: c.summary.stale,
+    nojob: c.summary.noJob,
+    single: filterGuests(c.guests, "single").length,
+  };
+  return (
+    <Section title="Guests">
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        <Chip selected={filter === "all"} onClick={() => setFilter("all")} count={c.guests.length}>
+          All
+        </Chip>
+        <Chip selected={filter === "attention"} onClick={() => setFilter("attention")} count={counts.attention}>
+          Attention
+        </Chip>
+        <Chip selected={filter === "stale"} onClick={() => setFilter("stale")} count={counts.stale}>
+          Old or none
+        </Chip>
+        <Chip selected={filter === "nojob"} onClick={() => setFilter("nojob")} count={counts.nojob}>
+          No job
+        </Chip>
+        <Chip selected={filter === "single"} onClick={() => setFilter("single")} count={counts.single}>
+          One copy
+        </Chip>
+      </div>
+      <Card pad="none">
+        {list.length === 0 ? (
+          <EmptyState icon={<CircleCheck size={22} aria-hidden />} title="Nothing here" description="No guest matches this filter." />
+        ) : (
+          list.map((g) => {
+            const tone = guestTone(g);
+            const flags = [
+              g.last !== null && g.stale ? "old" : null,
+              g.noJob && !g.template ? "no job" : null,
+              g.onDegradedOnly ? "failing disk" : g.singleCopy ? "1 copy" : null,
+              g.lastAttempt?.ok === false ? "last run failed" : null,
+              g.excludedVolumes.some((v) => v.reason === "disabled") ? "backup=0 disk" : null,
+            ].filter(Boolean) as string[];
+            return (
+              <ListRow
+                key={g.vmid}
+                leading={<StatusDot tone={tone} status={tone === "ok" ? "backed up" : tone === "off" ? "template" : "needs attention"} />}
+                title={label(g)}
+                subtitle={
+                  <span className="num">
+                    <span className="block truncate">
+                      {kind(g)} · {g.last ? `${ago(g.last.at)} · ${formatBytes(g.last.size)} · ${g.last.storage}` : "no backup"}
+                    </span>
+                    {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
+                  </span>
+                }
+                chevron
+                onClick={() => setOpen(g)}
+              />
+            );
+          })
+        )}
+      </Card>
+      <GuestSheet g={open} onClose={() => setOpen(null)} c={c} />
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Orphans
+// ---------------------------------------------------------------------------------------
+
+function Orphans({ c }: { c: Coverage }) {
+  const me = useSession();
+  const client = useQueryClient();
+  const [open, setOpen] = useState<Coverage["orphans"][number] | null>(null);
+  const [del, setDel] = useState<BackupVolume[] | null>(null);
+  if (!c.orphans.length) return null;
+  const block = mutationBlock(me);
+  const removable = (open?.volumes ?? []).filter((v) => !v.protected);
+  const done = () => void client.invalidateQueries({ queryKey: ["host", "backups"] });
+  return (
+    <Section title="Orphaned backups">
+      <Card pad="none">
+        {c.orphans.map((o) => {
+          const prot = o.volumes.filter((v) => v.protected).length;
+          return (
+            <ListRow
+              key={o.vmid}
+              leading={<Archive size={18} className="text-fg-2" aria-hidden />}
+              title={<span className="num">Guest {o.vmid}</span>}
+              subtitle={
+                <span className="num">
+                  {o.volumes.length} {o.volumes.length === 1 ? "backup" : "backups"} · {formatBytes(o.bytes)} · newest {formatDateTime(o.last)}
+                  {prot ? ` · ${prot} protected` : ""}
+                </span>
+              }
+              chevron
+              onClick={() => setOpen(o)}
+            />
+          );
+        })}
+      </Card>
+      <p className="mt-2 text-13 leading-snug text-fg-2">Backups of guests that no longer exist. Restore one from the storage's content list, or delete them.</p>
+      <BottomSheet open={!!open} onClose={() => setOpen(null)} title={open ? `Guest ${open.vmid}` : ""} subtitle="No longer exists" pad="none">
+        {open && (
+          <>
+            <div>
+              {open.volumes.map((v) => (
+                <ListRow
+                  key={v.volid}
+                  leading={v.protected ? <Lock size={16} className="text-fg-2" aria-label="protected" /> : <Archive size={16} className="text-fg-2" aria-hidden />}
+                  title={<span className="num">{formatDateTime(v.ctime)}</span>}
+                  subtitle={
+                    <span className="num">
+                      {v.storage} · {formatBytes(v.size)}
+                      {v.notes ? ` · ${v.notes}` : ""}
+                      {v.protected ? " · protected" : ""}
+                    </span>
+                  }
+                  action={
+                    v.protected ? undefined : (
+                      <IconButton
+                        label={`Delete backup of ${formatDateTime(v.ctime)}`}
+                        icon={<Trash2 size={18} aria-hidden />}
+                        disabled={!!block}
+                        onClick={() => {
+                          setOpen(null);
+                          setDel([v]);
+                        }}
+                      />
+                    )
+                  }
+                />
+              ))}
+            </div>
+            <div className="space-y-2 px-gutter py-4">
+              {open.volumes.some((v) => v.protected) && (
+                <p className="text-13 leading-snug text-fg-2">Protected backups cannot be deleted here; remove the protection on the storage's content list first.</p>
+              )}
+              {removable.length > 1 && (
+                <Button
+                  full
+                  variant="danger-soft"
+                  icon={<Trash2 size={18} aria-hidden />}
+                  disabled={!!block}
+                  onClick={() => {
+                    setOpen(null);
+                    setDel(removable);
+                  }}
+                >
+                  Delete {removable.length} unprotected backups
+                </Button>
+              )}
+              {block && <p className="text-13 text-fg-2">{block}</p>}
+            </div>
+          </>
+        )}
+      </BottomSheet>
+      <ConfirmSheet
+        open={!!del}
+        onClose={() => setDel(null)}
+        title={del && del.length > 1 ? `Delete ${del.length} backups?` : "Delete this backup?"}
+        subject={del ? `Guest ${del[0]?.vmid}` : ""}
+        subjectDetail={del ? (del.length === 1 ? `${formatDateTime(del[0]!.ctime)} on ${del[0]!.storage}` : `${formatBytes(del.reduce((s, v) => s + v.size, 0))} on ${[...new Set(del.map((v) => v.storage))].join(", ")}`) : undefined}
+        message="The guest no longer exists, so this may be the last copy of it. This cannot be undone."
+        confirmLabel={del && del.length > 1 ? `Delete ${del.length} backups` : "Delete backup"}
+        typeToConfirm={del ? String(del[0]?.vmid) : undefined}
+        blocked={block}
+        onConfirm={async () => {
+          for (const v of del ?? []) await runTask(`Delete backup of guest ${v.vmid}`, () => pve.del(volumePath(v.node, v.storage, v.volid)));
+          done();
+        }}
+      />
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Storages
+// ---------------------------------------------------------------------------------------
+
+function Storages({ c }: { c: Coverage }) {
+  const me = useSession();
+  const [allow, setAllow] = useState<StorageCoverage | null>(null);
+  const block = mutationBlock(me);
+  const shown = c.storages.filter((s) => s.allowsBackup || ["dir", "nfs", "cifs", "cephfs"].includes(s.type));
+  const several = new Set(c.storages.map((s) => s.node)).size > 1;
+  return (
+    <Section title="Backup storages">
+      <Card pad="none">
+        {shown.map((s) => {
+          const bad = s.device?.disks.filter((d) => d.problems.length) ?? [];
+          const disk = s.device ? s.device.disks.map((d) => d.devpath.replace(/^\/dev\//, "")).join(" + ") : null;
+          return (
+            <div key={`${s.node}/${s.storage}`} className="px-gutter py-3">
+              <div className="flex items-center gap-2">
+                <Link to={`/storage/${encodeURIComponent(s.storage)}`} className="min-w-0 truncate text-15 font-medium text-accent">
+                  {s.storage}
+                </Link>
+                {several && <span className="text-13 text-fg-3">{s.node}</span>}
+                <span className="ml-auto shrink-0">
+                  {s.allowsBackup ? (
+                    <StatusBadge tone={s.degraded ? "err" : "ok"} label={s.degraded ? "failing disk" : "backups"} />
+                  ) : (
+                    <StatusBadge tone="off" label="no backups allowed" />
+                  )}
+                </span>
+              </div>
+              <p className="num mt-1 text-13 leading-snug text-fg-2">
+                {s.allowsBackup ? `${s.backups} ${s.backups === 1 ? "backup" : "backups"} · ${formatBytes(s.bytes)}` : `Holds ${s.content.join(", ") || "nothing"}`}
+                {disk ? ` · disk ${disk}` : s.shared ? " · shared" : " · disk unknown"}
+                {s.sameDeviceAs.length ? ` · same disk as ${s.sameDeviceAs.join(", ")}` : ""}
+              </p>
+              {bad.length > 0 && <p className="mt-1 text-13 leading-snug text-err">{bad.map((d) => `${d.devpath.replace(/^\/dev\//, "")}: ${d.problems.join(", ")}`).join("; ")}</p>}
+              {!s.allowsBackup && (
+                <>
+                  <p className="mt-1 text-13 leading-snug text-fg-2">
+                    Backups cannot be written here until <span className="font-mono">backup</span> is one of its content types.
+                    {s.sameDeviceAs.length ? ` It shares a disk with ${s.sameDeviceAs.join(", ")}, so it would not be a second copy.` : ""}
+                  </p>
+                  <Button className="mt-2" size="sm" variant="secondary" disabled={!!block} onClick={() => setAllow(s)}>
+                    Allow backups on {s.storage}
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </Card>
+      {allow && (
+        <AllowBackupSheet
+          open
+          onClose={() => setAllow(null)}
+          storage={allow.storage}
+          sameDiskAs={allow.sameDeviceAs}
+          {...(allow.degraded ? { failingDisk: allow.device?.disks.find((d) => d.problems.length)?.devpath.replace(/^\/dev\//, "") ?? "" } : {})}
+        />
+      )}
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Runs
+// ---------------------------------------------------------------------------------------
+
+function Runs({ c }: { c: Coverage }) {
+  if (!c.runs.length)
+    return (
+      <Card>
+        <EmptyState icon={<Archive size={22} aria-hidden />} title="No backup runs" description="No vzdump task in the recent task history." />
+      </Card>
+    );
+  const names = new Map(c.guests.map((g) => [g.vmid, label(g)]));
+  return (
+    <Section title="Recent backup runs">
+      <Card pad="none">
+        {c.runs.map((r) => {
+          const tone = r.ok === null ? "accent" : r.ok ? "ok" : "err";
+          const what = r.vmid === null ? "Backup job" : `Backup of ${names.get(r.vmid) ?? `guest ${r.vmid}`}`;
+          return (
+            <ListRow
+              key={r.upid}
+              align="start"
+              leading={<StatusDot tone={tone} status={r.ok === null ? "running" : r.ok ? "ok" : "failed"} className="mt-1" />}
+              title={what}
+              subtitle={
+                <span className="num">
+                  <span className="block truncate">
+                    {formatDateTime(r.starttime)} · {r.node}
+                    {r.endtime ? ` · ${formatDuration(r.endtime - r.starttime)}` : " · running"}
+                  </span>
+                  {r.guests !== null && (
+                    <span className="block truncate">
+                      {r.guests} {r.guests === 1 ? "guest" : "guests"}
+                      {r.failed.length ? `, ${r.failed.length} failed` : ""}
+                    </span>
+                  )}
+                  {r.ok === false && (
+                    <span className="block whitespace-normal text-err">
+                      {r.failed.length ? r.failed.map((f) => `${names.get(f.vmid) ?? `guest ${f.vmid} (gone)`}: ${f.error ?? "failed"}`).join("; ") : r.status}
+                    </span>
+                  )}
+                </span>
+              }
+              chevron
+              to={`/tasks/${encodeURIComponent(r.upid)}`}
+            />
+          );
+        })}
+      </Card>
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+
+export default function Backups() {
+  const [tab, setTab] = useUrlParam<Tab>("tab", "coverage", TABS);
+  const [days, setDays] = useUrlParam<Days>("days", "2", DAYS);
+  const [filter, setFilter] = useUrlParam<GuestFilter>("show", "all", ["all", "attention", "stale", "nojob", "single"]);
+  const q = useCoverage(Number(days));
+  const client = useQueryClient();
+  const c = q.data;
+  const [refreshing, setRefreshing] = useState(false);
+  const counts = useMemo(() => (c ? filterGuests(c.guests, "attention").length : undefined), [c]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      client.setQueryData(coverageKey(Number(days)), await app.get<Coverage>(`backups?days=${days}&fresh=1`));
+    } catch {
+      void q.refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  return (
+    <Page
+      back="/storage"
+      title="Backups"
+      subtitle={c ? <span className="num">{c.summary.guests} guests · {c.runs.filter((r) => r.vmid === null).length ? `last job ${ago(c.runs.find((r) => r.vmid === null)?.starttime)}` : "no job runs"}</span> : "Reading backups…"}
+      actions={<IconButton label="Read again" icon={<RotateCw size={20} className={refreshing ? "animate-spin" : undefined} aria-hidden />} onClick={() => void refresh()} />}
+      toolbar={
+        <Tabs
+          label="Backup sections"
+          items={[
+            { value: "coverage", label: "Coverage", ...(counts ? { count: counts } : {}) },
+            { value: "jobs", label: "Jobs" },
+            { value: "runs", label: "Runs", ...(c?.failStreak ? { count: c.failStreak } : {}) },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      }
+    >
+      {tab === "jobs" ? (
+        <JobsList {...(c ? { storages: c.storages } : {})} />
+      ) : !c ? (
+        q.isError ? (
+          <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        ) : (
+          <Card pad="none">
+            <SkeletonRows count={6} />
+          </Card>
+        )
+      ) : tab === "runs" ? (
+        <Runs c={c} />
+      ) : (
+        <>
+          <Findings
+            c={c}
+            onFilter={(f) => {
+              setFilter(f);
+              requestAnimationFrame(() => document.getElementById("backup-guests")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+            }}
+            onTab={setTab}
+          />
+          <div className="mb-3 flex items-end justify-between gap-3">
+            <Select compact label="Old after" value={days} onChange={setDays} options={DAYS.map((d) => ({ value: d, label: `Old after ${d} ${d === "1" ? "day" : "days"}` }))} />
+            <Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />
+          </div>
+          <div id="backup-guests" className="scroll-mt-28">
+            <GuestRows c={c} filter={filter} setFilter={setFilter} />
+          </div>
+          <Orphans c={c} />
+          <Storages c={c} />
+          <p className="flex items-start gap-2 text-13 leading-snug text-fg-3">
+            <ShieldAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
+            Ages come from the backup files on every backup storage; job results from the logs of the last runs.
+          </p>
+        </>
+      )}
+      <DockSpacer />
+    </Page>
+  );
+}

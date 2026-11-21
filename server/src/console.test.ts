@@ -1,0 +1,522 @@
+import { createServer, type Server } from "node:http";
+import { connect as tcpConnect, type AddressInfo } from "node:net";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
+import { loadConfig } from "./config.ts";
+import { MAX_PENDING_VNC, createConsoles } from "./console.ts";
+import { PveError, type Pve } from "./pve.ts";
+import { signSession } from "./session.ts";
+import { createShells, hasPython, type Shells } from "./shell.ts";
+import { createHostRegistry, makeHost, type Hosts } from "./hosts.ts";
+import type { ActivityInput } from "./activity/types.ts";
+import { AppLock } from "./auth/applock.ts";
+
+// A stand-in for PVE: termproxy/vncproxy tickets plus the websocket they lead to.
+const baseEnv = {
+  PVE_URL: "https://pve.test:8006",
+  PVE_TOKEN_ID: "root@pam!t",
+  PVE_TOKEN_SECRET: "secret",
+  APP_PASSWORD: "test-password-1",
+  SESSION_SECRET: "0123456789abcdef".repeat(3),
+};
+const config = loadConfig(baseEnv);
+const hostsWith = (pve: Pve, shells: Shells | null = null, upgrades: Shells | null = null) =>
+  createHostRegistry([makeHost(config.hosts[0]!, { pve, shells, upgrades })]);
+const cookie = `pp_session=${signSession(config.sessionKey)}`;
+const upstreamSeen: string[] = [];
+let upstream: WebSocketServer;
+let server: Server;
+let origin: string;
+let consoles: ReturnType<typeof createConsoles>;
+const recorded: ActivityInput[] = [];
+let mainHosts: Hosts;
+
+beforeAll(async () => {
+  upstream = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await new Promise((r) => upstream.once("listening", r));
+  upstream.on("connection", (ws, req) => {
+    upstreamSeen.push(`connect ${req.url} [${req.headers["sec-websocket-protocol"]}]`);
+    if (req.url?.includes("/qemu/")) {
+      ws.send(Buffer.from("RFB 003.008\n"));
+      ws.on("message", (d) => ws.send(d, { binary: true }));
+      return;
+    }
+    let authed = false;
+    ws.on("message", (d) => {
+      const text = d.toString();
+      upstreamSeen.push(text);
+      if (!authed) {
+        authed = true;
+        // "OK" glued to the first output, as termproxy may send it.
+        return ws.send(Buffer.from(text === "root@pam!t:TICKET+/=\n" ? "OKwelcome" : "NO"));
+      }
+      const data = text.replace(/^0:\d+:/, "");
+      if (data === "bye") ws.close();
+      else if (text.startsWith("0:")) ws.send(Buffer.from(`echo:${data}`));
+    });
+  });
+  const upstreamPort = (upstream.address() as AddressInfo).port;
+
+  const pve: Pve = {
+    request: async (_method, path) => ({ status: 200, data: { port: 5900, ticket: "TICKET+/=", user: "root@pam!t", password: path.endsWith("vncproxy") ? "vncpass1" : undefined } }),
+    websocket: (path) => new WebSocket(`ws://127.0.0.1:${upstreamPort}/${path}`, ["binary"]),
+    localNode: async () => "proxmox",
+    close: async () => {},
+  };
+  // A second host whose PVE is down: a terminal that reaches it shows that host's error.
+  const down: Pve = { ...pve, request: async () => Promise.reject(new PveError(502, "host b is down")) };
+  mainHosts = createHostRegistry([makeHost(config.hosts[0]!, { pve }), makeHost({ ...config.hosts[0]!, id: "b", name: "B" }, { pve: down })]);
+  consoles = createConsoles(config, mainHosts, {}, { record: (e) => void recorded.push(e) });
+  server = createServer().on("upgrade", consoles.handleUpgrade);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(() => {
+  consoles.closeAll();
+  server.close();
+  upstream.close();
+});
+
+const connect = (path: string) => new WebSocket(origin.replace("http", "ws") + path, { headers: { cookie }, origin });
+
+/** Collects everything a socket receives until it closes. */
+function collect(ws: WebSocket): Promise<{ control: string[]; binary: string; code: number }> {
+  return new Promise((resolve, reject) => {
+    const control: string[] = [];
+    let binary = "";
+    ws.on("message", (d, isBinary) => (isBinary ? (binary += d.toString()) : control.push(d.toString())));
+    ws.on("close", (code) => resolve({ control, binary, code }));
+    ws.on("error", reject);
+  });
+}
+
+/** Sends a raw upgrade request and returns the status line the server answers with. */
+function rawUpgrade(target: string, headers: Record<string, string> = {}): Promise<string> {
+  const { port } = new URL(origin);
+  return new Promise((resolve, reject) => {
+    const socket = tcpConnect(Number(port), "127.0.0.1");
+    let out = "";
+    socket.on("data", (d) => (out += d.toString("latin1")));
+    socket.on("end", () => resolve(out.split("\r\n")[0] ?? ""));
+    socket.on("error", reject);
+    const lines = [
+      `GET ${target} HTTP/1.1`,
+      `Host: ${new URL(origin).host}`,
+      "Upgrade: websocket",
+      "Connection: Upgrade",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+      "Sec-WebSocket-Version: 13",
+      ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
+    ];
+    socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+  });
+}
+
+describe("upgrade requests", () => {
+  it("answers a malformed request target with 400 instead of crashing", async () => {
+    expect(await rawUpgrade("//")).toBe("HTTP/1.1 400 Bad Request");
+    expect(await rawUpgrade("http://[x")).toBe("HTTP/1.1 400 Bad Request");
+    // Still serving.
+    expect(await rawUpgrade("/api/console/term?kind=node&node=proxmox")).toBe("HTTP/1.1 401 Unauthorized");
+  });
+
+  it("refuses a foreign Origin and unknown paths", async () => {
+    expect(await rawUpgrade("/api/console/term?kind=node&node=proxmox", { cookie, origin: "https://evil.example" })).toBe("HTTP/1.1 403 Forbidden");
+    expect(await rawUpgrade(`/api/console/vnc/${"a".repeat(32)}`, { cookie, origin })).toBe("HTTP/1.1 404 Not Found");
+  });
+});
+
+describe("app lock", () => {
+  it("refuses a locked session's upgrade and closes its open console when it locks", async () => {
+    const lock = new AppLock();
+    const locked = createConsoles(config, mainHosts, {}, null, lock);
+    const srv = createServer().on("upgrade", locked.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const lockedCookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "sidA", { lock: 5 })}`;
+    const open = () => new WebSocket(`ws://${at}/api/console/term?kind=lxc&node=proxmox&vmid=109`, { headers: { cookie: lockedCookie }, origin: `http://${at}` });
+    try {
+      // No record of the session (a restart): locked, so refused.
+      const refused = await new Promise<number>((resolve) => open().on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0)).on("error", () => {}));
+      expect(refused).toBe(423);
+      lock.verify("sidA");
+      const ws = open();
+      const done = collect(ws);
+      await new Promise((r) => ws.once("open", r));
+      lock.lock("sidA");
+      expect((await done).code).toBe(1008);
+    } finally {
+      locked.closeAll();
+      srv.close();
+    }
+  });
+});
+
+describe("host selection", () => {
+  it("opens the terminal on the host named in ?host=, and refuses an unknown one", async () => {
+    expect(await rawUpgrade("/api/console/term?kind=node&node=proxmox&host=nope", { cookie, origin })).toBe("HTTP/1.1 400 Bad Request");
+    const { control } = await collect(connect("/api/console/term?kind=lxc&node=proxmox&vmid=109&host=b"));
+    expect(control).toEqual(['{"type":"error","message":"host b is down"}']);
+  });
+});
+
+describe("terminal bridge", () => {
+  it("does the ticket handshake, strips OK, queues early input and closes with upstream", async () => {
+    upstreamSeen.length = 0;
+    const ws = connect("/api/console/term?kind=lxc&node=proxmox&vmid=109");
+    const done = collect(ws);
+    ws.on("open", () => {
+      ws.send("1:80:24:"); // before ready: must be queued, not dropped
+      ws.send("0:2:hi");
+      ws.send("2"); // not ours to forward
+      ws.send(Buffer.from("0:3:bin")); // binary frames are ignored
+      setTimeout(() => ws.send("0:3:bye"), 150);
+    });
+    const { control, binary, code } = await done;
+    expect(control).toEqual(['{"type":"ready"}']);
+    expect(binary).toBe("welcomeecho:hi");
+    expect(code).toBe(1005);
+    expect(upstreamSeen).toEqual([
+      "connect /nodes/proxmox/lxc/109/vncwebsocket?port=5900&vncticket=TICKET%2B%2F%3D [binary]",
+      "root@pam!t:TICKET+/=\n",
+      "1:80:24:",
+      "0:2:hi",
+      "0:3:bye",
+    ]);
+  });
+
+  it("uses the node path for the node shell", async () => {
+    upstreamSeen.length = 0;
+    const ws = connect("/api/console/term?kind=node&node=proxmox");
+    const done = collect(ws);
+    ws.on("open", () => ws.send("0:3:bye"));
+    await done;
+    expect(upstreamSeen[0]).toMatch(/^connect \/nodes\/proxmox\/vncwebsocket\?/);
+  });
+});
+
+describe.skipIf(!hasPython())("node shell over ssh", () => {
+  // /bin/sh stands in for ssh; "proxmox" is the node the fake PVE calls local.
+  let shellServer: Server;
+  let shellOrigin: string;
+  const shells = createShells({ command: ["/bin/sh", "-c", "echo local-shell; exec /bin/sh"], sizeWaitMs: 50 });
+
+  beforeAll(async () => {
+    const upstreamPort = (upstream.address() as AddressInfo).port;
+    const pve: Pve = {
+      request: async () => ({ status: 200, data: { port: 5900, ticket: "TICKET+/=", user: "root@pam!t" } }),
+      websocket: (path) => new WebSocket(`ws://127.0.0.1:${upstreamPort}/${path}`, ["binary"]),
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    const withShells = createConsoles(loadConfig({ ...baseEnv, APP_ALLOWED_HOSTS: "127.0.0.1" }), hostsWith(pve, shells));
+    shellServer = createServer().on("upgrade", withShells.handleUpgrade);
+    await new Promise<void>((r) => shellServer.listen(0, "127.0.0.1", r));
+    shellOrigin = `http://127.0.0.1:${(shellServer.address() as AddressInfo).port}`;
+  });
+  afterAll(() => {
+    shells.closeAll();
+    shellServer.close();
+  });
+  const open = (path: string, headers: Record<string, string> = {}) =>
+    new WebSocket(shellOrigin.replace("http", "ws") + path, { headers: { cookie, ...headers }, origin: shellOrigin });
+
+  it("runs the local node on the pty bridge, first resize included, and never asks PVE", async () => {
+    upstreamSeen.length = 0;
+    const ws = open("/api/console/term?kind=node&node=proxmox");
+    const done = collect(ws);
+    ws.on("open", () => {
+      ws.send("1:97:31:"); // sent at once: must survive the lookup of the local node
+      ws.send("0:18:stty size; exit 0\n");
+    });
+    const { control, binary } = await done;
+    expect(control).toEqual(['{"type":"ready"}']);
+    expect(binary).toContain("local-shell");
+    expect(binary).toMatch(/\b31 97\r\n/);
+    expect(upstreamSeen).toEqual([]);
+    expect(shells.active).toBe(0);
+  });
+
+  it("still uses termproxy for containers and for other nodes", async () => {
+    for (const [path, upstreamPath] of [
+      ["/api/console/term?kind=lxc&node=proxmox&vmid=109", "/nodes/proxmox/lxc/109/vncwebsocket"],
+      ["/api/console/term?kind=node&node=other", "/nodes/other/vncwebsocket"],
+    ] as const) {
+      upstreamSeen.length = 0;
+      const ws = open(path);
+      const done = collect(ws);
+      ws.on("open", () => ws.send("0:3:bye"));
+      expect((await done).binary).toBe("welcome");
+      expect(upstreamSeen[0]).toContain(`connect ${upstreamPath}?`);
+    }
+  });
+
+  it("refuses upgrades for hosts outside APP_ALLOWED_HOSTS", async () => {
+    const status = (headers: Record<string, string>) =>
+      new Promise((resolve) => {
+        const ws = open("/api/console/term?kind=node&node=other", headers);
+        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode));
+        ws.on("open", () => (resolve(101), ws.close()));
+        ws.on("error", () => resolve(0));
+      });
+    expect(await status({ host: "evil.example" })).toBe(421);
+    expect(await status({ "x-forwarded-host": "evil.example" })).toBe(421);
+    expect(await status({})).toBe(101);
+  });
+});
+
+describe("upgrade terminal", () => {
+  it("is refused without SSH and never falls back to termproxy", async () => {
+    const used: string[] = [];
+    const pve: Pve = {
+      request: async (_m, path) => (used.push(path), { status: 200, data: {} }),
+      websocket: (path) => {
+        used.push(path);
+        throw new Error("not used");
+      },
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    const noSsh = createConsoles(config, hostsWith(pve));
+    const srv = createServer().on("upgrade", noSsh.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const o = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const { control } = await collect(new WebSocket(`${o.replace("http", "ws")}/api/console/term?kind=upgrade&node=proxmox`, { headers: { cookie }, origin: o }));
+    expect(control).toEqual([JSON.stringify({ type: "error", message: "Upgrading from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine)." })]);
+    expect(used).toEqual([]);
+    noSsh.closeAll();
+    srv.close();
+  });
+
+  it("is refused in read-only mode", async () => {
+    const readOnly = createConsoles(loadConfig({ ...baseEnv, READ_ONLY: "1" }), hostsWith({} as Pve));
+    const ro = createServer().on("upgrade", readOnly.handleUpgrade);
+    await new Promise<void>((r) => ro.listen(0, "127.0.0.1", r));
+    const roOrigin = `http://127.0.0.1:${(ro.address() as AddressInfo).port}`;
+    const status = await new Promise((resolve) => {
+      const ws = new WebSocket(`${roOrigin.replace("http", "ws")}/api/console/term?kind=upgrade&node=proxmox`, { headers: { cookie }, origin: roOrigin });
+      ws.on("unexpected-response", (_req, res) => resolve(res.statusCode));
+      ws.on("open", () => (resolve(101), ws.close()));
+    });
+    expect(status).toBe(403);
+    readOnly.closeAll();
+    ro.close();
+  });
+
+  describe.skipIf(!hasPython())("over ssh", () => {
+    // A script that prompts like apt-get stands in for `ssh … apt-get dist-upgrade`.
+    let ended = 0;
+    const upgrades = createShells({
+      command: ["/bin/sh", "-c", "printf 'Do you want to continue? [Y/n] '; read a; echo got:$a; exit 3"],
+      max: 1,
+      sizeWaitMs: 50,
+      name: "Upgrade",
+      reportExit: "apt-get dist-upgrade",
+      onEnd: () => ended++,
+    });
+    let up: Server;
+    let upOrigin: string;
+    beforeAll(async () => {
+      const pve = { localNode: async () => "proxmox" } as Pve;
+      // A second host without SSH: `?host=b` must not reach the first host's upgrade terminal.
+      const hosts = createHostRegistry([
+        makeHost(config.hosts[0]!, { pve, upgrades }),
+        makeHost({ ...config.hosts[0]!, id: "b", name: "B" }, { pve }),
+      ]);
+      const withUpgrades = createConsoles(config, hosts);
+      up = createServer().on("upgrade", withUpgrades.handleUpgrade);
+      await new Promise<void>((r) => up.listen(0, "127.0.0.1", r));
+      upOrigin = `http://127.0.0.1:${(up.address() as AddressInfo).port}`;
+    });
+    afterAll(() => {
+      upgrades.closeAll();
+      up.close();
+    });
+    const open = (path: string) => new WebSocket(upOrigin.replace("http", "ws") + path, { headers: { cookie }, origin: upOrigin });
+
+    it("runs the command interactively, reports its exit status and allows one at a time", async () => {
+      const ws = open("/api/console/term?kind=upgrade&node=proxmox");
+      const done = collect(ws);
+      ws.on("open", () => ws.send("1:80:24:"));
+      // A second upgrade while the first is waiting for its answer.
+      const second = new Promise<Awaited<ReturnType<typeof collect>>>((resolve, reject) =>
+        ws.once("message", () => {
+          collect(open("/api/console/term?kind=upgrade&node=proxmox"))
+            .then((r) => {
+              ws.send("0:2:n\n");
+              resolve(r);
+            })
+            .catch(reject);
+        }),
+      );
+      expect((await second).control).toEqual([JSON.stringify({ type: "error", message: "Upgrade is already running in another window." })]);
+      const { control, binary } = await done;
+      expect(control).toEqual(['{"type":"ready"}']);
+      expect(binary).toContain("Do you want to continue? [Y/n]");
+      expect(binary).toContain("got:n");
+      expect(binary).toContain("--- apt-get dist-upgrade ended with exit status 3 ---");
+      expect(ended).toBe(1);
+      expect(upgrades.active).toBe(0);
+    });
+
+    it("runs on the host named in ?host=", async () => {
+      const { control } = await collect(open("/api/console/term?kind=upgrade&node=proxmox&host=b"));
+      expect(control).toEqual([JSON.stringify({ type: "error", message: "Upgrading from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine)." })]);
+      expect(upgrades.active).toBe(0);
+    });
+
+    it("only upgrades the node behind SSH_TARGET", async () => {
+      const { control } = await collect(open("/api/console/term?kind=upgrade&node=other"));
+      expect(control).toEqual([JSON.stringify({ type: "error", message: "Only proxmox, the node behind SSH_TARGET, can be upgraded from here." })]);
+    });
+  });
+});
+
+describe("vnc bridge", () => {
+  it("buffers the greeting until the browser attaches, pipes binary, and is single use", async () => {
+    const { id, password } = await consoles.vnc(mainHosts.list[0]!, "proxmox", 106);
+    expect(password).toBe("vncpass1");
+    await new Promise((r) => setTimeout(r, 100)); // greeting arrives before anyone listens
+
+    const ws = connect(`/api/console/vnc/${id}`);
+    const chunks: string[] = [];
+    ws.on("message", (d) => {
+      chunks.push(d.toString());
+      if (chunks.length === 1) ws.send(Buffer.from("client-bytes"));
+      else ws.close();
+    });
+    await new Promise((r) => ws.on("close", r));
+    expect(chunks).toEqual(["RFB 003.008\n", "client-bytes"]);
+
+    const again = connect(`/api/console/vnc/${id}`);
+    const status = await new Promise((resolve) => {
+      again.on("unexpected-response", (_req, res) => resolve(res.statusCode));
+      again.on("open", () => resolve(101));
+    });
+    expect(status).toBe(404);
+  });
+
+  it("limits how many VNC sessions can wait for a browser", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < MAX_PENDING_VNC; i++) ids.push((await consoles.vnc(mainHosts.list[0]!, "proxmox", 106)).id);
+    await expect(consoles.vnc(mainHosts.list[0]!, "proxmox", 106)).rejects.toMatchObject({ status: 429 });
+    // Claiming one frees a slot.
+    const ws = connect(`/api/console/vnc/${ids[0]}`);
+    await new Promise((r) => ws.on("open", r));
+    await expect(consoles.vnc(mainHosts.list[0]!, "proxmox", 106)).resolves.toHaveProperty("id");
+    ws.close();
+  });
+});
+
+describe("upgrade checks", () => {
+  const status = (path: string, headers: Record<string, string>, from: string | undefined) =>
+    new Promise((resolve) => {
+      const ws = new WebSocket(origin.replace("http", "ws") + path, { headers, origin: from });
+      ws.on("unexpected-response", (_req, res) => resolve(res.statusCode));
+      ws.on("open", () => resolve(101));
+      ws.on("error", () => resolve(0));
+    });
+
+  it("needs a session, a matching origin and a valid target", async () => {
+    const path = "/api/console/term?kind=node&node=proxmox";
+    expect(await status(path, {}, origin)).toBe(401);
+    expect(await status(path, { cookie: `${cookie}x` }, origin)).toBe(401);
+    expect(await status(path, { cookie }, "https://evil.example")).toBe(403);
+    expect(await status(path, { cookie }, undefined)).toBe(403);
+    expect(await status("/api/console/term?kind=lxc&node=proxmox", { cookie }, origin)).toBe(400);
+    expect(await status("/api/console/other", { cookie }, origin)).toBe(404);
+  });
+});
+
+describe("resource limits", () => {
+  let limited: ReturnType<typeof createConsoles>;
+  let limitedServer: Server;
+  let limitedOrigin: string;
+  let releaseTicket: () => void = () => {};
+  const seen: string[] = [];
+
+  beforeAll(async () => {
+    const upstreamPort = (upstream.address() as AddressInfo).port;
+    const pve: Pve = {
+      // termproxy answers only when the test says so: input piles up before "ready".
+      request: () =>
+        new Promise((resolve) => {
+          releaseTicket = () => resolve({ status: 200, data: { port: 5900, ticket: "TICKET+/=", user: "root@pam!t" } });
+        }),
+      websocket: (path) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${upstreamPort}/${path}`, ["binary"]);
+        const send = ws.send.bind(ws);
+        ws.send = ((data: string, ...rest: never[]) => {
+          seen.push(String(data));
+          return send(data, ...rest);
+        }) as typeof ws.send;
+        return ws;
+      },
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    limited = createConsoles(config, hostsWith(pve), { maxConsoles: 1, heartbeatMs: 400 });
+    limitedServer = createServer().on("upgrade", limited.handleUpgrade);
+    await new Promise<void>((r) => limitedServer.listen(0, "127.0.0.1", r));
+    limitedOrigin = `http://127.0.0.1:${(limitedServer.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => {
+    limited.closeAll();
+    limitedServer.close();
+  });
+
+  const open = (headers: Record<string, string> = {}, options: { autoPong?: boolean } = {}) =>
+    new WebSocket(`${limitedOrigin.replace("http", "ws")}/api/console/term?kind=lxc&node=proxmox&vmid=109`, { headers: { cookie, ...headers }, origin: limitedOrigin, ...options });
+
+  it("caps open consoles, holds at most 64 KiB of early input and drops sockets that stop answering pings", async () => {
+    const first = open({}, { autoPong: false });
+    const closed = new Promise<number>((resolve) => first.on("close", (code) => resolve(code)));
+    await new Promise((r) => first.on("open", r));
+
+    // A second console is refused while the first is open.
+    const second = open();
+    const status = await new Promise((resolve) => {
+      second.on("unexpected-response", (_req, res) => resolve(res.statusCode));
+      second.on("open", () => resolve(101));
+    });
+    expect(status).toBe(503);
+
+    // 100 KiB of input before the terminal is ready: only the first 64 KiB is kept.
+    const chunk = `0:1024:${"x".repeat(1024)}`;
+    for (let i = 0; i < 100; i++) first.send(chunk);
+    await new Promise((r) => setTimeout(r, 50));
+    releaseTicket();
+    await new Promise((r) => setTimeout(r, 150));
+    const forwarded = seen.filter((t) => t.startsWith("0:1024:"));
+    expect(forwarded.length).toBeGreaterThan(0);
+    expect(forwarded.join("").length).toBeLessThanOrEqual(64 * 1024);
+
+    // With pongs off, the heartbeat terminates the socket after a missed ping.
+    expect(await closed).toBe(1006);
+  });
+});
+
+describe("activity log", () => {
+  it("records each console's open and close with its target, host and duration", async () => {
+    recorded.length = 0;
+    const ws = connect("/api/console/term?kind=lxc&node=proxmox&vmid=109");
+    const done = collect(ws);
+    ws.on("open", () => setTimeout(() => ws.close(), 50));
+    await done;
+    await new Promise((r) => setTimeout(r, 50));
+    const upgrade = collect(connect("/api/console/term?kind=upgrade&node=proxmox"));
+    await upgrade;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(recorded.map((e) => [e.action, e.fields?.term, e.guest?.vmid ?? null, e.host])).toEqual([
+      ["console.open", "lxc", 109, "default"],
+      ["console.close", "lxc", 109, "default"],
+      ["console.open", "upgrade", null, "default"],
+      ["console.close", "upgrade", null, "default"],
+    ]);
+    expect(recorded[1]!.durationS).toBeGreaterThanOrEqual(0);
+    expect(recorded[0]!.session).toMatch(/^.{6}$/);
+    expect(JSON.stringify(recorded)).not.toContain("TICKET");
+  });
+});

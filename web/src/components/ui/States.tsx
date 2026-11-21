@@ -1,0 +1,62 @@
+import { CloudOff, Inbox, RotateCw, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { ApiError, errorMessage } from "../../lib/api.ts";
+import { cx } from "../../lib/cx.ts";
+import { Button } from "./Button.tsx";
+
+export interface EmptyStateProps {
+  icon?: ReactNode;
+  title: string;
+  description?: ReactNode;
+  /** A Button to get out of the empty state (clear filters, create). */
+  action?: ReactNode;
+  className?: string;
+}
+
+/** Centered message for "nothing here" (no results, no snapshots yet). */
+export function EmptyState({ icon, title, description, action, className }: EmptyStateProps) {
+  return (
+    <div className={cx("flex flex-col items-center px-6 py-10 text-center", className)}>
+      <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-surface-2 text-fg-3">
+        {icon ?? <Inbox size={22} aria-hidden />}
+      </div>
+      <div className="text-15 font-semibold">{title}</div>
+      {description && <p className="mt-1 max-w-xs text-13 leading-relaxed text-fg-2">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export interface ErrorStateProps {
+  /** The thrown error (ApiError or anything). */
+  error: unknown;
+  /** Usually `query.refetch`. */
+  onRetry?: () => void;
+  title?: string;
+  retrying?: boolean;
+  className?: string;
+}
+
+/** Failed-to-load block with the server's message and a retry button. Use it only when
+ *  there is NO data to show; with stale data keep rendering it and let the shell's
+ *  connection banner report the problem. */
+export function ErrorState({ error, onRetry, title, retrying, className }: ErrorStateProps) {
+  const unreachable = error instanceof ApiError && error.unreachable;
+  return (
+    <div role="alert" className={cx("flex flex-col items-center px-6 py-10 text-center", className)}>
+      <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-err-soft text-err">
+        {unreachable ? <CloudOff size={22} aria-hidden /> : <TriangleAlert size={22} aria-hidden />}
+      </div>
+      <div className="text-15 font-semibold">{title ?? (unreachable ? "Server unreachable" : "Could not load")}</div>
+      <p className="mt-1 max-w-xs break-words text-13 leading-relaxed text-fg-2">
+        {errorMessage(error)}
+        {error instanceof ApiError && error.status > 0 && <span className="num text-fg-3"> ({error.status})</span>}
+      </p>
+      {onRetry && (
+        <Button className="mt-4" onClick={onRetry} loading={retrying} icon={<RotateCw size={16} />}>
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}

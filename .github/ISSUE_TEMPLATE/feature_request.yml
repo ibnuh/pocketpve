@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest something PocketPVE could do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The task you want to do from your phone and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Your idea for the feature, and the Proxmox API calls or privileges it would need, if you know them.
+  - type: markdown
+    attributes:
+      value: |
+        PocketPVE is deliberately a small, phone-sized companion to the Proxmox web UI, not a replacement for it. Features that are rare or risky to do from a phone may be declined.

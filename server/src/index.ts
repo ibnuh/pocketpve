@@ -1,0 +1,184 @@
+import type { Server } from "node:http";
+import { resolve } from "node:path";
+import { serve } from "@hono/node-server";
+import { generateVAPIDKeys } from "web-push";
+import { createAlerts, type Alerts } from "./alerts/service.ts";
+import { Notifier } from "./alerts/channels/notifier.ts";
+import { AlertStore } from "./alerts/store.ts";
+import { AuthStore } from "./auth/store.ts";
+import { AgentStore } from "./agents/tokens.ts";
+import { AppLock } from "./auth/applock.ts";
+import { ActivityLog } from "./activity/log.ts";
+import { createApp } from "./app.ts";
+import { ConfigError, loadConfig, type Config } from "./config.ts";
+import { createConsoles } from "./console.ts";
+import { createStorageForecasts } from "./forecast-service.ts";
+import { createBackupCoverage } from "./backup-service.ts";
+import { createHostRegistry, makeHost, type Host } from "./hosts.ts";
+import { createPve } from "./pve.ts";
+import { createRebootCheck } from "./reboot.ts";
+import { createSensors } from "./sensors.ts";
+import { createTempHistory } from "./temp-history.ts";
+import { UPGRADE_COMMAND, createShells, hasPython, sshShellCommand, type Shells } from "./shell.ts";
+
+let config: Config;
+try {
+  config = loadConfig(process.env);
+} catch (e) {
+  if (!(e instanceof ConfigError)) throw e;
+  console.error(e.message);
+  process.exit(1);
+}
+
+const python = config.hosts.some((h) => h.sshTarget) && hasPython();
+const hosts = createHostRegistry(
+  config.hosts.map((h): Host => {
+    if (h.insecure && !h.ca && !h.fingerprint) {
+      console.warn("**********************************************************************");
+      console.warn(`* Host "${h.id}": the Proxmox TLS certificate is NOT verified (insecure).`);
+      console.warn("* Anyone on the network path can read the API token.");
+      console.warn("* Set PVE_CA_FILE or PVE_FINGERPRINT (caFile or fingerprint) instead.");
+      console.warn("**********************************************************************");
+    }
+    const pve = createPve(h);
+    const rebootRequired = createRebootCheck({ target: h.sshTarget, port: h.sshPort, pve });
+    // The node shell runs over SSH on a local pseudo terminal, which needs python3 for the helper.
+    // So does the upgrade terminal: one at a time per host, and it always runs the same fixed command.
+    let shells: Shells | null = null;
+    let upgrades: Shells | null = null;
+    if (h.sshTarget) {
+      if (python) {
+        shells = createShells({ command: sshShellCommand(h.sshTarget, h.sshPort) });
+        upgrades = createShells({
+          command: sshShellCommand(h.sshTarget, h.sshPort, UPGRADE_COMMAND),
+          max: 1,
+          name: "Upgrade",
+          reportExit: UPGRADE_COMMAND,
+          onEnd: () => rebootRequired.invalidate(),
+        });
+      } else console.warn(`${h.id}: python3 was not found: the node shell falls back to the Proxmox login prompt (termproxy) instead of SSH.`);
+    }
+    return makeHost(h, { pve, sensors: createSensors(h.sshTarget, undefined, h.sshPort), shells, upgrades, rebootRequired });
+  }),
+);
+// The activity log needs a writable DATA_DIR too; without one it is off and the rest works.
+let activity: ActivityLog | null = null;
+if (config.activityLog) {
+  try {
+    activity = await ActivityLog.open(resolve(config.dataDir));
+  } catch (e) {
+    console.warn(`The activity log is off: cannot use DATA_DIR ${resolve(config.dataDir)}: ${(e as Error).message}`);
+  }
+}
+// The app lock state is shared: the API and the consoles both refuse a locked session.
+const lock = new AppLock();
+const consoles = createConsoles(config, hosts, {}, activity, lock);
+
+// Storage fill forecasts: kept in memory, shared by the alerts, the overview and the app.
+const forecasts = createStorageForecasts();
+// Backup coverage: cached per host, shared by the alerts and the Backups screen.
+const backups = createBackupCoverage();
+
+// Alerts need a writable DATA_DIR. Without one the rest of the app still works.
+let alerts: Alerts | null = null;
+let alertsUnavailable = "";
+try {
+  const store = await AlertStore.open(resolve(config.dataDir), generateVAPIDKeys);
+  // Channels are extra: a channels.json that cannot be read leaves push working.
+  const notifier = await Notifier.open({ dir: resolve(config.dataDir) }).catch((e: Error) => {
+    console.warn(`Notification channels are off: ${(e as NodeJS.ErrnoException).code ?? e.name}`);
+    return undefined;
+  });
+  alerts = createAlerts({ hosts: hosts.list, store, vapidSubject: config.vapidSubject, forecasts, notifier, backups });
+  alerts.start();
+} catch (e) {
+  alertsUnavailable = "Alerts are off: the server cannot use its DATA_DIR (see the server log)";
+  console.warn(`Alerts are off: cannot use DATA_DIR ${resolve(config.dataDir)}: ${(e as Error).message}`);
+}
+
+// Temperature history: sampled once a minute from each host with SSH. Without a writable
+// DATA_DIR it is kept in memory only.
+const temps = await createTempHistory({
+  dir: resolve(config.dataDir),
+  hosts: hosts.list.map((h) => ({ id: h.id, hasSensors: h.config.sshTarget !== null, sensors: h.sensors })),
+});
+temps.start();
+
+// Passkeys and TOTP. A damaged auth.json stops the server: starting without it would quietly
+// turn a second factor off. Delete the file to reset them (see docs/install.md).
+let auth: AuthStore;
+try {
+  auth = await AuthStore.open(resolve(config.dataDir));
+} catch (e) {
+  console.error(`Cannot load passkeys and two-factor settings: ${(e as Error).message}`);
+  process.exit(1);
+}
+// Agent tokens. A damaged agents.json stops the server too: starting without it would forget
+// which tokens were revoked. Delete the file to remove every token.
+let agentStore: AgentStore;
+try {
+  agentStore = await AgentStore.open(resolve(config.dataDir));
+} catch (e) {
+  console.error(`Cannot load agent tokens: ${(e as Error).message}`);
+  process.exit(1);
+}
+if (config.require2fa && !auth.data.passkeys.length && !auth.data.totp)
+  console.warn("AUTH_REQUIRE_2FA is set, but no passkey or TOTP is set up yet: the password alone still signs in.");
+
+const app = createApp({
+  config,
+  hosts,
+  alerts: alerts ?? { unavailable: alertsUnavailable },
+  auth,
+  agentStore,
+  activity,
+  forecasts,
+  backups,
+  temps,
+  lock,
+  vnc: consoles.vnc,
+  distDir: config.staticDir ? resolve(config.staticDir) : resolve(import.meta.dirname, "../../dist"),
+});
+
+app.agents.start();
+
+const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
+  console.log(`PocketPVE on http://${info.address}:${info.port}${config.readOnly ? " (read-only)" : ""}`);
+  for (const h of hosts.list) {
+    const mode = [
+      h.config.protectedVmids.length && `protected: ${h.config.protectedVmids.join(",")}`,
+      `node shell: ${h.nodeShell}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    console.log(`  ${h.id} -> ${h.config.pveUrl.origin} (${mode})`);
+  }
+  const o = config.oidc;
+  if (o) {
+    const rules = [o.allowedSubjects.length && `${o.allowedSubjects.length} subject(s)`, o.allowedEmails.length && `${o.allowedEmails.length} e-mail(s)`, o.allowedGroups.length && `groups ${o.allowedGroups.join(",")}`].filter(Boolean).join(", ");
+    console.log(`  OIDC sign-in: ${o.issuer.href} (allowed: ${rules})${config.oidcOnly ? ", password sign-in off (OIDC_ONLY)" : ""}`);
+  }
+}) as Server;
+server.on("upgrade", consoles.handleUpgrade);
+server.on("error", (e) => {
+  console.error(`Cannot listen on ${config.host}:${config.port}: ${e.message}`);
+  process.exit(1);
+});
+
+let stopping = false;
+function shutdown(signal: string): void {
+  if (stopping) return;
+  stopping = true;
+  console.log(`${signal} received, shutting down`);
+  consoles.closeAll();
+  alerts?.stop();
+  temps.stop();
+  app.agents.stop();
+  server.close(() =>
+    void Promise.allSettled([...hosts.list.map((h) => h.pve.close()), activity?.flush(), agentStore.flush(), temps.flush()]).finally(() => process.exit(0)),
+  );
+  server.closeIdleConnections();
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

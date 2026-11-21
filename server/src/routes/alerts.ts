@@ -1,0 +1,159 @@
+import { Hono } from "hono";
+import { SNOOZE_DURATIONS, type AlertAction, type SnoozeDuration } from "../alerts/engine.ts";
+import { CHANNEL_KINDS, type ChannelKind } from "../alerts/channels/config.ts";
+import type { Alerts } from "../alerts/service.ts";
+import { addAudit } from "../activity/middleware.ts";
+import type { AppEnv, Ctx } from "../http.ts";
+import { fail } from "../http.ts";
+
+/** What the routes get: the running service, or why alerts are off (unwritable DATA_DIR, damaged file). */
+export type AlertsDep = Alerts | { unavailable: string };
+
+async function body(c: Ctx): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    return undefined;
+  }
+}
+
+const endpointOf = (b: unknown) =>
+  typeof b === "object" && b !== null && typeof (b as { endpoint?: unknown }).endpoint === "string" ? (b as { endpoint: string }).endpoint : null;
+
+const idOf = (b: unknown) =>
+  typeof b === "object" && b !== null && typeof (b as { id?: unknown }).id === "string" && (b as { id: string }).id.length <= 2000 ? (b as { id: string }).id : null;
+
+/** `/api/alerts/*`; behind the session and CSRF guards like every other API route. */
+export function alertRoutes(dep: AlertsDep) {
+  const app = new Hono<AppEnv>();
+  if ("unavailable" in dep) {
+    app.all("*", (c) => fail(c, 503, dep.unavailable));
+    return app;
+  }
+  const alerts = dep;
+
+  app.get("/", (c) => c.json(alerts.list()));
+
+  app.get("/settings", (c) => c.json(alerts.settings()));
+  app.put("/settings", async (c) => {
+    const result = await alerts.updateSettings(await body(c));
+    if ("errors" in result) return fail(c, 400, "Invalid settings", result.errors);
+    return c.json(result.settings);
+  });
+
+  // The alert id goes in the body: it holds "/", ":" and sometimes a whole UPID.
+  const action = (path: string, make: (b: Record<string, unknown>) => AlertAction | string) =>
+    app.post(path, async (c) => {
+      const b = await body(c);
+      const id = idOf(b);
+      if (!id) return fail(c, 400, "Body must be { id }");
+      const a = make(b as Record<string, unknown>);
+      if (typeof a === "string") return fail(c, 400, a);
+      const result = await alerts.act(id, a);
+      if ("error" in result) return fail(c, result.status, result.error);
+      return c.json(result.alert);
+    });
+  action("/ack", () => ({ type: "ack" }));
+  action("/unack", () => ({ type: "unack" }));
+  action("/snooze", (b) =>
+    typeof b.duration === "string" && Object.hasOwn(SNOOZE_DURATIONS, b.duration)
+      ? { type: "snooze", duration: b.duration as SnoozeDuration }
+      : `duration must be one of ${Object.keys(SNOOZE_DURATIONS).join(", ")}`,
+  );
+  action("/unsnooze", () => ({ type: "unsnooze" }));
+  action("/dismiss", () => ({ type: "dismiss" }));
+  app.post("/mute", async (c) => {
+    const id = idOf(await body(c));
+    if (!id) return fail(c, 400, "Body must be { id }");
+    const result = await alerts.mute(id);
+    if ("error" in result) return fail(c, result.status, result.error);
+    return c.json(result);
+  });
+
+  app.get("/push/key", (c) => c.json({ publicKey: alerts.publicKey() }));
+  app.post("/push/subscription", async (c) => {
+    const result = await alerts.subscribe(await body(c));
+    if ("error" in result) return fail(c, 400, result.error);
+    return c.json({ ok: true });
+  });
+  app.delete("/push/subscription", async (c) => {
+    const endpoint = endpointOf(await body(c));
+    if (!endpoint) return fail(c, 400, "Body must be { endpoint }");
+    return c.json({ removed: await alerts.unsubscribe(endpoint) });
+  });
+  // POST, not GET: the endpoint is a capability and does not belong in a URL or a log line.
+  app.post("/push/status", async (c) => {
+    const endpoint = endpointOf(await body(c));
+    return c.json({ subscribed: endpoint ? alerts.isSubscribed(endpoint) : false, devices: alerts.devices() });
+  });
+
+  // Notification channels (ntfy, Telegram, Gotify, email, webhook). Every answer goes through
+  // `publicChannels`: secrets are reported as set or not, never sent.
+  const channels = alerts.channels;
+  if (channels) {
+    const kindOf = (c: Ctx): ChannelKind | null => {
+      const k = c.req.param("kind");
+      return CHANNEL_KINDS.includes(k as ChannelKind) ? (k as ChannelKind) : null;
+    };
+    const damaged = () => !channels.writable;
+    const DAMAGED = "channels.json in DATA_DIR cannot be read; fix it or move it away (see the server log)";
+
+    app.get("/channels", (c) => c.json(channels.view()));
+    app.put("/channels", async (c) => {
+      if (damaged()) return fail(c, 503, DAMAGED);
+      const result = await channels.updateGlobal(await body(c));
+      if ("errors" in result) return fail(c, 400, "Invalid settings", result.errors);
+      if (result.changed.length) addAudit(c, { fields: { changed: result.changed.join(", ") } });
+      return c.json(result.view);
+    });
+    app.put("/channels/:kind", async (c) => {
+      const kind = kindOf(c);
+      if (!kind) return fail(c, 404, "Unknown channel");
+      addAudit(c, { fields: { channel: kind } });
+      if (damaged()) return fail(c, 503, DAMAGED);
+      const result = await channels.update(kind, await body(c));
+      if ("errors" in result) return fail(c, 400, "Invalid channel settings", result.errors);
+      // Field names only, never values (a token is just "token").
+      if (result.changed.length) addAudit(c, { fields: { changed: result.changed.sort().join(", ") } });
+      return c.json(result.view);
+    });
+    app.delete("/channels/:kind", async (c) => {
+      const kind = kindOf(c);
+      if (!kind) return fail(c, 404, "Unknown channel");
+      addAudit(c, { fields: { channel: kind } });
+      if (damaged()) return fail(c, 503, DAMAGED);
+      return c.json(await channels.remove(kind));
+    });
+    app.post("/channels/:kind/test", async (c) => {
+      const kind = kindOf(c);
+      if (!kind) return fail(c, 404, "Unknown channel");
+      addAudit(c, { fields: { channel: kind } });
+      if (!channels.allowTest(kind)) return fail(c, 429, "Too many tests; wait a few seconds");
+      const r = await channels.test(kind);
+      if (r.missing) return fail(c, 409, `Fill in ${r.missing.map((m) => m.replace(/^secrets\./, "")).join(", ")} first`);
+      // 502 so a failed test reads as one in the activity log; `detail` is fixed-form (`HTTP 401`).
+      if (!r.ok) return fail(c, 502, `failed: ${r.detail ?? "error"}`);
+      return c.json({ ok: true, view: channels.view() });
+    });
+    app.post("/summary/test", async (c) => {
+      if (!channels.data.summary.channels.length) return fail(c, 409, "Choose at least one channel for the summary first");
+      if (!channels.allowTest("summary")) return fail(c, 429, "Too many tests; wait a few seconds");
+      const r = await channels.sendSummary(true);
+      if (!r.sent.length && r.failed.length) return fail(c, 502, `failed: ${r.failed.map((f) => `${f.kind} ${f.detail}`).join(", ")}`);
+      if (!r.sent.length) return fail(c, 409, "None of the chosen channels is set up");
+      return c.json({ ...r, view: channels.view() });
+    });
+  } else {
+    app.all("/channels/*", (c) => fail(c, 503, "Notification channels are off"));
+    app.all("/channels", (c) => fail(c, 503, "Notification channels are off"));
+  }
+
+  app.post("/test", async (c) => {
+    const endpoint = endpointOf(await body(c));
+    if (alerts.devices() === 0) return fail(c, 409, "No device has push notifications enabled");
+    if (endpoint && !alerts.isSubscribed(endpoint)) return fail(c, 409, "This device is not subscribed; enable push first");
+    return c.json(await alerts.test(endpoint ?? undefined));
+  });
+
+  return app;
+}

@@ -1,0 +1,84 @@
+import { ChevronRight } from "lucide-react";
+import type { HTMLAttributes, ReactNode } from "react";
+import { Link } from "react-router";
+import { cx } from "../../lib/cx.ts";
+
+export interface ListRowProps {
+  /** Icon / status dot on the left. */
+  leading?: ReactNode;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  /** Right aligned content: a value, a meter, a badge. */
+  trailing?: ReactNode;
+  chevron?: boolean;
+  /** Makes the row a router link. */
+  to?: string;
+  /** Makes the row a button. */
+  onClick?: () => void;
+  /** Extra control rendered AFTER the tappable area (e.g. a "more" IconButton). It is a
+   *  sibling of the link, never nested inside it. */
+  action?: ReactNode;
+  disabled?: boolean;
+  /** Top-align leading/trailing for multi-line rows. */
+  align?: "center" | "start";
+  /** Spread onto the tappable area (long-press handlers, aria). */
+  pressProps?: HTMLAttributes<HTMLElement>;
+  className?: string;
+}
+
+/** The row every list is made of. Min height 56 px; title and subtitle truncate. */
+export function ListRow({
+  leading,
+  title,
+  subtitle,
+  trailing,
+  chevron,
+  to,
+  onClick,
+  action,
+  disabled,
+  align = "center",
+  pressProps,
+  className,
+}: ListRowProps) {
+  const interactive = !disabled && (to !== undefined || onClick !== undefined);
+  const inner = cx(
+    "flex min-h-14 min-w-0 flex-1 gap-3 py-2.5 pl-gutter text-left",
+    align === "center" ? "items-center" : "items-start",
+    action ? "pr-1" : "pr-gutter",
+    interactive && "pressable",
+    pressProps && "no-callout",
+    disabled && "opacity-50",
+  );
+  const body = (
+    <>
+      {leading !== undefined && <div className="flex shrink-0 items-center justify-center">{leading}</div>}
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-15 font-medium leading-snug">{title}</div>
+        {subtitle !== undefined && subtitle !== null && (
+          <div className="mt-0.5 truncate text-13 leading-snug text-fg-2">{subtitle}</div>
+        )}
+      </div>
+      {trailing !== undefined && <div className="shrink-0 text-right text-13 text-fg-2">{trailing}</div>}
+      {chevron && <ChevronRight size={18} className="-mr-1 shrink-0 self-center text-fg-3" aria-hidden />}
+    </>
+  );
+  return (
+    <div className={cx("flex items-stretch", className)}>
+      {to !== undefined && !disabled ? (
+        <Link to={to} className={inner} {...(pressProps as HTMLAttributes<HTMLAnchorElement>)}>
+          {body}
+        </Link>
+      ) : onClick && !disabled ? (
+        <button type="button" onClick={onClick} className={inner} {...(pressProps as HTMLAttributes<HTMLButtonElement>)}>
+          {body}
+        </button>
+      ) : (
+        <div className={inner} {...(pressProps as HTMLAttributes<HTMLDivElement>)}>
+          {body}
+        </div>
+      )}
+      {action && <div className="flex shrink-0 items-center pr-1">{action}</div>}
+    </div>
+  );
+}

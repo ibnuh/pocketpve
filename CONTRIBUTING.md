@@ -1,0 +1,112 @@
+# Contributing to PocketPVE
+
+Thanks for helping. Bug reports, fixes, documentation and small focused features are all
+welcome. For anything larger than a bug fix, please open an issue first so we can agree
+on the approach before you spend time on it.
+
+Security problems are the exception: do not open a public issue, see
+[SECURITY.md](SECURITY.md).
+
+## Development setup
+
+You need:
+
+- **Node.js 26** for development (24 is the minimum the app supports, and CI tests both).
+- **pnpm**, the version pinned in `package.json` (`packageManager`). The easiest way is
+  `corepack enable`, which picks it up automatically.
+- For the SSH node shell and temperatures: `ssh` and `python3`.
+- A Proxmox VE host to talk to, ideally a test host or a nested Proxmox VM rather than the
+  one that runs your home. Most UI work can also be done against mocked data (see
+  [Screenshots](#screenshots-and-mocked-data)).
+
+```sh
+git clone https://github.com/ibnuh/pocketpve.git
+cd pocketpve
+corepack enable
+pnpm install
+cp .env.example .env && chmod 600 .env    # fill it in, see docs/install.md
+pnpm dev
+```
+
+`pnpm dev` runs the server with `--watch` on `PORT` (default 8600) and Vite on port 5173,
+which proxies `/api` (websockets included) to the server. Open `http://localhost:5173`.
+From a phone on the same network use the machine's address with port 5173; if
+`APP_ALLOWED_HOSTS` is set, add that `host:5173` to it.
+
+`.env` holds a real API token: never commit it (it is in `.gitignore`), and do not paste
+its contents into issues or pull requests.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Server and Vite together (`dev:server` + `dev:web`) |
+| `pnpm dev:server` | Only the server: `node --env-file=.env --watch server/src/index.ts` |
+| `pnpm dev:web` | Only Vite on port 5173 |
+| `pnpm build` | Builds the frontend into `dist/` |
+| `pnpm start` | Production server, serving `dist/` |
+| `pnpm typecheck` | `tsc` for `server/` and `web/` |
+| `pnpm test` | Unit tests (Vitest) |
+
+Before you open a pull request, run what CI runs:
+
+```sh
+pnpm typecheck && pnpm test && pnpm build
+shellcheck install.sh scripts/pve-setup.sh     # if you changed a shell script
+```
+
+`node --env-file=.env server/scripts/console-e2e.ts [http://127.0.0.1:8600]` checks the
+console bridges against a running server and a real host. It opens consoles; on the host
+shell it runs only `echo`, `stty size` and `exit`. Set `LXC_VMID` and `VNC_VMID` to guests
+of yours, or to `0` to skip those steps.
+
+## Project layout
+
+- `server/`: the Node server, TypeScript run directly by Node (type stripping, no build
+  step), on Hono. Tests sit next to the code as `*.test.ts`. The API the frontend uses is
+  documented in [docs/app-api.md](docs/app-api.md); keep that file in step with changes.
+- `web/`: the React frontend, built with Vite.
+- `scripts/pve-setup.sh`, `install.sh`: the token setup and the installer (bash,
+  shellcheck clean).
+- `site/`: the static project page, published to GitHub Pages.
+- `docs/`: installation guide, configuration reference, feature list, the install guide
+  for AI agents and the API reference.
+
+## Code conventions
+
+- **UI**: build screens from the kit in `web/src/components/ui/` and its tokens. Read
+  [web/src/components/ui/README.md](web/src/components/ui/README.md) first: no raw
+  colours, new radii or one-off components; status is never colour alone; every number
+  uses tabular figures.
+- **Phone first**: check every change at 360 to 390 px wide, in light and dark, with
+  touch targets of at least 44 px.
+- **Server**: the server is the security boundary. Anything that changes what reaches
+  Proxmox must respect `READ_ONLY`, `PROTECTED_VMIDS` and the CSRF and origin checks, and
+  needs a test. Never log or return the API token or the session secret.
+- **TypeScript**: strict, no `any` where a type can be named. Keep dependencies few;
+  explain a new one in the pull request.
+- **Docs**: when you add or change a setting, update `.env.example`,
+  [docs/configuration.md](docs/configuration.md) and `config.ts` together; a new feature
+  also goes into [docs/features.md](docs/features.md) with the privileges it needs. Use repository-relative paths and placeholder hosts
+  (`pve.example.lan`, `192.0.2.x`, `10.20.0.x`) in docs, tests and fixtures, never data
+  from your own network.
+
+## Screenshots and mocked data
+
+`web/scripts/shots.mjs --mock` screenshots every route from invented data in
+`web/scripts/fixtures.mjs` with no server; `site/scripts/capture.mjs` produces the
+images on the project page and in the README from `site/scripts/demo-fixtures.mjs`. It
+answers every `/api` request itself, never forwards one, and refuses to write images when a
+request was not mocked. Both need Vite running (`pnpm dev:web`, or `pnpm exec vite` alone
+with `--base=` pointing at it) and a Chromium that Playwright can launch. Screenshots go to `shots/`,
+which is ignored by git. Do not commit screenshots taken against a real host.
+
+## Pull requests
+
+- Keep each pull request to one change, with a description of what and why, and how you
+  tested it (which Proxmox VE version, phone or browser).
+- Add a line to the top, unreleased version in [CHANGELOG.md](CHANGELOG.md) for anything
+  a user would notice.
+- Include screenshots for UI changes, made with mocked data.
+- By contributing you agree that your contribution is licensed under the
+  [MIT License](LICENSE).

@@ -1,0 +1,321 @@
+/**
+ * Building and sending one message on one channel. Request building is pure (tested per
+ * channel); sending adds a timeout, retries with backoff for errors that may pass (network,
+ * timeout, 429, 5xx) and turns every failure into a short, fixed-form detail (`HTTP 401`,
+ * `timeout`, `SMTP 535`) that never carries a server's text, a URL or a secret.
+ */
+import { createHmac } from "node:crypto";
+import type { RuleId, Severity } from "../types.ts";
+import type { ChannelKind, EmailFields, FieldsOf, StoredChannel } from "./config.ts";
+import { emailList } from "./config.ts";
+import { guardedFetch, type EgressPolicy } from "./egress.ts";
+
+export type MessageKind = "open" | "escalate" | "resolve" | "remind" | "test" | "summary" | "batch";
+
+/** One thing to tell. `path` is in the app (`/guests/qemu/106?host=home`); `link` is it made absolute with the app address. */
+export interface Message {
+  kind: MessageKind;
+  severity: Severity;
+  title: string;
+  body: string;
+  path: string;
+  alert?: { id: string; rule: RuleId; host: string; hostName: string; firstSeen: number; resolvedAt: number | null };
+}
+
+export const TIMEOUT_MS = 10_000;
+/** Retries after the first attempt, so at most 1 + 3 sends. */
+export const MAX_RETRIES = 3;
+export const BACKOFF_MS = [2_000, 6_000, 15_000];
+const USER_AGENT = "PocketPVE";
+
+export function linkFor(appUrl: string, path: string): string | null {
+  if (!appUrl) return null;
+  try {
+    return new URL(path, `${appUrl}/`).href;
+  } catch {
+    return null;
+  }
+}
+
+export interface HttpRequest {
+  url: string;
+  /** The owner marked the target as on the LAN: http:// to a private address is allowed. */
+  lan?: boolean;
+  method: "POST";
+  headers: Record<string, string>;
+  body: string;
+}
+
+const NTFY_PRIORITY: Record<MessageKind, number> = { open: 4, escalate: 5, remind: 4, resolve: 2, test: 3, summary: 3, batch: 4 };
+const priorityOf = (m: Message, table: Record<MessageKind, number>) =>
+  m.kind === "open" || m.kind === "remind" || m.kind === "batch" ? (m.severity === "critical" ? table.escalate : table.open) : table[m.kind];
+
+function emojiTag(m: Message): string {
+  if (m.kind === "resolve") return "white_check_mark";
+  if (m.kind === "test") return "bell";
+  if (m.kind === "summary") return m.severity === "critical" ? "rotating_light" : "clipboard";
+  return m.severity === "critical" ? "rotating_light" : "warning";
+}
+
+/** ntfy: JSON published to the server root (topic in the body), so titles with "…" or "·" need no header encoding. */
+export function buildNtfy(cfg: StoredChannel<"ntfy">, m: Message, link: string | null): HttpRequest {
+  const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": USER_AGENT };
+  if (cfg.auth === "token" && cfg.secrets.token) headers.Authorization = `Bearer ${cfg.secrets.token}`;
+  if (cfg.auth === "basic" && cfg.secrets.password !== undefined)
+    headers.Authorization = `Basic ${Buffer.from(`${cfg.username}:${cfg.secrets.password}`).toString("base64")}`;
+  const body: Record<string, unknown> = {
+    topic: cfg.topic,
+    title: m.title,
+    message: m.body || m.title,
+    priority: priorityOf(m, NTFY_PRIORITY),
+    tags: [emojiTag(m), ...cfg.tags],
+  };
+  if (link) body.click = link;
+  return { url: `${cfg.server.replace(/\/+$/, "")}/`, lan: cfg.lan, method: "POST", headers, body: JSON.stringify(body) };
+}
+
+const TELEGRAM_ICON: Record<string, string> = { critical: "\u{1F6A8}", warning: "⚠️", resolve: "✅", test: "\u{1F514}", summary: "\u{1F4CB}" };
+
+/** Telegram: plain text (no parse_mode), so nothing in a title needs escaping. */
+export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: string | null, api = "https://api.telegram.org"): HttpRequest {
+  const icon = m.kind === "resolve" || m.kind === "test" ? TELEGRAM_ICON[m.kind] : m.kind === "summary" ? TELEGRAM_ICON.summary : TELEGRAM_ICON[m.severity];
+  const text = [`${icon} ${m.title}`, m.body, link].filter(Boolean).join("\n\n").slice(0, 4000);
+  return {
+    url: `${api}/bot${cfg.secrets.botToken ?? ""}/sendMessage`,
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": USER_AGENT },
+    body: JSON.stringify({ chat_id: cfg.chatId, text, disable_web_page_preview: true }),
+  };
+}
+
+const GOTIFY_PRIORITY: Record<MessageKind, number> = { open: 5, escalate: 8, remind: 5, resolve: 2, test: 4, summary: 4, batch: 5 };
+
+/** Gotify: the app token in `X-Gotify-Key` (never `?token=`, which ends up in logs). */
+export function buildGotify(cfg: StoredChannel<"gotify">, m: Message, link: string | null): HttpRequest {
+  const body: Record<string, unknown> = { title: m.title, message: m.body || m.title, priority: priorityOf(m, GOTIFY_PRIORITY) };
+  if (link) body.extras = { "client::notification": { click: { url: link } } };
+  return {
+    url: `${cfg.url.replace(/\/+$/, "")}/message`,
+    lan: cfg.lan,
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": USER_AGENT, "X-Gotify-Key": cfg.secrets.appToken ?? "" },
+    body: JSON.stringify(body),
+  };
+}
+
+/** The webhook's JSON body: alert fields only. */
+export function webhookPayload(m: Message, link: string | null, now: number) {
+  return {
+    event: m.kind,
+    severity: m.severity,
+    title: m.title,
+    body: m.body,
+    url: link,
+    path: m.path,
+    alert: m.alert ?? null,
+    sentAt: now,
+  };
+}
+
+/** HMAC-SHA256 over `<timestamp>.<body>`, hex: what `X-PocketPVE-Signature: sha256=<hex>` carries. */
+export const signWebhook = (key: string, timestamp: string, body: string) => createHmac("sha256", key).update(`${timestamp}.${body}`).digest("hex");
+
+export function buildWebhook(cfg: StoredChannel<"webhook">, m: Message, link: string | null, now: number): HttpRequest {
+  const body = JSON.stringify(webhookPayload(m, link, now));
+  const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": USER_AGENT, "X-PocketPVE-Event": m.kind };
+  if (cfg.headerName && cfg.secrets.headerValue) headers[cfg.headerName] = cfg.secrets.headerValue;
+  if (cfg.secrets.hmacKey) {
+    const ts = String(Math.floor(now / 1000));
+    headers["X-PocketPVE-Timestamp"] = ts;
+    headers["X-PocketPVE-Signature"] = `sha256=${signWebhook(cfg.secrets.hmacKey, ts, body)}`;
+  }
+  return { url: cfg.url, lan: cfg.lan, method: "POST", headers, body };
+}
+
+/* ------------------------------------------------------------------ email */
+
+export interface MailRequest {
+  transport: {
+    host: string;
+    port: number;
+    secure: boolean;
+    requireTLS: boolean;
+    auth?: { user: string; pass: string };
+    connectionTimeout: number;
+    greetingTimeout: number;
+    socketTimeout: number;
+    dnsTimeout: number;
+    tls: { minVersion: "TLSv1.2"; servername?: string };
+  };
+  mail: { from: string; to: string[]; subject: string; text: string; headers: Record<string, string> };
+}
+
+export function buildEmail(cfg: StoredChannel<"email"> & EmailFields, m: Message, link: string | null): MailRequest {
+  const transport: MailRequest["transport"] = {
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.security === "tls",
+    // STARTTLS is required, never optional: a password must not go out in clear.
+    requireTLS: cfg.security === "starttls",
+    connectionTimeout: TIMEOUT_MS,
+    greetingTimeout: TIMEOUT_MS,
+    socketTimeout: TIMEOUT_MS * 2,
+    dnsTimeout: TIMEOUT_MS,
+    tls: { minVersion: "TLSv1.2" },
+  };
+  if (cfg.username) transport.auth = { user: cfg.username, pass: cfg.secrets.password ?? "" };
+  const text = [m.body, link ? `Open in PocketPVE: ${link}` : "", "-- \nSent by PocketPVE. Change this in Settings > Notifications."].filter(Boolean).join("\n\n");
+  const prefix = m.kind === "resolve" || m.kind === "test" || m.kind === "summary" ? "" : m.severity === "critical" ? "[critical] " : "[warning] ";
+  return {
+    transport,
+    mail: {
+      from: cfg.from,
+      to: emailList(cfg.to),
+      subject: `${prefix}${m.title}`.slice(0, 200),
+      text,
+      headers: { "X-PocketPVE-Event": m.kind },
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ sending */
+
+/** A failed attempt: `retry` when another attempt might pass. `detail` is fixed-form, never a server's text. */
+export class DeliveryError extends Error {
+  readonly retry: boolean;
+  constructor(detail: string, retry: boolean) {
+    super(detail);
+    this.retry = retry;
+  }
+}
+
+export type Fetch = (url: string, init: RequestInit, policy?: EgressPolicy) => Promise<Response>;
+export type SendMail = (req: MailRequest) => Promise<void>;
+
+const CODE = /^[A-Z][A-Z0-9_]{1,30}$/;
+
+/** A network error's code (ECONNREFUSED, ENOTFOUND, ...) and nothing else of it. */
+function networkDetail(e: unknown): string {
+  const err = e as { name?: string; code?: unknown; cause?: { code?: unknown; name?: string } };
+  if (err?.name === "TimeoutError" || err?.name === "AbortError" || err?.cause?.name === "TimeoutError") return "timeout";
+  if (err?.code === "EBLOCKED" || err?.cause?.code === "EBLOCKED") return "blocked address";
+  const code = typeof err?.cause?.code === "string" ? err.cause.code : typeof err?.code === "string" ? err.code : "";
+  return CODE.test(code) ? `network error (${code})` : "network error";
+}
+
+export async function sendHttp(req: HttpRequest, fetchFn: Fetch, timeoutMs = TIMEOUT_MS): Promise<void> {
+  let res: Response;
+  try {
+    // redirect "manual": never followed, so secret headers never go to another host.
+    res = await fetchFn(
+      req.url,
+      { method: req.method, headers: req.headers, body: req.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) },
+      { lan: !!req.lan },
+    );
+  } catch (e) {
+    const detail = networkDetail(e);
+    throw new DeliveryError(detail, detail !== "blocked address");
+  }
+  // Not a byte of the body is read (so no size to cap): a webhook may echo what it got.
+  await res.body?.cancel().catch(() => {});
+  if (res.ok) return;
+  if (res.status >= 300 && res.status < 400) throw new DeliveryError(`HTTP ${res.status} (redirect not followed)`, false);
+  throw new DeliveryError(`HTTP ${res.status}`, res.status === 429 || res.status >= 500 || res.status === 408);
+}
+
+/** Wraps a nodemailer-style failure into a fixed-form detail (`SMTP 535`, `EAUTH`, `timeout`). */
+export function mailError(e: unknown): DeliveryError {
+  const err = e as { code?: unknown; responseCode?: unknown };
+  const status = typeof err?.responseCode === "number" ? err.responseCode : undefined;
+  const code = typeof err?.code === "string" && CODE.test(err.code) ? err.code : undefined;
+  // 4xx replies are transient by definition (try again later); 5xx are final.
+  if (status !== undefined) return new DeliveryError(`SMTP ${status}`, status >= 400 && status < 500);
+  if (code === "ETIMEDOUT" || code === "ETIMEOUT") return new DeliveryError("timeout", true);
+  if (code === "EAUTH") return new DeliveryError("EAUTH (login refused)", false);
+  if (code === "ETLS" || code === "ESOCKET" || code === "ECONNECTION" || code === "EDNS") return new DeliveryError(code, true);
+  return new DeliveryError(code ?? "email error", true);
+}
+
+/** nodemailer, loaded when first used (most installs never send email). */
+export const nodemailerSend: SendMail = async (req) => {
+  const { createTransport } = await import("nodemailer");
+  const transport = createTransport(req.transport);
+  try {
+    await transport.sendMail(req.mail);
+  } catch (e) {
+    throw mailError(e);
+  } finally {
+    transport.close();
+  }
+};
+
+export interface SendDeps {
+  fetch: Fetch;
+  sendMail: SendMail;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  /** Telegram API base (tests). */
+  telegramApi?: string;
+}
+
+export const realSendDeps = (): SendDeps => ({
+  fetch: guardedFetch,
+  sendMail: nodemailerSend,
+  now: Date.now,
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms).unref()),
+});
+
+/** One attempt on one channel. Throws DeliveryError. */
+export async function sendOnce(kind: ChannelKind, cfg: StoredChannel, m: Message, appUrl: string, deps: SendDeps): Promise<void> {
+  const link = linkFor(appUrl, m.path);
+  let req: HttpRequest;
+  switch (kind) {
+    case "ntfy":
+      req = buildNtfy(cfg as StoredChannel<"ntfy">, m, link);
+      break;
+    case "telegram":
+      req = buildTelegram(cfg as StoredChannel<"telegram">, m, link, deps.telegramApi);
+      break;
+    case "gotify":
+      req = buildGotify(cfg as StoredChannel<"gotify">, m, link);
+      break;
+    case "webhook":
+      req = buildWebhook(cfg as StoredChannel<"webhook">, m, link, deps.now());
+      break;
+    case "email": {
+      const mail = buildEmail(cfg as StoredChannel<"email"> & FieldsOf["email"], m, link);
+      try {
+        await deps.sendMail(mail);
+      } catch (e) {
+        throw e instanceof DeliveryError ? e : mailError(e);
+      }
+      return;
+    }
+  }
+  await sendHttp(req, deps.fetch);
+}
+
+/** Retries `attempt` while it fails with a retryable error, at most `retries` more times, waiting `backoff[i]` (+/- 20 %) between. */
+export async function withRetry(
+  attempt: () => Promise<void>,
+  { retries = MAX_RETRIES, backoff = BACKOFF_MS, sleep }: { retries?: number; backoff?: readonly number[]; sleep: (ms: number) => Promise<void> },
+): Promise<{ attempts: number }> {
+  for (let i = 0; ; i++) {
+    try {
+      await attempt();
+      return { attempts: i + 1 };
+    } catch (e) {
+      const err = e instanceof DeliveryError ? e : new DeliveryError("internal error", false);
+      if (!err.retry || i >= retries) throw err;
+      const base = backoff[Math.min(i, backoff.length - 1)] ?? 1000;
+      await sleep(Math.round(base * (0.8 + Math.random() * 0.4)));
+    }
+  }
+}
+
+/** Removes every secret value of `cfg` from `text` (defence in depth: details are fixed-form already). */
+export function scrub(text: string, cfg: StoredChannel): string {
+  let out = text;
+  for (const v of Object.values(cfg.secrets as Record<string, string | undefined>)) if (v && v.length >= 4) out = out.split(v).join("•••");
+  return out;
+}

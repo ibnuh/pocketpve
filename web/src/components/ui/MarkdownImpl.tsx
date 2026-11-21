@@ -1,0 +1,79 @@
+import DOMPurify from "dompurify";
+import { Marked } from "marked";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cx } from "../../lib/cx.ts";
+
+// Proxmox renders guest and node notes as Markdown (with inline HTML). Notes are written by
+// anyone with config rights on the host, so the HTML is always sanitised before it is shown.
+const marked = new Marked({ gfm: true, breaks: false, async: false });
+
+let hooked = false;
+function purifier() {
+  if (!hooked) {
+    DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+      if (node.tagName === "A") {
+        const href = node.getAttribute("href") ?? "";
+        if (/^(https?:|mailto:)/i.test(href)) {
+          node.setAttribute("target", "_blank");
+          node.setAttribute("rel", "noopener noreferrer");
+        } else if (!href.startsWith("#")) node.removeAttribute("href");
+      }
+      if (node.tagName === "IMG") {
+        node.setAttribute("loading", "lazy");
+        node.setAttribute("referrerpolicy", "no-referrer");
+      }
+    });
+    hooked = true;
+  }
+  return DOMPurify;
+}
+
+export function renderMarkdown(text: string): string {
+  return purifier().sanitize(marked.parse(text) as string, {
+    FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "option", "iframe", "svg", "math"],
+    FORBID_ATTR: ["style", "class", "id"],
+    ALLOW_DATA_ATTR: false,
+  });
+}
+
+/** Sanitised Markdown (loaded on demand through `Markdown.tsx`, with marked and DOMPurify).
+ *  `collapsedHeight` (px) clips long text behind a "Show all" toggle. */
+export default function MarkdownImpl({ text, className, collapsedHeight }: { text: string; className?: string; collapsedHeight?: number }) {
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  const ref = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !collapsedHeight) return;
+    const measure = () => setLong(el.scrollHeight > collapsedHeight + 24);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [html, collapsedHeight]);
+
+  const clipped = !!collapsedHeight && long && !open;
+  return (
+    <>
+      <div
+        ref={ref}
+        className={cx("md", clipped && "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]", className)}
+        style={clipped ? { maxHeight: collapsedHeight } : undefined}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          // 34px tall visually; the before layer grows the hit area to 46px, ending
+          // exactly at the clipped text above (mt-1.5 = the 6px inset) instead of over it.
+          className="relative -mb-2 mt-1.5 py-2 text-13 font-medium text-accent before:absolute before:-inset-y-1.5 before:inset-x-0"
+        >
+          {open ? "Show less" : "Show all"}
+        </button>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,93 @@
+import { TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { cx } from "../../lib/cx.ts";
+import { formatPercent } from "../../lib/format.ts";
+
+export type UsageLevel = "normal" | "warn" | "crit";
+
+/** Threshold colouring shared by every usage display: >= 75 % warning, >= 90 % critical. */
+export function usageLevel(value: number | undefined, warnAt = 0.75, critAt = 0.9): UsageLevel {
+  if (value === undefined || !Number.isFinite(value)) return "normal";
+  return value >= critAt ? "crit" : value >= warnAt ? "warn" : "normal";
+}
+
+const FILL: Record<UsageLevel, string> = { normal: "bg-accent", warn: "bg-warn", crit: "bg-err" };
+const TEXT: Record<UsageLevel, string> = { normal: "text-fg", warn: "text-warn", crit: "text-err" };
+
+export interface MeterProps {
+  /** Fraction 0..1. undefined renders an empty track. */
+  value: number | undefined;
+  /** Accessible name, e.g. "Memory". */
+  label?: string;
+  warnAt?: number;
+  critAt?: number;
+  /** Force neutral colouring (for values where "high" is not a problem). */
+  neutral?: boolean;
+  size?: "sm" | "md";
+  /** Must set a width when given (e.g. "w-16 shrink-0"); default is w-full. */
+  className?: string;
+}
+
+/** Thin usage bar. Width animates; the track keeps its size when the value is missing. */
+export function Meter({ value, label, warnAt, critAt, neutral, size = "sm", className }: MeterProps) {
+  const known = value !== undefined && Number.isFinite(value);
+  const v = known ? Math.min(1, Math.max(0, value)) : 0;
+  const level = neutral ? "normal" : usageLevel(v, warnAt, critAt);
+  return (
+    <div
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={known ? Math.round(v * 100) : undefined}
+      aria-valuetext={known ? formatPercent(v) : "unknown"}
+      className={cx("overflow-hidden rounded-full bg-track", size === "sm" ? "h-1" : "h-1.5", className ?? "w-full")}
+    >
+      <div
+        className={cx("h-full rounded-full transition-[width] duration-500 ease-out", FILL[level])}
+        style={{ width: `${v > 0 ? Math.max(2, v * 100) : 0}%` }}
+      />
+    </div>
+  );
+}
+
+export interface MeterRowProps extends Omit<MeterProps, "className" | "size"> {
+  label: string;
+  /** Leading content before the label (icon, status dot). */
+  leading?: ReactNode;
+  /** Muted text after the label (storage type, mount point). */
+  hint?: ReactNode;
+  /** Text under the bar, left: usually "used / total". */
+  detail?: ReactNode;
+  /** Text under the bar, right. */
+  detailRight?: ReactNode;
+  className?: string;
+}
+
+/** Labelled usage line: "local-lvm  lvmthin ............ ⚠ 93%" + bar + "used / total".
+ *  At warning/critical level the percentage gains an icon, so it is not colour alone. */
+export function MeterRow({ label, leading, hint, detail, detailRight, value, className, ...meter }: MeterRowProps) {
+  const level = meter.neutral ? "normal" : usageLevel(value, meter.warnAt, meter.critAt);
+  return (
+    <div className={cx("min-w-0", className)}>
+      <div className="mb-1.5 flex items-baseline gap-2">
+        {leading}
+        <span className="min-w-0 truncate text-15 font-medium">{label}</span>
+        {hint && <span className="shrink-0 text-xs text-fg-3">{hint}</span>}
+        <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-15 font-semibold", TEXT[level])}>
+          {level !== "normal" && (
+            <TriangleAlert size={14} aria-label={level === "crit" ? "critical" : "warning"} />
+          )}
+          {formatPercent(value, 0)}
+        </span>
+      </div>
+      <Meter value={value} label={label} size="md" {...meter} />
+      {(detail || detailRight) && (
+        <div className="num mt-1.5 flex justify-between gap-3 text-xs text-fg-2">
+          <span className="truncate">{detail}</span>
+          <span className="shrink-0">{detailRight}</span>
+        </div>
+      )}
+    </div>
+  );
+}

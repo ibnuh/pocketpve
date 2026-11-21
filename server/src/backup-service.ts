@@ -1,0 +1,347 @@
+/**
+ * Collects what backup coverage needs from one host (backups.ts does the thinking) and caches it:
+ * the volumes, jobs and tasks for COVERAGE_TTL_MS, the disks under the storages (SMART, and the
+ * mounts read over SSH with a fixed `findmnt`) for DEVICES_TTL_MS, finished job logs for good.
+ * Requests to one host are sequential (pveproxy has three workers). `GET /api/backups` and the
+ * alert checker both read from here.
+ */
+import { smartCounters } from "./alerts/service.ts";
+import {
+  computeCoverage,
+  disksFor,
+  mountFor,
+  parseMounts,
+  parseVzdumpLog,
+  vmidList,
+  type CovGuest,
+  type CovJob,
+  type CovStorage,
+  type CovTask,
+  type CovVolume,
+  type Coverage,
+  type DiskHealth,
+  type DiskListEntry,
+  type ExcludedVolume,
+  type RunResult,
+  type StorageDevice,
+} from "./backups.ts";
+import type { Host } from "./hosts.ts";
+import type { Pve } from "./pve.ts";
+import { runSsh } from "./sensors.ts";
+
+export const COVERAGE_TTL_MS = 60_000;
+export const DEVICES_TTL_MS = 30 * 60_000;
+/** Job runs whose log is read (per node, newest first). */
+export const LOGS_PER_NODE = 4;
+export const TASK_LIMIT = 60;
+export const DEFAULT_STALE_DAYS = 2;
+
+export interface BackupHost {
+  id: string;
+  pve: Pve;
+  /** Runs the fixed mount listing on the host over SSH; null without SSH. */
+  mounts: (() => Promise<string>) | null;
+}
+
+/** The host as coverage needs it: the mount listing is a FIXED command, nothing from a request reaches it. */
+export function backupHost(host: Pick<Host, "id" | "pve"> & { config: Pick<Host["config"], "sshTarget" | "sshPort"> }): BackupHost {
+  const { sshTarget, sshPort } = host.config;
+  return {
+    id: host.id,
+    pve: host.pve,
+    mounts: sshTarget ? () => runSsh(sshTarget, sshPort, ["findmnt", "-rn", "-o", "SOURCE,TARGET"], 10_000) : null,
+  };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number.isFinite(Number(v)) && v !== "" && v !== null && v !== undefined ? Number(v) : undefined);
+const list = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
+const enc = encodeURIComponent;
+
+async function get(pve: Pve, path: string, maxAgeMs?: number): Promise<unknown> {
+  return (await pve.request("GET", path, maxAgeMs === undefined ? {} : { maxAgeMs })).data;
+}
+
+export function mapStorages(data: unknown): CovStorage[] {
+  return list(data).map((s) => ({
+    storage: str(s.storage),
+    type: str(s.type),
+    content: str(s.content).split(",").map((c) => c.trim()).filter(Boolean),
+    ...(typeof s.path === "string" ? { path: s.path } : {}),
+    shared: Number(s.shared) === 1 || ["nfs", "cifs", "pbs", "cephfs", "glusterfs", "rbd", "iscsi"].includes(str(s.type)),
+    disabled: Number(s.disable) === 1,
+    nodes: str(s.nodes).split(",").map((n) => n.trim()).filter(Boolean),
+    ...(typeof s.vgname === "string" ? { vgname: s.vgname } : {}),
+  }));
+}
+
+export function mapJobs(data: unknown): CovJob[] {
+  return list(data)
+    .filter((j) => str(j.type || "vzdump") === "vzdump")
+    .map((j) => ({
+      id: str(j.id),
+      enabled: j.enabled === undefined || Number(j.enabled) !== 0,
+      all: Number(j.all) === 1,
+      vmid: vmidList(j.vmid),
+      exclude: vmidList(j.exclude),
+      ...(typeof j.pool === "string" && j.pool ? { pool: j.pool } : {}),
+      ...(typeof j.storage === "string" ? { storage: j.storage } : {}),
+      ...(typeof j.schedule === "string" ? { schedule: j.schedule } : {}),
+      ...(typeof j.node === "string" && j.node ? { node: j.node } : {}),
+      ...(typeof j.mode === "string" ? { mode: j.mode } : {}),
+      ...(num(j["next-run"]) !== undefined ? { nextRun: num(j["next-run"]) } : {}),
+      ...(typeof j.comment === "string" ? { comment: j.comment } : {}),
+    }));
+}
+
+export function mapGuests(resources: unknown): { guests: CovGuest[]; nodes: string[] } {
+  const guests: CovGuest[] = [];
+  const nodes: string[] = [];
+  for (const r of list(resources)) {
+    if ((r.type === "qemu" || r.type === "lxc") && typeof r.vmid === "number")
+      guests.push({ vmid: r.vmid, type: r.type, node: str(r.node), status: str(r.status), template: Number(r.template) === 1, ...(typeof r.name === "string" ? { name: r.name } : {}) });
+    else if (r.type === "node" && typeof r.node === "string" && (r.status === undefined || r.status === "online")) nodes.push(r.node);
+  }
+  return { guests, nodes };
+}
+
+export function mapVolumes(node: string, storage: string, data: unknown): CovVolume[] {
+  return list(data)
+    .filter((v) => str(v.content || "backup") === "backup" && typeof v.volid === "string")
+    .map((v) => {
+      const vmid = num(v.vmid);
+      return {
+        node,
+        storage,
+        volid: str(v.volid),
+        vmid: vmid !== undefined && Number.isInteger(vmid) ? vmid : null,
+        ctime: num(v.ctime) ?? 0,
+        size: num(v.size) ?? 0,
+        protected: Number(v.protected) === 1,
+        ...(typeof v.subtype === "string" ? { subtype: v.subtype } : {}),
+        ...(typeof v.notes === "string" ? { notes: v.notes.slice(0, 200) } : {}),
+      };
+    });
+}
+
+export function mapIncluded(data: unknown): ExcludedVolume[] {
+  const out: ExcludedVolume[] = [];
+  const children = isRecord(data) ? list(data.children) : [];
+  for (const g of children) {
+    const vmid = num(g.id);
+    if (vmid === undefined) continue;
+    for (const v of list(g.children))
+      if (Number(v.included) === 0) out.push({ vmid, id: str(v.id), name: str(v.name), reason: str(v.reason) || "excluded" });
+  }
+  return out;
+}
+
+interface Devices {
+  at: number;
+  list: StorageDevice[];
+  note: string | null;
+}
+
+export function createBackupCoverage({ now = Date.now }: { now?: () => number } = {}) {
+  const cache = new Map<string, { at: number; coverage: Coverage }>();
+  const devicesCache = new Map<string, Devices>();
+  const logs = new Map<string, RunResult[]>();
+  const pending = new Map<string, Promise<Coverage>>();
+
+  async function readLog(pve: Pve, t: CovTask): Promise<RunResult[] | null> {
+    const hit = logs.get(t.upid);
+    if (hit) return hit;
+    try {
+      const data = await get(pve, `nodes/${enc(t.node)}/tasks/${enc(t.upid)}/log?limit=20000`);
+      const lines = list(data).map((l) => str(l.t));
+      const results = parseVzdumpLog(lines);
+      if (typeof t.endtime === "number") {
+        logs.set(t.upid, results);
+        if (logs.size > 300) logs.delete(logs.keys().next().value!);
+      }
+      return results;
+    } catch {
+      return null;
+    }
+  }
+
+  async function readDevices(host: BackupHost, storages: CovStorage[], localNode: string | null): Promise<Devices> {
+    const at = now();
+    if (!host.mounts) return { at, list: [], note: "Disks under the storages are not known: this host has no SSH_TARGET, so its mount points cannot be read." };
+    if (!localNode) return { at, list: [], note: "Disks under the storages are not known: the host's node name is unknown." };
+    try {
+      const mounts = parseMounts(await host.mounts());
+      const node = enc(localNode);
+      const disks: DiskListEntry[] = list(await get(host.pve, `nodes/${node}/disks/list?include-partitions=1`)).map((d) => ({
+        devpath: str(d.devpath),
+        ...(typeof d.parent === "string" ? { parent: d.parent } : {}),
+        serial: str(d.serial),
+        ...(typeof d.model === "string" ? { model: d.model } : {}),
+        health: str(d.health),
+      }));
+      const vgs: Record<string, string[]> = {};
+      try {
+        const lvm = await get(host.pve, `nodes/${node}/disks/lvm`);
+        for (const vg of isRecord(lvm) ? list(lvm.children) : []) vgs[str(vg.name)] = list(vg.children).map((pv) => str(pv.name));
+      } catch {
+        // No LVM: mapper sources stay unknown.
+      }
+      const health = new Map<string, DiskHealth>();
+      const healthOf = async (devpath: string): Promise<DiskHealth | null> => {
+        const known = health.get(devpath);
+        if (known) return known;
+        const d = disks.find((x) => x.devpath === devpath);
+        if (!d) return null;
+        const h: DiskHealth = { devpath, serial: d.serial ?? "", health: d.health ?? "", ...(d.model ? { model: d.model } : {}) };
+        if (!["", "UNKNOWN"].includes((d.health ?? "").toUpperCase())) {
+          try {
+            const smart = await get(host.pve, `nodes/${node}/disks/smart?disk=${enc(devpath)}`);
+            Object.assign(h, smartCounters(smart));
+            if (isRecord(smart) && typeof smart.health === "string" && smart.health) h.health = smart.health;
+          } catch {
+            // Health from the list only.
+          }
+        }
+        health.set(devpath, h);
+        return h;
+      };
+      const out: StorageDevice[] = [];
+      for (const st of storages) {
+        if (st.shared || (st.nodes.length && !st.nodes.includes(localNode))) continue;
+        let source: string | null = null;
+        let whole: string[] = [];
+        if (st.path) {
+          source = mountFor(st.path, mounts)?.source ?? null;
+          if (source) whole = disksFor(source, disks, vgs);
+        } else if ((st.type === "lvm" || st.type === "lvmthin") && st.vgname) {
+          source = `LVM ${st.vgname}`;
+          whole = disksFor(`/dev/mapper/${st.vgname.replaceAll("-", "--")}-lv`, disks, vgs);
+        }
+        if (!source || !whole.length) continue;
+        const healths: DiskHealth[] = [];
+        for (const dev of whole) {
+          const h = await healthOf(dev);
+          if (h) healths.push(h);
+        }
+        out.push({ node: localNode, storage: st.storage, source, disks: healths });
+      }
+      return { at, list: out, note: null };
+    } catch (e) {
+      return { at, list: [], note: `Disks under the storages are not known: ${(e as Error).message.slice(0, 160)}` };
+    }
+  }
+
+  async function collect(host: BackupHost, staleDays: number): Promise<Coverage> {
+    const { pve } = host;
+    const resources = await get(pve, "cluster/resources", 5000);
+    const { guests, nodes } = mapGuests(resources);
+    const storages = mapStorages(await get(pve, "storage"));
+    const jobs = mapJobs(await get(pve, "cluster/backup"));
+
+    const volumes: CovVolume[] = [];
+    const unread: string[] = [];
+    const backupStores = storages.filter((s) => s.content.includes("backup") && !s.disabled);
+    for (const st of backupStores) {
+      const on = st.shared ? nodes.filter((n) => !st.nodes.length || st.nodes.includes(n)).slice(0, 1) : nodes.filter((n) => !st.nodes.length || st.nodes.includes(n));
+      for (const node of on) {
+        try {
+          volumes.push(...mapVolumes(node, st.storage, await get(pve, `nodes/${enc(node)}/storage/${enc(st.storage)}/content?content=backup`)));
+        } catch {
+          unread.push(`${node}/${st.storage}`);
+        }
+      }
+    }
+
+    const pools: Record<string, number[]> = {};
+    for (const pool of new Set(jobs.map((j) => j.pool).filter((p): p is string => !!p))) {
+      try {
+        const data = await get(pve, `pools/${enc(pool)}`);
+        pools[pool] = (isRecord(data) ? list(data.members) : []).map((m) => num(m.vmid)).filter((v): v is number => v !== undefined);
+      } catch {
+        pools[pool] = [];
+      }
+    }
+
+    const excludedVolumes: ExcludedVolume[] = [];
+    for (const j of jobs) {
+      try {
+        excludedVolumes.push(...mapIncluded(await get(pve, `cluster/backup/${enc(j.id)}/included_volumes`)));
+      } catch {
+        // Older PVE or no permission: mount point exclusions are just not shown.
+      }
+    }
+
+    const tasks: CovTask[] = [];
+    for (const node of nodes) {
+      try {
+        const data = await get(pve, `nodes/${enc(node)}/tasks?typefilter=vzdump&limit=${TASK_LIMIT}&source=all`);
+        for (const t of list(data))
+          if (typeof t.upid === "string")
+            tasks.push({
+              upid: t.upid,
+              node,
+              id: str(t.id),
+              starttime: num(t.starttime) ?? 0,
+              ...(num(t.endtime) !== undefined ? { endtime: num(t.endtime) } : {}),
+              ...(typeof t.status === "string" ? { status: t.status } : {}),
+              ...(typeof t.user === "string" ? { user: t.user } : {}),
+            });
+      } catch {
+        // A node that does not answer has no history here.
+      }
+    }
+    const runLogs: Record<string, RunResult[]> = {};
+    for (const node of nodes) {
+      const jobRuns = tasks.filter((t) => t.node === node && t.id === "").sort((a, b) => b.starttime - a.starttime).slice(0, LOGS_PER_NODE);
+      for (const t of jobRuns) {
+        const r = await readLog(pve, t);
+        if (r) runLogs[t.upid] = r;
+      }
+    }
+
+    let devices = devicesCache.get(host.id);
+    if (!devices || now() - devices.at >= DEVICES_TTL_MS) {
+      devices = await readDevices(host, storages, await pve.localNode().catch(() => null));
+      devicesCache.set(host.id, devices);
+    }
+
+    return computeCoverage({
+      now: now(),
+      guests,
+      storages,
+      volumes,
+      unreadStorages: unread,
+      jobs,
+      pools,
+      tasks,
+      runLogs,
+      excludedVolumes,
+      devices: devices.list,
+      deviceNote: devices.note,
+      staleDays,
+    });
+  }
+
+  return {
+    /** Coverage of one host, at most `maxAgeMs` old; concurrent callers share one read. */
+    async get(host: BackupHost, { staleDays = DEFAULT_STALE_DAYS, maxAgeMs = COVERAGE_TTL_MS, fresh = false } = {}): Promise<Coverage> {
+      const key = `${host.id}\n${staleDays}`;
+      const hit = cache.get(key);
+      if (!fresh && hit && now() - hit.at < maxAgeMs) return hit.coverage;
+      if (fresh) devicesCache.delete(host.id);
+      const running = pending.get(key);
+      if (running) return running;
+      const job = collect(host, staleDays)
+        .then((coverage) => {
+          cache.set(key, { at: now(), coverage });
+          return coverage;
+        })
+        .finally(() => pending.delete(key));
+      pending.set(key, job);
+      return job;
+    },
+  };
+}
+
+export type BackupCoverage = ReturnType<typeof createBackupCoverage>;

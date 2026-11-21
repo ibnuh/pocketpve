@@ -1,0 +1,301 @@
+/** App routes of the demo (everything under /api that is not the Proxmox passthrough):
+ *  session, all-hosts overview, alerts, activity, forecast, host extras, Wake-on-LAN. */
+import type { AlertSettings } from "../lib/alerts.ts";
+import type { AuthedMe, HostInfo, Me, RebootStatus, Sensors, TempHistory, TempSeries } from "../lib/pve-types.ts";
+import { activityPage, record } from "./activity.ts";
+import { alertAction, alertList, hostAlerts, hostReachable } from "./alerting.ts";
+import type { AlertAction } from "./alerting.ts";
+import { forecast, guestNow, nodeNow, storageUsed } from "./metrics.ts";
+import type { DemoHost } from "./model.ts";
+import { HttpError, Reply } from "./router.ts";
+import type { Ctx, Router } from "./router.ts";
+import type { DemoServer } from "./server.ts";
+
+const NOT_IN_DEMO = "Not available in the demo: there is no server behind it.";
+/** Seconds a woken host takes to answer again. */
+export const WAKE_MS = 20_000;
+
+export function hostInfo(h: DemoHost): HostInfo {
+  return {
+    id: h.id,
+    name: h.name,
+    pve: { url: h.url, tokenId: "root@pam!pocketpve" },
+    node: h.online ? h.nodes[0]!.node : null,
+    protectedVmids: h.protectedVmids,
+    features: { sensors: true, nodeShell: "ssh", upgrade: true, wol: h.wol },
+  };
+}
+
+/** A sleeping host comes up once its wake time has passed. */
+export function wakeHosts(server: DemoServer, now: number): boolean {
+  let changed = false;
+  for (const h of server.state.hosts) {
+    if (!h.online && h.wakeAt !== undefined && now - h.wakeAt >= WAKE_MS) {
+      h.online = true;
+      for (const n of h.nodes) n.bootedAt = h.wakeAt + 8000;
+      for (const g of h.guests) if (g.status === "running") g.since = h.wakeAt + 15_000;
+      hostReachable(server.state, h, now);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function me(c: Ctx): Me {
+  if (c.state.signedOut) return { authenticated: false, login: { password: true, oidc: null } };
+  const hosts = c.state.hosts.map(hostInfo);
+  const first = hosts[0]!;
+  const out: AuthedMe = {
+    authenticated: true,
+    locked: false,
+    pve: first.pve,
+    node: first.node,
+    protectedVmids: first.protectedVmids,
+    readOnly: false,
+    features: first.features,
+    hosts,
+    lock: { minutes: null, locked: false, unlockedUntil: null },
+    session: { method: "password" },
+  };
+  return out;
+}
+
+function overview(c: Ctx) {
+  const now = c.now;
+  return {
+    generatedAt: now,
+    hosts: c.state.hosts.map((h) => {
+      const alerts = hostAlerts(c.state, h.id, now);
+      if (!h.online) return { id: h.id, name: h.name, ok: false as const, error: `connect EHOSTUNREACH ${new URL(h.url).hostname}:8006`, wol: h.wol, alerts };
+      const n = h.nodes[0]!;
+      const nn = nodeNow(h, n, now);
+      const guests = h.guests.filter((g) => !g.config.template);
+      const online = h.nodes.filter((x) => x.online);
+      const cpu = online.reduce((s, x) => s + nodeNow(h, x, now).cpu * x.cpus, 0) / online.reduce((s, x) => s + x.cpus, 0);
+      const mem = online.reduce((s, x) => ({ used: s.used + nodeNow(h, x, now).memused, total: s.total + x.memTotal }), { used: 0, total: 0 });
+      const storages = h.storages
+        .flatMap((st) => (st.shared ? [st.nodes[0]!] : st.nodes).map((node) => ({ storage: st.storage, node, used: storageUsed(h, st, now), total: st.total })))
+        .filter((s) => s.used / s.total > 0.85)
+        .sort((a, b) => b.used / b.total - a.used / a.total);
+      const growing = h.storages
+        .map((st) => forecast(h, st, st.nodes[0]!, now))
+        .filter((f) => f.trend === "growing" && f.daysTo100 !== null)
+        .sort((a, b) => (a.daysTo100 ?? 0) - (b.daysTo100 ?? 0))[0];
+      const openStopped = new Set(c.state.alerts.filter((a) => a.host === h.id && a.rule === "guestStopped" && a.resolvedAt === null).map((a) => a.id));
+      return {
+        id: h.id,
+        name: h.name,
+        ok: true as const,
+        node: n.node,
+        cpu,
+        mem,
+        rootfs: { used: nn.rootUsed, total: n.rootTotal },
+        uptime: nn.uptime,
+        guests: { running: guests.filter((g) => g.status === "running").length, total: guests.length },
+        nodes: { online: online.length, total: h.nodes.length },
+        guestList: guests.map((g) => {
+          const u = guestNow(g, now);
+          const name = String(g.config.name ?? g.config.hostname ?? "");
+          return { type: g.type, vmid: g.vmid, ...(name ? { name } : {}), status: g.status, cpu: u.cpu, mem: u.mem, maxmem: u.maxmem };
+        }),
+        alerts,
+        rebootRequired: h.rebootRequired,
+        storages,
+        stoppedOnboot: guests
+          .filter((g) => g.status === "stopped" && g.config.onboot && !openStopped.has(`${h.id}:guestStopped:${g.type}/${g.vmid}`))
+          .map((g) => ({ type: g.type, vmid: g.vmid, name: String(g.config.name ?? g.config.hostname ?? "") })),
+        soonestFull: growing ? { storage: growing.storage, node: growing.node, daysTo100: growing.daysTo100!, full100At: growing.full100At, bytesPerDay: growing.bytesPerDay } : null,
+      };
+    }),
+  };
+}
+
+function sensors(h: DemoHost, now: number): Sensors {
+  const n = h.nodes[0]!;
+  const load = nodeNow(h, n, now).cpu;
+  const t = (base: number, k: number) => Math.round((base + k * load + 1.5 * Math.sin(now / 47_000 + base)) * 10) / 10;
+  return {
+    available: true,
+    readings: [
+      { chip: "k10temp-pci-00c3", label: "Tctl", temp: t(46, 30), crit: 95 },
+      { chip: "nvme-pci-0100", label: "Composite", temp: t(38, 8), high: 81.8, crit: 84.8 },
+      { chip: "nvme-pci-0100", label: "Sensor 2", temp: t(41, 10), high: 81.8, crit: 84.8 },
+      ...(h.id === "lab" ? [{ chip: "nvme-pci-0400", label: "Composite", temp: t(72, 10), high: 76.8, crit: 84.8 }] : []),
+      { chip: "amdgpu-pci-0500", label: "edge", temp: t(39, 6) },
+    ],
+  };
+}
+
+const TEMP_TF: Record<string, { step: number; span: number }> = {
+  hour: { step: 60, span: 3600 },
+  day: { step: 60, span: 86400 },
+  week: { step: 1800, span: 7 * 86400 },
+  month: { step: 7200, span: 31 * 86400 },
+  year: { step: 86400, span: 366 * 86400 },
+};
+
+/** The server's history, made up from the same curves as the live readings (a few weeks of it). */
+function tempHistory(h: DemoHost, tf: string, now: number): TempHistory {
+  const { step, span } = TEMP_TF[tf] ?? TEMP_TF.hour!;
+  const series: TempSeries[] = [
+    { key: "cpu:k10temp-pci-00c3", group: "cpu", label: "CPU", crit: 95 },
+    { key: "drive:nvme-pci-0100", group: "drive", label: h.id === "lab" ? "NVMe 1" : "NVMe", high: 81.8, crit: 84.8 },
+    ...(h.id === "lab" ? [{ key: "drive:nvme-pci-0400", group: "drive" as const, label: "NVMe 2", high: 76.8, crit: 84.8 }] : []),
+    { key: "other:gpu", group: "other", label: "GPU" },
+  ];
+  const pick = { cpu: "Tctl", drive: "Composite", other: "edge" };
+  const nowS = Math.floor(now / 1000);
+  const since = nowS - 23 * 86400;
+  const rows: TempHistory["rows"] = [];
+  for (let t = Math.max(since, Math.floor((nowS - span) / step) * step); t <= nowS; t += step) {
+    const r = sensors(h, t * 1000).readings;
+    const row: TempHistory["rows"][number] = { time: t };
+    series.forEach((s) => {
+      const chip = s.key.split(":")[1];
+      const v = r.find((x) => (chip === "gpu" ? x.chip.startsWith("amdgpu") : x.chip === chip) && x.label === pick[s.group])?.temp;
+      if (v !== undefined) {
+        row[s.key] = v;
+        row[`${s.key}:max`] = Math.round((v + (step > 60 ? 4 : 0.5)) * 10) / 10;
+      }
+    });
+    rows.push(row);
+  }
+  return { available: true, step, series, rows, since };
+}
+
+function rebootStatus(h: DemoHost, now: number): RebootStatus {
+  return {
+    available: true,
+    required: h.rebootRequired,
+    source: "ssh",
+    flag: h.rebootRequired,
+    packages: h.rebootRequired ? ["proxmox-kernel-6.17.4-1-pve-signed"] : [],
+    runningKernel: "6.17.2-1-pve",
+    newestKernel: h.rebootRequired ? "6.17.4-1-pve" : "6.17.2-1-pve",
+    kernelPending: h.rebootRequired,
+    checkedAt: now - 30_000,
+  };
+}
+
+function mergeSettings(cur: AlertSettings, patch: Record<string, unknown>): AlertSettings {
+  const next = structuredClone(cur) as unknown as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (!(k in next)) continue;
+    if (k === "muted" || typeof v !== "object" || v === null) next[k] = v;
+    else next[k] = { ...(next[k] as object), ...(v as object) };
+  }
+  const s = next as unknown as AlertSettings;
+  const errors: Record<string, string> = {};
+  if (s.storage.warnPct < 50 || s.storage.warnPct > 99) errors["storage.warnPct"] = "between 50 and 99";
+  if (s.storage.critPct <= s.storage.warnPct || s.storage.critPct > 100) errors["storage.critPct"] = "above warnPct, at most 100";
+  if (s.storageForecast.critDays >= s.storageForecast.warnDays) errors["storageForecast.critDays"] = "fewer than warnDays";
+  if (Object.keys(errors).length) throw new HttpError(400, "Invalid alert settings", errors);
+  return s;
+}
+
+const notInDemo = () => {
+  throw new HttpError(501, NOT_IN_DEMO);
+};
+
+export function registerCore(r: Router): void {
+  r.get("auth/me", me);
+  r.post("auth/login", (c) => {
+    c.state.signedOut = false;
+    record(c.server, { kind: "auth", action: "signin", ok: true, fields: { method: "password" }, summary: "Signed in with the password (demo)" });
+    return { ok: true };
+  });
+  r.post("auth/logout", (c) => {
+    c.state.signedOut = true;
+    record(c.server, { kind: "auth", action: "signout", ok: true, summary: "Signed out" });
+    return { ok: true };
+  });
+  for (const p of ["auth/passkey/options", "auth/passkey/login", "lock/lock", "lock/unlock", "lock/passkey/options", "lock/settings", "host/sensors/install"]) r.post(p, notInDemo);
+  r.get("security", () => ({
+    rpId: null,
+    method: "password",
+    user: null,
+    require2fa: false,
+    passwordLogin: "password",
+    passkeys: [],
+    totp: { enabled: false, enabledAt: null, recoveryCodesLeft: 0 },
+    oidc: null,
+  }));
+  r.post("security/*rest", notInDemo);
+
+  r.get("overview", overview);
+
+  // --- alerts -------------------------------------------------------------------------------
+  r.get("alerts", (c) => alertList(c.state, c.now));
+  for (const a of ["ack", "unack", "snooze", "unsnooze", "dismiss", "mute"] as AlertAction[]) {
+    r.post(`alerts/${a}`, (c) => {
+      const before = c.state.alerts.find((x) => x.id === c.body.id);
+      const res = alertAction(c.state, a, c.body, c.now);
+      const verb = { ack: "Acknowledged", unack: "Took back the acknowledgement of", snooze: `Snoozed (${String(c.body.duration)})`, unsnooze: "Woke", dismiss: "Dismissed", mute: "Muted" }[a];
+      record(c.server, {
+        kind: "alert",
+        action: `alert.${a}`,
+        ok: true,
+        ...(before ? { host: before.host, hostName: before.hostName, fields: { title: before.title } } : {}),
+        summary: `${verb} “${before?.title ?? String(c.body.id)}”${before ? ` on ${before.hostName}` : ""}`,
+      });
+      return res;
+    });
+  }
+  r.get("alerts/settings", (c) => c.state.alertSettings);
+  r.put("alerts/settings", (c) => {
+    c.state.alertSettings = mergeSettings(c.state.alertSettings, c.body);
+    record(c.server, { kind: "settings", action: "alerts.settings", ok: true, fields: { keys: Object.keys(c.body).join(", ") }, summary: `Changed alert settings (${Object.keys(c.body).join(", ")})` });
+    return c.state.alertSettings;
+  });
+  r.get("alerts/push/key", notInDemo);
+  r.post("alerts/push/status", () => ({ subscribed: false, devices: 0 }));
+  r.post("alerts/push/subscription", notInDemo);
+  r.del("alerts/push/subscription", () => ({ removed: false }));
+  r.post("alerts/test", notInDemo);
+
+  // --- activity -----------------------------------------------------------------------------
+  r.get("activity", (c) => activityPage(c.server, c.q));
+  r.get("activity/export", (c) => {
+    const lines = [...c.state.activity].reverse().map(({ summary: _s, ...e }) => JSON.stringify(e));
+    return new Reply(undefined, 200, { "Content-Type": "application/x-ndjson", "Content-Disposition": 'attachment; filename="pocketpve-demo-activity.jsonl"' }, lines.join("\n") + "\n");
+  });
+
+  // --- forecast, host extras ---------------------------------------------------------------
+  r.get("forecast/storage", (c) => {
+    if (!c.host.online) throw new HttpError(502, `Cannot reach ${c.host.name}`);
+    return {
+      storages: c.host.storages.flatMap((st) => (st.shared ? [st.nodes[0]!] : st.nodes).map((node) => forecast(c.host, st, node, c.now))),
+    };
+  });
+  r.get("host/sensors", (c) => (c.host.online ? sensors(c.host, c.now) : { available: false, readings: [], reason: "unreachable" }));
+  r.get("host/sensors/history", (c) => tempHistory(c.host, c.q.get("timeframe") ?? "hour", c.now));
+  r.get("host/reboot-required", (c) => rebootStatus(c.host, c.now));
+
+  // --- Wake-on-LAN ---------------------------------------------------------------------------
+  r.post("hosts/:id/wake", (c) => {
+    const h = c.state.hosts.find((x) => x.id === c.p.id);
+    if (!h) throw new HttpError(404, "Unknown host");
+    if (!h.wol) throw new HttpError(400, "This host has no Wake-on-LAN configured");
+    if (!h.online && h.wakeAt === undefined) h.wakeAt = c.now;
+    record(c.server, { kind: "power", action: "host.wake", ok: true, host: h.id, hostName: h.name, fields: { method: "local" }, summary: `Sent a Wake-on-LAN packet to ${h.name}` });
+    return { sent: true, method: "local", tool: "etherwake" };
+  });
+  r.get("hosts/:id/status", (c) => {
+    const h = c.state.hosts.find((x) => x.id === c.p.id);
+    if (!h) throw new HttpError(404, "Unknown host");
+    return { online: h.online };
+  });
+
+  r.post("console/vnc", notInDemo);
+
+  // --- notification channels: they send from a real server ---------------------------------
+  r.get("alerts/channels", () => ({ appUrl: "", channels: [], summary: { enabled: false, time: "08:00", channels: [], lastDate: null, last: null } }));
+  const noChannels = () => {
+    throw new HttpError(501, "Notification channels send messages from a real server: not available in the demo");
+  };
+  r.put("alerts/channels", noChannels);
+  r.put("alerts/channels/:kind", noChannels);
+  r.del("alerts/channels/:kind", noChannels);
+  r.post("alerts/channels/:kind/test", noChannels);
+  r.post("alerts/summary/test", noChannels);
+}

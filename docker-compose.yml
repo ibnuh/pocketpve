@@ -1,0 +1,55 @@
+# PocketPVE with Docker Compose.
+#
+#   1. Put your settings in .env next to this file (see .env.example and docs/install.md).
+#   2. docker compose up -d
+#   3. Open http://127.0.0.1:8600 and put HTTPS in front of it (docs/install.md, step 3).
+#
+# Note on .env: Compose strips quotes and expands $VAR in env_file values. Keep
+# values unquoted and free of $, # and spaces and the same file works everywhere.
+
+services:
+  pocketpve:
+    image: ghcr.io/ibnuh/pocketpve:latest
+    # To build from a checkout instead of pulling: comment `image` above and use
+    # build: .
+    container_name: pocketpve
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Inside the container the server must listen on all interfaces on the fixed
+      # port; what is reachable from outside is decided by `ports` below.
+      HOST: 0.0.0.0
+      PORT: "8600"
+      # Pinned here: an empty DATA_DIR= in .env would otherwise override the image default.
+      DATA_DIR: /data
+    ports:
+      # Published on this machine only: right for a reverse proxy or `tailscale serve`
+      # running on the same host. To reach it from the network directly, set
+      # POCKETPVE_BIND=0.0.0.0 (shell or .env) or write "8600:8600" here. PocketPVE
+      # speaks plain HTTP, so only do that on a network you trust.
+      - "${POCKETPVE_BIND:-127.0.0.1}:${POCKETPVE_PORT:-8600}:8600"
+    volumes:
+      # Writable by uid 1000 (the user the container runs as): the server keeps
+      # alerts.json (alerts, push subscriptions, VAPID keys), channels.json (notification
+      # channels and their tokens), auth.json (passkeys, TOTP) and activity.jsonl (the
+      # activity log) there, mode 600. Back it up with .env.
+      #   mkdir -p data && sudo chown 1000:1000 data
+      # Optional files in it:
+      #   data/hosts.json        -> HOSTS_FILE=/data/hosts.json (several hosts), mode 600
+      #   data/pve-root-ca.pem   -> PVE_CA_FILE=/data/pve-root-ca.pem
+      #   data/ssh/id_ed25519    -> key for the SSH features (SSH_TARGET), mode 600
+      #   data/ssh/known_hosts   -> host key of the Proxmox host
+      # With :ro alerts, push, passkeys, TOTP and the activity log are off.
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # If the container cannot resolve the name in PVE_URL (mDNS and some VPN names
+    # do not resolve inside Docker), pin it to the address here. The name must stay
+    # one the PVE certificate is valid for.
+    # extra_hosts:
+    #   - "pve.example.lan:192.0.2.10"

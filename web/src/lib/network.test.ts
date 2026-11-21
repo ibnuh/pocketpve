@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import type { NetIface } from "./node-queries.ts";
+import { changedIfaces, computeLocks, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
+
+const VMBR0: NetIface = {
+  iface: "vmbr0",
+  type: "bridge",
+  address: "10.20.0.179",
+  netmask: "24",
+  cidr: "10.20.0.179/24",
+  gateway: "10.20.0.1",
+  bridge_ports: "nic0",
+  autostart: 1,
+};
+const IFACES: NetIface[] = [
+  VMBR0,
+  { iface: "nic0", type: "eth" },
+  { iface: "nic1", type: "eth" },
+  { iface: "nic2", type: "eth" },
+  { iface: "vmbr1", type: "bridge", bridge_ports: "nic1", comments: "lab" },
+];
+
+describe("management lock", () => {
+  const locks = computeLocks(IFACES, nodeIps([{ type: "node", name: "proxmox", ip: "10.20.0.179", local: 1 }], "proxmox", "https://pve.tail.ts.net:8006"));
+  it("finds the interface with the node's IP and its port", () => {
+    expect(locks.mgmt).toEqual(["vmbr0"]);
+    expect([...locks.locked].sort()).toEqual(["nic0", "vmbr0"]);
+    expect(lockReason("vmbr0", locks)).toMatch(/management IP \(10\.20\.0\.179\)/);
+    expect(lockReason("nic0", locks)).toMatch(/sits below vmbr0/);
+    expect(lockReason("vmbr1", locks)).toBeUndefined();
+  });
+  it("uses an IP PVE URL for the local node, and says when nothing matched", () => {
+    expect(nodeIps([{ type: "node", name: "proxmox", local: 1 }], "proxmox", "https://10.20.0.179:8006")).toEqual(["10.20.0.179"]);
+    expect(nodeIps([{ type: "node", name: "other", local: 0, ip: "10.0.0.2" }], "other", "https://10.20.0.179:8006")).toEqual(["10.0.0.2"]);
+    expect(lockReason("vmbr1", computeLocks(IFACES, ["10.9.9.9"]))).toMatch(/could not find/);
+    expect(lockReason("vmbr1", undefined)).toMatch(/Checking/);
+  });
+  it("offers only free, unlocked ports", () => {
+    expect(freePorts(IFACES, locks)).toEqual(["nic2"]);
+    expect(freePorts(IFACES, locks, "vmbr1")).toEqual(["nic1", "nic2"]);
+  });
+});
+
+describe("ifacePutBody", () => {
+  it("always resends the address and gateway (PVE drops an omitted address)", () => {
+    expect(ifacePutBody(VMBR0, lockedEdit(VMBR0, "uplink"))).toEqual({
+      type: "bridge",
+      cidr: "10.20.0.179/24",
+      gateway: "10.20.0.1",
+      comments: "uplink",
+      autostart: true,
+      bridge_ports: "nic0",
+    });
+  });
+  it("deletes what was cleared", () => {
+    const vmbr1 = IFACES[4]!;
+    expect(ifacePutBody({ ...vmbr1, autostart: 1, bridge_vlan_aware: 1 }, { comments: " ", autostart: false, vlanAware: false, ports: [] })).toEqual({
+      type: "bridge",
+      delete: "comments,autostart,bridge_vlan_aware,bridge_ports",
+    });
+    expect(ifacePutBody(vmbr1, { comments: "lab", autostart: true, vlanAware: true, ports: ["nic1", "nic2"] })).toEqual({
+      type: "bridge",
+      comments: "lab",
+      autostart: true,
+      bridge_vlan_aware: true,
+      bridge_ports: "nic1 nic2",
+    });
+  });
+});
+
+describe("helpers", () => {
+  it("names the next free bridge", () => {
+    expect(nextBridgeName(IFACES)).toBe("vmbr2");
+  });
+  it("tells which interfaces a diff changes", () => {
+    const diff = [
+      "--- /etc/network/interfaces",
+      "+++ /etc/network/interfaces.new",
+      "@@ -5,9 +5,14 @@",
+      " auto vmbr0",
+      " iface vmbr0 inet static",
+      "-\taddress 10.20.0.179/24",
+      "+\taddress 10.20.0.180/24",
+      " \tgateway 10.20.0.1",
+      "+",
+      "+auto vmbr99",
+      "+iface vmbr99 inet manual",
+      "+\tbridge-ports none",
+      "",
+    ].join("\n");
+    expect([...changedIfaces(diff)].sort()).toEqual(["vmbr0", "vmbr99"]);
+    expect([...changedIfaces("@@ -1 +1 @@\n+\tbridge-vlan-aware yes\n")]).toEqual(["?"]);
+  });
+});

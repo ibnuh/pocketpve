@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState } from "react";
+
+/** Re-render on an interval (for "updated 12 s ago" labels). Paused while the tab is hidden. */
+export function useNow(intervalMs = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") setNow(Date.now());
+    };
+    const id = setInterval(tick, intervalMs);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [intervalMs]);
+  return now;
+}
+
+/** Run `reset` once each time `open` turns true (a sheet opening). Unlike an effect on
+ *  `[open, value]`, a poll that changes `value` while the sheet is open does not wipe
+ *  what the user typed. */
+export function useOnOpen(open: boolean, reset: () => void): void {
+  const was = useRef(false);
+  const fn = useRef(reset);
+  fn.current = reset;
+  useEffect(() => {
+    if (open && !was.current) fn.current();
+    was.current = open;
+  }, [open]);
+}
+
+export function useOnline(): boolean {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+  return online;
+}
+
+export interface LongPressHandlers {
+  onPointerDown: (e: React.PointerEvent) => void;
+  onPointerMove: (e: React.PointerEvent) => void;
+  onPointerUp: () => void;
+  onPointerCancel: () => void;
+  onPointerLeave: () => void;
+  onContextMenu: (e: React.MouseEvent) => void;
+  onClickCapture: (e: React.MouseEvent) => void;
+}
+
+/** Long-press (touch and mouse). Cancels when the finger moves (scrolling), swallows the
+ *  click that follows a fired long-press, and maps the context menu (desktop right click,
+ *  Android long-press) to the same callback. */
+export function useLongPress(onLongPress: () => void, ms = 450): LongPressHandlers {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const start = useRef<{ x: number; y: number } | undefined>(undefined);
+  const fired = useRef(false);
+  const cb = useRef(onLongPress);
+  cb.current = onLongPress;
+
+  const clear = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = undefined;
+    start.current = undefined;
+  };
+  useEffect(() => clear, []);
+
+  return {
+    onPointerDown(e) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      fired.current = false;
+      start.current = { x: e.clientX, y: e.clientY };
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        fired.current = true;
+        timer.current = undefined;
+        if (typeof navigator.vibrate === "function") navigator.vibrate(8);
+        cb.current();
+      }, ms);
+    },
+    onPointerMove(e) {
+      const s = start.current;
+      if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) clear();
+    },
+    onPointerUp: clear,
+    onPointerCancel: clear,
+    onPointerLeave: clear,
+    onContextMenu(e) {
+      e.preventDefault();
+      if (!fired.current) {
+        fired.current = true;
+        clear();
+        cb.current();
+      }
+    },
+    onClickCapture(e) {
+      if (fired.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        fired.current = false;
+      }
+    },
+  };
+}

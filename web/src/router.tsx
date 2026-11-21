@@ -1,0 +1,64 @@
+import type { ComponentType } from "react";
+import { createBrowserRouter, createHashRouter } from "react-router";
+import type { RouteObject } from "react-router";
+import { AppShell, Splash } from "./components/AppShell.tsx";
+import { RouteError } from "./components/RouteError.tsx";
+
+/** One lazily loaded page with its own error boundary.
+ *  To add a screen: create web/src/pages/MyPage.tsx with a default export that renders
+ *  <Page ...>, then add `page("my/path/:id", () => import("./pages/MyPage.tsx"))` below. */
+function page(path: string | undefined, load: () => Promise<{ default: ComponentType }>): RouteObject {
+  const common = {
+    lazy: async (): Promise<{ Component: ComponentType }> => {
+      try {
+        return { Component: (await load()).default };
+      } catch (error) {
+        // A chunk that fails to load (offline, or a stale tab after a deploy) must end up
+        // in the route's ErrorBoundary. The router does not reliably surface a rejected
+        // lazy() for routes without a loader (it rendered an empty outlet in testing), so
+        // resolve with a component that rethrows during render instead.
+        return {
+          Component: () => {
+            throw error;
+          },
+        };
+      }
+    },
+    ErrorBoundary: RouteError,
+  };
+  return path === undefined ? { index: true, ...common } : { path, ...common };
+}
+
+// The demo (a static site under any sub-path, no fallback route) keeps the route in the hash.
+const createRouter = import.meta.env.VITE_DEMO ? createHashRouter : createBrowserRouter;
+
+export const router = createRouter([
+  {
+    // Auth gate + chrome (bottom nav, task pills, toasts). Hides the nav on /console.
+    Component: AppShell,
+    ErrorBoundary: RouteError,
+    HydrateFallback: Splash,
+    children: [
+      page(undefined, () => import("./pages/Home.tsx")),
+      page("guests", () => import("./pages/GuestList.tsx")),
+      page("guests/new/ct", () => import("./pages/NewContainer.tsx")),
+      page("guests/new/vm", () => import("./pages/NewVm.tsx")),
+      page("guests/:type/:vmid", () => import("./pages/GuestDetail.tsx")),
+      page("storage", () => import("./pages/StorageList.tsx")),
+      page("storage/:storage", () => import("./pages/StorageDetail.tsx")),
+      // Two segments deep, so that no storage name is shadowed by them.
+      page("storage/library/iso", () => import("./pages/IsoImages.tsx")),
+      page("storage/library/templates", () => import("./pages/Templates.tsx")),
+      page("backups", () => import("./pages/Backups.tsx")),
+      page("tasks", () => import("./pages/TaskList.tsx")),
+      page("tasks/:upid", () => import("./pages/TaskDetail.tsx")),
+      page("node", () => import("./pages/NodePage.tsx")),
+      page("console/:kind/:vmid?", () => import("./pages/ConsolePage.tsx")),
+      page("settings", () => import("./pages/Settings.tsx")),
+      page("alerts", () => import("./pages/Alerts.tsx")),
+      page("activity", () => import("./pages/Activity.tsx")),
+      page("approvals", () => import("./pages/Approvals.tsx")),
+      page("*", () => import("./pages/NotFound.tsx")),
+    ],
+  },
+]);

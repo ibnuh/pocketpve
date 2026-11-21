@@ -1,0 +1,364 @@
+/**
+ * `GET /api/overview`: a compact summary of every configured host, for the "All hosts" Home.
+ *
+ * Every host is read in parallel under one deadline (OVERVIEW_TIMEOUT_MS): cluster/resources
+ * first, then the node status, the reboot-required check and the `onboot` flag of stopped
+ * guests. A host that fails or misses the deadline is `{ ok: false, error }` and never holds
+ * up the others. The whole answer is cached for OVERVIEW_TTL_MS and concurrent calls share
+ * one run, so many open phones cost one round of requests.
+ */
+import type { Pve } from "./pve.ts";
+import type { RebootStatus } from "./reboot.ts";
+import { activeStorages, soonestFull, type StorageForecasts } from "./forecast-service.ts";
+
+export const OVERVIEW_TIMEOUT_MS = 3000;
+export const OVERVIEW_TTL_MS = 5000;
+/**
+ * cluster/resources and the node status are read through the host's shared read cache and
+ * may be this old: an answer the alert checker or a phone on the host's Home got a moment ago
+ * is reused instead of asking PVE again.
+ */
+export const SHARED_MAX_AGE_MS = 2500;
+/** `onboot` only changes when someone edits the guest, so it is read far less often. */
+export const ONBOOT_TTL_MS = 60_000;
+/** Storages fuller than this are listed on the host card. */
+export const STORAGE_FULL = 0.85;
+/** Config reads at a time per host (pveproxy has three workers). */
+const ONBOOT_CONCURRENCY = 3;
+/** Open alerts sent per host (the count is always complete). */
+const MAX_ALERTS = 10;
+
+/** What the overview needs of a host (a subset of `Host` in hosts.ts). */
+export interface OverviewSource {
+  id: string;
+  name: string;
+  pve: Pve;
+  /** `peek` gives the last answer at any age (null when none), without reading anything. */
+  rebootRequired: { read(): Promise<RebootStatus>; peek?(): RebootStatus | null };
+  /** Set when the host has Wake-on-LAN (`Host.wake`); only its presence is reported. */
+  wake?: unknown;
+}
+
+/** The alert fields the overview passes on (see `Alerts.list()`). */
+export interface OverviewAlertInput {
+  id: string;
+  rule: string;
+  severity: "warning" | "critical";
+  title: string;
+  url: string;
+  host: string;
+  firstSeen: number;
+}
+
+export interface OverviewGuest {
+  type: "qemu" | "lxc";
+  vmid: number;
+  name?: string;
+  status: string;
+  cpu?: number;
+  mem?: number;
+  maxmem?: number;
+}
+
+export interface OverviewUsage {
+  used: number;
+  total: number;
+}
+
+export interface OverviewHostOk {
+  id: string;
+  name: string;
+  ok: true;
+  node: string | null;
+  /** Node CPU, 0..1. */
+  cpu: number | null;
+  mem: OverviewUsage | null;
+  rootfs: OverviewUsage | null;
+  uptime: number | null;
+  guests: { running: number; total: number };
+  /** Nodes of the host's cluster (total 1 on a standalone node). */
+  nodes: { online: number; total: number };
+  /** Non-template guests, for favourites. */
+  guestList: OverviewGuest[];
+  /** Null when the alerts service is off. */
+  alerts: { open: number; critical: number; items: Pick<OverviewAlertInput, "id" | "rule" | "severity" | "title" | "url" | "firstSeen">[] } | null;
+  /** Null when unknown (no answer in time). */
+  rebootRequired: boolean | null;
+  storages: { storage: string; node: string; used: number; total: number }[];
+  /** Stopped guests set to start at boot, without an open "stopped unexpectedly" alert. Null when the configs could not be read in time. */
+  stoppedOnboot: { type: "qemu" | "lxc"; vmid: number; name?: string }[] | null;
+  /** The growing storage that fills up first, from the hourly forecast cache; null when none grows or nothing is cached yet. */
+  soonestFull: OverviewForecast | null;
+}
+
+export interface OverviewForecast {
+  storage: string;
+  node: string;
+  /** Days until 100 % at the current rate, and that date (epoch seconds). */
+  daysTo100: number;
+  full100At: number | null;
+  bytesPerDay: number | null;
+}
+
+export interface OverviewHostDown {
+  id: string;
+  name: string;
+  ok: false;
+  error: string;
+  /** Wake-on-LAN is configured, so the app can offer "Wake host" (`POST /api/hosts/:id/wake`). */
+  wol: boolean;
+  /** Open alerts still known for the host (the checker keeps them). */
+  alerts: OverviewHostOk["alerts"];
+}
+
+export type OverviewHost = OverviewHostOk | OverviewHostDown;
+
+export interface Overview {
+  generatedAt: number;
+  hosts: OverviewHost[];
+}
+
+export interface OverviewDeps {
+  hosts: readonly OverviewSource[];
+  /** Alerts that need attention (`open` of `Alerts.list()`: not acknowledged, not snoozed) of every host, or null when alerts are off. */
+  openAlerts?: () => OverviewAlertInput[] | null;
+  /**
+   * Guests (`<host>/<type>/<vmid>`) whose stop is already handled in the alerts: an
+   * acknowledged or snoozed "stopped unexpectedly" alert, or a mute. They are not listed as
+   * stopped start-at-boot guests either.
+   */
+  handledGuests?: () => ReadonlySet<string>;
+  /** Storage forecasts: only the cache is read; a refresh runs in the background. */
+  forecasts?: StorageForecasts;
+  now?: () => number;
+  timeoutMs?: number;
+  ttlMs?: number;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+class Deadline extends Error {}
+
+/** `p`, or a rejection with Deadline once `signal` fires. The work itself keeps running (and fills caches). */
+function until<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Deadline());
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new Deadline());
+    signal.addEventListener("abort", stop, { once: true });
+    p.then(
+      (v) => (signal.removeEventListener("abort", stop), resolve(v)),
+      (e: unknown) => (signal.removeEventListener("abort", stop), reject(e)),
+    );
+  });
+}
+
+const usage = (used: unknown, total: unknown): OverviewUsage | null => {
+  const u = num(used);
+  const t = num(total);
+  return u !== undefined && t !== undefined && t > 0 ? { used: u, total: t } : null;
+};
+
+/** Pure part of a host summary: cluster/resources and node status into the card's numbers. */
+export function summarize(
+  source: Pick<OverviewSource, "id" | "name">,
+  resources: unknown,
+  nodeName: string | null,
+  status: unknown,
+): Omit<OverviewHostOk, "alerts" | "rebootRequired" | "stoppedOnboot" | "soonestFull"> {
+  const list = Array.isArray(resources) ? resources.filter(isRecord) : [];
+  const nodes = list.filter((r) => r.type === "node" && typeof r.node === "string");
+  const nodeEntry = nodes.find((r) => r.node === nodeName) ?? nodes[0];
+  const node = nodeName ?? (nodeEntry ? String(nodeEntry.node) : null);
+  const s = isRecord(status) ? status : {};
+  const mem = isRecord(s.memory) ? s.memory : {};
+  const rootfs = isRecord(s.rootfs) ? s.rootfs : {};
+
+  const guestList: OverviewGuest[] = [];
+  for (const r of list) {
+    if ((r.type !== "qemu" && r.type !== "lxc") || typeof r.vmid !== "number" || Number(r.template) === 1) continue;
+    const g: OverviewGuest = { type: r.type, vmid: r.vmid, status: typeof r.status === "string" ? r.status : "unknown" };
+    if (typeof r.name === "string") g.name = r.name;
+    const cpu = num(r.cpu);
+    const m = num(r.mem);
+    const maxmem = num(r.maxmem);
+    if (cpu !== undefined) g.cpu = cpu;
+    if (m !== undefined) g.mem = m;
+    if (maxmem !== undefined) g.maxmem = maxmem;
+    guestList.push(g);
+  }
+  guestList.sort((a, b) => a.vmid - b.vmid);
+
+  const storages = list
+    .filter((r) => r.type === "storage" && typeof r.storage === "string")
+    .map((r) => ({ storage: String(r.storage), node: String(r.node ?? ""), used: num(r.disk) ?? 0, total: num(r.maxdisk) ?? 0 }))
+    .filter((st) => st.total > 0 && st.used / st.total > STORAGE_FULL)
+    .sort((a, b) => b.used / b.total - a.used / a.total);
+
+  // nodes/<node>/status reports cpu 0 until pvestatd has two samples: take the resources value then.
+  const statusCpu = num(s.cpu);
+  const cpu = (statusCpu || num(nodeEntry?.cpu) || statusCpu) ?? null;
+  return {
+    id: source.id,
+    name: source.name,
+    ok: true,
+    node,
+    cpu,
+    mem: usage(mem.used, mem.total) ?? usage(nodeEntry?.mem, nodeEntry?.maxmem),
+    rootfs: usage(rootfs.used, rootfs.total) ?? usage(nodeEntry?.disk, nodeEntry?.maxdisk),
+    uptime: num(s.uptime) ?? num(nodeEntry?.uptime) ?? null,
+    guests: { running: guestList.filter((g) => g.status === "running").length, total: guestList.length },
+    nodes: { online: nodes.filter((r) => r.status === "online").length, total: nodes.length },
+    guestList,
+    storages,
+  };
+}
+
+function alertSummary(all: OverviewAlertInput[] | null, hostId: string): OverviewHostOk["alerts"] {
+  if (!all) return null;
+  const mine = all
+    .filter((a) => a.host === hostId)
+    .sort((a, b) => (a.severity === b.severity ? b.firstSeen - a.firstSeen : a.severity === "critical" ? -1 : 1));
+  return {
+    open: mine.length,
+    critical: mine.filter((a) => a.severity === "critical").length,
+    items: mine.slice(0, MAX_ALERTS).map(({ id, rule, severity, title, url, firstSeen }) => ({ id, rule, severity, title, url, firstSeen })),
+  };
+}
+
+async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, async () => {
+    for (let item = queue.shift(); item !== undefined; item = queue.shift()) await fn(item);
+  }));
+}
+
+export function createOverview({ hosts, openAlerts = () => null, handledGuests = () => new Set(), forecasts, now = Date.now, timeoutMs = OVERVIEW_TIMEOUT_MS, ttlMs = OVERVIEW_TTL_MS }: OverviewDeps) {
+  let cached: { at: number; value: Overview } | null = null;
+  let inflight: Promise<Overview> | null = null;
+  /** `<host>/<type>/<vmid>` -> onboot flag and when it was read. */
+  const onboot = new Map<string, { at: number; on: boolean }>();
+
+  /** Deleted guests leave the onboot cache, so it never holds more than the hosts' guests. */
+  function forgetGone(hostId: string, guests: readonly OverviewGuest[]): void {
+    const present = new Set(guests.map((g) => `${hostId}/${g.type}/${g.vmid}`));
+    for (const k of onboot.keys()) if (k.startsWith(`${hostId}/`) && !present.has(k)) onboot.delete(k);
+  }
+
+  async function readOnboot(source: OverviewSource, node: string, guests: OverviewGuest[], signal: AbortSignal): Promise<boolean> {
+    const due = guests.filter((g) => {
+      const hit = onboot.get(`${source.id}/${g.type}/${g.vmid}`);
+      return !hit || now() - hit.at >= ONBOOT_TTL_MS;
+    });
+    let complete = true;
+    await pool(due, ONBOOT_CONCURRENCY, async (g) => {
+      if (signal.aborted) {
+        complete = false;
+        return;
+      }
+      try {
+        const path = `nodes/${encodeURIComponent(node)}/${g.type}/${g.vmid}/config`;
+        const { data } = await until(source.pve.request("GET", path, { timeoutMs }), signal);
+        onboot.set(`${source.id}/${g.type}/${g.vmid}`, { at: now(), on: isRecord(data) && Number(data.onboot) === 1 });
+      } catch {
+        complete = false;
+      }
+    });
+    return complete;
+  }
+
+  async function hostSummary(source: OverviewSource, alerts: OverviewAlertInput[] | null): Promise<OverviewHost> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    const alertInfo = alertSummary(alerts, source.id);
+    let resources: unknown;
+    try {
+      resources = (await until(source.pve.request("GET", "cluster/resources", { timeoutMs, maxAgeMs: SHARED_MAX_AGE_MS }), signal)).data;
+    } catch (e) {
+      const error = e instanceof Deadline ? "Proxmox did not answer in time" : (e as Error).message;
+      return { id: source.id, name: source.name, ok: false, error, wol: !!source.wake, alerts: alertInfo };
+    }
+    let soonest: OverviewForecast | null = null;
+    if (forecasts) {
+      // Never waits for the RRD: the first overview after a start shows none, later ones do.
+      void forecasts.ensure(source, activeStorages(resources)).catch(() => undefined);
+      const f = soonestFull(forecasts.cached(source.id));
+      if (f && f.daysTo100 !== null) soonest = { storage: f.storage, node: f.node, daysTo100: f.daysTo100, full100At: f.full100At, bytesPerDay: f.bytesPerDay };
+    }
+    const settle = <T>(p: Promise<T>) => until(p, signal).catch(() => null);
+    // The reboot check runs over SSH and is cached for a minute: when that runs out, the last
+    // answer is shown while a new one is read in the background, so the card never waits for it.
+    const rebootRead = source.rebootRequired.read();
+    rebootRead.catch(() => undefined);
+    const lastReboot = source.rebootRequired.peek?.() ?? null;
+    const node = await settle(source.pve.localNode());
+    const [status, reboot] = await Promise.all([
+      node ? settle(source.pve.request("GET", `nodes/${encodeURIComponent(node)}/status`, { timeoutMs, maxAgeMs: SHARED_MAX_AGE_MS })) : null,
+      lastReboot ?? settle(rebootRead),
+    ]);
+    const base = summarize(source, resources, node, status?.data);
+    forgetGone(source.id, base.guestList);
+
+    // Guests already reported as "stopped unexpectedly" are in the alerts; do not list them twice.
+    const alerted = new Set((alertInfo?.items ?? []).filter((a) => a.rule === "guestStopped").map((a) => a.url.split("?")[0]));
+    let handled: ReadonlySet<string>;
+    try {
+      handled = handledGuests();
+    } catch {
+      handled = new Set();
+    }
+    const stopped = base.guestList.filter(
+      (g) => g.status === "stopped" && !alerted.has(`/guests/${g.type}/${g.vmid}`) && !handled.has(`${source.id}/${g.type}/${g.vmid}`),
+    );
+    let stoppedOnboot: OverviewHostOk["stoppedOnboot"] = [];
+    if (stopped.length && base.node) {
+      // Each guest's config lives on its own node (a cluster); resources tell which.
+      const nodeOf = new Map(
+        (Array.isArray(resources) ? resources.filter(isRecord) : []).map((r) => [`${String(r.type)}/${String(r.vmid)}`, String(r.node ?? "")]),
+      );
+      const byNode = new Map<string, OverviewGuest[]>();
+      for (const g of stopped) {
+        const n = nodeOf.get(`${g.type}/${g.vmid}`) || base.node;
+        byNode.set(n, [...(byNode.get(n) ?? []), g]);
+      }
+      const done = await Promise.all([...byNode].map(([n, list]) => readOnboot(source, n, list, signal)));
+      const known = stopped.filter((g) => onboot.has(`${source.id}/${g.type}/${g.vmid}`));
+      stoppedOnboot =
+        !done.every(Boolean) && known.length === 0
+          ? null
+          : known
+              .filter((g) => onboot.get(`${source.id}/${g.type}/${g.vmid}`)!.on)
+              .map((g) => (g.name === undefined ? { type: g.type, vmid: g.vmid } : { type: g.type, vmid: g.vmid, name: g.name }));
+    }
+    return { ...base, alerts: alertInfo, rebootRequired: reboot?.available ? reboot.required : null, stoppedOnboot, soonestFull: soonest };
+  }
+
+  async function build(): Promise<Overview> {
+    let alerts: OverviewAlertInput[] | null = null;
+    try {
+      alerts = openAlerts();
+    } catch {
+      alerts = null;
+    }
+    const list = await Promise.all(
+      hosts.map((h) =>
+        hostSummary(h, alerts).catch((e: unknown): OverviewHost => ({ id: h.id, name: h.name, ok: false, error: (e as Error).message || "Failed", wol: !!h.wake, alerts: alertSummary(alerts, h.id) })),
+      ),
+    );
+    return { generatedAt: now(), hosts: list };
+  }
+
+  return {
+    read(): Promise<Overview> {
+      if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
+      inflight ??= build()
+        .then((value) => {
+          cached = { at: now(), value };
+          return value;
+        })
+        .finally(() => (inflight = null));
+      return inflight;
+    },
+  };
+}
+
+export type OverviewService = ReturnType<typeof createOverview>;

@@ -1,0 +1,185 @@
+import { Hono } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { AppEnv, Ctx, Deps } from "../http.ts";
+import { fail, failFrom } from "../http.ts";
+import type { Host } from "../hosts.ts";
+import type { PveResult } from "../pve.ts";
+import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, toForm } from "../pvepath.ts";
+import { describePve } from "../activity/describe.ts";
+import { addAudit } from "../activity/middleware.ts";
+import { asUpid } from "../activity/redact.ts";
+import { createNetGuard, isNetIfaceWrite, type NetGuard } from "../netguard.ts";
+import type { Agents } from "../agents/service.ts";
+
+const PREFIX = "/api/pve/";
+const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
+const RESOURCES_TTL_MS = 1500;
+/** Response header carrying PVE's top-level `changes`: base64 of its UTF-8 text. */
+export const CHANGES_HEADER = "X-PVE-Changes";
+/** Set to "1" when the text in CHANGES_HEADER was cut short. */
+export const CHANGES_TRUNCATED_HEADER = "X-PVE-Changes-Truncated";
+/**
+ * UTF-8 bytes of `changes` that fit the header (base64 makes 6 KiB into 8 KiB). Node clients
+ * (the Vite proxy, undici) reject response headers over 16 KiB in total and nginx's default
+ * proxy buffer is 4-8 KiB, so a longer diff is cut rather than turned into a 502.
+ */
+export const MAX_CHANGES_BYTES = 6 * 1024;
+
+/** The header values for `changes`: cut on a character boundary when it is too long. */
+export function changesHeaders(changes: string): Record<string, string> {
+  let bytes = Buffer.from(changes, "utf8");
+  if (bytes.length <= MAX_CHANGES_BYTES) return { [CHANGES_HEADER]: bytes.toString("base64") };
+  let end = MAX_CHANGES_BYTES;
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--; // never split a multi-byte character
+  bytes = bytes.subarray(0, end);
+  return { [CHANGES_HEADER]: bytes.toString("base64"), [CHANGES_TRUNCATED_HEADER]: "1" };
+}
+
+/** The JSON text of a result, made once: a shared (cached) answer is sent to many clients. */
+const bodies = new WeakMap<PveResult, string>();
+function bodyOf(result: PveResult): string {
+  let text = bodies.get(result);
+  if (text === undefined) bodies.set(result, (text = JSON.stringify(result.data)));
+  return text;
+}
+
+function reply(c: Ctx, result: PveResult) {
+  // A write that started a task: the activity log links to it. Only a UPID-shaped string is
+  // ever taken from a response (others carry tickets and secrets).
+  const upid = c.req.method !== "GET" ? asUpid(result.data) : undefined;
+  if (upid) addAudit(c, { upid });
+  if (result.changes !== undefined) for (const [k, v] of Object.entries(changesHeaders(result.changes))) c.header(k, v);
+  return c.body(bodyOf(result), result.status as ContentfulStatusCode, { "Content-Type": "application/json" });
+}
+
+/** `agents`: the checks for agent tokens (scope, limits, approval); absent in tests without them. */
+export function pveRoutes({ config }: Deps, agents?: Agents) {
+  const app = new Hono<AppEnv>();
+  // The last cluster/resources answer per host, for the guest names in the activity log.
+  const lastResources = new WeakMap<Host, PveResult>();
+  // The management-interface lookup is per host too (and cached per node inside).
+  const netGuards = new WeakMap<Host, NetGuard>();
+  const netGuard = (host: Host) => {
+    let g = netGuards.get(host);
+    if (!g) netGuards.set(host, (g = createNetGuard(host.pve, host.config.pveUrl)));
+    return g;
+  };
+
+  /** A guest's name and type from the last cluster/resources answer, for the activity log. */
+  function guestInfo(host: Host, vmid: number): { name?: string; type?: "qemu" | "lxc" } {
+    const data = lastResources.get(host)?.data;
+    if (!Array.isArray(data)) return {};
+    const row = (data as { vmid?: unknown; name?: unknown; type?: unknown }[]).find((r) => r?.vmid === vmid && (r.type === "qemu" || r.type === "lxc"));
+    if (!row) return {};
+    return { ...(typeof row.name === "string" ? { name: row.name.slice(0, 64) } : {}), type: row.type as "qemu" | "lxc" };
+  }
+
+  /** GETs share the host's read cache: identical concurrent GETs make one request, and cluster/resources is reused for 1.5 s. */
+  async function get(host: Host, target: string, isResources: boolean): Promise<PveResult> {
+    const result = await host.pve.request("GET", target, { maxAgeMs: isResources ? RESOURCES_TTL_MS : 0 });
+    if (isResources) lastResources.set(host, result);
+    return result;
+  }
+
+  app.all("/*", async (c) => {
+    const { host } = c.var;
+    const { pve } = host;
+    const method = c.req.method;
+    if (!METHODS.has(method)) return fail(c, 405, "Method not allowed");
+
+    // Work from the raw request target: a parsed URL would already have collapsed `..`.
+    const rawUrl = c.env?.incoming?.url ?? c.req.url.replace(/^[a-z]+:\/\/[^/]+/i, "");
+    const q = rawUrl.indexOf("?");
+    const rawPath = q < 0 ? rawUrl : rawUrl.slice(0, q);
+    const query = q < 0 ? "" : rawUrl.slice(q + 1);
+    const segments = rawPath.startsWith(PREFIX) ? parsePvePath(rawPath.slice(PREFIX.length)) : null;
+    if (!segments) return fail(c, 400, "Invalid Proxmox API path");
+    // No ";": PVE splits parameters on it as well as on "&", which URLSearchParams (and so the
+    // guard below) does not. Encoded as %3B it is just a character.
+    if (!/^[A-Za-z0-9._~!$&'()*+,=:@/?%-]*$/.test(query)) return fail(c, 400, "Invalid query string");
+
+    const path = encodePvePath(segments);
+    const target = query ? `${path}?${query}` : path;
+
+    const agent = agents?.agentOf(c);
+    try {
+      if (method === "GET") {
+        if (config.readOnly && isOutboundRead(segments)) return fail(c, 403, "PocketPVE is in read-only mode");
+        if (agent && agents) {
+          const refusal = await agents.checkPve(c, agent, method, segments, {}, null);
+          if (refusal) return fail(c, 403, refusal);
+          const result = await get(host, target, path === "cluster/resources");
+          const data = await agents.filterPve(c, agent, segments, result.data);
+          if (data !== result.data) return c.json(data as object, result.status as ContentfulStatusCode);
+          return reply(c, result);
+        }
+        return reply(c, await get(host, target, path === "cluster/resources"));
+      }
+
+      let body: unknown;
+      const text = await c.req.text();
+      if (text) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          return fail(c, 400, "Request body must be JSON");
+        }
+      }
+      let form: string;
+      try {
+        form = toForm(body);
+      } catch (e) {
+        return fail(c, 400, (e as Error).message);
+      }
+
+      // PVE reads parameters from the query string as well, so the guard has to see both.
+      const params = mergeParams(form, query);
+      if (typeof params === "string") return fail(c, 400, params);
+      const described = describePve(method, segments, params);
+      if (described.guest) {
+        const info = guestInfo(host, described.guest.vmid);
+        described.guest = { ...described.guest, ...(info.type ? { type: info.type } : {}), ...(info.name ? { name: info.name } : {}) };
+      }
+      addAudit(c, { ...described, method, path: path.slice(0, 200) });
+      // An agent token: forbidden paths, scope and guest limits first (refusals are logged too).
+      if (agent && agents) {
+        const refusal = await agents.checkPve(c, agent, method, segments, params, described.action);
+        if (refusal) return fail(c, 403, refusal);
+      }
+      const refusal = guardDecision({
+        method,
+        segments,
+        body: params,
+        readOnly: config.readOnly,
+        protectedVmids: host.config.protectedVmids,
+        allowAccessWrites: config.allowAccessWrites,
+      });
+      if (refusal) return fail(c, 403, refusal);
+      // Never cut a host off: the interface with its management IP stays as it is.
+      if (isNetIfaceWrite(method, segments)) {
+        const netRefusal = await netGuard(host).check(method, segments, params);
+        if (netRefusal) return fail(c, 403, netRefusal);
+      }
+      // Every guard passed: a risky agent request now waits for the owner (202), and an approved
+      // one must be exactly the stored request, run once.
+      if (agent && agents) {
+        const held = await agents.holdPve(c, agent, { method, target: rawUrl, body: text, described, params });
+        if (held) {
+          if (held.status === 202) c.set("audit", {}); // logged as an approval request, not as done
+          return held;
+        }
+      }
+
+      // PVE takes DELETE parameters from the query string only.
+      if (method === "DELETE") {
+        const all = [query, form].filter(Boolean).join("&");
+        return reply(c, await pve.request(method, all ? `${path}?${all}` : path));
+      }
+      return reply(c, await pve.request(method, target, { form }));
+    } catch (e) {
+      return failFrom(c, e);
+    }
+  });
+
+  return app;
+}

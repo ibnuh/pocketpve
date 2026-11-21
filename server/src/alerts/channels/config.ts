@@ -1,0 +1,477 @@
+/**
+ * Notification channels besides Web Push: their settings, validation of API patches, and the
+ * one function (`publicChannels`) that turns stored data into what the API may send. Secrets
+ * (tokens, passwords, keys) live in `StoredChannel.secrets` and never leave the server: the
+ * browser only learns whether each one is set.
+ */
+import type { Severity } from "../types.ts";
+
+export type ChannelKind = "ntfy" | "telegram" | "gotify" | "email" | "webhook";
+export const CHANNEL_KINDS = ["ntfy", "telegram", "gotify", "email", "webhook"] as const satisfies readonly ChannelKind[];
+
+export const CHANNEL_NAMES: Record<ChannelKind, string> = {
+  ntfy: "ntfy",
+  telegram: "Telegram",
+  gotify: "Gotify",
+  email: "Email",
+  webhook: "Webhook",
+};
+
+/** The secret fields of each kind. Nothing else is secret. */
+export const SECRET_FIELDS = {
+  ntfy: ["token", "password"],
+  telegram: ["botToken"],
+  gotify: ["appToken"],
+  email: ["password"],
+  webhook: ["headerValue", "hmacKey"],
+} as const satisfies Record<ChannelKind, readonly string[]>;
+export type SecretField<K extends ChannelKind = ChannelKind> = (typeof SECRET_FIELDS)[K][number];
+
+export interface ChannelCommon {
+  enabled: boolean;
+  /** Only alerts at this severity or above. */
+  minSeverity: Severity;
+  /** Also send when an alert clears (recovery from "unreachable" is always sent). */
+  sendResolved: boolean;
+}
+
+export interface NtfyFields {
+  server: string;
+  topic: string;
+  auth: "none" | "token" | "basic";
+  username: string;
+  tags: string[];
+  /** On the owner's LAN: allows http:// (to a private address only). Off: https:// only. */
+  lan: boolean;
+}
+export interface TelegramFields {
+  chatId: string;
+}
+export interface GotifyFields {
+  url: string;
+  /** On the owner's LAN: allows http:// (to a private address only). Off: https:// only. */
+  lan: boolean;
+}
+export interface EmailFields {
+  host: string;
+  port: number;
+  /** `starttls`: plain connection upgraded with STARTTLS, required (587). `tls`: TLS from the start (465). */
+  security: "starttls" | "tls";
+  username: string;
+  from: string;
+  /** One or more addresses, comma separated. */
+  to: string;
+}
+export interface WebhookFields {
+  url: string;
+  /** Name of the optional secret header (its value is the `headerValue` secret). */
+  headerName: string;
+  /** On the owner's LAN: allows http:// (to a private address only). Off: https:// only. */
+  lan: boolean;
+}
+
+export interface FieldsOf {
+  ntfy: NtfyFields;
+  telegram: TelegramFields;
+  gotify: GotifyFields;
+  email: EmailFields;
+  webhook: WebhookFields;
+}
+
+/** The result of the last delivery or test: what the "delivered 2 min ago" line shows. */
+export interface LastResult {
+  at: number;
+  ok: boolean;
+  /** Short and fixed-form: `HTTP 401`, `timeout`, `network error (ECONNREFUSED)`, `SMTP 535`. */
+  detail?: string;
+  test?: boolean;
+}
+
+export type StoredChannel<K extends ChannelKind = ChannelKind> = ChannelCommon &
+  FieldsOf[K] & {
+    secrets: Partial<Record<SecretField<K>, string>>;
+    last: LastResult | null;
+  };
+
+export interface SummarySettings {
+  enabled: boolean;
+  /** Server-local time, `HH:MM`. */
+  time: string;
+  channels: ChannelKind[];
+}
+
+export interface ChannelsData {
+  version: 1;
+  /** The app's address as phones open it (`https://pve.example.com`), for links in messages. Empty: no links. */
+  appUrl: string;
+  channels: { [K in ChannelKind]: StoredChannel<K> };
+  summary: SummarySettings;
+  /** Server-local date (`YYYY-MM-DD`) of the last daily summary, so a restart neither repeats nor skips it. */
+  summaryLastDate: string | null;
+  summaryLast: LastResult | null;
+}
+
+const common = (): ChannelCommon => ({ enabled: false, minSeverity: "warning", sendResolved: false });
+
+export const DEFAULT_FIELDS: FieldsOf = {
+  ntfy: { server: "https://ntfy.sh", topic: "", auth: "none", username: "", tags: [], lan: false },
+  telegram: { chatId: "" },
+  gotify: { url: "", lan: false },
+  email: { host: "", port: 587, security: "starttls", username: "", from: "", to: "" },
+  webhook: { url: "", headerName: "", lan: false },
+};
+
+export function defaultChannel<K extends ChannelKind>(kind: K): StoredChannel<K> {
+  return { ...common(), ...structuredClone(DEFAULT_FIELDS[kind]), secrets: {}, last: null } as StoredChannel<K>;
+}
+
+export function defaultChannelsData(): ChannelsData {
+  return {
+    version: 1,
+    appUrl: "",
+    channels: {
+      ntfy: defaultChannel("ntfy"),
+      telegram: defaultChannel("telegram"),
+      gotify: defaultChannel("gotify"),
+      email: defaultChannel("email"),
+      webhook: defaultChannel("webhook"),
+    },
+    summary: { enabled: false, time: "08:00", channels: [] },
+    summaryLastDate: null,
+    summaryLast: null,
+  };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const hasCtl = (s: string) => /[\x00-\x1f\x7f]/.test(s);
+
+/* ------------------------------------------------------------------ field checks */
+
+/** An https URL (http too with `allowHttp`) without credentials, or the reason it is not one. */
+export function checkUrl(v: string, what = "URL", allowHttp = false): string | null {
+  if (v.length > 500) return `${what} is too long`;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return `${what} must be a full http:// or https:// address`;
+  }
+  if (u.protocol !== "https:" && !(allowHttp && u.protocol === "http:")) return allowHttp ? `${what} must start with http:// or https://` : `${what} must start with https://`;
+  if (u.username || u.password) return `${what} must not contain a user name or password (use the fields for those)`;
+  if (u.hash) return `${what} must not contain #`;
+  return null;
+}
+
+const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+const HOSTNAME = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$|^\[[0-9A-Fa-f:.]+\]$/;
+/** RFC 7230 token, and not one we set ourselves. */
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+const RESERVED_HEADERS = /^(content-type|content-length|host|user-agent|x-pocketpve-(signature|timestamp|event)|connection|transfer-encoding)$/i;
+export const NTFY_TOPIC = /^[A-Za-z0-9_-]{1,64}$/;
+const NTFY_TAG = /^[A-Za-z0-9_+-]{1,32}$/;
+const CHAT_ID = /^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{3,31})$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export const emailList = (v: string) =>
+  v
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/* ------------------------------------------------------------------ patches */
+
+type Errors = Record<string, string>;
+
+/**
+ * Merges a partial channel into `current`. Secrets go in `secrets`: a string replaces one,
+ * `null` clears it, a missing key keeps it. Returns the changed field names (never values),
+ * for the activity log.
+ */
+export function applyChannelPatch<K extends ChannelKind>(
+  kind: K,
+  current: StoredChannel<K>,
+  patch: unknown,
+): { channel: StoredChannel<K>; changed: string[] } | { errors: Errors } {
+  if (!isRecord(patch)) return { errors: { body: "must be a JSON object" } };
+  const next = structuredClone(current) as unknown as Record<string, unknown> & { secrets: Record<string, string> };
+  const errors: Errors = {};
+  const changed = new Set<string>();
+  const set = (key: string, value: unknown) => {
+    if (JSON.stringify(next[key]) !== JSON.stringify(value)) changed.add(key);
+    next[key] = value;
+  };
+  const str = (key: string, max: number, check?: (v: string) => string | null, opts: { trim?: boolean } = {}) => {
+    const v = patch[key];
+    if (v === undefined) return;
+    if (typeof v !== "string") return void (errors[key] = "must be a string");
+    const s = opts.trim === false ? v : v.trim();
+    if (s.length > max) return void (errors[key] = `must be at most ${max} characters`);
+    if (hasCtl(s)) return void (errors[key] = "must not contain control characters");
+    const problem = s && check ? check(s) : null;
+    if (problem) return void (errors[key] = problem);
+    set(key, s);
+  };
+  const oneOf = <T extends string>(key: string, values: readonly T[]) => {
+    const v = patch[key];
+    if (v === undefined) return;
+    if (values.includes(v as T)) set(key, v);
+    else errors[key] = `must be one of ${values.join(", ")}`;
+  };
+  const bool = (key: string) => {
+    const v = patch[key];
+    if (v === undefined) return;
+    if (typeof v === "boolean") set(key, v);
+    else errors[key] = "must be true or false";
+  };
+
+  const allowed = new Set<string>(["enabled", "minSeverity", "sendResolved", "secrets", ...Object.keys(DEFAULT_FIELDS[kind])]);
+  for (const key of Object.keys(patch)) if (!allowed.has(key)) errors[key] = "unknown field";
+
+  bool("enabled");
+  bool("sendResolved");
+  if (kind === "ntfy" || kind === "gotify" || kind === "webhook") bool("lan");
+  oneOf("minSeverity", ["warning", "critical"] as const);
+
+  switch (kind) {
+    case "ntfy": {
+      str("server", 500, (v) => checkUrl(v, "Server", true));
+      str("topic", 64, (v) => (NTFY_TOPIC.test(v) ? null : "letters, digits, - and _ only (at most 64)"));
+      oneOf("auth", ["none", "token", "basic"] as const);
+      str("username", 200);
+      if (patch.tags !== undefined) {
+        const raw = patch.tags;
+        const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : null;
+        if (!list || list.some((t) => typeof t !== "string")) errors.tags = "must be a list of tags";
+        else {
+          const tags = [...new Set((list as string[]).map((t) => t.trim()).filter(Boolean))];
+          if (tags.length > 10) errors.tags = "at most 10 tags";
+          else if (tags.some((t) => !NTFY_TAG.test(t))) errors.tags = "tags are letters, digits, _, + and - (at most 32 each)";
+          else set("tags", tags);
+        }
+      }
+      break;
+    }
+    case "telegram":
+      str("chatId", 40, (v) => (CHAT_ID.test(v) ? null : "a numeric chat id (groups start with -) or @channelname"));
+      break;
+    case "gotify":
+      str("url", 500, (v) => checkUrl(v, "Server", true));
+      break;
+    case "email": {
+      str("host", 253, (v) => (HOSTNAME.test(v) ? null : "must be a host name or IP address"));
+      if (patch.port !== undefined) {
+        const p = patch.port;
+        if (typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 65535) set("port", p);
+        else errors.port = "must be a port number (1-65535)";
+      }
+      oneOf("security", ["starttls", "tls"] as const);
+      str("username", 200);
+      str("from", 254, (v) => (EMAIL.test(v.replace(/^.*<([^>]+)>\s*$/, "$1")) ? null : "must be an email address"));
+      str("to", 1000, (v) => {
+        const list = emailList(v);
+        if (list.length > 10) return "at most 10 addresses";
+        return list.every((a) => EMAIL.test(a)) ? null : "must be email addresses, comma separated";
+      });
+      break;
+    }
+    case "webhook":
+      str("url", 500, (v) => checkUrl(v, "URL", true));
+      str("headerName", 64, (v) => (!HEADER_NAME.test(v) ? "must be a header name (letters, digits, -)" : RESERVED_HEADERS.test(v) ? "this header is set by PocketPVE" : null));
+      break;
+  }
+
+  if (patch.secrets !== undefined) {
+    if (!isRecord(patch.secrets)) errors.secrets = "must be an object";
+    else {
+      const names = SECRET_FIELDS[kind] as readonly string[];
+      const secrets = next.secrets as Record<string, string>;
+      for (const [name, v] of Object.entries(patch.secrets)) {
+        const path = `secrets.${name}`;
+        if (!names.includes(name)) errors[path] = "unknown secret";
+        else if (v === null || v === "") {
+          if (secrets[name] !== undefined) changed.add(name);
+          delete secrets[name];
+        } else if (typeof v !== "string") errors[path] = "must be a string or null";
+        else if (v.length > 1000) errors[path] = "must be at most 1000 characters";
+        else if (hasCtl(v)) errors[path] = "must not contain control characters";
+        else {
+          if (secrets[name] !== v) changed.add(name);
+          secrets[name] = v;
+        }
+      }
+    }
+  }
+
+  // http:// only for a server the owner marked as on the LAN (and then only to a private address).
+  const urlKey = kind === "ntfy" ? "server" : kind === "gotify" || kind === "webhook" ? "url" : null;
+  if (urlKey && !errors[urlKey] && typeof next[urlKey] === "string" && /^http:/i.test(next[urlKey] as string) && !next.lan)
+    errors[urlKey] = "http:// only for a server on your LAN (turn on \"On my LAN\"); otherwise use https://";
+
+  if (Object.keys(errors).length) return { errors };
+  const channel = next as unknown as StoredChannel<K>;
+  if (channel.enabled) {
+    const missing = missingFields(kind, channel);
+    if (missing.length) return { errors: Object.fromEntries(missing.map((m) => [m, "is needed to turn the channel on"])) };
+  }
+  return { channel, changed: [...changed] };
+}
+
+/** What a channel still needs before it can send (field names, `secrets.x` for secrets). */
+export function missingFields<K extends ChannelKind>(kind: K, ch: StoredChannel<K>): string[] {
+  const c = ch as unknown as Record<string, unknown> & { secrets: Record<string, string | undefined> };
+  const need: string[] = [];
+  const req = (key: string) => {
+    if (!c[key]) need.push(key);
+  };
+  const secret = (key: string) => {
+    if (!c.secrets[key]) need.push(`secrets.${key}`);
+  };
+  switch (kind) {
+    case "ntfy":
+      req("server");
+      req("topic");
+      if (c.auth === "token") secret("token");
+      if (c.auth === "basic") {
+        req("username");
+        secret("password");
+      }
+      break;
+    case "telegram":
+      secret("botToken");
+      req("chatId");
+      break;
+    case "gotify":
+      req("url");
+      secret("appToken");
+      break;
+    case "email":
+      req("host");
+      req("from");
+      req("to");
+      if (c.username) secret("password");
+      break;
+    case "webhook":
+      req("url");
+      if (c.headerName) secret("headerValue");
+      break;
+  }
+  return need;
+}
+
+export function applyGlobalPatch(current: ChannelsData, patch: unknown): { appUrl: string; summary: SummarySettings; changed: string[] } | { errors: Errors } {
+  if (!isRecord(patch)) return { errors: { body: "must be a JSON object" } };
+  const errors: Errors = {};
+  const changed: string[] = [];
+  let appUrl = current.appUrl;
+  const summary = structuredClone(current.summary);
+  for (const key of Object.keys(patch)) if (key !== "appUrl" && key !== "summary") errors[key] = "unknown field";
+  if (patch.appUrl !== undefined) {
+    const v = typeof patch.appUrl === "string" ? patch.appUrl.trim().replace(/\/+$/, "") : null;
+    const problem = v === null ? "must be a string" : v ? checkUrl(v, "The app address") : null;
+    if (problem) errors.appUrl = problem;
+    else if (v !== appUrl) {
+      appUrl = v!;
+      changed.push("appUrl");
+    }
+  }
+  if (patch.summary !== undefined) {
+    const s = patch.summary;
+    if (!isRecord(s)) errors.summary = "must be an object";
+    else {
+      if (s.enabled !== undefined) {
+        if (typeof s.enabled === "boolean") summary.enabled = s.enabled;
+        else errors["summary.enabled"] = "must be true or false";
+      }
+      if (s.time !== undefined) {
+        if (typeof s.time === "string" && TIME.test(s.time)) summary.time = s.time;
+        else errors["summary.time"] = "must be a time like 08:00";
+      }
+      if (s.channels !== undefined) {
+        if (Array.isArray(s.channels) && s.channels.every((k) => CHANNEL_KINDS.includes(k as ChannelKind)))
+          summary.channels = [...new Set(s.channels as ChannelKind[])];
+        else errors["summary.channels"] = `must be a list of ${CHANNEL_KINDS.join(", ")}`;
+      }
+      if (JSON.stringify(summary) !== JSON.stringify(current.summary)) changed.push("summary");
+    }
+  }
+  if (Object.keys(errors).length) return { errors };
+  return { appUrl, summary, changed };
+}
+
+/** Stored data over the defaults; anything malformed falls back to its default. */
+export function normalizeChannelsData(raw: unknown): ChannelsData {
+  const out = defaultChannelsData();
+  if (!isRecord(raw)) return out;
+  const g = applyGlobalPatch(out, { appUrl: raw.appUrl ?? "", summary: raw.summary ?? {} });
+  if ("appUrl" in g) {
+    out.appUrl = g.appUrl;
+    out.summary = g.summary;
+  }
+  if (typeof raw.summaryLastDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.summaryLastDate)) out.summaryLastDate = raw.summaryLastDate;
+  out.summaryLast = normalizeLast(raw.summaryLast);
+  const chans = isRecord(raw.channels) ? raw.channels : {};
+  for (const kind of CHANNEL_KINDS) {
+    const c = chans[kind];
+    if (!isRecord(c)) continue;
+    // Field by field, so one bad value does not lose the rest (and a channel whose secret is
+    // missing stays saved but off).
+    let ch = defaultChannel(kind) as StoredChannel;
+    const { secrets, last, enabled, ...fields } = c;
+    // `lan` first: an http:// address is only valid with it.
+    for (const [k, v] of Object.entries(fields).sort(([a], [b]) => (a === "lan" ? -1 : b === "lan" ? 1 : 0))) {
+      const r = applyChannelPatch(kind, ch as StoredChannel<typeof kind>, { [k]: v });
+      if ("channel" in r) ch = r.channel as StoredChannel;
+    }
+    if (isRecord(secrets))
+      for (const name of SECRET_FIELDS[kind] as readonly string[])
+        if (typeof secrets[name] === "string" && secrets[name]) (ch.secrets as Record<string, string>)[name] = secrets[name];
+    if (enabled === true && !missingFields(kind, ch as StoredChannel<typeof kind>).length) ch.enabled = true;
+    ch.last = normalizeLast(last);
+    (out.channels as Record<ChannelKind, StoredChannel>)[kind] = ch;
+  }
+  return out;
+}
+
+function normalizeLast(v: unknown): LastResult | null {
+  if (!isRecord(v) || typeof v.at !== "number" || typeof v.ok !== "boolean") return null;
+  const r: LastResult = { at: v.at, ok: v.ok };
+  if (typeof v.detail === "string") r.detail = v.detail.slice(0, 80);
+  if (v.test === true) r.test = true;
+  return r;
+}
+
+/* ------------------------------------------------------------------ what the API sends */
+
+export type PublicChannel = ChannelCommon & Record<string, unknown> & {
+  kind: ChannelKind;
+  name: string;
+  /** Per secret field: is it set? Never the value. */
+  secrets: Record<string, boolean>;
+  /** Fields still needed before it can send (empty when ready). */
+  missing: string[];
+  last: LastResult | null;
+};
+
+export interface PublicChannels {
+  appUrl: string;
+  channels: PublicChannel[];
+  summary: SummarySettings & { lastDate: string | null; last: LastResult | null };
+}
+
+export function publicChannel<K extends ChannelKind>(kind: K, ch: StoredChannel<K>): PublicChannel {
+  const { secrets, last, enabled, minSeverity, sendResolved } = ch;
+  const fields: Record<string, unknown> = {};
+  // Only the declared public fields of this kind, by name: nothing else can slip through.
+  for (const key of Object.keys(DEFAULT_FIELDS[kind])) fields[key] = structuredClone((ch as unknown as Record<string, unknown>)[key]);
+  const set: Record<string, boolean> = {};
+  for (const name of SECRET_FIELDS[kind] as readonly string[]) set[name] = typeof (secrets as Record<string, unknown>)[name] === "string";
+  return { ...fields, kind, name: CHANNEL_NAMES[kind], enabled, minSeverity, sendResolved, secrets: set, missing: missingFields(kind, ch), last };
+}
+
+export function publicChannels(d: ChannelsData): PublicChannels {
+  return {
+    appUrl: d.appUrl,
+    channels: CHANNEL_KINDS.map((k) => publicChannel(k, d.channels[k] as StoredChannel<typeof k>)),
+    summary: { ...d.summary, lastDate: d.summaryLastDate, last: d.summaryLast },
+  };
+}

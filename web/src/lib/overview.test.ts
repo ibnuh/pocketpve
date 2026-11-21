@@ -1,0 +1,143 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { app } from "./api.ts";
+import { setHostId } from "./host.ts";
+import { hostCardView, hostCardViews, needsAttention, onHost, overviewKey, type HostUp, type Overview } from "./overview.ts";
+import { qk, queryClient } from "./queries.ts";
+import { switchHost } from "./switch-host.ts";
+
+afterEach(() => {
+  setHostId(null);
+  queryClient.clear();
+  vi.unstubAllGlobals();
+});
+
+const up = (id: string, extra: Partial<HostUp> = {}): HostUp => ({
+  id,
+  name: id.toUpperCase(),
+  ok: true,
+  node: id,
+  cpu: 0.1,
+  mem: null,
+  rootfs: null,
+  uptime: 1,
+  guests: { running: 0, total: 0 },
+  guestList: [],
+  alerts: { open: 0, critical: 0, items: [] },
+  rebootRequired: false,
+  storages: [],
+  stoppedOnboot: [],
+  ...extra,
+});
+
+describe("needsAttention", () => {
+  it("joins alerts and stopped onboot guests of every host, critical first, each pointing at its host", () => {
+    const overview: Overview = {
+      generatedAt: 0,
+      hosts: [
+        up("a", {
+          alerts: { open: 1, critical: 0, items: [{ id: "a/1", rule: "storage", severity: "warning", title: "local full", url: "/storage/local?host=a", firstSeen: 1 }] },
+          stoppedOnboot: [{ type: "lxc", vmid: 101, name: "db" }],
+        }),
+        { id: "b", name: "B", ok: false, error: "down", alerts: { open: 1, critical: 1, items: [{ id: "b/1", rule: "unreachable", severity: "critical", title: "Host unreachable", url: "/?host=b", firstSeen: 2 }] } },
+      ],
+    };
+    const items = needsAttention(overview);
+    expect(items.map((i) => [i.hostName, i.title, i.url])).toEqual([
+      ["B", "Host unreachable", "/?host=b"],
+      ["A", "local full", "/storage/local?host=a"],
+      ["A", "db is stopped but starts at boot", "/guests/lxc/101?host=a"],
+    ]);
+  });
+  it("is empty without data", () => {
+    expect(needsAttention(undefined)).toEqual([]);
+  });
+});
+
+describe("hostCardView", () => {
+  const DAY = 86400;
+  const host = (o: Partial<HostUp> = {}) =>
+    up("a", {
+      cpu: 0.1,
+      mem: { used: 2, total: 8 },
+      uptime: 3 * DAY + 100,
+      guestList: [{ type: "qemu", vmid: 100, name: "db", status: "running", cpu: 0.2 }],
+      stoppedOnboot: [],
+      soonestFull: { storage: "local", node: "a", daysTo100: 9.4, full100At: 1, bytesPerDay: 2 },
+      ...o,
+    });
+
+  it("keeps what the card draws and drops what it does not", () => {
+    const v = hostCardView(host());
+    expect(v).toMatchObject({ id: "a", cpu: 0.1, mem: { used: 2, total: 8 }, uptime: "3d", soonestFull: { storage: "local", hint: "full in ~9 d", level: "warn" } });
+    expect(v).not.toHaveProperty("guestList");
+    expect(v).not.toHaveProperty("stoppedOnboot");
+    // Not growing, or too far away: no line on the card.
+    expect(hostCardView(host({ soonestFull: { storage: "local", node: "a", daysTo100: 9, full100At: 1, bytesPerDay: null } }))).toMatchObject({ soonestFull: null });
+    expect(hostCardView(host({ soonestFull: null }))).toMatchObject({ soonestFull: null });
+    const down = { id: "b", name: "B", ok: false as const, error: "unreachable", wol: true, alerts: null };
+    expect(hostCardView(down)).toEqual(down);
+  });
+
+  it("does not notify the cards when a poll moves only what they do not draw", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const overview = (cpuGuest: number, uptime: number, hostCpu = 0.1): Overview => ({
+      generatedAt: Date.now() + uptime,
+      hosts: [
+        host({ uptime, cpu: hostCpu, guestList: [{ type: "qemu", vmid: 100, status: "running", cpu: cpuGuest }], soonestFull: { storage: "local", node: "a", daysTo100: 9.4, full100At: uptime, bytesPerDay: uptime } }),
+        { id: "b", name: "B", ok: false, error: "unreachable", alerts: null },
+      ],
+    });
+    client.setQueryData(overviewKey, overview(0.2, 3 * DAY));
+    const observer = new QueryObserver(client, { queryKey: overviewKey, queryFn: async () => overview(0, 0), select: hostCardViews });
+    observer.trackProp("data");
+    const seen: unknown[] = [];
+    const off = observer.subscribe((r) => seen.push(r.data));
+    const before = seen.length;
+    const first = observer.getCurrentResult().data;
+
+    // Guest usage, uptime seconds, forecast timestamps and generatedAt move: nothing to draw.
+    client.setQueryData(overviewKey, overview(0.9, 3 * DAY + 5));
+    expect(seen.length).toBe(before);
+    expect(observer.getCurrentResult().data).toBe(first);
+
+    // The host's CPU moves: only that card's view changes, the other keeps its identity.
+    client.setQueryData(overviewKey, overview(0.9, 3 * DAY + 10, 0.5));
+    expect(seen.length).toBe(before + 1);
+    const next = observer.getCurrentResult().data;
+    expect(next?.[0]).not.toBe(first?.[0]);
+    expect(next?.[1]).toBe(first?.[1]);
+    off();
+  });
+});
+
+describe("onHost", () => {
+  it("adds the host parameter", () => {
+    expect(onHost("/guests/qemu/100", "branch")).toBe("/guests/qemu/100?host=branch");
+    expect(onHost("/node?tab=x", "a b")).toBe("/node?tab=x&host=a%20b");
+  });
+});
+
+describe("switching hosts", () => {
+  it("keeps the cross-host overview cached while dropping the host's own data", () => {
+    queryClient.setQueryData(overviewKey, { generatedAt: 1, hosts: [] });
+    queryClient.setQueryData(qk.resources, []);
+    switchHost("b");
+    expect(queryClient.getQueryData(overviewKey)).toEqual({ generatedAt: 1, hosts: [] });
+    expect(queryClient.getQueryData(qk.resources)).toBeUndefined();
+  });
+
+  it("does not discard an overview read that straddles a switch", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.stubGlobal("fetch", async () => {
+      await gate;
+      return new Response('{"generatedAt":2,"hosts":[]}');
+    });
+    setHostId("a");
+    const read = app.get("overview");
+    setHostId("b");
+    release();
+    await expect(read).resolves.toEqual({ generatedAt: 2, hosts: [] });
+  });
+});

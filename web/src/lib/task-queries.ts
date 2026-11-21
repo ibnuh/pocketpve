@@ -1,0 +1,325 @@
+/** Queries for the Tasks screens: paged node task history, one task's status, and the
+ *  incremental log tail. */
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { pve, pvePath } from "./api.ts";
+import type { PveTask, TaskLogLine, TaskStatus } from "./pve-types.ts";
+import { POLL_MS } from "./queries.ts";
+import type { ParsedUpid } from "./tasks.ts";
+
+export const TASK_PAGE = 50;
+
+export type TaskFilter = "all" | "running" | "errors";
+
+export interface TaskHistoryParams {
+  filter: TaskFilter;
+  /** Only tasks of this guest. */
+  vmid?: number | undefined;
+  /** Only this task type (e.g. "vzdump"). */
+  typefilter?: string | undefined;
+}
+
+function serverParams(p: TaskHistoryParams, start: number) {
+  return {
+    limit: TASK_PAGE,
+    start,
+    // "all" = running + archived; "active" = only what is running right now.
+    source: p.filter === "running" ? "active" : "all",
+    // PVE's "errors" means "did not end with OK": failures and warnings.
+    errors: p.filter === "errors" ? 1 : undefined,
+    vmid: p.vmid,
+    typefilter: p.typefilter || undefined,
+  };
+}
+
+export interface TaskHistory {
+  /** De-duplicated, newest first. Undefined until the first page arrived. */
+  tasks: PveTask[] | undefined;
+  error: unknown;
+  isError: boolean;
+  isFetching: boolean;
+  dataUpdatedAt: number;
+  refetch: () => void;
+  /** The server may have older tasks than what is loaded. */
+  hasMore: boolean;
+  loadMore: () => void;
+  loadingMore: boolean;
+  loadMoreError: unknown;
+  /** Rows fetched so far (before any client-side filtering). */
+  loaded: number;
+}
+
+/** Task history of one node. The first page is polled every 5 s (previous data kept);
+ *  older pages are fetched on demand with `start` and never refetched. The proxy unwraps
+ *  PVE's `data`, so there is no `total`: a full page means "there may be more". Offsets
+ *  shift while new tasks arrive, hence the de-duplication by UPID. */
+export function useTaskHistory(node: string | undefined, params: TaskHistoryParams): TaskHistory {
+  const key = ["pve", "nodes", node ?? "", "tasks", "history", params.filter, params.vmid ?? null, params.typefilter ?? ""] as const;
+
+  const first = useQuery({
+    queryKey: [...key, "first"],
+    queryFn: ({ signal }) => pve.get<PveTask[]>(pvePath("nodes", node ?? "", "tasks"), serverParams(params, 0), signal),
+    enabled: !!node,
+    refetchInterval: POLL_MS,
+    placeholderData: keepPreviousData,
+  });
+
+  const older = useInfiniteQuery({
+    queryKey: [...key, "older"],
+    queryFn: ({ signal, pageParam }) =>
+      pve.get<PveTask[]>(pvePath("nodes", node ?? "", "tasks"), serverParams(params, pageParam), signal),
+    initialPageParam: TASK_PAGE,
+    getNextPageParam: (last, _all, lastParam) => (last.length >= TASK_PAGE ? lastParam + TASK_PAGE : undefined),
+    // Only ever fetched through loadMore(); a finished task's row does not change.
+    enabled: false,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+
+  const firstData = first.data;
+  const olderPages = older.data?.pages;
+  const tasks = useMemo(() => {
+    if (!firstData) return undefined;
+    const seen = new Set<string>();
+    const out: PveTask[] = [];
+    for (const page of [firstData, ...(olderPages ?? [])]) {
+      for (const t of page) {
+        if (seen.has(t.upid)) continue;
+        seen.add(t.upid);
+        out.push(t);
+      }
+    }
+    return out.sort((a, b) => (b.starttime ?? 0) - (a.starttime ?? 0));
+  }, [firstData, olderPages]);
+
+  const hasMore = olderPages ? older.hasNextPage : (firstData?.length ?? 0) >= TASK_PAGE;
+  const { fetchNextPage, isFetchingNextPage, isFetching: olderFetching } = older;
+  const loadMore = useCallback(() => {
+    if (!olderFetching) void fetchNextPage();
+  }, [fetchNextPage, olderFetching]);
+
+  return {
+    tasks,
+    error: first.error,
+    isError: first.isError,
+    isFetching: first.isFetching,
+    dataUpdatedAt: first.dataUpdatedAt,
+    refetch: () => void first.refetch(),
+    hasMore,
+    loadMore,
+    loadingMore: isFetchingNextPage || (olderFetching && !olderPages),
+    loadMoreError: older.error,
+    loaded: (firstData?.length ?? 0) + (olderPages?.reduce((n, p) => n + p.length, 0) ?? 0),
+  };
+}
+
+/** Status of one task; polled every second while it runs, never again once stopped. */
+export function useTaskStatus(upid: string, parsed: ParsedUpid | undefined): UseQueryResult<TaskStatus> {
+  return useQuery({
+    queryKey: ["pve", "nodes", parsed?.node ?? "", "tasks", upid, "status"],
+    queryFn: ({ signal }) =>
+      pve.get<TaskStatus>(pvePath("nodes", parsed?.node ?? "", "tasks", upid, "status"), undefined, signal),
+    enabled: !!parsed,
+    // Stop when the task has stopped, or when it was never found (unknown UPID). A failed
+    // poll of a task we were following must not freeze the header on "running".
+    refetchInterval: (q) => (q.state.data?.status === "stopped" || (!q.state.data && q.state.status === "error") ? false : 1000),
+    staleTime: 0,
+  });
+}
+
+/** The status endpoint has no end time. The task list has: ask it for exactly this task
+ *  (same second, same type) once the task has stopped. */
+export function useTaskEndTime(upid: string, parsed: ParsedUpid | undefined, stopped: boolean): number | undefined {
+  const q = useQuery({
+    queryKey: ["pve", "nodes", parsed?.node ?? "", "tasks", upid, "endtime"],
+    queryFn: async ({ signal }) => {
+      const list = await pve.get<PveTask[]>(
+        pvePath("nodes", parsed?.node ?? "", "tasks"),
+        { source: "all", since: parsed?.starttime, until: parsed?.starttime, typefilter: parsed?.type, limit: 200 },
+        signal,
+      );
+      return list.find((t) => t.upid === upid)?.endtime ?? null;
+    },
+    enabled: !!parsed && stopped,
+    staleTime: Number.POSITIVE_INFINITY,
+    // The archive entry appears a moment after the task stops.
+    refetchInterval: (query) => (query.state.data === null && query.state.dataUpdateCount < 4 ? 1500 : false),
+  });
+  return q.data ?? undefined;
+}
+
+/** Lines requested per call while tailing a running task. */
+export const LOG_TAIL_LIMIT = 500;
+/** Lines requested per call while catching up on a long log. */
+export const LOG_BULK_LIMIT = 5000;
+/** Lines loaded without asking; beyond this the viewer offers "Load more". */
+export const LOG_AUTO_CAP = 20_000;
+const TAIL_MS = 1000;
+
+export interface TaskLog {
+  /** Log text by line; index 0 is line 1. Mutated in place: use `count` as the change signal. */
+  lines: readonly string[];
+  count: number;
+  /** First request still in flight. */
+  loading: boolean;
+  /** Following a running task. */
+  tailing: boolean;
+  /** The automatic cap was hit and more lines exist on the server. */
+  capped: boolean;
+  loadMore: () => void;
+  error: unknown;
+  retry: () => void;
+}
+
+/** Append rows from `log?start=N` to `lines`. PVE numbers lines from 1 (`n`), and
+ *  `start` is the number of lines to skip. Rows that are already present (overlap) are
+ *  ignored, gaps are filled with empty lines. Returns how many lines were added. */
+export function appendLogRows(lines: string[], rows: readonly TaskLogLine[]): number {
+  let added = 0;
+  for (const row of rows) {
+    const n = Number(row.n);
+    if (!Number.isFinite(n) || n < 1) continue;
+    if (n <= lines.length) continue;
+    while (lines.length < n - 1) {
+      lines.push("");
+      added++;
+    }
+    lines.push(typeof row.t === "string" ? row.t : String(row.t ?? ""));
+    added++;
+  }
+  return added;
+}
+
+/** Incremental task log.
+ *  - running: asks only for the lines after the last one it has, every second;
+ *  - when the task stops: one more pass so the final "TASK OK/ERROR" lines are not lost;
+ *  - long logs: pages of 5000 back to back up to LOG_AUTO_CAP, then on demand.
+ *  `enabled` should be false until the status call has confirmed the task exists (for an
+ *  unknown UPID the log endpoint answers 200 with a fake "unable to open file" line). */
+export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running: boolean, enabled: boolean): TaskLog {
+  const linesRef = useRef<string[]>([]);
+  const [count, setCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [tailing, setTailing] = useState(false);
+  const [capped, setCapped] = useState(false);
+  const [error, setError] = useState<unknown>(undefined);
+  const [run, setRun] = useState(0);
+  const runningRef = useRef(running);
+  runningRef.current = running;
+  const capRef = useRef(LOG_AUTO_CAP);
+  const node = parsed?.node;
+
+  // A different task: start from scratch.
+  const keyRef = useRef("");
+  const taskKey = `${node ?? ""}|${upid}`;
+  if (keyRef.current !== taskKey) {
+    keyRef.current = taskKey;
+    linesRef.current = [];
+    capRef.current = LOG_AUTO_CAP;
+  }
+
+  useEffect(() => {
+    if (!node || !enabled) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lines = linesRef.current;
+    setCount(lines.length);
+    setError(undefined);
+    setCapped(false);
+    setLoading(lines.length === 0);
+
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+      });
+
+    void (async () => {
+      let sawRunning = false;
+      let finalPass = false;
+      let failures = 0;
+      while (!abort.signal.aborted) {
+        const isRunning = runningRef.current;
+        if (isRunning) sawRunning = true;
+        const limit = isRunning ? LOG_TAIL_LIMIT : LOG_BULK_LIMIT;
+        let rows: TaskLogLine[];
+        try {
+          rows = await pve.get<TaskLogLine[]>(
+            pvePath("nodes", node, "tasks", upid, "log"),
+            { start: lines.length, limit },
+            abort.signal,
+          );
+          failures = 0;
+        } catch (e) {
+          if (abort.signal.aborted) return;
+          // While tailing, a blip must not end the tail: back off and try again.
+          if (sawRunning && ++failures < 6) {
+            await sleep(Math.min(8000, TAIL_MS * 2 ** failures));
+            continue;
+          }
+          setError(e);
+          setLoading(false);
+          setTailing(false);
+          return;
+        }
+        if (abort.signal.aborted) return;
+        const added = appendLogRows(lines, Array.isArray(rows) ? rows : []);
+        if (added > 0) setCount(lines.length);
+        setLoading(false);
+
+        const full = Array.isArray(rows) && rows.length >= limit;
+        if (full) {
+          if (lines.length >= capRef.current) {
+            setCapped(true);
+            setTailing(false);
+            return;
+          }
+          continue; // more is waiting: no pause
+        }
+        if (runningRef.current) {
+          setTailing(true);
+          await sleep(TAIL_MS);
+          continue;
+        }
+        // Stopped. If we were following it, read once more: the last lines are written
+        // just before the status flips.
+        if (sawRunning && !finalPass) {
+          finalPass = true;
+          await sleep(300);
+          continue;
+        }
+        setTailing(false);
+        return;
+      }
+    })();
+
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+    // `running` is read through a ref: the loop notices the change by itself, and a
+    // restart here would refetch nothing new anyway.
+  }, [node, upid, enabled, run]);
+
+  const loadMore = useCallback(() => {
+    capRef.current = linesRef.current.length + LOG_AUTO_CAP;
+    setRun((n) => n + 1);
+  }, []);
+  const retry = useCallback(() => setRun((n) => n + 1), []);
+
+  return { lines: linesRef.current, count, loading: enabled ? loading : true, tailing, capped, loadMore, error, retry };
+}
+
+/** Does this VM have a serial port (so the xterm serial console can be offered)? */
+export function useHasSerial(node: string | undefined, vmid: number | undefined, enabled: boolean): boolean | undefined {
+  const q = useQuery({
+    queryKey: ["pve", "nodes", node ?? "", "qemu", vmid ?? 0, "config", "serial"],
+    queryFn: async ({ signal }) => {
+      const cfg = await pve.get<Record<string, unknown>>(pvePath("nodes", node ?? "", "qemu", vmid ?? 0, "config"), undefined, signal);
+      return Object.keys(cfg).some((k) => /^serial\d+$/.test(k));
+    },
+    enabled: enabled && !!node && vmid !== undefined,
+    staleTime: 60_000,
+  });
+  return q.data;
+}

@@ -1,0 +1,153 @@
+# PocketPVE UI kit
+
+Import everything from `../components/ui/index.ts`. Build screens from these parts and the
+tokens in `web/src/styles.css`; do not add raw colours, new radii or one-off components.
+
+## Tokens (Tailwind utilities generated from `styles.css`)
+
+Colour values live in `web/src/lib/palettes.ts` (one entry per colour theme, dark and/or
+light, plus the accent swatches); `web/src/palettes.css` is generated from it with
+`node web/scripts/gen-palettes.ts`, and `palettes.test.ts` checks WCAG contrast of every
+palette and fails when the CSS is stale. Never hardcode a colour that a palette changes.
+
+| Kind | Utilities |
+|---|---|
+| Surfaces | `bg-bg` (page), `bg-surface` (cards, sheets), `bg-surface-2` (controls, insets), `bg-surface-3` (chips, skeletons), `bg-track` (meter track) |
+| Lines | `border-line`, `border-line-strong`, `divide-line` |
+| Text | `text-fg` (primary), `text-fg-2` (secondary), `text-fg-3` (faint: hints, units only) |
+| Accent | `text-accent`, `bg-accent` + `text-accent-fg`, `bg-accent-soft` |
+| Status | `ok` running/success, `warn` warning, `err` error (`bg-err-solid` + white for danger buttons), `paused`, `off` stopped; each has `text-*`, `bg-*`, `bg-*-soft` |
+| Radii | `rounded-chip` 6, `rounded-control` 10, `rounded-card` 14, `rounded-sheet` 20 |
+| Spacing | `px-gutter` 16 (page side padding), `h-touch`/`size-touch` 44 (min touch target), `h-header` 52, `h-nav` 56, `pt-sat`/`pb-sab` safe areas |
+| Widths | `max-w-page` 720 (default column), `max-w-wide` 1120 (dashboards) |
+| Breakpoint | `wide:` >= 900 px (nav becomes a left rail, Home goes two columns) |
+| Type | body `text-15` rows, `text-13` secondary, `text-2xs` 11 px labels. Use the named sizes (`text-10`..`text-26`, `text-xs`..`text-2xl`), never `text-[Npx]`: they follow the user's text size (`--text-scale`); **every number gets `num`** (tabular figures); ids/IPs/versions use `font-mono` |
+| Motion | `animate-sheet-in`, `animate-pop-in`, `animate-fade-in`, `animate-shimmer`, `pressable` (press feedback). Reduced motion is handled globally. |
+| Chart | `--chart-1..4` CSS variables (blue, orange, aqua, yellow), assigned in fixed order; never use status colours for a series |
+
+Status is never colour alone: pair a colour with a shape (`StatusDot`), an icon or a word.
+Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 90 % <= `crit`.
+
+## Components (one line each)
+
+| Component | Usage |
+|---|---|
+| `Page` | `<Page title="Guests" subtitle="18 guests" back="/guests" actions={<IconButton .../>} toolbar={<Tabs .../>}>…</Page>`; props `wide`, `flush` (edge-to-edge list), `fill` (full-height, console) |
+| `Section` | `<Section title="Storage" to="/storage" toLabel="All storage">…</Section>` or `action={<Segmented .../>}` |
+| `Card` | `<Card>…</Card>`; for lists `<Card pad="none">` (adds dividers between children) |
+| `ListRow` | `<ListRow leading={<StatusDot status={g.status}/>} title={name} subtitle="CT 104" trailing={<span className="num">3%</span>} chevron to="/guests/lxc/104" />`; `action={<IconButton/>}` renders a sibling control, `pressProps={useLongPress(fn)}` |
+| `StatusDot` | `<StatusDot status="running" />` or `tone="ok|off|paused|warn|err|accent"` (shape changes with state) |
+| `StatusBadge` | `<StatusBadge status={g.status} />` or `<StatusBadge tone="warn" label="read-only" />` |
+| `Meter` | `<Meter value={0.42} label="Memory" />`; pass a width in `className` (`"w-16 shrink-0"`) or it fills the row; `neutral`, `warnAt`, `critAt`, `size="md"` |
+| `MeterRow` | `<MeterRow label="local-lvm" hint="lvmthin" value={ratio(used,total)} detail={formatBytesPair(used,total)} detailRight="27 GiB free" />` |
+| `Stat` | `<Stat label="CPU" icon={<Cpu size={14}/>} value="14" unit="%" sub="IO wait 0.3%" level={usageLevel(cpu)}><Sparkline .../></Stat>` |
+| `Tabs` | `<Tabs label="Guest sections" items={[{value:"summary",label:"Summary"}]} value={tab} onChange={setTab} />` in `Page.toolbar` |
+| `Segmented` | `<Segmented label="Timeframe" items={[{value:"hour",label:"1h"}]} value={tf} onChange={setTf} />` |
+| `Chip` | `<Chip selected={f==="running"} count={14} onClick={…}>Running</Chip>` (filter toggle) |
+| `Tag` / `TagList` | `<TagList tags={tags} tagStyle={useTagStyle()} />`: PVE web UI colours (honours `tag-style`), wraps so no tag is cut off; IP-looking tags render monospace |
+| `Button` | `<Button variant="primary|secondary|ghost|danger|danger-soft" size="sm|md|lg" icon={<Play size={18}/>} loading full to="/x">Start</Button>` |
+| `IconButton` | `<IconButton label="Refresh" icon={<RotateCw size={20}/>} onClick={…} />` (`label` is required: it is the accessible name) |
+| `BottomSheet` | `<BottomSheet open={open} onClose={close} title="media" subtitle="CT 112" footer={…}>…</BottomSheet>`; the body is inset by the gutter (do not add `px-gutter` to its content); `pad="none"` for edge-to-edge content (`KeyValue` with `border-y`, sticky `Tabs`, custom full-width rows), which then insets everything else itself with `px-gutter`/`mx-gutter` |
+| `SheetAction` | `<SheetAction icon={<Power size={18}/>} label="Shutdown" description="Clean power off" tone="danger" disabled onClick={…} />` inside a `BottomSheet`; always spans the full sheet width, in a padded body too |
+| `ConfirmSheet` | `<ConfirmSheet open onClose onConfirm={() => runTask(…)} title="Delete snapshot?" subject={name} subjectDetail="CT 104 on proxmox" message="…" confirmLabel="Delete" typeToConfirm={name} blocked={mutationBlock(me, vmid)} />` |
+| `toast()` | `toast("Saved", { tone: "ok" })`, `toast("Failed", { tone: "error", detail })` from `lib/toast.ts` (`Toaster` is mounted once by the shell) |
+| `Skeleton` | `<Skeleton className="h-4 w-24" />`; `<SkeletonRows count={6} />` inside `<Card pad="none">` |
+| `EmptyState` | `<EmptyState icon={<Camera size={22}/>} title="No snapshots" description="…" action={<Button>Create</Button>} />` |
+| `ErrorState` | `<ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />` (only when there is no data at all) |
+| `KeyValue` | `<Card pad="none"><KeyValue items={[{ label: "Kernel", value: k, mono: true, wrap: true }, cond && {...}]} /></Card>` |
+| `SearchInput` | `<SearchInput value={q} onChange={setQ} placeholder="Name, ID or tag" />`; a filter kept in `?q=` uses `const [q, setQ, flushQ] = useDebouncedUrlParam("q")` (`components/node/url.ts`) with `onBlur={flushQ}` and filters on `useDeferredValue(q)`: never write the URL per keystroke |
+| `Freshness` | `<Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />` renders "updated just now" / "updated 20 s ago" / "updated 3 min ago" (10 s steps; all instances share one 10 s clock that pauses while the app is hidden) |
+| `Sparkline` | `<Sparkline data={samples} max={1} label="CPU last hour" />` (inline SVG, no axes; pair with the value as text) |
+| `TimeChart` | `<TimeChart label="CPU, last hour" x={epochSeconds} y={[cpu, iowait]} series={[{label:"CPU",color:1,fill:true},{label:"IO wait",color:2}]} format={(v)=>formatPercent(v,0)} />` (uPlot, lazy; ONE unit per chart, max 4 series); `dash: true` on a series draws a projection (null over the measured part, starting at the newest measured point, where the idle legend stays) |
+| `TextField` | `<TextField label="Name" value={v} onChange={setV} error={err?.errors?.name} hint="…" mono trailing={…} />` |
+| `Textarea` | `<Textarea label="Notes" value={v} onChange={setV} rows={4} />` |
+| `Select` | `<Select label="Storage" value={v} onChange={setV} options={[{value:"local",label:"local"}]} />`; `compact` for toolbars (36 px to look at, 44 px+ to touch: the wrapping `label`'s padding is the hit band, a native `select` cannot carry a `before:` layer) |
+| `Markdown` | `<Markdown text={notes} collapsedHeight={240} />` sanitised Markdown (Proxmox notes); marked and DOMPurify load on demand, so `renderMarkdown(text)` lives in `MarkdownImpl.tsx` (import it lazily) |
+| `Switch` | `<Switch label="Start at boot" description="…" checked={on} onChange={setOn} />` |
+
+Shared, outside the kit: `components/GuestActionSheet.tsx` (power menu + confirm for one
+guest; reuse it on the guest screen), `components/WakeHostButton.tsx`
+(`<WakeHostButton hostId="home" />` sends a Wake-on-LAN packet to any host and shows
+sent / waiting / online, renders nothing without `features.wol`; props `label`, `size`,
+`variant`, `full`, `progress={false}`; progress is shared per host in `lib/wake.ts`, and
+`useHostOnline(id)` says whether PVE answers; `<HostDownCard hostId>` is the Home card), `lib/hooks.ts` (`useNow`, `useOnline`, `useLongPress`).
+
+## Conventions
+
+**Add a page.** Create `web/src/pages/MyPage.tsx` with a default export that returns
+`<Page …>`, then register it in `web/src/router.tsx` with
+`page("my/path/:id", () => import("./pages/MyPage.tsx"))`. Each route is lazy and has its
+own error boundary. The document scrolls (not the Page), so the router restores scroll on
+back; never add your own full-height scroll container except with `fill`.
+
+**Read data.** Use the hooks in `lib/queries.ts`. Guests, storages and the node come from
+ONE shared poll (`useResources`, `useGuests`, `useStorages`, `useGuest(type, vmid)`): never
+fetch `cluster/resources` yourself. New queries use `useQuery` with a key under
+`["pve", …]`, `pve.get(pvePath("nodes", node, …), params, signal)`, a `refetchInterval`
+(`POLL_MS`/`SLOW_POLL_MS`) and `placeholderData: keepPreviousData`.
+
+**Several Proxmox hosts.** The server may manage several hosts; the device's choice is in
+`lib/host.ts` and `request()`/`wsUrl()` send it on every call, so always go through
+`pve.*`, `app.*` and `wsUrl()`. Keep host data under `["pve", …]` or `["host", …]` keys:
+`switchHost` drops exactly those and remounts the shell. Keep any other per-host client
+state (stores, localStorage) keyed by `getHostId()`. `useSession()` already gives the
+selected host's `node`, `protectedVmids` and `features`.
+
+**Several nodes (clusters).** `useNodeName()` is the node PVE_URL points at, the only one
+SSH reaches (sensors, reboot check, root shell, upgrade). For anything per node use the
+guest's `g.node`, or `useSelectedNode(param)` / `useNodes()` / `useIsCluster()` from
+`lib/cluster-queries.ts`; node-level links add `nodeQuery(node, local)` (`?node=`). Cluster UI
+(picker, Migrate, HA, Ceph) renders only when `useIsCluster()`, so a standalone node never
+asks for `cluster/ha` or Ceph.
+
+**Render states.** `!data && isError` -> `ErrorState` with retry; `!data` -> `Skeleton`;
+empty list -> `EmptyState`; otherwise render the data even when the last poll failed (the
+shell shows the "Server unreachable" pill with the data age). Every number goes through
+`lib/format.ts`, which renders a dash for missing values.
+
+**Run a mutation and track its task.** Never call `pve.post` bare:
+
+```ts
+await runTask(`Snapshot ${guestName(g)}`, () =>
+  pve.post(pvePath("nodes", g.node, g.type, g.vmid, "snapshot"), { snapname }));
+```
+
+`runTask` (in `lib/tasks.ts`) tracks a returned UPID in the pill above the bottom nav
+(running -> green OK / red with the exit status, tap opens `/tasks/<upid>`), refreshes
+every `["pve"]` query when the task ends, and shows an error toast when the request is
+refused. Pass `{ rethrow: true }` to handle `ApiError.errors` in a form. Mutations are
+never retried automatically.
+
+**Confirm destructive actions.** Anything that stops, reboots, deletes, rolls back or
+overwrites goes through `ConfirmSheet` with the guest name as `subject` and a verb +
+target as `confirmLabel` ("Stop CT 112"). Irreversible actions (destroy, rollback, wipe)
+also set `typeToConfirm`. Before offering any mutation check
+`mutationBlock(useSession(), vmid)`: when it returns a string, disable the control and
+show that text (read-only server, protected guest). The server exempts two things on a
+protected guest: creating a snapshot (`mutationBlock(me, vmid, "snapshot-create")`, still
+blocked by read-only), cloning it (`"clone-source"`; check the new id with
+`mutationBlock(me, newid)`) and opening a console (`"console"`, never blocked). Power actions already do all of this
+in `GuestActionSheet` / `runPowerAction`.
+
+**Pull to refresh.** `components/PullToRefresh.tsx` is mounted once by the app shell (not
+on `/console`); screens add nothing. On touch, at the very top of the document, a pull
+that is mostly vertical within the first 10 px shows a pill under the `Page` header (it
+reads `[data-page-header]` for the position, so the toolbar and safe area are included),
+following the finger with resistance; past 68 px a release runs
+`queryClient.refetchQueries({ type: "active" })` (no reload) and the pill spins until those
+settle, at least 400 ms and at most 15 s. Failures show the usual way (`ErrorState`, the connection pill);
+there is no toast. It never starts with a sheet open, on a `fill` page
+(`[data-page-fill]`), in an input, inside an inner scroller that is not at its top, or for
+a mouse; mark anything else that owns vertical drags with `data-no-pull`. The touchmove
+listener is non-passive only during an eligible gesture, and `preventDefault` is called only
+on moves that head down (before the 10 px lock too: at the top the browser has nothing to
+scroll that way, and one unclaimed move would make every later one uncancelable). Reduced motion: no rubber band, the pill fades in place. The curve and
+state machine are in `lib/pull-refresh.ts` (unit tested); `web/scripts/e2e-pull-refresh.mjs`
+drives it with touch events. `overscroll-behavior-y: none` on `html` stays: it stops the
+browser's own pull-to-refresh and iOS bounce from doubling up with this one.
+
+**Sheets.** Forms and messages go straight into a `BottomSheet` (its body already has
+the gutter; wrap fields in `space-y-4`). Action menus are a `BottomSheet` of `SheetAction`
+rows; open the `ConfirmSheet` after closing the menu (see `GuestActionSheet`). Use
+`pad="none"` only when something in the sheet must touch both edges, and then give every
+other block `px-gutter` (see `RuleSheet`, `VolumeSheet`).
