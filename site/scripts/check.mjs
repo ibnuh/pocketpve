@@ -189,7 +189,7 @@ for (const path of ["", "install/"]) {
   // Hero copy button.
   await page.locator(".hero .copy").click();
   const hero = await page.evaluate(() => navigator.clipboard.readText());
-  if (!/^curl -fsSL https:\/\/raw\.githubusercontent\.com\/ibnuh\/pocketpve\/main\/install\.sh \| bash$/.test(hero)) problems.push(`${tag}: hero copy gave ${JSON.stringify(hero)}`);
+  if (!/^bash -c "\$\(curl -fsSL https:\/\/raw\.githubusercontent\.com\/ibnuh\/pocketpve\/main\/scripts\/pve-install\.sh\)"$/.test(hero)) problems.push(`${tag}: hero copy gave ${JSON.stringify(hero)}`);
   if ((await page.locator(".hero .copy").innerText()).trim() !== "Copied") problems.push(`${tag}: copy button gives no feedback`);
   // Theme toggle: page and screenshots switch, and the choice survives a reload.
   const state = () => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.body).backgroundColor, shot: document.querySelector(".hero-phones img").currentSrc.split("/").pop() }));
