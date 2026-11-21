@@ -1,0 +1,82 @@
+<!doctype html>
+<!-- Template for docs/assets/readme/hero-<dark|light>.webp. Rendered by readme-hero.mjs
+     (?theme=dark|light); not published as a page. Uses the landing page's screenshots. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>PocketPVE README hero</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  :root {
+    --bg: #0b0d10; --bg-2: #12161c; --glow: rgba(106, 165, 255, 0.28); --glow-2: rgba(62, 207, 110, 0.12);
+    --grid: rgba(255, 255, 255, 0.05); --edge: rgba(255, 255, 255, 0.10);
+    --bezel: #020304; --bezel-edge: rgba(255, 255, 255, 0.18); --bezel-ring: #23262c;
+    --shadow: rgba(0, 0, 0, 0.75);
+    --card: #1c2027; --card-line: rgba(255, 255, 255, 0.12); --fg: #e9ebee; --fg-2: #a7adb7;
+    --warn: #f5b83d; --ok: #3ecf6e; --accent: #6aa5ff;
+  }
+  :root.light {
+    --bg: #eef1f5; --bg-2: #ffffff; --glow: rgba(29, 91, 208, 0.20); --glow-2: rgba(17, 128, 58, 0.10);
+    --grid: rgba(15, 23, 32, 0.055); --edge: rgba(15, 23, 32, 0.10);
+    --bezel: #15181d; --bezel-edge: rgba(15, 23, 32, 0.5); --bezel-ring: #2a2f37;
+    --shadow: rgba(15, 20, 28, 0.38);
+    --card: #ffffff; --card-line: rgba(15, 23, 32, 0.12); --fg: #12161c; --fg-2: #465160;
+    --warn: #9a5b00; --ok: #11803a; --accent: #1d5bd0;
+  }
+  html, body { background: transparent; }
+  body { width: 1280px; height: 620px; overflow: hidden; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  .stage {
+    position: absolute; inset: 0; overflow: hidden; border-radius: 28px;
+    background:
+      radial-gradient(520px 340px at 50% 58%, var(--glow), transparent 70%),
+      radial-gradient(420px 300px at 82% 30%, var(--glow-2), transparent 70%),
+      radial-gradient(420px 300px at 16% 36%, var(--glow-2), transparent 70%),
+      linear-gradient(180deg, var(--bg-2), var(--bg) 70%);
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 48px 48px; background-position: 16px 10px;
+    -webkit-mask-image: radial-gradient(70% 80% at 50% 45%, #000 30%, transparent 85%);
+  }
+  .phone {
+    position: absolute; padding: 9px; border-radius: 46px; background: var(--bezel);
+    box-shadow: inset 0 0 0 1px var(--bezel-edge), inset 0 0 0 4px var(--bezel-ring), 0 40px 70px -24px var(--shadow), 0 12px 24px -12px var(--shadow);
+  }
+  .phone img { display: block; width: 100%; border-radius: 37px; }
+  /* 780x1688 screenshots: height = width * 2.164 */
+  .center { width: 290px; left: 495px; top: 46px; z-index: 3; }
+  .left   { width: 262px; left: 250px; top: 112px; z-index: 2; transform: rotate(-7deg); }
+  .right  { width: 262px; left: 768px; top: 112px; z-index: 2; transform: rotate(7deg); }
+  .left img, .right img { border-radius: 34px; }
+  .fade { position: absolute; left: 0; right: 0; bottom: 0; height: 120px; z-index: 4; background: linear-gradient(180deg, transparent, var(--bg) 92%); }
+  .chip {
+    position: absolute; z-index: 5; display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px; border-radius: 14px; background: var(--card); color: var(--fg);
+    box-shadow: 0 0 0 1px var(--card-line), 0 18px 36px -16px var(--shadow);
+    font-size: 15px; line-height: 1.3; white-space: nowrap;
+  }
+  .chip small { display: block; color: var(--fg-2); font-size: 13px; }
+  .chip i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+  .c1 { left: 64px; top: 200px; } .c1 i { background: var(--warn); }
+  .c2 { right: 44px; top: 318px; } .c2 i { background: var(--ok); }
+  .c3 { left: 44px; top: 352px; } .c3 i { background: var(--accent); }
+</style>
+<div class="stage">
+  <div class="grid"></div>
+  <div class="phone left"><img data-shot="guest-detail" alt=""></div>
+  <div class="phone right"><img data-shot="alerts" alt=""></div>
+  <div class="phone center"><img data-shot="home-hosts" alt=""></div>
+  <div class="chip c1"><i></i><div>Storage 91% full<small>Full in about 32 days</small></div></div>
+  <div class="chip c3"><i></i><div>Snapshots and backups<small>Take, roll back, restore</small></div></div>
+  <div class="chip c2"><i></i><div>Alerts pushed to your phone<small>Or ntfy, Telegram, Gotify, email</small></div></div>
+  <div class="fade"></div>
+</div>
+<script>
+  const theme = new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark";
+  document.documentElement.classList.toggle("light", theme === "light");
+  for (const img of document.querySelectorAll("img[data-shot]")) {
+    img.src = `../../site/assets/screens/${img.dataset.shot}-${theme}.webp`;
+  }
+</script>
+</html>

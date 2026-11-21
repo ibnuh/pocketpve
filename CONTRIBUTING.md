@@ -101,6 +101,9 @@ request was not mocked. Both need Vite running (`pnpm dev:web`, or `pnpm exec vi
 with `--base=` pointing at it) and a Chromium that Playwright can launch. Screenshots go to `shots/`,
 which is ignored by git. Do not commit screenshots taken against a real host.
 
+The README hero (`docs/assets/readme/hero-*.webp`) is composed from those images by
+`node web/scripts/readme-hero.mjs`; re-run it after the screenshots change.
+
 ## Pull requests
 
 - Keep each pull request to one change, with a description of what and why, and how you
