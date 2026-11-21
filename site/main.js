@@ -118,6 +118,24 @@
     }
     return out;
   }
+  // Adds text so that a long URL or path that has to wrap breaks after a "/" and not in the middle
+  // of a name: a <wbr> after each "/" inside a word, and no break after a hyphen inside a word.
+  // textContent stays the same.
+  function breakable(el, text) {
+    text.split(/([^\s\/]\/+(?=[^\s\/])|-[^\s-])/).forEach(function (part, i) {
+      if (!part) return;
+      if (i % 2 === 0) el.appendChild(document.createTextNode(part));
+      else if (part.charAt(0) === "-") {
+        var nb = document.createElement("span");
+        nb.className = "nb";
+        nb.textContent = part;
+        el.appendChild(nb);
+      } else {
+        el.appendChild(document.createTextNode(part));
+        el.appendChild(document.createElement("wbr"));
+      }
+    });
+  }
   function highlight(code) {
     var block = code.closest(".code");
     if (!block || block.classList.contains("prompt") || block.hasAttribute("data-plain")) return;
@@ -148,13 +166,13 @@
       line.forEach(function (s) {
         var toks = s[2] ? [[s[0], s[1]]] : lang === "json" ? jsonTokens(s[1]) : shellTokens(s[1], st);
         toks.forEach(function (t) {
-          if (!t[0]) el.appendChild(document.createTextNode(t[1]));
-          else {
-            var sp = document.createElement("span");
-            sp.className = t[0];
-            sp.textContent = t[1];
-            el.appendChild(sp);
+          var into = el;
+          if (t[0]) {
+            into = document.createElement("span");
+            into.className = t[0];
+            el.appendChild(into);
           }
+          breakable(into, t[1]);
         });
       });
       var text = el.textContent;

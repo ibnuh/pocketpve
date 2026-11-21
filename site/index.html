@@ -615,14 +615,12 @@
         <h3>One command on the Proxmox host</h3>
         <p>Paste it into the host's shell as root. It creates a small Debian container (1 core, 1 GiB of memory, 6 GiB of disk), makes a least-privilege API token just for it, installs PocketPVE inside and prints the address and a generated password. Nothing runs on the host itself.</p>
       </div>
-      <div class="quick-cmd">
-        <div class="code"><pre><code data-cmd="pve-install">bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"</code></pre></div>
-        <ul class="quick-notes">
-          <li>Shows its plan first; press Enter to accept or <code>e</code> to change it.</li>
-          <li>Run it again to upgrade. <code>--uninstall</code> removes the container and its token.</li>
-          <li><code>--ssh</code> adds temperatures and a root shell on the node. Off by default.</li>
-        </ul>
-      </div>
+      <div class="code"><pre><code data-cmd="pve-install">bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"</code></pre></div>
+      <ul class="quick-notes">
+        <li>Shows its plan first; press Enter to accept or <code>e</code> to change it.</li>
+        <li>Run it again to upgrade. <code>--uninstall</code> removes the container and its token.</li>
+        <li><code>--ssh</code> adds temperatures and a root shell on the node. Off by default.</li>
+      </ul>
     </div>
     <p class="steps-intro">Or step by step, with Docker, the install script or a manual install:</p>
     <div class="steps">
