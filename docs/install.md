@@ -129,7 +129,7 @@ letters and digits) unless you typed one or set `APP_PASSWORD`; it is stored onl
 | `--password PASS` | generated | Login password, 12+ characters, no spaces, quotes, `#`, `$` or backslashes. Prefer `APP_PASSWORD=... bash pve-install.sh` |
 | `--pve-url URL` | `https://<host IP on the bridge>:8006` | How the container reaches the Proxmox API |
 | `--root` | | A `root@pam!pocketpve-<ctid>` token: every feature works, and whoever gets it or the PocketPVE password controls the host |
-| `--strict` | | Least privilege without `Sys.Modify` |
+| `--strict` | | Least privilege without `Sys.Modify`. The role `PocketPVE` is shared by every `pocketpve@pve` token on the host, so the last install (with or without `--strict`) sets it for all |
 | `--ssh` / `--no-ssh` | ask, default no | Set up the SSH features without asking, or do not ask |
 | `--ref REF` | `main` | Branch, tag or commit to install |
 | `--local PATH` | | Install from a checkout or a source tarball on the host instead of GitHub (it is pushed into the container) |
@@ -155,8 +155,9 @@ upgrade from inside the container like any [install script](#option-b-install-sc
 install.
 
 **When something fails** after the container or token was made, the script lists what
-this run created and the commands to remove each; it removes nothing by itself. Run it
-again with the same `--ctid` once the cause is fixed.
+this run created and the commands to remove each; it removes nothing by itself. To start
+over, run it with `--uninstall --ctid <ctid>` (removes the half-made container and its
+token), fix the cause and install again.
 
 **Uninstalling.** `bash pve-install.sh --uninstall --ctid <ctid>` (or with no `--ctid`
 when only one container is tagged) shows what it will remove and asks: it stops and
@@ -809,11 +810,10 @@ that uid exists in the image: `ssh` refuses to run for a user without a passwd e
 Verified: in the container, temperatures and a root node shell with a key and
 `known_hosts` mounted read-only under `/data/ssh`; without `known_hosts` the features
 turn themselves off ("Host key verification failed" in the log) and the rest keeps
-working. Under the install script's systemd unit only this much was run: the
-temperature call started `ssh`, which found the service user's key and `known_hosts`,
-reached the host and was refused because the key had not been authorised there; and a
-pseudo terminal can be opened under `PrivateDevices`. A working root shell or
-temperature reading under that unit was **not** verified.
+working. Under the install script's systemd unit, set up by the
+[one-command install](#one-command-on-the-proxmox-host) with `--ssh`: temperature readings
+over SSH; a pseudo terminal can be opened under `PrivateDevices`. A root shell through
+the app under that unit was **not** verified.
 
 ## Wake-on-LAN
 

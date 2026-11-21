@@ -114,7 +114,9 @@ PocketPVE
                        (default: https://<this host's IP on the bridge>:8006)
   --root               Use a root@pam token: every feature works, but whoever gets
                        it (or the PocketPVE password) controls the host
-  --strict             Least-privilege token without Sys.Modify
+  --strict             Least-privilege token without Sys.Modify. The role PocketPVE
+                       is shared, so this (and the default) applies to every
+                       pocketpve@pve token on the host
   --ssh                Also let PocketPVE SSH into this host as root (host shell,
                        temperatures). Asked on a fresh install; default no
   --no-ssh             Do not ask about SSH
@@ -239,8 +241,9 @@ on_exit() {
           printf '    remove only if nothing else uses them: bash pve-setup.sh --remove)\n'
         fi
         [ "$ADDED_KEY" -eq 0 ] || printf '  * a line ending in "pocketpve-%s" in /root/.ssh/authorized_keys\n' "$CTID"
-        printf 'Nothing was removed automatically. Fix the problem and run the same command\n'
-        printf 'again with --ctid %s to continue, or remove the items above.\n' "$CTID"
+        printf 'Nothing was removed automatically. To start over, remove them (for the\n'
+        printf 'container and token: bash pve-install.sh --uninstall --ctid %s), fix the\n' "$CTID"
+        printf 'problem and run the install again.\n' 
       } >&2
     fi
   fi
@@ -454,7 +457,11 @@ confirm_plan() {
     IFS= read -r reply </dev/tty || true
     case "$reply" in
       "") return 0 ;;
-      e|E) PVE_URL=""; CTID_GIVEN=1; edit_plan ;;
+      e|E)
+        [ "$PVE_URL_GIVEN" -eq 1 ] || PVE_URL=""
+        CTID_GIVEN=1
+        edit_plan
+        ;;
       *) ;;
     esac
   done
@@ -525,28 +532,32 @@ get_sources() {
 # --- container --------------------------------------------------------------------
 
 find_template() {
-  local arch os list
+  local arch os list available="" name
   arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
   list="$(pveam list "$TEMPLATE_STORAGE" 2>/dev/null </dev/null | awk 'NR>1{print $1}')"
+  # Debian 13 first (already present, else downloaded), then Debian 12 the same way.
   for os in debian-13 debian-12; do
     TEMPLATE="$(grep -E "/${os}-standard_[^/]*_${arch}\.tar\.(zst|gz|xz)$" <<<"$list" | sort -V | tail -n 1 || true)"
     if [ -n "$TEMPLATE" ]; then
       ok "Template $TEMPLATE"
       return 0
     fi
+    if [ -z "$available" ]; then
+      info "Looking up the Debian templates (pveam update)"
+      pveam update >/dev/null 2>&1 </dev/null || warn "pveam update failed; trying the cached list"
+      available="$(pveam available --section system 2>/dev/null </dev/null | awk '{print $2}')"
+      available="${available:-none}"
+    fi
+    name="$(grep -E "^${os}-standard_.*_${arch}\.tar\.(zst|gz|xz)$" <<<"$available" | sort -V | tail -n 1 || true)"
+    if [ -n "$name" ]; then
+      info "Downloading $name"
+      pveam download "$TEMPLATE_STORAGE" "$name" >"$LOG" 2>&1 </dev/null || { tail -n 20 "$LOG" >&2; die "pveam download $name failed"; }
+      TEMPLATE="$TEMPLATE_STORAGE:vztmpl/$name"
+      ok "Template $TEMPLATE downloaded"
+      return 0
+    fi
   done
-  info "Downloading the Debian template (pveam)"
-  pveam update >/dev/null 2>&1 </dev/null || warn "pveam update failed; trying the cached list"
-  list="$(pveam available --section system 2>/dev/null </dev/null | awk '{print $2}')"
-  local name=""
-  for os in debian-13 debian-12; do
-    name="$(grep -E "^${os}-standard_.*_${arch}\.tar\.(zst|gz|xz)$" <<<"$list" | sort -V | tail -n 1 || true)"
-    [ -z "$name" ] || break
-  done
-  [ -n "$name" ] || die "no Debian 12/13 template for $arch in 'pveam available'"
-  pveam download "$TEMPLATE_STORAGE" "$name" >"$LOG" 2>&1 </dev/null || { tail -n 20 "$LOG" >&2; die "pveam download $name failed"; }
-  TEMPLATE="$TEMPLATE_STORAGE:vztmpl/$name"
-  ok "Template $TEMPLATE downloaded"
+  die "no Debian 13 or 12 template for $arch on $TEMPLATE_STORAGE or in 'pveam available'"
 }
 
 create_ct() {
@@ -808,7 +819,9 @@ ${C_BOLD}Next: HTTPS${C_OFF}, needed to install the app on your phone. With Tail
 Other ways (Caddy, Nginx Proxy Manager): docs/install.md, "Step 3: HTTPS and your phone".
 
 ${C_BOLD}Upgrade${C_OFF}    run the same command again on this host (it finds CT $CTID by its tag),
-           or inside the container: bash install.sh (keeps $APP_DIR/.env)
+           or from inside the container (keeps $APP_DIR/.env):
+             pct exec $CTID -- bash -c 'curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash'
+
 ${C_BOLD}Remove${C_OFF}     run this script with --uninstall --ctid $CTID, or by hand:
              pct stop $CTID; pct destroy $CTID --purge
              pveum user token remove ${token_line%%!*} ${token_line#*!}
