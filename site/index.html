@@ -63,8 +63,8 @@
       <h1 id="hero-title">Your Proxmox hosts, run from your phone.</h1>
       <p class="lede">PocketPVE is a small web app you host on your own network and add to your home screen. See every host at a glance, get a push when something breaks, restart a guest, snapshot before you change it, and open a console you can actually type in. No cloud, no account.</p>
       <div class="hero-cmd">
-        <div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | bash</code></pre></div>
-        <small>Run as root in a Debian or Ubuntu VM or container. Or use <a href="#install">Docker or a manual install</a>.</small>
+        <div class="code"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"</code></pre></div>
+        <small>Run as root on the Proxmox host. It creates a small container and sets PocketPVE up inside it. Or <a href="#install">install it step by step</a>.</small>
       </div>
       <div class="cta">
         <a class="btn btn-primary" href="install/">Installation guide</a>
@@ -604,9 +604,25 @@
   <div class="wrap">
     <div class="section-head">
       <p class="kicker">Install</p>
-      <h2 id="install-title">Three steps, about ten minutes.</h2>
+      <h2 id="install-title">One command, or three steps.</h2>
       <p class="lede">Run it anywhere on your network that can reach the Proxmox API on port 8006: a container, a small VM, or the box next to it.</p>
     </div>
+    <div class="quick-install">
+      <div class="quick-copy">
+        <p class="quick-label">Easiest</p>
+        <h3>One command on the Proxmox host</h3>
+        <p>Paste it into the host's shell as root. It creates a small Debian container (1 core, 1 GiB of memory, 6 GiB of disk), makes a least-privilege API token just for it, installs PocketPVE inside and prints the address and a generated password. Nothing runs on the host itself.</p>
+      </div>
+      <div class="quick-cmd">
+        <div class="code"><pre><code data-cmd="pve-install">bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"</code></pre></div>
+        <ul class="quick-notes">
+          <li>Shows its plan first; press Enter to accept or <code>e</code> to change it.</li>
+          <li>Run it again to upgrade. <code>--uninstall</code> removes the container and its token.</li>
+          <li><code>--ssh</code> adds temperatures and a root shell on the node. Off by default.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="steps-intro">Or step by step, with Docker, the install script or a manual install:</p>
     <div class="steps">
       <div class="step">
         <h3>Create an API token</h3>

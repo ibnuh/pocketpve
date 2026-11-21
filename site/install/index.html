@@ -60,6 +60,7 @@
     <b>On this page</b>
     <ol>
       <li><a href="#requirements">What you need</a></li>
+      <li><a href="#quick">One command on the Proxmox host</a></li>
       <li><a href="#agent">Or let an AI agent do it</a></li>
       <li><a href="#token">Create the API token</a></li>
       <li><a href="#run">Run PocketPVE</a></li>
@@ -83,7 +84,21 @@
         <li><strong>A private way to reach it from your phone</strong>: your home Wi-Fi, or a VPN such as Tailscale or WireGuard when you are away.</li>
       </ul>
       <p class="note warn"><b>Keep it private.</b> PocketPVE can power off guests and open shells. It is built for a LAN or a VPN, not for a port forwarded to the internet.</p>
-      <p>Do not install it directly on the Proxmox host: the install script refuses to. Run it in a guest, and list that guest in <code>PROTECTED_VMIDS</code> so the app can never switch itself off.</p>
+      <p>Do not install it directly on the Proxmox host: the install script refuses to. Run it in a guest, and list that guest in <code>PROTECTED_VMIDS</code> so the app can never switch itself off. The one-command install below does both for you.</p>
+    </section>
+
+    <section id="quick" aria-labelledby="h-quick">
+      <h2 id="h-quick">The easiest way: one command on the Proxmox host</h2>
+      <p>Run this <strong>on the Proxmox host as root</strong>. It does steps 1 and 2 below for you:</p>
+      <div class="code"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"</code></pre></div>
+      <ul class="list">
+        <li>It shows its plan first: a new unprivileged Debian container (1 core, 1 GiB of memory, 6 GiB of disk) with the next free ID, the storage and network bridge it picked, and the token it will create. Press Enter to accept or <code>e</code> to change it.</li>
+        <li>It creates a least-privilege API token just for this install, installs PocketPVE in the container, protects the container's own ID and starts it with the host. PocketPVE never runs on the host itself.</li>
+        <li>It ends with the address (<code>http://&lt;container-ip&gt;:8600</code>) and a generated password, shown once. Continue with <a href="#https">HTTPS</a> and <a href="#phone">your home screen</a>.</li>
+        <li>Run it again to upgrade. <code>--uninstall</code> removes the container, its token and any SSH access it added. <code>--ssh</code> turns on temperatures and a root shell on the node; it is off by default.</li>
+        <li>Every choice has a flag (<code>--ctid</code>, <code>--storage</code>, <code>--ip</code>, <code>--yes</code> and more): see <code>--help</code>.</li>
+      </ul>
+      <p>Prefer Docker, an existing VM or doing it by hand? Follow the steps below instead.</p>
     </section>
 
     <section id="agent" aria-labelledby="h-agent">
