@@ -1,0 +1,932 @@
+#!/usr/bin/env bash
+# PocketPVE: one-command install from the Proxmox VE host shell.
+#
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+#
+# Run it as root on the Proxmox VE host. It creates an API token (with pve-setup.sh), a
+# small unprivileged Debian container, and installs PocketPVE inside it with install.sh.
+# Running it again upgrades that container. See --help and docs/install.md.
+#
+# Everything lives in functions and `main` is called on the very last line, so a
+# download that was cut off cannot run half a script.
+# TODO(release-prep: public-urls): the raw.githubusercontent.com URLs in this file work
+# only once the repository is public (until then: GITHUB_TOKEN, or --local).
+set -euo pipefail
+
+REPO="${POCKETPVE_REPO:-ibnuh/pocketpve}"
+REF="${POCKETPVE_REF:-main}"
+TAG="pocketpve"                 # Proxmox tag that marks containers made by this script
+APP_DIR="/opt/pocketpve"        # install.sh's default --dir
+
+# Settings (flags; empty = choose automatically)
+CTID=""
+HOSTNAME_CT="pocketpve"
+CORES=1
+MEMORY=1024
+SWAP=512
+DISK=6
+STORAGE=""
+TEMPLATE_STORAGE=""
+BRIDGE="vmbr0"
+IP_CFG="dhcp"
+GATEWAY=""
+PORT=8600
+PVE_URL=""
+PASSWORD="${APP_PASSWORD:-}"
+TOKEN_MODE="least"              # least | strict | root
+SSH_MODE=""                     # yes | no | "" (ask on a fresh install)
+LOCAL_SRC=""
+ASSUME_YES=0
+ACTION="install"                # install | uninstall
+CTID_GIVEN=0
+PVE_URL_GIVEN=0
+
+# State
+WORK=""
+LOG=""
+SCRIPT_DIR=""
+SETUP_SH=""
+INSTALL_SH=""
+SOURCE_TGZ=""
+TEMPLATE=""
+PVE_IP=""
+CT_IP=""
+TOKEN_ID=""
+TOKEN_SECRET=""
+FINGERPRINT=""
+PASSWORD_GENERATED=0
+UPGRADE=0
+SSH_DONE=0
+# What this run created, for the message on failure.
+CREATED_CT=0
+CREATED_TOKEN=""
+CREATED_USER=""
+ADDED_KEY=0
+FINISHED=0
+
+# --- output -------------------------------------------------------------------
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+  C_BOLD=$'\033[1m'; C_RED=$'\033[31m'; C_GREEN=$'\033[32m'
+  C_YELLOW=$'\033[33m'; C_BLUE=$'\033[34m'; C_OFF=$'\033[0m'
+else
+  C_BOLD=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_BLUE=""; C_OFF=""
+fi
+
+step() { printf '%s==>%s %s%s%s\n' "$C_BLUE" "$C_OFF" "$C_BOLD" "$*" "$C_OFF"; }
+ok()   { printf '    %sok%s  %s\n' "$C_GREEN" "$C_OFF" "$*"; }
+info() { printf '    %s\n' "$*"; }
+warn() { printf '    %swarning:%s %s\n' "$C_YELLOW" "$C_OFF" "$*" >&2; }
+die()  { printf '\n%sError:%s %s\n' "$C_RED" "$C_OFF" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+PocketPVE: install from the Proxmox VE host
+
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+  bash pve-install.sh [options]
+
+Run as root on the Proxmox VE host. It creates an API token for PocketPVE, a small
+unprivileged Debian 13 container, and installs PocketPVE inside it. You are shown
+the choices first and can accept them with Enter or change them. Running it again
+upgrades the container it made (found by the "pocketpve" tag) and keeps its settings.
+
+Container
+  --ctid N             Container ID (default: the next free one)
+  --hostname NAME      Host name (default pocketpve)
+  --cores N            CPU cores (default 1)
+  --memory MB          Memory in MiB (default 1024)
+  --disk GB            Root disk in GiB (default 6)
+  --storage NAME       Storage for the root disk (default: first active storage
+                       that holds containers)
+  --template-storage NAME
+                       Storage for the Debian template (default: first active
+                       storage that holds templates)
+  --bridge NAME        Network bridge (default vmbr0)
+  --ip CIDR            Static address, e.g. 192.0.2.50/24 (default: DHCP)
+  --gateway IP         Gateway for --ip
+
+PocketPVE
+  --port N             Port PocketPVE listens on (default 8600)
+  --password PASS      Login password, at least 12 characters (default: generated
+                       and shown once). Prefer APP_PASSWORD=... in the environment.
+  --pve-url URL        Address the container uses to reach this host's API
+                       (default: https://<this host's IP on the bridge>:8006)
+  --root               Use a root@pam token: every feature works, but whoever gets
+                       it (or the PocketPVE password) controls the host
+  --strict             Least-privilege token without Sys.Modify
+  --ssh                Also let PocketPVE SSH into this host as root (host shell,
+                       temperatures). Asked on a fresh install; default no
+  --no-ssh             Do not ask about SSH
+
+Source
+  --ref REF            Git branch, tag or commit (default main)
+  --local PATH         Install from a checked-out directory or a source tarball
+                       on this host instead of downloading from GitHub
+
+Other
+  --yes, -y            Do not ask: accept the defaults and the given flags
+  --uninstall          Destroy the container this script made (with --ctid, or the
+                       one tagged "pocketpve"), delete its API token and its SSH key
+  --help, -h           Show this help
+
+The API token is <user>!pocketpve-<ctid>: one per install, so an existing token is
+never replaced. The user pocketpve@pve and role PocketPVE are shared by all installs.
+USAGE
+}
+
+# --- small helpers ------------------------------------------------------------
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+can_prompt() {
+  [ "$ASSUME_YES" -eq 0 ] && { : </dev/tty; } 2>/dev/null
+}
+
+# ask VARNAME "Question" [default]
+ask() {
+  local __var="$1" __text="$2" __default="${3:-}" __reply=""
+  printf '%s%s%s%s: ' "$C_BOLD" "$__text" "$C_OFF" "${__default:+ [$__default]}" >/dev/tty
+  IFS= read -r __reply </dev/tty || true
+  printf -v "$__var" '%s' "${__reply:-$__default}"
+}
+
+ask_secret() {
+  local __var="$1" __text="$2" __reply=""
+  printf '%s%s%s: ' "$C_BOLD" "$__text" "$C_OFF" >/dev/tty
+  IFS= read -rs __reply </dev/tty || true
+  printf '\n' >/dev/tty
+  printf -v "$__var" '%s' "$__reply"
+}
+
+# yes_no "Question" DEFAULT(y|n): with --yes the default is taken.
+yes_no() {
+  local reply="" hint="[y/N]"
+  [ "$2" = "y" ] && hint="[Y/n]"
+  if ! can_prompt; then
+    [ "$2" = "y" ]
+    return
+  fi
+  printf '%s%s%s %s: ' "$C_BOLD" "$1" "$C_OFF" "$hint" >/dev/tty
+  IFS= read -r reply </dev/tty || true
+  reply="${reply:-$2}"
+  case "$reply" in y|Y|yes|YES|Yes) return 0 ;; *) return 1 ;; esac
+}
+
+# The same rule as install.sh: values must be safe in an env file read by node and Docker.
+env_safe() {
+  case "$1" in
+    *[[:space:]\"\'\`\#\$\\]*) return 1 ;;
+    "") return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+gen_password() {
+  local raw
+  raw="$(head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-20)"
+  [ "${#raw}" -eq 20 ] || die "could not generate a password"
+  printf '%s-%s-%s-%s' "${raw:0:5}" "${raw:5:5}" "${raw:10:5}" "${raw:15:5}"
+}
+
+# A container's tags contain exactly "pocketpve".
+ct_tagged() {
+  local conf="/etc/pve/lxc/$1.conf" tags
+  [ -f "$conf" ] || return 1
+  tags="$(awk '/^\[/{exit} /^tags:/{sub(/^tags: */,""); print; exit}' "$conf")"
+  [[ ";${tags//,/;};" == *";$TAG;"* ]]
+}
+
+ct_exists() { [ -f "/etc/pve/lxc/$1.conf" ]; }
+
+ct_running() { pct status "$1" 2>/dev/null | grep -q 'status: running'; }
+
+# Runs a command in the container with stdin detached (so a piped script is not eaten).
+ct() { pct exec "$CTID" -- "$@" </dev/null; }
+
+user_exists() {
+  pveum user list --output-format json 2>/dev/null | perl -MJSON::PP -e '
+    local $/; my $l = decode_json(<STDIN>); exit((grep { $_->{userid} eq $ARGV[0] } @$l) ? 0 : 1)' "$1"
+}
+
+token_exists() {
+  local user="${1%%!*}" name="${1#*!}"
+  pveum user token list "$user" --output-format json 2>/dev/null | perl -MJSON::PP -e '
+    local $/; my $t = <STDIN>; exit 1 unless $t; my $l = decode_json($t);
+    exit((grep { $_->{tokenid} eq $ARGV[0] } @$l) ? 0 : 1)' "$name"
+}
+
+token_user() {
+  case "$TOKEN_MODE" in
+    root) printf 'root@pam' ;;
+    *) printf 'pocketpve@pve' ;;
+  esac
+}
+
+on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ] && [ "$FINISHED" -eq 0 ]; then
+    if [ "$CREATED_CT" -eq 1 ] || [ -n "$CREATED_TOKEN" ] || [ "$ADDED_KEY" -eq 1 ]; then
+      {
+        printf '\n%sThe install did not finish.%s This run created:\n' "$C_YELLOW" "$C_OFF"
+        [ "$CREATED_CT" -eq 0 ] || printf '  * container %s        remove: pct stop %s; pct destroy %s --purge\n' "$CTID" "$CTID" "$CTID"
+        if [ -n "$CREATED_TOKEN" ]; then
+          printf '  * API token %s   remove: pveum user token remove %s %s\n' "$CREATED_TOKEN" "${CREATED_TOKEN%%!*}" "${CREATED_TOKEN#*!}"
+        fi
+        if [ -n "$CREATED_USER" ]; then
+          printf '  * user %s, role PocketPVE and its ACL on / (shared by every PocketPVE install;\n' "$CREATED_USER"
+          printf '    remove only if nothing else uses them: bash pve-setup.sh --remove)\n'
+        fi
+        [ "$ADDED_KEY" -eq 0 ] || printf '  * a line ending in "pocketpve-%s" in /root/.ssh/authorized_keys\n' "$CTID"
+        printf 'Nothing was removed automatically. Fix the problem and run the same command\n'
+        printf 'again with --ctid %s to continue, or remove the items above.\n' "$CTID"
+      } >&2
+    fi
+  fi
+  if [ -n "$WORK" ] && [ -d "$WORK" ]; then
+    rm -rf "$WORK"
+  fi
+}
+
+# --- arguments ----------------------------------------------------------------
+
+parse_args() {
+  local opt val
+  while [ $# -gt 0 ]; do
+    opt="$1"
+    case "$opt" in
+      --*=*) val="${opt#*=}"; opt="${opt%%=*}"; set -- "$opt" "$val" "${@:2}" ;;
+    esac
+    case "$opt" in
+      --ctid|--hostname|--cores|--memory|--disk|--storage|--template-storage|--bridge|--ip|--gateway|--port|--password|--pve-url|--ref|--local)
+        [ $# -ge 2 ] || die "$opt needs a value"
+        val="$2"
+        case "$opt" in
+          --ctid) CTID="$val"; CTID_GIVEN=1 ;;
+          --hostname) HOSTNAME_CT="$val" ;;
+          --cores) CORES="$val" ;;
+          --memory) MEMORY="$val" ;;
+          --disk) DISK="$val" ;;
+          --storage) STORAGE="$val" ;;
+          --template-storage) TEMPLATE_STORAGE="$val" ;;
+          --bridge) BRIDGE="$val" ;;
+          --ip) IP_CFG="$val" ;;
+          --gateway) GATEWAY="$val" ;;
+          --port) PORT="$val" ;;
+          --password) PASSWORD="$val" ;;
+          --pve-url) PVE_URL="$val"; PVE_URL_GIVEN=1 ;;
+          --ref) REF="$val" ;;
+          --local) LOCAL_SRC="$val" ;;
+        esac
+        shift 2
+        ;;
+      --root) TOKEN_MODE="root"; shift ;;
+      --strict) TOKEN_MODE="strict"; shift ;;
+      --ssh) SSH_MODE="yes"; shift ;;
+      --no-ssh) SSH_MODE="no"; shift ;;
+      --yes|-y) ASSUME_YES=1; shift ;;
+      --uninstall) ACTION="uninstall"; shift ;;
+      --help|-h) usage; exit 0 ;;
+      *) usage >&2; die "unknown option: $opt" ;;
+    esac
+  done
+}
+
+validate_settings() {
+  [[ "$CTID" =~ ^[1-9][0-9]{2,8}$ ]] || die "--ctid must be a number from 100 up"
+  [[ "$HOSTNAME_CT" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || die "--hostname must be a plain host name"
+  [[ "$CORES" =~ ^[1-9][0-9]?$ ]] || die "--cores must be a number"
+  [[ "$MEMORY" =~ ^[0-9]+$ ]] && [ "$MEMORY" -ge 512 ] || die "--memory must be at least 512 (MiB)"
+  [[ "$DISK" =~ ^[0-9]+$ ]] && [ "$DISK" -ge 4 ] || die "--disk must be at least 4 (GiB)"
+  [[ "$PORT" =~ ^[0-9]{1,5}$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port must be between 1 and 65535"
+  [[ "$BRIDGE" =~ ^[A-Za-z0-9._-]+$ ]] && [ -d "/sys/class/net/$BRIDGE" ] || die "bridge $BRIDGE does not exist on this host (--bridge)"
+  if [ "$IP_CFG" != "dhcp" ]; then
+    [[ "$IP_CFG" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || die "--ip must look like 192.0.2.50/24 (or dhcp)"
+    [ -z "$GATEWAY" ] || [[ "$GATEWAY" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "--gateway must be an IPv4 address"
+  fi
+  [ -n "$STORAGE" ] || die "no storage for containers found; pass --storage"
+  pvesm status --content rootdir 2>/dev/null | awk 'NR>1{print $1}' | grep -qxF "$STORAGE" \
+    || die "storage $STORAGE does not exist or does not hold containers (pvesm status --content rootdir)"
+  [ -n "$TEMPLATE_STORAGE" ] || die "no storage for templates found; pass --template-storage"
+  pvesm status --content vztmpl 2>/dev/null | awk 'NR>1{print $1}' | grep -qxF "$TEMPLATE_STORAGE" \
+    || die "storage $TEMPLATE_STORAGE does not exist or does not hold templates (pvesm status --content vztmpl)"
+  if [ -n "$PASSWORD" ]; then
+    env_safe "$PASSWORD" || die "the password must not contain spaces, quotes, backticks, #, \$ or backslashes"
+    [ "${#PASSWORD}" -ge 12 ] || die "the password must be at least 12 characters"
+  fi
+}
+
+# --- preflight ----------------------------------------------------------------
+
+preflight() {
+  [ "$(id -u)" -eq 0 ] || die "run this as root on the Proxmox VE host"
+  { [ -d /etc/pve ] && have pveversion; } || die "this is not a Proxmox VE host (no /etc/pve or pveversion). Run it in the Proxmox host shell."
+  local cmd
+  for cmd in pct pvesh pveum pveam pvesm perl curl openssl tar; do
+    have "$cmd" || die "$cmd not found on this host"
+  done
+  ok "$(pveversion | cut -d/ -f1-2)"
+}
+
+# Finds an existing container to upgrade, or decides the settings for a new one.
+choose_target() {
+  local found=() id
+  if [ "$CTID_GIVEN" -eq 1 ]; then
+    [[ "$CTID" =~ ^[0-9]+$ ]] || die "--ctid must be a number"
+    if ct_exists "$CTID"; then
+      ct_tagged "$CTID" || die "CT $CTID exists and was not made by this script (no \"$TAG\" tag). Pick a free --ctid."
+      UPGRADE=1
+    fi
+    return 0
+  fi
+  local conf
+  for conf in /etc/pve/lxc/*.conf; do
+    [ -f "$conf" ] || continue
+    id="${conf##*/}"
+    id="${id%.conf}"
+    if ct_tagged "$id"; then found+=("$id"); fi
+  done
+  if [ "${#found[@]}" -gt 1 ]; then
+    die "several containers are tagged \"$TAG\" (${found[*]}). Say which one with --ctid."
+  fi
+  if [ "${#found[@]}" -eq 1 ]; then
+    if [ "$ACTION" = "uninstall" ] || yes_no "PocketPVE is already in CT ${found[0]}. Upgrade it?" y; then
+      CTID="${found[0]}"
+      UPGRADE=1
+      return 0
+    fi
+    info "Creating another one. (Next time pass --ctid to choose directly.)"
+  fi
+  [ "$ACTION" = "install" ] || die "no container tagged \"$TAG\" found on this node; pass --ctid"
+  CTID="$(pvesh get /cluster/nextid </dev/null)"
+}
+
+detect_defaults() {
+  if [ -z "$STORAGE" ]; then
+    STORAGE="$(pvesm status --content rootdir 2>/dev/null | awk 'NR>1 && $3=="active"{print $1; exit}')"
+  fi
+  if [ -z "$TEMPLATE_STORAGE" ]; then
+    TEMPLATE_STORAGE="$(pvesm status --content vztmpl 2>/dev/null | awk 'NR>1 && $3=="active"{print $1; exit}')"
+  fi
+}
+
+bridge_ip() {
+  ip -4 -o addr show dev "$BRIDGE" scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1
+}
+
+resolve_pve_url() {
+  if [ -n "$PVE_URL" ]; then
+    PVE_URL="${PVE_URL%/}"
+    [[ "$PVE_URL" =~ ^https://([A-Za-z0-9._-]+)(:[0-9]+)?$ ]] || die "--pve-url must look like https://192.0.2.10:8006"
+    PVE_IP="${BASH_REMATCH[1]}"
+    return 0
+  fi
+  PVE_IP="$(bridge_ip)"
+  [ -n "$PVE_IP" ] || die "$BRIDGE has no IPv4 address on this host, so the container could not reach the API. Pass --pve-url https://<address>:8006"
+  PVE_URL="https://$PVE_IP:8006"
+}
+
+show_plan() {
+  local net="$IP_CFG"
+  [ "$net" = "dhcp" ] && net="DHCP"
+  [ -z "$GATEWAY" ] || net="$net via $GATEWAY"
+  cat <<EOF
+
+${C_BOLD}PocketPVE will be installed like this:${C_OFF}
+
+  Container    CT $CTID "$HOSTNAME_CT", unprivileged Debian, starts at boot
+  Resources    $CORES core, $MEMORY MiB memory, $DISK GiB disk on $TEMPLATE_STORAGE/$STORAGE (template/disk)
+  Network      $BRIDGE, $net
+  Proxmox API  $PVE_URL, token $(token_user)!pocketpve-$CTID ($(token_desc))
+  Login        $(if [ -n "$PASSWORD" ]; then echo "the password you chose"; else echo "a generated password, shown at the end"; fi)
+  Port         $PORT
+
+EOF
+}
+
+token_desc() {
+  case "$TOKEN_MODE" in
+    root) printf 'root: full rights' ;;
+    strict) printf 'least privilege, strict' ;;
+    *) printf 'least privilege' ;;
+  esac
+}
+
+edit_plan() {
+  local reply
+  ask CTID "Container ID" "$CTID"
+  ask HOSTNAME_CT "Host name" "$HOSTNAME_CT"
+  ask CORES "CPU cores" "$CORES"
+  ask MEMORY "Memory (MiB)" "$MEMORY"
+  ask DISK "Disk (GiB)" "$DISK"
+  ask STORAGE "Storage for the disk" "$STORAGE"
+  ask BRIDGE "Bridge" "$BRIDGE"
+  ask IP_CFG "Address: dhcp or a static one like 192.0.2.50/24" "$IP_CFG"
+  if [ "$IP_CFG" != "dhcp" ]; then
+    ask GATEWAY "Gateway" "$GATEWAY"
+  fi
+  ask PORT "Port" "$PORT"
+  ask reply "Token: least (recommended), strict or root" "$TOKEN_MODE"
+  case "$reply" in
+    least|strict|root) TOKEN_MODE="$reply" ;;
+    *) warn "unknown token kind \"$reply\": keeping $TOKEN_MODE" ;;
+  esac
+  ask_secret PASSWORD "Login password (hidden; Enter = generate one)"
+}
+
+confirm_plan() {
+  local reply
+  while true; do
+    validate_settings
+    if ct_exists "$CTID"; then
+      die "CT $CTID already exists. Pick a free --ctid."
+    fi
+    [ "$CTID_GIVEN" -eq 0 ] || pvesh get /cluster/nextid --vmid "$CTID" >/dev/null 2>&1 </dev/null \
+      || die "ID $CTID is in use (a VM or a container on another node)."
+    resolve_pve_url
+    show_plan
+    if ! can_prompt; then
+      [ "$ASSUME_YES" -eq 1 ] || die "no terminal to ask questions on. Pass --yes to accept these settings."
+      return 0
+    fi
+    printf '%sEnter%s to install, %se%s to change these, Ctrl-C to cancel: ' "$C_BOLD" "$C_OFF" "$C_BOLD" "$C_OFF" >/dev/tty
+    IFS= read -r reply </dev/tty || true
+    case "$reply" in
+      "") return 0 ;;
+      e|E) PVE_URL=""; CTID_GIVEN=1; edit_plan ;;
+      *) ;;
+    esac
+  done
+}
+
+ask_ssh() {
+  [ -z "$SSH_MODE" ] || return 0
+  SSH_MODE="no"
+  can_prompt || return 0
+  cat >/dev/tty <<EOF
+
+${C_BOLD}Optional: SSH from PocketPVE to this host${C_OFF}
+PocketPVE can show temperatures and open a real root shell on this node over SSH.
+That means adding PocketPVE's key to /root/.ssh/authorized_keys here: ${C_YELLOW}anyone
+with the PocketPVE password then has root on this host${C_OFF}, whatever the token allows.
+You can turn it on later (docs/install.md, "SSH features").
+EOF
+  if yes_no "Enable root SSH for PocketPVE?" n; then
+    SSH_MODE="yes"
+  fi
+}
+
+# --- sources --------------------------------------------------------------------
+
+fetch() {
+  local url="https://raw.githubusercontent.com/$REPO/$REF/$1" auth=()
+  [ -z "${GITHUB_TOKEN:-}" ] || auth=(-H "Authorization: token $GITHUB_TOKEN")
+  curl -fsSL "${auth[@]}" -o "$2" "$url" </dev/null || die "could not download $url"
+}
+
+get_sources() {
+  local top
+  if [ -n "$LOCAL_SRC" ]; then
+    if [ -d "$LOCAL_SRC" ]; then
+      top="$LOCAL_SRC"
+      SOURCE_TGZ="$WORK/source.tar.gz"
+      tar -C "$LOCAL_SRC" --exclude=node_modules --exclude=./dist --exclude=./.git \
+        --exclude='./.env*' --exclude=./data --exclude=./shots -czf "$SOURCE_TGZ" .
+    elif [ -f "$LOCAL_SRC" ]; then
+      mkdir -p "$WORK/src"
+      tar -C "$WORK/src" -xf "$LOCAL_SRC" --no-same-owner || die "--local $LOCAL_SRC is not a tarball tar can read"
+      top="$WORK/src"
+      [ -f "$top/package.json" ] || top="$(find "$WORK/src" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+      SOURCE_TGZ="$LOCAL_SRC"
+    else
+      die "--local $LOCAL_SRC is neither a directory nor a file"
+    fi
+    [ -f "$top/install.sh" ] && [ -f "$top/scripts/pve-setup.sh" ] \
+      || die "--local $LOCAL_SRC does not look like PocketPVE (install.sh or scripts/pve-setup.sh missing)"
+    cp "$top/install.sh" "$WORK/install.sh"
+    cp "$top/scripts/pve-setup.sh" "$WORK/pve-setup.sh"
+    ok "Source: $LOCAL_SRC"
+  elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/pve-setup.sh" ] && [ -f "$SCRIPT_DIR/../install.sh" ]; then
+    # Run from a checkout: use its scripts; install.sh still downloads the app at --ref.
+    cp "$SCRIPT_DIR/pve-setup.sh" "$WORK/pve-setup.sh"
+    cp "$SCRIPT_DIR/../install.sh" "$WORK/install.sh"
+    ok "Scripts from $SCRIPT_DIR/..; app from github.com/$REPO at $REF"
+  else
+    fetch scripts/pve-setup.sh "$WORK/pve-setup.sh"
+    fetch install.sh "$WORK/install.sh"
+    ok "Source: github.com/$REPO at $REF"
+  fi
+  SETUP_SH="$WORK/pve-setup.sh"
+  INSTALL_SH="$WORK/install.sh"
+  { bash -n "$SETUP_SH" && bash -n "$INSTALL_SH"; } || die "the downloaded scripts are damaged"
+}
+
+# --- container --------------------------------------------------------------------
+
+find_template() {
+  local arch os list
+  arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
+  list="$(pveam list "$TEMPLATE_STORAGE" 2>/dev/null </dev/null | awk 'NR>1{print $1}')"
+  for os in debian-13 debian-12; do
+    TEMPLATE="$(grep -E "/${os}-standard_[^/]*_${arch}\.tar\.(zst|gz|xz)$" <<<"$list" | sort -V | tail -n 1 || true)"
+    if [ -n "$TEMPLATE" ]; then
+      ok "Template $TEMPLATE"
+      return 0
+    fi
+  done
+  info "Downloading the Debian template (pveam)"
+  pveam update >/dev/null 2>&1 </dev/null || warn "pveam update failed; trying the cached list"
+  list="$(pveam available --section system 2>/dev/null </dev/null | awk '{print $2}')"
+  local name=""
+  for os in debian-13 debian-12; do
+    name="$(grep -E "^${os}-standard_.*_${arch}\.tar\.(zst|gz|xz)$" <<<"$list" | sort -V | tail -n 1 || true)"
+    [ -z "$name" ] || break
+  done
+  [ -n "$name" ] || die "no Debian 12/13 template for $arch in 'pveam available'"
+  pveam download "$TEMPLATE_STORAGE" "$name" >"$LOG" 2>&1 </dev/null || { tail -n 20 "$LOG" >&2; die "pveam download $name failed"; }
+  TEMPLATE="$TEMPLATE_STORAGE:vztmpl/$name"
+  ok "Template $TEMPLATE downloaded"
+}
+
+create_ct() {
+  local net="name=eth0,bridge=$BRIDGE,ip=$IP_CFG" desc
+  [ "$IP_CFG" = "dhcp" ] || [ -z "$GATEWAY" ] || net="$net,gw=$GATEWAY"
+  desc="PocketPVE, installed by scripts/pve-install.sh.
+API token: $(token_user)!pocketpve-$CTID
+Upgrade: run pve-install.sh again. Remove: pve-install.sh --uninstall --ctid $CTID"
+  info "Creating CT $CTID"
+  # Debian 12/13 runs fine unprivileged without nesting (see docs/install.md), so it stays off.
+  if ! pct create "$CTID" "$TEMPLATE" \
+      --hostname "$HOSTNAME_CT" --cores "$CORES" --memory "$MEMORY" --swap "$SWAP" \
+      --rootfs "$STORAGE:$DISK" --net0 "$net" --unprivileged 1 --onboot 1 \
+      --timezone host --tags "$TAG" --description "$desc" >"$LOG" 2>&1 </dev/null; then
+    tail -n 20 "$LOG" >&2
+    ct_exists "$CTID" && CREATED_CT=1
+    die "pct create failed"
+  fi
+  CREATED_CT=1
+  grep -i 'warn' "$LOG" | sed 's/^/    /' >&2 || true
+  pct start "$CTID" </dev/null
+  ok "CT $CTID created and started"
+}
+
+wait_for_network() {
+  local _
+  if ! ct_running "$CTID"; then
+    pct start "$CTID" </dev/null
+  fi
+  for _ in $(seq 1 60); do
+    CT_IP="$(pct exec "$CTID" -- ip -4 -o addr show scope global </dev/null 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)"
+    if [ -n "$CT_IP" ] && pct exec "$CTID" -- getent hosts deb.debian.org </dev/null >/dev/null 2>&1; then
+      ok "Container address $CT_IP"
+      return 0
+    fi
+    sleep 2
+  done
+  [ -n "$CT_IP" ] || die "CT $CTID got no IPv4 address in 2 minutes (DHCP on $BRIDGE?)"
+  die "CT $CTID ($CT_IP) cannot resolve deb.debian.org: check its DNS and internet access"
+}
+
+# --- token ----------------------------------------------------------------------------
+
+create_token() {
+  local user name out err args=()
+  user="$(token_user)"
+  name="pocketpve-$CTID"
+  if token_exists "$user!$name"; then
+    die "the API token $user!$name already exists. It is left alone: delete it if it is
+       left over from an old install (pveum user token remove $user $name), or pick another --ctid."
+  fi
+  if [ "$TOKEN_MODE" != "root" ] && ! user_exists "$user"; then
+    CREATED_USER="$user"
+  fi
+  case "$TOKEN_MODE" in
+    root) args=(--root) ;;
+    strict) args=(--strict) ;;
+  esac
+  out="$WORK/setup.out"
+  err="$WORK/setup.err"
+  if ! bash "$SETUP_SH" "${args[@]}" --token-name "$name" >"$out" 2>"$err" </dev/null; then
+    cat "$err" >&2
+    die "pve-setup.sh failed"
+  fi
+  sed -n 's/^==> /    /p' "$err"
+  TOKEN_ID="$(sed -n 's/^PVE_TOKEN_ID=//p' "$out")"
+  TOKEN_SECRET="$(sed -n 's/^PVE_TOKEN_SECRET=//p' "$out")"
+  FINGERPRINT="$(sed -n 's/^PVE_FINGERPRINT=//p' "$out")"
+  rm -f "$out"
+  [ "$TOKEN_ID" = "$user!$name" ] || die "pve-setup.sh did not report the token $user!$name"
+  case "$TOKEN_SECRET" in
+    ""|"<"*) die "pve-setup.sh did not return a new secret for $TOKEN_ID" ;;
+  esac
+  CREATED_TOKEN="$TOKEN_ID"
+  case "$FINGERPRINT" in "<"*) FINGERPRINT="" ;; esac
+  [ -n "$FINGERPRINT" ] || die "could not read this host's certificate fingerprint (openssl)"
+  ok "Token $TOKEN_ID"
+}
+
+# --- install inside the container -----------------------------------------------------
+
+run_install() {
+  local args=(--yes) env_file="$WORK/install.env"
+  if [ -n "$LOCAL_SRC" ]; then
+    pct push "$CTID" "$SOURCE_TGZ" /root/pocketpve-source.tar.gz </dev/null
+    args+=(--local /root/pocketpve-source.tar.gz)
+  else
+    args+=(--ref "$REF")
+  fi
+  pct push "$CTID" "$INSTALL_SH" /root/pocketpve-install.sh </dev/null
+  (
+    umask 077
+    : >"$env_file"
+    if [ "$UPGRADE" -eq 0 ]; then
+      {
+        printf 'PVE_URL=%s\n' "$PVE_URL"
+        printf 'PVE_TOKEN_ID=%s\n' "$TOKEN_ID"
+        printf 'PVE_TOKEN_SECRET=%s\n' "$TOKEN_SECRET"
+        printf 'PVE_FINGERPRINT=%s\n' "$FINGERPRINT"
+        printf 'APP_PASSWORD=%s\n' "$PASSWORD"
+        printf 'PORT=%s\n' "$PORT"
+        printf 'POCKETPVE_LISTEN=0.0.0.0\n'
+      } >"$env_file"
+    fi
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+      printf 'GITHUB_TOKEN=%s\n' "$GITHUB_TOKEN" >>"$env_file"
+    fi
+  )
+  # Secrets travel in a mode-600 file, never on a command line.
+  pct push "$CTID" "$env_file" /root/.pocketpve-install.env --perms 0600 </dev/null
+  rm -f "$env_file"
+
+  info "Running install.sh in CT $CTID (Node.js, dependencies and build: a few minutes)"
+  # shellcheck disable=SC2016
+  if ! pct exec "$CTID" -- bash -c '
+        set -a; . /root/.pocketpve-install.env; set +a
+        rm -f /root/.pocketpve-install.env
+        bash /root/pocketpve-install.sh "$@"
+        rc=$?
+        rm -f /root/pocketpve-install.sh /root/pocketpve-source.tar.gz
+        exit $rc' _ "${args[@]}" </dev/null 2>&1 | tee "$LOG" | show_progress; then
+    printf '\n%sinstall.sh failed in CT %s. Its last lines:%s\n' "$C_RED" "$CTID" "$C_OFF" >&2
+    tail -n 30 "$LOG" >&2
+    die "the install inside CT $CTID failed. Log in with: pct enter $CTID"
+  fi
+  ok "PocketPVE installed in CT $CTID"
+}
+
+# Shows install.sh's steps, results and warnings, not its closing summary.
+show_progress() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      "==> "*) printf '    %s\n' "${line#==> }" ;;
+      "    ok  "*|*"warning:"*) printf '      %s\n' "${line#    }" ;;
+    esac
+  done
+}
+
+# --- SSH ------------------------------------------------------------------------------------
+
+setup_ssh() {
+  local pub key_line ak="/root/.ssh/authorized_keys" kh="$WORK/known_hosts" f
+  step "SSH from PocketPVE to this host"
+  pub="$(ct cat "$APP_DIR/data/.ssh/id_ed25519.pub" 2>/dev/null || true)"
+  [[ "$pub" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+ ]] || die "no SSH key found in CT $CTID ($APP_DIR/data/.ssh/id_ed25519.pub)"
+  key_line="$(awk '{print $1, $2}' <<<"$pub") pocketpve-$CTID (PocketPVE in CT $CTID: root SSH for the host shell and temperatures)"
+  mkdir -p /root/.ssh
+  chmod 700 /root/.ssh
+  if [ -f "$ak" ] && grep -qF "$(awk '{print $2}' <<<"$pub")" "$ak"; then
+    ok "Key already in $ak"
+  else
+    if [ -s "$ak" ] && [ -n "$(tail -c 1 "$ak")" ]; then
+      printf '\n' >>"$ak"
+    fi
+    printf '%s\n' "$key_line" >>"$ak"
+    ADDED_KEY=1
+    ok "Key added to $ak (comment: pocketpve-$CTID)"
+  fi
+
+  # The host's own keys, so the container never has to trust the first connection.
+  : >"$kh"
+  for f in /etc/ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ecdsa_key.pub /etc/ssh/ssh_host_rsa_key.pub; do
+    [ -r "$f" ] && printf '%s %s\n' "$PVE_IP" "$(awk '{print $1, $2}' "$f")" >>"$kh"
+  done
+  [ -s "$kh" ] || die "no SSH host keys found in /etc/ssh"
+  pct push "$CTID" "$kh" /root/.pocketpve-known_hosts </dev/null
+  # shellcheck disable=SC2016
+  ct bash -c '
+    d="$1/data/.ssh"; f="$d/known_hosts"; touch "$f"
+    while IFS= read -r l; do grep -qxF "$l" "$f" || printf "%s\n" "$l" >>"$f"; done </root/.pocketpve-known_hosts
+    rm -f /root/.pocketpve-known_hosts
+    chown pocketpve:pocketpve "$f"; chmod 600 "$f"
+    if grep -q "^SSH_TARGET=" "$1/.env"; then
+      [ "$(sed -n "s/^SSH_TARGET=//p" "$1/.env" | head -n 1)" = "$2" ] || echo "other"
+    else
+      printf "SSH_TARGET=%s\n" "$2" >>"$1/.env"
+      echo "added"
+    fi' _ "$APP_DIR" "root@$PVE_IP" >"$WORK/ssh.out"
+  case "$(cat "$WORK/ssh.out")" in
+    added) ok "SSH_TARGET=root@$PVE_IP" ;;
+    other) warn "$APP_DIR/.env already has a different SSH_TARGET; left as it is" ;;
+    *) ok "SSH_TARGET already set" ;;
+  esac
+  ok "Host keys of $PVE_IP recorded in $APP_DIR/data/.ssh/known_hosts"
+  ct systemctl restart pocketpve
+  if ct runuser -u pocketpve -- env HOME="$APP_DIR/data" ssh -o BatchMode=yes -o ConnectTimeout=10 \
+      "root@$PVE_IP" true >/dev/null 2>&1; then
+    ok "The service user can log in to this host over SSH"
+  else
+    warn "A test SSH login from CT $CTID to root@$PVE_IP failed. Check sshd on this host"
+    warn "(PermitRootLogin must allow keys) and docs/install.md, \"SSH features\"."
+  fi
+  SSH_DONE=1
+}
+
+# --- finish ---------------------------------------------------------------------------------
+
+wait_app() {
+  local _
+  for _ in $(seq 1 30); do
+    if curl -fsS -m 3 "http://$CT_IP:$PORT/api/health" 2>/dev/null </dev/null | grep -q '"ok":true'; then
+      ok "http://$CT_IP:$PORT answers from this host"
+      return 0
+    fi
+    sleep 1
+  done
+  warn "http://$CT_IP:$PORT does not answer from this host (a firewall?). Check: pct exec $CTID -- systemctl status pocketpve"
+}
+
+summary() {
+  local url="http://$CT_IP:$PORT" line="=============================================================================="
+  local token_line ssh_line
+  token_line="${TOKEN_ID:-$(ct_token)}"
+  if [ "$SSH_DONE" -eq 1 ]; then
+    ssh_line="on: root@$PVE_IP (anyone with the password has root on this host)"
+  elif ct grep -q '^SSH_TARGET=' "$APP_DIR/.env" 2>/dev/null; then
+    ssh_line="on (unchanged)"
+  else
+    ssh_line="off (enable later: re-run with --ssh)"
+  fi
+  printf '\n%s%s%s\n' "$C_GREEN" "$line" "$C_OFF"
+  if [ "$UPGRADE" -eq 1 ]; then
+    printf '  %sPocketPVE is upgraded%s\n' "$C_BOLD" "$C_OFF"
+  else
+    printf '  %sPocketPVE is ready%s\n' "$C_BOLD" "$C_OFF"
+  fi
+  printf '%s%s%s\n' "$C_GREEN" "$line" "$C_OFF"
+  printf '  Open        %s%s%s\n' "$C_BOLD" "$url" "$C_OFF"
+  if [ "$UPGRADE" -eq 1 ]; then
+    printf '  Password    unchanged (APP_PASSWORD in %s/.env in the container)\n' "$APP_DIR"
+  elif [ "$PASSWORD_GENERATED" -eq 1 ]; then
+    printf '  Password    %s%s%s   (shown only now: save it)\n' "$C_BOLD" "$PASSWORD" "$C_OFF"
+  else
+    printf '  Password    the one you chose\n'
+  fi
+  printf '  Container   CT %s (%s), starts at boot\n' "$CTID" "$(pct config "$CTID" </dev/null | sed -n 's/^hostname: //p')"
+  printf '  API token   %s\n' "$token_line"
+  printf '  SSH         %s\n' "$ssh_line"
+  printf '%s%s%s\n' "$C_GREEN" "$line" "$C_OFF"
+  cat <<EOF
+
+${C_BOLD}Next: HTTPS${C_OFF}, needed to install the app on your phone. With Tailscale in the container:
+
+  pct set $CTID --dev0 /dev/net/tun && pct reboot $CTID
+  pct enter $CTID
+  curl -fsSL https://tailscale.com/install.sh | sh && tailscale up
+  tailscale serve --bg $PORT        # then open https://$(pct config "$CTID" </dev/null | sed -n 's/^hostname: //p').<tailnet>.ts.net
+  echo 'APP_ALLOWED_HOSTS=<that name>' >> $APP_DIR/.env && systemctl restart pocketpve
+
+Other ways (Caddy, Nginx Proxy Manager): docs/install.md, "Step 3: HTTPS and your phone".
+
+${C_BOLD}Upgrade${C_OFF}    run the same command again on this host (it finds CT $CTID by its tag),
+           or inside the container: bash install.sh (keeps $APP_DIR/.env)
+${C_BOLD}Remove${C_OFF}     run this script with --uninstall --ctid $CTID, or by hand:
+             pct stop $CTID; pct destroy $CTID --purge
+             pveum user token remove ${token_line%%!*} ${token_line#*!}
+EOF
+  if [ "$SSH_DONE" -eq 1 ] || [ "$ssh_line" = "on (unchanged)" ]; then
+    printf '             and delete the line ending in "pocketpve-%s" from /root/.ssh/authorized_keys\n' "$CTID"
+  fi
+}
+
+# The token recorded in the container's description by this script, if any.
+ct_token() {
+  pct config "$CTID" </dev/null 2>/dev/null | sed -n 's/^description: //p' | sed 's/%0A/\n/g; s/%3A/:/g' \
+    | sed -n 's/^API token: *\([^[:space:]]*\).*/\1/p' | head -n 1
+}
+
+# --- uninstall ------------------------------------------------------------------------------
+
+uninstall() {
+  local token ak="/root/.ssh/authorized_keys" real tmp
+  [ "$UPGRADE" -eq 1 ] || die "CT $CTID does not exist"
+  token="$(ct_token)"
+  # Only a token this script names: <user>!pocketpve-<ctid>.
+  [[ "$token" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+!pocketpve-$CTID$ ]] || token=""
+  cat <<EOF
+
+This removes:
+  * CT $CTID ($(pct config "$CTID" </dev/null | sed -n 's/^hostname: //p')) and its disks
+  * the API token ${token:-(none recorded for this container)}
+  * lines ending in "pocketpve-$CTID" in $ak, if any
+The user pocketpve@pve and the role PocketPVE stay (other installs may use them).
+EOF
+  if [ "$ASSUME_YES" -eq 0 ]; then
+    can_prompt || die "no terminal to confirm on. Pass --yes."
+    yes_no "Remove PocketPVE in CT $CTID?" n || die "Nothing was removed."
+  fi
+  if ct_running "$CTID"; then
+    pct stop "$CTID" </dev/null
+  fi
+  pct destroy "$CTID" --purge </dev/null >/dev/null
+  ok "CT $CTID destroyed"
+  if [ -n "$token" ] && token_exists "$token"; then
+    pveum user token remove "${token%%!*}" "${token#*!}" </dev/null >/dev/null
+    ok "Token $token removed"
+  fi
+  if [ -f "$ak" ] && grep -q " pocketpve-$CTID (PocketPVE" "$ak"; then
+    # /root/.ssh/authorized_keys is a link into /etc/pve on Proxmox: rewrite in place.
+    real="$(readlink -f "$ak")"
+    tmp="$WORK/ak"
+    grep -v " pocketpve-$CTID (PocketPVE" "$real" >"$tmp" || true
+    cat "$tmp" >"$real"
+    ok "SSH key removed from $ak"
+  fi
+  printf '\n%sPocketPVE in CT %s is removed.%s\n' "$C_GREEN" "$CTID" "$C_OFF"
+}
+
+# --- main -------------------------------------------------------------------------------------
+
+main() {
+  local src="${BASH_SOURCE[0]:-}"
+  if [ -n "$src" ] && [ -f "$src" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "$src")" && pwd)"
+  fi
+  parse_args "$@"
+  umask 022
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/pocketpve-pve-install.XXXXXX")"
+  LOG="$WORK/command.log"
+  trap on_exit EXIT
+
+  printf '%sPocketPVE installer for the Proxmox VE host%s\n' "$C_BOLD" "$C_OFF"
+  step "Checking this host"
+  preflight
+  choose_target
+
+  if [ "$ACTION" = "uninstall" ]; then
+    uninstall
+    FINISHED=1
+    return 0
+  fi
+
+  if [ "$UPGRADE" -eq 1 ]; then
+    step "Upgrading PocketPVE in CT $CTID"
+    resolve_pve_url
+    get_sources
+    wait_for_network
+    ct test -f "$APP_DIR/.pocketpve-install" \
+      || die "CT $CTID has no PocketPVE install in $APP_DIR. Remove it, or pick another --ctid for a new one."
+    PORT="$(ct sed -n 's/^PORT=//p' "$APP_DIR/.env" | head -n 1)"
+    PORT="${PORT:-8600}"
+    if [ "$PVE_URL_GIVEN" -eq 0 ]; then
+      # The address the install already uses (it matters for --ssh).
+      local url
+      url="$(ct sed -n 's/^PVE_URL=//p' "$APP_DIR/.env" | head -n 1)"
+      if [[ "$url" =~ ^https://([A-Za-z0-9._-]+)(:[0-9]+)?$ ]]; then
+        PVE_URL="$url"
+        PVE_IP="${BASH_REMATCH[1]}"
+      fi
+    fi
+    run_install
+  else
+    detect_defaults
+    confirm_plan
+    ask_ssh
+    if [ -z "$PASSWORD" ]; then
+      PASSWORD="$(gen_password)"
+      PASSWORD_GENERATED=1
+    fi
+    step "Getting the install scripts"
+    get_sources
+    step "Container"
+    if token_exists "$(token_user)!pocketpve-$CTID"; then
+      die "the API token $(token_user)!pocketpve-$CTID already exists. It is left alone: delete it
+       if it is left over from an old install, or pick another --ctid."
+    fi
+    find_template
+    create_ct
+    wait_for_network
+    step "API token"
+    create_token
+    step "Installing PocketPVE"
+    run_install
+  fi
+  if [ "$SSH_MODE" = "yes" ]; then
+    setup_ssh
+  fi
+  wait_app
+  FINISHED=1
+  summary
+}
+
+main "$@"

@@ -253,6 +253,9 @@ plenty), then run this installer inside it:
        curl -fsSL https://raw.githubusercontent.com/${DEFAULT_REPO}/main/install.sh | bash
 
 What does belong on this host is the token setup:  bash scripts/pve-setup.sh
+
+Or let one command on this host do all of it (token, container and install):
+  bash -c "\$(curl -fsSL https://raw.githubusercontent.com/${DEFAULT_REPO}/main/scripts/pve-install.sh)"
 EOF
     exit 1
   fi
