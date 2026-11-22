@@ -116,6 +116,29 @@ on your network holds the API token and serves an installable app.
 - OpenID Connect sign-in with subject, e-mail or group allow-lists, and `OIDC_ONLY`.
 - A server-enforced app lock after 1 to 60 minutes in the background or idle.
 
+### AI agents and bots
+
+- Agent tokens (Settings > Agents) let an LLM agent or a bot use your hosts without a
+  Proxmox credential. Each token has a scope (`read`, `operate` or `admin`) and optional
+  limits: an expiry, a list of hosts, a list of guests by VMID or tag, and a rate limit
+  (default 60 requests a minute). The token is shown once; only a keyed hash is kept, in
+  `DATA_DIR/agents.json` (mode 600).
+- An MCP server at `POST /api/mcp` (Streamable HTTP, stateless) for Claude Code, Claude
+  Desktop and other MCP clients, with tools for hosts, guests, metrics, tasks, alerts,
+  power actions, snapshots, backups, storage and nodes. The same token works on the REST
+  API with `Authorization: Bearer`, on an allowlist of routes.
+- Approvals: risky actions (stop, shutdown, reboot, delete, restore, rollback, network,
+  firewall and host power by default, set per token) wait for you. Your phone and every
+  notification channel get the request; approving runs it once, exactly as it was sent,
+  through every guard again. Requests expire after 15 minutes by default and a server
+  restart drops them.
+- Tokens pass the same guards as the app (`READ_ONLY`, `PROTECTED_VMIDS`, the
+  management-interface guard, no `access/*` writes) and can never open a console or shell,
+  run a command, or reach sign-in, security settings or other tokens, at any scope.
+- Creating a token, or widening one, needs a passkey or the password verified in the last
+  5 minutes, and sends a notification. Everything an agent does, and every approval,
+  denial and token change, is in the activity log under the token's name.
+
 ### The app
 
 - Installs to the home screen on iOS and Android; light and dark, nine colour themes,
@@ -136,5 +159,5 @@ on your network holds the API token and serves an installable app.
 - `install.sh` for Debian and Ubuntu (a hardened systemd service or Docker Compose), a
   container image, `docker-compose.yml` and a systemd user unit.
 - Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
-  [features](docs/features.md), [installing with an AI agent](docs/install-with-agent.md)
-  and the [app API](docs/app-api.md).
+  [features](docs/features.md), [installing with an AI agent](docs/install-with-agent.md),
+  [AI agents and bots](docs/agents.md) and the [app API](docs/app-api.md).
