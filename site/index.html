@@ -609,12 +609,11 @@
       <h2 id="install-title">One command, or three steps.</h2>
       <p class="lede">Run it anywhere on your network that can reach the Proxmox API on port 8006: a container, a small VM, or the box next to it.</p>
     </div>
+    <div class="install-body">
     <div class="quick-install">
-      <div class="quick-copy">
-        <p class="quick-label">Easiest</p>
-        <h3>One command on the Proxmox host</h3>
-        <p>Paste it into the host's shell as root. It creates a small Debian container (1 core, 1 GiB of memory, 6 GiB of disk), makes a least-privilege API token just for it, installs PocketPVE inside and prints the address and a generated password. Nothing runs on the host itself.</p>
-      </div>
+      <p class="quick-label">Easiest</p>
+      <h3>One command on the Proxmox host</h3>
+      <p>Paste it into the host's shell as root. It creates a small Debian container (1 core, 1 GiB of memory, 6 GiB of disk), makes a least-privilege API token just for it, installs PocketPVE inside and prints the address and a generated password. Nothing runs on the host itself.</p>
       <div class="code"><pre><code data-cmd="pve-install">bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"</code></pre></div>
       <ul class="quick-notes">
         <li>Shows its plan first; press Enter to accept or <code>e</code> to change it.</li>
@@ -663,6 +662,7 @@ pnpm start</code></pre></div>
         <p>Put HTTPS in front of it (Tailscale Serve is the shortest route), open the address, sign in, and choose <b>Add to Home Screen</b>. It then opens full screen like any other app.</p>
         <p><a class="more" href="install/">Read the full installation guide <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></p>
       </div>
+    </div>
     </div>
   </div>
 </section>
