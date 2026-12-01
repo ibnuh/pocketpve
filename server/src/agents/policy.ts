@@ -98,7 +98,7 @@ const ACTIONS: Record<string, ActionPolicy> = {
 };
 
 /** The scope and approval kind of an action; anything unlisted is an admin "config" change. */
-export const actionPolicy = (action: string): ActionPolicy => ACTIONS[action] ?? admin("config");
+export const actionPolicy = (action: string): ActionPolicy => (Object.hasOwn(ACTIONS, action) ? ACTIONS[action]! : admin("config"));
 
 /** Whether a token's policy makes this action wait for the owner. */
 export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: string): boolean => policy[actionPolicy(action).key] !== false;

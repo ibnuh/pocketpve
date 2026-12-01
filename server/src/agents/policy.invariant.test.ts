@@ -279,10 +279,10 @@ describe("token settings lattice", () => {
     expect(actionPolicy("guest.no-such-thing")).toEqual({ scope: "admin", key: "config" });
     expect(needsApproval(DEFAULT_APPROVAL, "guest.no-such-thing")).toBe(true);
   });
-  // A7b: ACTIONS is a plain object literal, so `ACTIONS[action] ?? ...` finds Object.prototype
+  // A7b: ACTIONS is a plain object literal, so `ACTIONS[action] ?? ...` found Object.prototype
   // members. Shrunk inputs: "toString", "__proto__". Latent: no caller builds such a name
   // today, and the result still fails closed (scope undefined -> scopeAllows false).
-  it.fails("A7b: actionPolicy gives a known scope for any string, prototype names included (COUNTEREXAMPLE)", () => {
+  it("A7b: actionPolicy gives a known scope for any string, prototype names included (was a counterexample)", () => {
     expect(SCOPES).toContain(actionPolicy("__proto__").scope);
   });
   it("A8: every guest-config path a read token may GET is on the read list in any letter case", () => {
