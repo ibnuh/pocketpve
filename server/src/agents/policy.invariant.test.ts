@@ -1,0 +1,265 @@
+// Invariants of agent-token policy (docs/invariants.md, rows A1-A8).
+import type { IncomingMessage } from "node:http";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { createApp } from "../app.ts";
+import { loadConfig } from "../config.ts";
+import { createHostRegistry, makeHost } from "../hosts.ts";
+import type { Pve } from "../pve.ts";
+import { guardDecision } from "../pvepath.ts";
+import { unavailable } from "../reboot.ts";
+import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, type Scope } from "./policy.ts";
+import { DEFAULT_APPROVAL } from "./policy.ts";
+import { AgentStore, widens, type TokenSettings } from "./tokens.ts";
+
+const numRuns = Number(process.env.FC_RUNS) || 100;
+
+describe("guestTargets vs guardDecision", () => {
+  /**
+   * The two guards answer the same question ("which guests does this request change?") for
+   * PROTECTED_VMIDS and for a token's guest limit. Wherever guardDecision refuses because of
+   * guest X (refused with [X], allowed with an unrelated [Z]), a token limited to other guests
+   * must be refused too: guestTargets has to be "unknown" or include X.
+   */
+  const covers = (method: string, segments: readonly string[], params: Record<string, string>, x: number) => {
+    const t = guestTargets(method, segments, params);
+    return t.kind === "unknown" || (t.kind === "guests" && t.vmids.includes(x));
+  };
+  const becauseOf = (method: string, segments: readonly string[], params: Record<string, string>, x: number) =>
+    guardDecision({ method, segments: [...segments], body: params, readOnly: false, protectedVmids: [x] }) !== null &&
+    guardDecision({ method, segments: [...segments], body: params, readOnly: false, protectedVmids: [999_999] }) === null;
+
+  // A1, minimal counterexample 1: moving a disk into another guest.
+  it.fails("A1: a disk move into guest 102 from guest 101 is seen as touching 102 (COUNTEREXAMPLE)", () => {
+    const segments = ["nodes", "pve", "qemu", "101", "move_disk"];
+    const params = { disk: "scsi1", "target-vmid": "102" };
+    expect(becauseOf("POST", segments, params, 102)).toBe(true); // guardDecision sees guest 102
+    expect(guestTargets("POST", segments, params)).toEqual({ kind: "guests", vmids: [101] }); // ...guestTargets does not
+    expect(covers("POST", segments, params, 102)).toBe(true); // fails: a token limited to 101 may change 102
+  });
+
+  // A1, minimal counterexample 2: attaching another guest's disk.
+  it.fails("A1: attaching guest 102's disk to guest 101 is seen as touching 102 (COUNTEREXAMPLE)", () => {
+    const segments = ["nodes", "pve", "qemu", "101", "config"];
+    const params = { scsi1: "local-lvm:vm-102-disk-0" };
+    expect(becauseOf("PUT", segments, params, 102)).toBe(true);
+    expect(covers("PUT", segments, params, 102)).toBe(true); // fails
+  });
+
+  // A1, minimal counterexample 3 (found by the property below before disk keys were excluded).
+  it.fails("A1: creating guest 101 with guest 102's disk is seen as touching 102 (COUNTEREXAMPLE)", () => {
+    const params = { vmid: "101", rootfs: "local-lvm:vm-102-disk-0" };
+    expect(becauseOf("POST", ["nodes", "pve", "qemu"], params, 102)).toBe(true);
+    expect(covers("POST", ["nodes", "pve", "qemu"], params, 102)).toBe(true); // fails
+  });
+
+  it("A1 (differential, routes outside nodes/<n>/(qemu|lxc)/<id>, disk keys excluded): guestTargets covers every guest guardDecision refuses for", () => {
+    const segs = fc.constantFrom(
+      ["nodes", "pve", "qemu"], ["nodes", "pve", "lxc"], ["nodes", "pve", "vzdump"],
+      ["nodes", "pve", "storage", "local-lvm", "content", "local-lvm:vm-102-disk-0"],
+      ["nodes", "pve", "storage", "local", "content", "local:backup", "vzdump-lxc-102-2024.tar.zst"],
+    );
+    const params = fc.dictionary(
+      fc.constantFrom("vmid", "mode", "remove", "all", "pool", "exclude", "target"),
+      fc.constantFrom("101", "102", "101,102", "local-lvm:vm-102-disk-0", "snapshot", "0", "1"),
+      { maxKeys: 3 },
+    );
+    fc.assert(
+      fc.property(fc.constantFrom("POST", "PUT", "DELETE"), segs, params, (method, segments, p) => {
+        if (becauseOf(method, segments, p, 102)) expect(covers(method, segments, p, 102)).toBe(true);
+      }),
+      { numRuns },
+    );
+  });
+});
+
+describe("A1 end to end", () => {
+  /** The full app with a mock Proxmox client; an admin token limited to guest 101 whose
+   *  "config" actions do not wait for approval. Returns the writes Proxmox received. */
+  async function run(method: string, path: string, body: unknown) {
+    const config = loadConfig({
+      PVE_URL: "https://pve.test:8006",
+      PVE_TOKEN_ID: "root@pam!test",
+      PVE_TOKEN_SECRET: "secret",
+      APP_PASSWORD: "correct horse battery",
+      SESSION_SECRET: "0123456789abcdef".repeat(3),
+    });
+    const writes: string[] = [];
+    const pve: Pve = {
+      request: async (m, p, o) => {
+        if (m !== "GET") writes.push(`${m} ${p} [${o?.form ?? ""}]`);
+        return { status: 200, data: m === "GET" ? [] : "UPID:pve:0:0:0:qmmove:101:root@pam!test:" };
+      },
+      websocket: () => {
+        throw new Error("not used");
+      },
+      localNode: async () => "pve",
+      close: async () => {},
+    };
+    const agentStore = AgentStore.memory();
+    const made = await agentStore.create({
+      name: "limited",
+      scope: "admin",
+      hosts: null,
+      guests: { vmids: [101], tags: [] },
+      ratePerMin: 600,
+      approval: { ...DEFAULT_APPROVAL, config: false, start: false },
+      approvalTimeoutMin: 15,
+      expiresAt: null,
+    });
+    if ("error" in made) throw new Error(made.error);
+    const app = createApp({
+      config,
+      hosts: createHostRegistry(config.hosts.map((h) => makeHost(h, { pve, rebootRequired: { read: async () => ({ ...unavailable(1), available: true, required: false, source: "api" }), invalidate: () => {} } }))),
+      vnc: async () => ({ id: "0".repeat(32), password: "pw" }),
+      distDir: "/nonexistent",
+      agentStore,
+    });
+    const res = await app.request(
+      path,
+      { method, headers: { authorization: `Bearer ${made.secret}`, "content-type": "application/json" }, body: JSON.stringify(body) },
+      { incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+    );
+    return { status: res.status, writes };
+  }
+
+  it("A1 control: the same token is refused on guest 102 directly", async () => {
+    const r = await run("POST", "/api/pve/nodes/pve/qemu/102/status/start", {});
+    expect(r.status).toBe(403);
+    expect(r.writes).toEqual([]);
+  });
+
+  it.fails("A1: a token limited to guest 101 cannot move a disk into guest 102 (COUNTEREXAMPLE, end to end)", async () => {
+    const r = await run("POST", "/api/pve/nodes/pve/qemu/101/move_disk", { disk: "scsi1", "target-vmid": 102, "target-disk": "scsi1" });
+    expect(r.writes).toEqual([]); // fails: Proxmox receives the move into 102
+    expect(r.status).toBe(403);
+  });
+});
+
+describe("pveForbidden", () => {
+  it("A2: every console/shell/agent endpoint is forbidden, whatever the letter case", () => {
+    const word = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
+    fc.assert(
+      fc.property(word, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, t, upper) => {
+        const s = upper ? w.toUpperCase() : w;
+        expect(pveForbidden(["nodes", "pve", t, "101", s])).not.toBeNull();
+        expect(pveForbidden(["nodes", "pve", s])).not.toBeNull();
+      }),
+      { numRuns },
+    );
+  });
+
+  // A3: the keyword match is on any segment, so a resource whose user-chosen name is a keyword
+  // (a node called "monitor", a snapshot called "agent") is unreachable for every token.
+  it.fails("A3: a node named 'monitor' can still be read by an admin token (COUNTEREXAMPLE)", () => {
+    expect(pveForbidden(["nodes", "monitor", "status"])).toBeNull();
+  });
+});
+
+describe("filterListing", () => {
+  const row = fc.record({
+    type: fc.constantFrom("qemu", "lxc", "storage", "node"),
+    vmid: fc.oneof(fc.integer({ min: 100, max: 110 }), fc.constantFrom("101", "x", undefined)),
+    tags: fc.option(fc.constantFrom("web", "db;web", "PROD"), { nil: undefined }),
+    id: fc.option(fc.constantFrom("101", "105", "50", ""), { nil: undefined }),
+  });
+  const path = fc.constantFrom(["cluster", "resources"], ["nodes", "pve", "qemu"], ["nodes", "pve", "lxc"], ["nodes", "pve", "storage", "local", "content"], ["cluster", "tasks"], ["nodes", "pve", "tasks"], ["version"]);
+  it("A4: the filtered listing is a sub-list of the input, in order, and filtering is idempotent", () => {
+    fc.assert(
+      fc.property(path, fc.array(row, { maxLength: 12 }), fc.subarray([100, 101, 102, 103, 104, 105]), (segments, data, allowedIds) => {
+        const allowed = (id: number) => allowedIds.includes(id);
+        const out = filterListing(segments, data, allowed) as unknown[];
+        let j = 0;
+        for (const r of out) {
+          while (j < data.length && data[j] !== r) j++;
+          expect(j).toBeLessThan(data.length);
+          j++;
+        }
+        expect(filterListing(segments, out, allowed)).toEqual(out);
+      }),
+      { numRuns },
+    );
+  });
+  it("A4b: no guest row of a guest outside the limit survives a guest listing", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(["cluster", "resources"], ["nodes", "pve", "qemu"]), fc.array(row, { maxLength: 12 }), fc.subarray([100, 101, 102, 103]), (segments, data, allowedIds) => {
+        const out = filterListing(segments, data, (id) => allowedIds.includes(id)) as typeof data;
+        for (const r of out) if (r.type === "qemu" || r.type === "lxc" || segments[0] === "nodes") expect(allowedIds).toContain(Number(r.vmid));
+      }),
+      { numRuns },
+    );
+  });
+});
+
+describe("token settings lattice", () => {
+  const settings: fc.Arbitrary<TokenSettings> = fc.record({
+    name: fc.constant("t"),
+    scope: fc.constantFrom(...SCOPES),
+    hosts: fc.option(fc.subarray(["a", "b", "c"], { minLength: 1 }), { nil: null }),
+    guests: fc.option(fc.record({ vmids: fc.subarray([100, 101, 102]), tags: fc.subarray(["web", "db"]) }), { nil: null }),
+    ratePerMin: fc.integer({ min: 1, max: 600 }),
+    approval: fc.record(Object.fromEntries(APPROVAL_KEYS.map((k) => [k, fc.boolean()])) as Record<(typeof APPROVAL_KEYS)[number], fc.Arbitrary<boolean>>),
+    approvalTimeoutMin: fc.integer({ min: 1, max: 1440 }),
+    expiresAt: fc.option(fc.integer({ min: 1, max: 10 }), { nil: null }),
+  });
+  /** Whether a token with these settings may do this without the owner (the permission it grants). */
+  const grants = (s: TokenSettings, req: { scope: Scope; host: string; vmid: number; tags: string; action: string; at: number; rate: number }) =>
+    scopeAllows(s.scope, req.scope) &&
+    (s.hosts === null || s.hosts.includes(req.host)) &&
+    (s.guests === null || rowAllowed(s.guests, req.vmid, req.tags)) &&
+    !needsApproval(s.approval, req.action) &&
+    (s.expiresAt === null || req.at < s.expiresAt) &&
+    req.rate <= s.ratePerMin;
+  const request = fc.record({
+    scope: fc.constantFrom(...SCOPES),
+    host: fc.constantFrom("a", "b", "c"),
+    vmid: fc.constantFrom(100, 101, 102, 103),
+    tags: fc.constantFrom("", "web", "db", "WEB"),
+    action: fc.constantFrom("guest.start", "guest.stop", "guest.reboot", "snapshot.create", "alert.ack", "node.network", "something.else"),
+    at: fc.integer({ min: 0, max: 11 }),
+    rate: fc.integer({ min: 1, max: 600 }),
+  });
+  it("A5: an update widens() calls empty grants nothing the old settings did not (no silent widening)", () => {
+    fc.assert(
+      fc.property(settings, settings, request, (prev, next, req) => {
+        if (widens(prev, next).length === 0 && grants(next, req)) expect(grants(prev, req)).toBe(true);
+      }),
+      { numRuns },
+    );
+  });
+  it("A6: scopes form a total order (exhaustive over the 3 scopes)", () => {
+    for (const a of SCOPES) for (const b of SCOPES) expect(scopeAllows(a, b) || scopeAllows(b, a)).toBe(true);
+    for (const a of SCOPES) for (const b of SCOPES) for (const c of SCOPES) if (scopeAllows(a, b) && scopeAllows(b, c)) expect(scopeAllows(a, c)).toBe(true);
+    for (const a of SCOPES) expect(scopeAllows(a, a)).toBe(true);
+  });
+  /** Action names as describePve and the alert routes build them: `<object>.<verb>`. */
+  const dotted = fc.tuple(fc.constantFrom("guest", "node", "service", "snapshot", "pve", "x"), fc.string({ maxLength: 12 })).map(([a, b]) => `${a}.${b}`);
+  it("A7: every action name of the form <object>.<verb> gets a known scope; unknown ones need admin and approval", () => {
+    fc.assert(
+      fc.property(dotted, (action) => {
+        const p = actionPolicy(action);
+        expect(SCOPES).toContain(p.scope);
+        expect(APPROVAL_KEYS).toContain(p.key);
+      }),
+      { numRuns },
+    );
+    expect(actionPolicy("guest.no-such-thing")).toEqual({ scope: "admin", key: "config" });
+    expect(needsApproval(DEFAULT_APPROVAL, "guest.no-such-thing")).toBe(true);
+  });
+  // A7b: ACTIONS is a plain object literal, so `ACTIONS[action] ?? ...` finds Object.prototype
+  // members. Shrunk inputs: "toString", "__proto__". Latent: no caller builds such a name
+  // today, and the result still fails closed (scope undefined -> scopeAllows false).
+  it.fails("A7b: actionPolicy gives a known scope for any string, prototype names included (COUNTEREXAMPLE)", () => {
+    expect(SCOPES).toContain(actionPolicy("__proto__").scope);
+  });
+  it("A8: every guest-config path a read token may GET is on the read list in any letter case", () => {
+    fc.assert(
+      fc.property(fc.constantFrom("qemu", "lxc"), fc.integer({ min: 100, max: 99999 }), fc.constantFrom("status/current", "config", "rrddata", "snapshot"), (t, id, rest) => {
+        const segs = ["nodes", "pve", t, String(id), ...rest.split("/")];
+        expect(isReadPath(segs)).toBe(true);
+        expect(isReadPath(segs.map((s) => s.toUpperCase()))).toBe(true);
+      }),
+      { numRuns },
+    );
+  });
+});
