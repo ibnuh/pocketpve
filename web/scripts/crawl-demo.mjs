@@ -4,30 +4,14 @@
 //   pnpm build:demo && node web/scripts/crawl-demo.mjs --base=http://localhost:4173/demo/
 //
 // Options: --out=shots/demo-crawl (one screenshot per screen)
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:4173/demo/");
 const OUT = arg("out", "shots/demo-crawl");
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const browser = await chromium.launch({ executablePath: chromePath() });
 const context = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });

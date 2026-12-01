@@ -173,10 +173,6 @@ export function shortPveVersion(v: string | null | undefined): string {
   return m?.[1] ?? v;
 }
 
-export function formatCount(n: number | null | undefined): string {
-  return ok(n) ? String(n) : DASH;
-}
-
 /** Chart axis for byte values: the largest tick and the step between ticks, both powers of
  *  two (1, 2, 4 … 512 B/KiB/MiB/GiB …), so the labels read "512 MiB", "1 GiB", "1.5 GiB".
  *  `maxTicks` is the most intervals that fit the plot height. */

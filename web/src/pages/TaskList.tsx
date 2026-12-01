@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router";
 import { TaskRow } from "../components/tasks/TaskRow.tsx";
 import { Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, Page, SkeletonRows } from "../components/ui/index.ts";
 import { errorMessage } from "../lib/api.ts";
+import { dayLabel } from "../lib/activity.ts";
 import { useNow } from "../lib/hooks.ts";
 import type { PveTask } from "../lib/pve-types.ts";
 import { isConsoleTask, isRunningTask, useGuests, useNodeName } from "../lib/queries.ts";
@@ -25,21 +26,6 @@ const MIN_VISIBLE = 12;
 function dayKey(epochSeconds: number | undefined): string {
   const d = new Date((epochSeconds ?? 0) * 1000);
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-
-function dayLabel(epochSeconds: number | undefined, nowMs: number): string {
-  if (!epochSeconds) return "Unknown date";
-  const d = new Date(epochSeconds * 1000);
-  const today = new Date(nowMs);
-  const yesterday = new Date(nowMs - 86_400_000);
-  if (dayKey(epochSeconds) === dayKey(today.getTime() / 1000)) return "Today";
-  if (dayKey(epochSeconds) === dayKey(yesterday.getTime() / 1000)) return "Yesterday";
-  return d.toLocaleDateString(undefined, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: d.getFullYear() === today.getFullYear() ? undefined : "numeric",
-  });
 }
 
 function GroupHeader({ children, count, live }: { children: string; count?: number; live?: boolean }) {
@@ -222,8 +208,8 @@ export default function TaskList() {
             </section>
           )}
           {days.map((day) => (
-            <section key={day.key} aria-label={dayLabel(day.first, nowMs)}>
-              <GroupHeader>{dayLabel(day.first, nowMs)}</GroupHeader>
+            <section key={day.key} aria-label={(day.first ? dayLabel(day.first * 1000, nowMs) : "Unknown date")}>
+              <GroupHeader>{(day.first ? dayLabel(day.first * 1000, nowMs) : "Unknown date")}</GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {day.tasks.map((t) => (
                   <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} />

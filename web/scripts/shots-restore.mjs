@@ -19,16 +19,11 @@
 //     POST nodes/proxmox/lxc/9000/status/<start|shutdown>
 //     DELETE nodes/proxmox/lxc/9001              only after its hostname was checked
 //     DELETE the backup volume this run created
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/restore");
 const ONLY = arg("only", "");
@@ -41,17 +36,6 @@ const NEW_NAME = "pocketpve-test-restore";
 const BACKUP_STORAGE = String(arg("backup-storage", "local"));
 const RESTORE_STORAGE = String(arg("restore-storage", "local-lvm"));
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const FAKE_PID = "0000FA4E";
 const fakeUpid = (type, id) =>

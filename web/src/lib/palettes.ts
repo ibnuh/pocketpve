@@ -552,7 +552,6 @@ export const ACCENTS: readonly Accent[] = [
 export const DEFAULT_PALETTE = "default";
 
 export const paletteById = (id: string): Palette | undefined => PALETTES.find((p) => p.id === id);
-export const accentById = (id: string): Accent | undefined => ACCENTS.find((a) => a.id === id);
 
 /** Modes a palette offers, in display order. */
 export const paletteModes = (p: Palette): Mode[] => (["dark", "light"] as const).filter((m) => p[m]);

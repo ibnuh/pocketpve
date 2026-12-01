@@ -151,8 +151,3 @@ export interface DemoState {
   /** Agent tokens and approvals (added later: older stored states have none). */
   agents?: DemoAgents;
 }
-
-export interface GuestKey {
-  type: GuestType;
-  vmid: number;
-}

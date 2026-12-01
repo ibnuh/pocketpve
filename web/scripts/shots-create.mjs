@@ -10,16 +10,11 @@
 // - --exercise: only the one create (`POST nodes/<n>/(lxc|qemu)` with vmid=--vmid) or the
 //   one clone (`POST nodes/<n>/(qemu|lxc)/<--source>/clone` with newid=--vmid), and a start
 //   of --vmid, are let through, and only for VMIDs 9002-9009. Everything else is 403 here.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/create");
 const EXERCISE = arg("exercise", "");
@@ -28,17 +23,6 @@ const SOURCE = Number(arg("source", 0));
 const WIDTHS = String(arg("widths", "390,412")).split(",").map(Number);
 if (EXERCISE && !(VMID >= 9002 && VMID <= 9009)) throw new Error("--vmid must be 9002-9009");
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 const state = { mutations: [], sent: [] };

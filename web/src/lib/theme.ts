@@ -114,12 +114,6 @@ export const setAccent = (id: string): void => save("accent", ACCENTS.some((a) =
 export const setTextSize = (size: TextSize): void => save("text", size);
 
 export const useAppearance = (): Appearance => useStore(store);
-export const useThemeChoice = (): ThemeChoice => useAppearance().mode;
-
-/** Resolved mode for a choice, with the current palette (a single-mode palette wins). */
-export function resolveTheme(choice: ThemeChoice): Mode {
-  return resolve({ ...store.get(), mode: choice }).theme;
-}
 
 /** Resolved theme, re-rendering when it changes. */
 export const useResolvedTheme = (): Mode => useStore(resolvedStore).theme;

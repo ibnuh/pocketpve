@@ -10,16 +10,11 @@
 //                   no IP), check it shows as pending with its diff, then Revert. Only that POST
 //                   and `DELETE nodes/proxmox/network` (revert) pass; `PUT …/network` (apply)
 //                   never does. Check beforehand that /etc/network/interfaces.new does not exist.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/network");
 const LIVE = !!arg("live-revert", false);
@@ -27,16 +22,6 @@ const SKIP_LOST = !!arg("skip-lost", false);
 const HOST = "proxmox";
 const NODE = "proxmox";
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  for (const d of readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const UPID = `UPID:${NODE}:0000FA4E:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:srvreload:networking:root@pam!pocketpve:`;
 const DIFF = [

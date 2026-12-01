@@ -2,8 +2,8 @@
  *  the parts with state that the visitor changes (power, snapshots, backups, config, create,
  *  clone, restore, migrate). Shapes follow PVE 9's /api2/json `data`. */
 import type { GuestType } from "../lib/pve-types.ts";
-import { findGuest, setStatus } from "./effects.ts";
-import { configDiskBytes, guestNow, guestRrd, nodeNow, nodeRrd, storageRrd, storageUsed } from "./metrics.ts";
+import { findGuest } from "./effects.ts";
+import { configDiskBytes, configMemBytes, guestNow, guestRrd, nodeNow, nodeRrd, storageRrd, storageUsed } from "./metrics.ts";
 import type { DemoGuest, DemoHost, DemoNode, DemoStorage, DemoTask, DemoVolume, Effect } from "./model.ts";
 import { HttpError, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
@@ -885,8 +885,4 @@ export function registerGuest(r: Router): void {
     g.config.template = 1;
     return null;
   });
-  // Setting a status directly (used by nothing in the UI, but keep it honest).
-  void setStatus;
 }
-
-const configMemBytes = (g: DemoGuest) => Number(g.config.memory ?? 512) * MiB;

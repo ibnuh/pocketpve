@@ -1,7 +1,7 @@
 /** Node tabs: services, disks, network, DNS/time, updates, certificates, logs, notes. */
 import { registerExtEffect } from "./effects.ts";
 import type { DemoIface } from "./extras-model.ts";
-import { GiB, MiB, base64Utf8, hashUnit, nodeOf, nodeX, pick, syslogDate } from "./extras-util.ts";
+import { GiB, base64Utf8, hashUnit, nodeOf, nodeX, pick, syslogDate } from "./extras-util.ts";
 import { HttpError, Reply, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
@@ -163,7 +163,7 @@ function networkDiff(live: DemoIface[], staged: DemoIface[]): string {
   return lines.length > 2 ? lines.join("\n") + "\n" : "";
 }
 
-function ifaceOut(i: DemoIface, live: DemoIface | undefined, staged: DemoIface | undefined): Record<string, unknown> {
+function ifaceOut(live: DemoIface | undefined, staged: DemoIface | undefined): Record<string, unknown> {
   const base = live ?? staged!;
   const o: Record<string, unknown> = { ...base, active: live ? 1 : 0, exists: live && live.type === "eth" ? 1 : live ? 1 : 0, families: ["inet"], priority: 3 };
   if (base.cidr) {
@@ -179,7 +179,6 @@ function ifaceOut(i: DemoIface, live: DemoIface | undefined, staged: DemoIface |
     o.pending = pending;
   }
   if (!live && staged) o.pending = { ...staged };
-  void i;
   return o;
 }
 
@@ -438,7 +437,7 @@ export function registerNode(r: Router): void {
     const data = names.map((name) => {
       const a = live.find((i) => i.iface === name);
       const b = staged?.find((i) => i.iface === name);
-      return ifaceOut((a ?? b)!, a, staged ? b : a);
+      return ifaceOut(a, staged ? b : a);
     });
     const diff = staged ? networkDiff(live, staged) : "";
     return new Reply(data, 200, diff ? { "X-PVE-Changes": base64Utf8(diff) } : {});
@@ -589,5 +588,4 @@ export function registerNode(r: Router): void {
     const n = nodeOf(c);
     return { data: `127.0.0.1 localhost.localdomain localhost\n${n.ip} ${n.node}.home.arpa ${n.node}\n`, digest: "0" };
   });
-  void MiB;
 }

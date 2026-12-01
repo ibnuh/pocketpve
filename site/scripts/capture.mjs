@@ -21,20 +21,15 @@
 //   * This script never reads .env.
 //   * A run with problems writes only the raw PNGs: nothing in site/assets changes
 //     unless --force is given.
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import * as fx from "./demo-fixtures.mjs";
+import { arg, chromePath } from "../../web/scripts/lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SITE = resolve(HERE, "..");
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = arg("only", "");
 const RAW = resolve(arg("raw", join(SITE, "..", "shots", "site-raw")));
@@ -43,17 +38,6 @@ const OUT_W = 780;
 const OUT_H = 1688;
 mkdirSync(RAW, { recursive: true });
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const problems = [];
 const FAKE_PID = "000FA4E0";

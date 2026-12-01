@@ -59,6 +59,7 @@ describe("volumePath", () => {
     expect(volumePath("n", "local-lvm", "local-lvm:vm-100-disk-0")).toBe("nodes/n/storage/local-lvm/content/local-lvm%3Avm-100-disk-0");
     expect(volumePath("n", "nfs", "nfs:103/vm-103-disk-0.qcow2")).toBe("nodes/n/storage/nfs/content/nfs%3A103/vm-103-disk-0.qcow2");
     expect(volumePath("n", "s", "s:iso/my image.iso")).toBe("nodes/n/storage/s/content/s%3Aiso/my%20image.iso");
+    expect(volumePath("n", "s", "s:backup/a b?.zst")).toBe("nodes/n/storage/s/content/s%3Abackup/a%20b%3F.zst");
   });
   it("flags volume ids the proxy would refuse (server/src/pvepath.ts SEGMENT)", () => {
     for (const ok of [

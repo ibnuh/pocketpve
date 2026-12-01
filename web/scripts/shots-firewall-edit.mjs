@@ -13,16 +13,11 @@
 //   `nodes/<host>/lxc/<ct>/firewall/(rules|ipset|aliases)` with `X-PocketPVE-Host: <host>`
 //   pass; `firewall/options` and everything else is answered 403 locally. The run removes
 //   every rule, set and alias it made; the caller compares /etc/pve/firewall/<ct>.fw.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/firewall-edit");
 const EXERCISE = !!arg("exercise", false);
@@ -30,17 +25,6 @@ const CT = Number(arg("ct", 9000));
 const HOST = String(arg("host", "proxmox"));
 const WIDTHS = [390, 412];
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 

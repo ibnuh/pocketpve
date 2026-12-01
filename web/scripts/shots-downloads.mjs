@@ -16,16 +16,11 @@
 //     POST nodes/proxmox/storage/local/download-url   the Alpine virt ISO preset, content iso
 //     POST nodes/proxmox/aplinfo                       storage local, an alpine-*-default template
 //     DELETE exactly the two volumes this run created (and only after they were created)
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/downloads");
 const EXERCISE = !!arg("exercise", false);
@@ -36,17 +31,6 @@ const ISO_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alp
 const ISO_NAME = "alpine-virt-3.24.4-x86_64.iso";
 const ISO_VOLID = `${STORAGE}:iso/${ISO_NAME}`;
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const FAKE_PID = "0000FA4E";
 const fakeUpid = (id) =>

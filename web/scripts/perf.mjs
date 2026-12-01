@@ -23,13 +23,13 @@
 // The console scenario needs the terminal websocket: this script serves dist-perf and
 // answers /api/console/term itself (text frame {"type":"ready"}, then binary frames).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { WebSocketServer } from "ws";
 import * as fx from "./fixtures.mjs";
+import { arg, chromePath } from "./lib.mjs";
 import {
   NODE,
   guestDetailMocks,
@@ -48,11 +48,6 @@ import {
 
 // --- arguments ---------------------------------------------------------------------------------
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const ONLY = String(arg("only", ""));
 const OUT = String(arg("out", "perf-results"));
 const CPU = Number(arg("cpu", 4));
@@ -143,17 +138,6 @@ function wsFlood(batches, linesPerBatch, gapMs, line) {
     };
     send();
   });
-}
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
 }
 
 // --- browser-side instrumentation (runs before the app) -----------------------------------------

@@ -249,7 +249,6 @@ export function resetTermPrefs(part: "look" | "behaviour" | "keys"): void {
   else setTermPrefs({ keys: [...DEFAULT_KEYS], keyLayout: d.keyLayout });
 }
 
-export const getTermPrefs = (): TermPrefs => store.get();
 export const useTermPrefs = (): TermPrefs => useStore(store);
 
 // Another tab of the app changed them.

@@ -1,6 +1,5 @@
 import { CircleAlert, CircleCheck, LoaderCircle, TriangleAlert } from "lucide-react";
 import { cx } from "../../lib/cx.ts";
-import type { Tone } from "../../lib/guests.ts";
 import { outcomeLabel, taskOutcome } from "../../lib/task-names.ts";
 import type { TaskOutcome } from "../../lib/task-names.ts";
 
@@ -10,7 +9,6 @@ export const OUTCOME_TEXT: Record<TaskOutcome, string> = {
   warning: "text-warn",
   error: "text-err",
 };
-export const OUTCOME_TONE: Record<TaskOutcome, Tone> = { running: "accent", ok: "ok", warning: "warn", error: "err" };
 
 /** Outcome glyph: a different SHAPE per state (spinner, check, triangle, circled bang),
  *  so it reads without colour. */

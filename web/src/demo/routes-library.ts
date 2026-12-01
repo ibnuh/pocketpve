@@ -4,7 +4,7 @@
 import { normalizeFilename } from "../lib/downloads.ts";
 import { GiB, MiB, hashUnit, nodeOf } from "./extras-util.ts";
 import type { DemoStorage, DemoVolume } from "./model.ts";
-import { HttpError, bool, str } from "./router.ts";
+import { HttpError, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
 const APPLIANCES = [
@@ -128,7 +128,6 @@ export function registerLibrary(r: Router): void {
     const log = wgetLog(url, `${dir}/${file}`, size);
     if (str(c.body.checksum)) log.push(`calculating checksum of '${dir}/${file}'...`, "OK, checksum verified");
     if (str(c.body.compression)) log.push(`decompressing ${dir}/${file}.${String(c.body.compression)} to ${dir}/${file}`);
-    void bool;
     return c.server.startTask(c.host, {
       node: n.node,
       type: "download",

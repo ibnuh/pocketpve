@@ -11,18 +11,13 @@
 // SAFETY: in the mocks every /api request is answered here and nothing reaches a server. In
 // --live every non-GET under /api is answered here (403) and recorded as a failure; only
 // GETs reach the server. Exits 1 when an assertion fails.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as cx from "./fixtures-cluster.mjs";
 import * as fx from "./fixtures.mjs";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/cluster");
 const ONLY = String(arg("only", "") || "");
@@ -30,17 +25,6 @@ const LIVE = !!arg("live", false);
 const STANDALONE = !!arg("standalone", false);
 const MODE = LIVE ? "live" : STANDALONE ? "standalone" : "cluster";
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 const FAKE = "0000FA4E";

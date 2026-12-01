@@ -360,5 +360,3 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     },
   };
 }
-
-export type OverviewService = ReturnType<typeof createOverview>;

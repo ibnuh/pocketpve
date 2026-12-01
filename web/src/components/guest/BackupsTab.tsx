@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts";
-import { contentPath, useGuestBackups } from "../../lib/guest-queries.ts";
+import { useGuestBackups } from "../../lib/guest-queries.ts";
 import type { BackupVolume, NodeStorage } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
+import { isProtected, volumePath } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import {
   BottomSheet,
@@ -43,8 +44,6 @@ const COMPRESS: { value: Compress; label: string }[] = [
   { value: "lzo", label: "LZO (fastest)" },
   { value: "0", label: "None" },
 ];
-
-const isProtected = (b: BackupVolume): boolean => b.protected === 1 || b.protected === true;
 
 function BackupSheet({
   open,
@@ -275,7 +274,7 @@ export function BackupsTab({ g }: GuestTabProps) {
 
   const setProtected = (b: BackupVolume, on: boolean) =>
     runTask(on ? "Backup protected" : "Backup protection removed", () =>
-      pve.put(contentPath(g.node, volidStorage(b.volid), b.volid), { protected: on ? 1 : 0 }),
+      pve.put(volumePath(g.node, volidStorage(b.volid), b.volid), { protected: on ? 1 : 0 }),
     );
 
   return (
@@ -424,7 +423,7 @@ export function BackupsTab({ g }: GuestTabProps) {
         <ConfirmSheet
           open={!!del}
           onClose={() => setDel(undefined)}
-          onConfirm={() => runTask(`Delete backup of ${name}`, () => pve.del<string>(contentPath(g.node, volidStorage(d.volid), d.volid)))}
+          onConfirm={() => runTask(`Delete backup of ${name}`, () => pve.del<string>(volumePath(g.node, volidStorage(d.volid), d.volid)))}
           title="Delete this backup?"
           subject={<span className="num">Backup of {formatDateTime(d.ctime)}</span>}
           subjectDetail={`${name} · ${kind.short} ${g.vmid} · ${formatBytes(d.size)} on ${volidStorage(d.volid)}`}

@@ -6,99 +6,13 @@ import { app, pve, pvePath } from "./api.ts";
 import type { Params } from "./api.ts";
 import type { BackupJob } from "./node-queries.ts";
 import { useSession } from "./queries.ts";
+import type { Coverage, GuestCoverage } from "../../../server/src/backups.ts";
 
 // ---------------------------------------------------------------------------------------
-// Coverage (server shapes, see server/src/backups.ts)
+// Coverage: the server's own shapes (type-only, erased from the bundle)
 // ---------------------------------------------------------------------------------------
 
-export interface DiskHealth {
-  devpath: string;
-  serial: string;
-  model?: string;
-  health: string;
-  reallocated?: number;
-  pending?: number;
-  uncorrectable?: number;
-  mediaErrors?: number;
-  problems: string[];
-}
-
-export interface GuestCoverage {
-  vmid: number;
-  type: "qemu" | "lxc";
-  name?: string;
-  node: string;
-  template: boolean;
-  last: { at: number; size: number; storage: string; node: string; volid: string } | null;
-  lastAttempt: { at: number; ok: boolean; error?: string; upid: string } | null;
-  count: number;
-  bytes: number;
-  storages: string[];
-  copies: number;
-  jobs: string[];
-  excludedBy: string[];
-  excludedVolumes: { id: string; name: string; reason: string }[];
-  stale: boolean;
-  noJob: boolean;
-  singleCopy: boolean;
-  onDegradedOnly: boolean;
-  ageDays: number | null;
-}
-
-export interface BackupVolume {
-  node: string;
-  storage: string;
-  volid: string;
-  vmid: number | null;
-  ctime: number;
-  size: number;
-  protected: boolean;
-  subtype?: string;
-  notes?: string;
-}
-
-export interface StorageCoverage {
-  storage: string;
-  node: string;
-  type: string;
-  path?: string;
-  content: string[];
-  allowsBackup: boolean;
-  shared: boolean;
-  disabled: boolean;
-  backups: number;
-  bytes: number;
-  device: { source: string; disks: DiskHealth[] } | null;
-  degraded: boolean;
-  sameDeviceAs: string[];
-  readable: boolean;
-}
-
-export interface JobRun {
-  upid: string;
-  node: string;
-  starttime: number;
-  endtime?: number;
-  status?: string;
-  user?: string;
-  ok: boolean | null;
-  vmid: number | null;
-  failed: { vmid: number; ok: boolean; error?: string }[];
-  guests: number | null;
-}
-
-export interface Coverage {
-  checkedAt: number;
-  staleDays: number;
-  complete: boolean;
-  deviceNote: string | null;
-  failStreak: number;
-  summary: { guests: number; stale: number; noJob: number; singleCopy: number; onDegradedOnly: number; orphans: number; orphanBytes: number };
-  guests: GuestCoverage[];
-  orphans: { vmid: number; volumes: BackupVolume[]; bytes: number; last: number }[];
-  storages: StorageCoverage[];
-  runs: JobRun[];
-}
+export type { Coverage, GuestCoverage, JobRun, StorageCoverage, CovVolume as BackupVolume } from "../../../server/src/backups.ts";
 
 /** Per host (the request names it): under ["host"], so a host switch drops it; under
  *  ["pve"]-independent keys, so it is refetched by hand after backup changes. */

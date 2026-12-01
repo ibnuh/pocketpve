@@ -54,7 +54,6 @@ export const qk = {
   nodeStatus: (node: string) => ["pve", "nodes", node, "status"] as const,
   nodeRrd: (node: string, timeframe: string) => ["pve", "nodes", node, "rrddata", timeframe] as const,
   clusterTasks: ["pve", "cluster", "tasks"] as const,
-  nodeTasks: (node: string, params: Record<string, unknown>) => ["pve", "nodes", node, "tasks", params] as const,
   sensors: ["host", "sensors"] as const,
   rebootRequired: ["host", "reboot-required"] as const,
 };
@@ -237,27 +236,6 @@ export function useClusterTasks({ interval = POLL_MS }: { interval?: number | fa
     placeholderData: keepPreviousData,
     // Stable, so the sort runs once per answer instead of on every render of every observer.
     select: sortTasks,
-  });
-}
-
-export interface NodeTasksParams {
-  limit?: number;
-  start?: number;
-  errors?: boolean;
-  vmid?: number;
-  typefilter?: string;
-  source?: "archive" | "active" | "all";
-}
-
-/** Task history of one node (paged, filterable). */
-export function useNodeTasks(node: string | undefined, params: NodeTasksParams = {}): UseQueryResult<PveTask[]> {
-  return useQuery({
-    queryKey: qk.nodeTasks(node ?? "", { ...params }),
-    queryFn: ({ signal }) =>
-      pve.get<PveTask[]>(pvePath("nodes", node ?? "", "tasks"), { source: "all", ...params }, signal),
-    enabled: !!node,
-    refetchInterval: SLOW_POLL_MS,
-    placeholderData: keepPreviousData,
   });
 }
 

@@ -11,11 +11,11 @@
 // overlapping keys, no cut-off labels, ↑ centred over ↓, no fixed key repeated in a strip.
 // Then it drives the keys (Shift, the pad) and checks the bytes, the sticky modifiers and
 // that the terminal keeps focus.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as fx from "./fixtures.mjs";
+import { chromePath } from "./lib.mjs";
 
 const arg = (name, fallback) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -25,16 +25,6 @@ const BASE = arg("base", "http://localhost:5199");
 const OUT = arg("out", "shots/keybar");
 const ONLY = arg("only", "");
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  for (const d of readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error("No Chromium; set CHROME_PATH");
-}
 
 const LAYOUTS = ["classic", "laptop", "compact", "split", "pad"];
 const FIXED = ["esc", "tab", "shift", "ctrl", "alt", "left", "up", "down", "right"];

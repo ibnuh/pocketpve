@@ -6,7 +6,6 @@ import type { DemoGuest } from "./model.ts";
 import { HttpError, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
-const DAY = 86_400_000;
 const STALE = "detected modified configuration - file changed by other user? Try again.";
 
 export const MACROS: { macro: string; descr: string }[] = [
@@ -372,5 +371,4 @@ export function registerFirewall(r: Router): void {
     ...DC_ALIASES.map((a) => ({ type: "alias", name: a.name, ref: a.name, scope: "dc", comment: a.comment })),
     ...DC_IPSETS.map((s) => ({ type: "ipset", name: s.name, ref: `+${s.name}`, scope: "dc", comment: s.comment })),
   ]);
-  void DAY;
 }

@@ -118,7 +118,6 @@ code, kbd, pre, .mono { font-family: var(--mono); }
 code { font-size: 0.9em; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
-.num { font-variant-numeric: tabular-nums; }
 [hidden] { display: none !important; }
 
 .skip { position: absolute; left: 12px; top: -60px; z-index: 100; padding: 10px 14px; border-radius: var(--r-control); background: var(--accent); color: var(--accent-fg); font-weight: 600; text-decoration: none; }
@@ -291,15 +290,6 @@ h3 { font-size: 1.3rem; line-height: 1.2; letter-spacing: -0.015em; font-weight:
 .rail-nav svg { width: 18px; height: 18px; }
 .gallery-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .gallery-head p { color: var(--fg-2); max-width: 52ch; margin-top: 8px; }
-
-/* A screen that is described rather than pictured: same footprint as a phone slide. */
-.spec { display: grid; align-content: start; gap: 0; width: 264px; min-height: 100%; border: 1px solid var(--line-strong); border-radius: var(--r-sheet); background: var(--surface); overflow: hidden; }
-.spec header { padding: 18px 18px 14px; border-bottom: 1px solid var(--line); }
-.spec header .mono { color: var(--fg-3); font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; }
-.spec header b { display: block; margin-top: 4px; font-size: 18px; letter-spacing: -0.01em; }
-.spec li { display: grid; gap: 2px; padding: 13px 18px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--fg-2); line-height: 1.4; }
-.spec li:last-child { border-bottom: 0; }
-.spec li b { color: var(--fg); font-weight: 600; font-size: 14.5px; }
 
 /* ---------- console ---------- */
 .console { background: var(--surface); border-block: 1px solid var(--line); }

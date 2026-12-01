@@ -4,10 +4,10 @@
 //
 // SAFETY: every non-GET /api/pve/ request is blocked. Only harmless commands are typed in the
 // node shell: `clear`, `echo ...` and `hostname`. Nothing changes the host.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { chromePath } from "./lib.mjs";
 
 const arg = (name, fallback) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -16,16 +16,6 @@ const arg = (name, fallback) => {
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/term-prefs");
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  for (const d of readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error("No Chromium; set CHROME_PATH");
-}
 
 const problems = [];
 const check = (name, ok, detail = "") => {

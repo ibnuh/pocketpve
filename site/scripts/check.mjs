@@ -13,13 +13,9 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { arg } from "../../web/scripts/lib.mjs";
 
 const SITE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = String(arg("base", "http://localhost:8620/")).replace(/\/?$/, "/");
 const SHOTS = resolve(arg("shots", join(SITE, "..", "shots", "site")));
 const NO_SHOTS = !!arg("no-shots", false);

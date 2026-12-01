@@ -9,11 +9,10 @@
 // in with password + code and with a recovery code, then removes what it made. Use a
 // throwaway DATA_DIR: the run starts from "no passkey, no TOTP". Secrets are never printed.
 // localhost is a secure context, so WebAuthn works over plain http there (not on 127.0.0.1).
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { totpCode, totpCounter } from "../../server/src/auth/totp.ts";
+import { chromePath } from "./lib.mjs";
 
 const arg = (name, fallback) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -23,16 +22,6 @@ const BASE = arg("base", "http://localhost:5194");
 const OUT = arg("shots", "");
 const PASSWORD = process.env.APP_PASSWORD;
 if (!PASSWORD) throw new Error("APP_PASSWORD is not set (run with --env-file=.env)");
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  for (const d of readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 let step = 0;
 const ok = (what) => console.log(`ok ${++step} - ${what}`);

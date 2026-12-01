@@ -120,13 +120,6 @@ export const guestKeys = {
 export const guestApi = (g: GuestRef, ...rest: (string | number)[]): string =>
   pvePath("nodes", g.node, g.type, g.vmid, ...rest);
 
-/** Path of one volume on a storage. A volume id contains a slash
- *  ("local:backup/vzdump-….zst") which the proxy wants as a literal "/" (it rejects
- *  "%2F"), so each part of the volid becomes its own path segment. */
-export function contentPath(node: string, storage: string, volid: string): string {
-  return pvePath("nodes", node, "storage", storage, "content", ...volid.split("/").filter(Boolean));
-}
-
 type Opt = GuestRef | undefined;
 const ref = (g: Opt): GuestRef => g ?? { node: "", type: "lxc", vmid: 0 };
 

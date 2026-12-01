@@ -18,7 +18,6 @@ function guestOf(c: Ctx): DemoGuest {
 /** Backup jobs of each host: a nightly one for most guests, a weekly one for the rest. */
 export function backupJobs(c: Ctx) {
   const h = c.host;
-  const now = Math.floor(c.now / 1000);
   const nextAt = (hour: number, weekday?: number) => {
     const d = new Date(c.now);
     d.setHours(hour, 0, 0, 0);
@@ -29,7 +28,6 @@ export function backupJobs(c: Ctx) {
   const store = h.storages.find((s) => s.content.includes("backup") && s.shared)?.storage ?? h.storages.find((s) => s.content.includes("backup"))?.storage ?? "local";
   const running = h.guests.filter((g) => !g.config.template && g.status === "running").map((g) => g.vmid);
   const nightly = running.slice(0, Math.max(1, Math.ceil(running.length * 0.7)));
-  void now;
   return [
     {
       id: "backup-d3m0-nightly",

@@ -41,7 +41,7 @@ import { FullHint } from "../components/storage/FullHint.tsx";
 import { BackupsHomeRow } from "../components/backup/BackupsHomeRow.tsx";
 import { findForecast, useStorageForecasts } from "../lib/forecast.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
-import { setHomeView, useHomeView, useOverview, type HomeView } from "../lib/overview.ts";
+import { useHomeView, useOverview } from "../lib/overview.ts";
 import {
   Card,
   ErrorState,

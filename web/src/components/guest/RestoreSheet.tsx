@@ -6,7 +6,7 @@ import { useBackupConfig, useGuestConfig, useNextVmid } from "../../lib/guest-qu
 import { GUEST_KIND, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
-import { parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
+import { isProtected, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, ConfirmSheet, KeyValue, Segmented, Select, Skeleton, Switch, TextField } from "../ui/index.ts";
 import { parseDisk } from "./parse.ts";
@@ -165,7 +165,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
   const need = restoreNeed(summary, archiveSize);
   const picked = targets.find((s) => s.storage === storage);
   const fits = storage === FROM_BACKUP ? undefined : fitsStorage(picked, need);
-  const isProtectedBackup = b.protected === 1 || b.protected === true;
+  const isProtectedBackup = isProtected(b);
   const subjectName = existing ? guestName(existing) : `${kind.short} ${sourceVmid ?? ""}`;
   const label = effMode === "replace" ? `${kind.short} ${existing?.vmid}` : `${kind.short} ${vmid ?? ""}`.trim();
 

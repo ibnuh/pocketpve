@@ -7,7 +7,6 @@ import {
   formatBytes,
   formatBytesPair,
   formatBytesTick,
-  formatCount,
   formatDuration,
   formatPercent,
   formatRate,
@@ -90,7 +89,6 @@ describe("formatters (property)", () => {
     (n) => formatTimeLeft(n, now),
     (n) => formatRate(n),
     (n) => formatTemp(n),
-    (n) => formatCount(n),
     (n) => formatBytesTick(n),
   ];
   it("never prints NaN, undefined or Infinity, whatever number (or none) they are given", () => {

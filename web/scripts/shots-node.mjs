@@ -13,16 +13,11 @@
 // exception is opt-in: --apt-update-once lets a single `POST nodes/<node>/apt/update`
 // (a harmless `apt-get update`) through in the "updates-refresh-real" scenario, which
 // only runs with that flag. The node power confirm field is never filled in.
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = String(arg("only", "") || "");
 const OUT = arg("out", "shots/node");
@@ -31,17 +26,6 @@ const REAL_APT = !!arg("apt-update-once", false);
 const BACKUP_STORAGE = String(arg("backup-storage", "local"));
 const SEARCH = String(arg("search", "web"));
 mkdirSync(OUT, { recursive: true });
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const dirs = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
-  for (const d of dirs) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 const FAKE_PID = "0000FA4E";
 const fakeUpid = (node, type, id = "") =>

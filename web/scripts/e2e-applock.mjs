@@ -12,10 +12,9 @@
 // "Continue" link like a real login form: the way back is a navigation started on another
 // site, so the browser sends the Lax transaction cookie but not the Strict session cookie.
 // --quick skips the two waits of a minute (idle lock, background lock). Secrets are never printed.
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { chromePath } from "./lib.mjs";
 
 const arg = (name, fallback) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -26,16 +25,6 @@ const OUT = arg("shots", "");
 const QUICK = process.argv.includes("--quick");
 const PASSWORD = process.env.APP_PASSWORD;
 if (!PASSWORD) throw new Error("APP_PASSWORD is not set (run with --env-file=.env)");
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  for (const d of readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 let step = 0;
 const ok = (what) => console.log(`ok ${++step} - ${what}`);
