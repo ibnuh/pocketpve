@@ -58,6 +58,7 @@ import {
   usageLevel,
 } from "../components/ui/index.ts";
 import type { UsageLevel } from "../components/ui/index.ts";
+import { tempLevel } from "../lib/temp-level.ts";
 
 /** The CPU package temperature out of whatever `sensors` reports. */
 function cpuTemp(readings: SensorReading[] | undefined): SensorReading | undefined {
@@ -67,13 +68,6 @@ function cpuTemp(readings: SensorReading[] | undefined): SensorReading | undefin
   return (
     pool.find((r) => /package|tctl|tdie/i.test(r.label)) ?? pool.reduce((a, b) => (b.temp > a.temp ? b : a))
   );
-}
-
-function tempLevel(r: SensorReading | undefined): UsageLevel {
-  if (!r) return "normal";
-  const crit = r.crit && r.crit > 0 ? r.crit : 100;
-  const high = r.high && r.high > 0 && r.high < crit ? r.high : crit - 15;
-  return r.temp >= crit - 5 ? "crit" : r.temp >= high ? "warn" : "normal";
 }
 
 const ICON = 14;

@@ -46,6 +46,7 @@ import {
   StatusBadge,
 } from "../ui/index.ts";
 import type { UsageLevel } from "../ui/index.ts";
+import { tempLevel, threshold } from "../../lib/temp-level.ts";
 
 // ---------------------------------------------------------------------------------------
 // Live meters
@@ -161,18 +162,6 @@ function Mini({ label, value, level = "normal" }: { label: string; value: string
 // ---------------------------------------------------------------------------------------
 // Temperatures
 // ---------------------------------------------------------------------------------------
-
-/** lm-sensors reports 0 or absurd numbers (65261 °C) for thresholds a chip does not have. */
-const threshold = (v: number | undefined): number | undefined => (v !== undefined && v > 0 && v < 200 ? v : undefined);
-
-function tempLevel(r: SensorReading): UsageLevel {
-  const crit = threshold(r.crit);
-  const high = threshold(r.high);
-  if (crit !== undefined && r.temp >= crit) return "crit";
-  if (high !== undefined && r.temp >= high) return crit === undefined || crit <= high ? "crit" : "warn";
-  if (crit !== undefined && high === undefined && r.temp >= crit - 10) return "warn";
-  return "normal";
-}
 
 const SCALE_MIN = 20;
 
