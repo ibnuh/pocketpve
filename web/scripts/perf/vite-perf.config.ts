@@ -12,7 +12,7 @@
 // - outDir dist-perf: the production dist/ is left alone.
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { mergeConfig, type Plugin, type UserConfig } from "vite";
+import { mergeConfig, type ConfigEnv, type Plugin, type UserConfig, type UserConfigFnObject } from "vite";
 import base from "../../../vite.config.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -34,7 +34,9 @@ function perfReactShim(): Plugin {
   };
 }
 
-export default mergeConfig(base as UserConfig, {
+// The app's config is a function of the mode: resolve it first (mergeConfig refuses a callback).
+export default (env: ConfigEnv): UserConfig =>
+  mergeConfig((base as UserConfigFnObject)(env), {
   plugins: [perfReactShim()],
   build: {
     outDir: "../dist-perf",
@@ -42,4 +44,4 @@ export default mergeConfig(base as UserConfig, {
     // Names are the render counters' keys; minifying would mangle them.
     minify: false,
   },
-}) as UserConfig;
+  }) as UserConfig;
