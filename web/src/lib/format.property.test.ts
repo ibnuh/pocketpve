@@ -49,12 +49,10 @@ describe("formatBytes (property)", () => {
 });
 
 describe("formatBytesPair (property)", () => {
-  // LIVE BUG: the same rule as formatBytes, for the "used / total" pair. formatBytesPair takes the
-  // unit from the total but has no rounding bump, so a total just under a 1024 boundary prints
-  // "1024 KiB" (0 / 1023.5 KiB, i.e. 1048064 bytes -> "0 / 1024 KiB"). Marked `.fails` so the gate stays green; remove
-  // `.fails` once fixed. The pinned examples make the failure deterministic. The rule is
-  // generalised from formatBytes ("never prints 1024 of a unit"); no test states it for the pair.
-  it.fails("never prints 1024 or more of a unit that has a bigger one (live bug)", () => {
+  // Was a live bug: formatBytesPair took the unit from the total with no rounding bump, so a
+  // total just under a 1024 boundary printed "1024 KiB" (1048064 bytes -> "0 / 1024 KiB").
+  // The pinned examples keep those inputs in every run.
+  it("never prints 1024 or more of a unit that has a bigger one (was a live bug)", () => {
     fc.assert(
       fc.property(fc.double({ min: 0, max: 1, noNaN: true }), bytes, (share, total) => {
         for (const [value, unit] of amounts(formatBytesPair(share * total, total))) {

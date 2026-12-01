@@ -44,10 +44,14 @@ export function formatBytes(n: number | null | undefined, opts: { short?: boolea
 /** "1.2 / 2.0 GiB" with a shared unit taken from the total. */
 export function formatBytesPair(used: number | null | undefined, total: number | null | undefined): string {
   if (!ok(total) || total <= 0) return ok(used) ? formatBytes(used) : DASH;
-  const { idx } = scale(total);
+  let { idx } = scale(total);
+  const digits = (x: number, i: number) => (i === 0 ? 0 : x >= 100 ? 0 : 1);
+  // A total that rounds to 1024 of its unit ("1024 KiB") moves up one, as in formatBytes.
+  const t0 = total / 1024 ** idx;
+  if (Number(t0.toFixed(digits(t0, idx))) >= 1024 && idx < UNITS.length - 1) idx++;
   const div = 1024 ** idx;
   const t = total / div;
-  const d = idx === 0 ? 0 : t >= 100 ? 0 : 1;
+  const d = digits(t, idx);
   const u = ok(used) ? (used / div).toFixed(d) : DASH;
   return `${u} / ${t.toFixed(d)} ${UNITS[idx]}`;
 }
