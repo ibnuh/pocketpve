@@ -466,15 +466,19 @@ function checkStorage(run: Run, storages: StorageInfo[], settings: AlertSettings
     // value hovering around it does not push an "escalate" on every upward crossing.
     const stayCritical = run.open(key)?.severity === "critical" && pct >= critPct - STORAGE_HYSTERESIS_PCT && pct >= warnPct;
     const severity: Severity | null = pct >= critPct || stayCritical ? "critical" : pct >= warnPct ? "warning" : null;
+    const shown = Math.floor(pct);
+    const text = (sev: Severity) => ({
+      title: `Storage ${st.storage} at ${shown}%`,
+      body: `${st.storage} on ${st.node} is ${shown}% full (${sev === "critical" ? "critical" : "warning"} at ${sev === "critical" ? critPct : warnPct}%).`,
+      url: `/storage/${encodeURIComponent(st.storage)}`,
+    });
     if (severity) {
-      const shown = Math.floor(pct);
-      run.raise("storage", key, severity, {
-        title: `Storage ${st.storage} at ${shown}%`,
-        body: `${st.storage} on ${st.node} is ${shown}% full (${severity === "critical" ? "critical" : "warning"} at ${severity === "critical" ? critPct : warnPct}%).`,
-        url: `/storage/${encodeURIComponent(st.storage)}`,
-      });
+      run.raise("storage", key, severity, text(severity));
     } else if (run.open(key) && pct >= warnPct - STORAGE_HYSTERESIS_PCT) {
-      run.hold(key);
+      // Held open just below the warning level: a critical alert drops to warning here, so a
+      // storage is never shown more severe than a fuller one already shown as a warning.
+      if (run.open(key)?.severity === "critical") run.raise("storage", key, "warning", text("warning"));
+      else run.hold(key);
     }
   }
   run.sweep("storage");
@@ -489,7 +493,13 @@ export function formatSize(bytes: number): string {
     v /= 1024;
     i++;
   }
-  return `${v >= 100 || i === 0 ? Math.round(v) : v >= 10 ? v.toFixed(1) : v.toFixed(2).replace(/0$/, "")} ${units[i]}`;
+  const shown = (x: number) => (x >= 100 || i === 0 ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2).replace(/0$/, ""));
+  // 1023.7 KiB would round to "1024 KiB": bump the unit instead, as formatBytes does.
+  if (Number(shown(v)) >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${shown(v)} ${units[i]}`;
 }
 
 /** "in about 5 days", "within a day", "now". */

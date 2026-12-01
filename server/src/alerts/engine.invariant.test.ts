@@ -103,11 +103,11 @@ describe("alert engine", () => {
   // while a higher fill (warn .. crit-2) downgrades it to warning. Shrunk: 96% then 88% vs 92.9%.
   // Reachable from real PVE data; the alert text says "critical" for a storage that is less
   // full than one already shown as "warning".
-  it.fails("E5b: after 96%, a storage at 88% is not shown more severe than one at 92.9% (COUNTEREXAMPLE)", () => {
+  it("E5b: after 96%, a storage at 88% is not shown more severe than one at 92.9% (was a counterexample)", () => {
     const s = evaluate(emptyState(), snap(T0, [storage("local", 96)]), DEFAULT_SETTINGS, "h").state;
     const sev = (p: number) => evaluate(s, snap(T0 + 60_000, [storage("local", p)]), DEFAULT_SETTINGS, "h").state.alerts.find((x) => x.resolvedAt === null)?.severity;
     expect(sev(92.9)).toBe("warning");
-    expect(sev(88)).not.toBe("critical"); // fails: still "critical"
+    expect(sev(88)).toBe("warning"); // held open, dropped to warning
   });
 
   it("E6: an open critical storage alert stays critical while the fill stays within the hysteresis band", () => {
@@ -134,7 +134,7 @@ describe("alert engine", () => {
   });
   // E7b: without formatBytes' unit bump, a value just under a unit rounds up to 1024 of the
   // smaller unit. Shrunk: 1048575 B -> "1024 KiB" (cosmetic; shown in forecast alert texts).
-  it.fails("E7b: formatSize(1048575) stays below 1024 of its unit (COUNTEREXAMPLE)", () => {
+  it("E7b: formatSize(1048575) stays below 1024 of its unit (was a counterexample)", () => {
     expect(formatSize(1_048_575)).not.toBe("1024 KiB");
   });
 });
