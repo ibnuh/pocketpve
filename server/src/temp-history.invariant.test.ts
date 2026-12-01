@@ -82,19 +82,31 @@ describe("temperature history", () => {
     expect(query(h, "hour", now).rows.length).toBeLessThanOrEqual(3600 / 60 + 2);
   });
 
-  it("H4: a future-stamped bucket is dropped on the next sample and when a file is loaded", () => {
-    const now = 1_800_000_000;
-    const ahead = normalizeHost(undefined);
-    addSample(ahead, now + 365 * 86400, [{ series: cpu, value: 50 }]);
-    addSample(ahead, now + 365 * 86400 + 60, [{ series: cpu, value: 50 }]); // closes the future minute bucket
-    const loaded = normalizeHost(JSON.parse(JSON.stringify(ahead)), now);
-    for (const ring of loaded.rings) {
-      for (const [t] of ring.rows) expect(t).toBeLessThanOrEqual(now);
-      if (ring.cur) expect(ring.cur.t).toBeLessThanOrEqual(now);
-    }
-    addSample(ahead, now, [{ series: cpu, value: 40 }]);
-    for (const ring of ahead.rings) for (const [t] of ring.rows) expect(t).toBeLessThanOrEqual(now);
-    expect(ahead.first).toBeLessThanOrEqual(now);
+  it("H4: history recorded before a clock that starts behind survives once the clock is corrected", () => {
+    const real = 1_800_000_000;
+    const h = normalizeHost(undefined);
+    for (let t = real - 3000; t <= real; t += 60) addSample(h, t, [{ series: cpu, value: 50 }]);
+    // Restart with the clock a year behind (no RTC before NTP), one sample, then NTP fixes it.
+    const loaded = normalizeHost(JSON.parse(JSON.stringify(h)));
+    addSample(loaded, real - 365 * 86400, [{ series: cpu, value: 40 }]);
+    expect(query(loaded, "hour", real - 365 * 86400).since).toBeLessThanOrEqual(real - 365 * 86400);
+    addSample(loaded, real + 60, [{ series: cpu, value: 50 }]);
+    const rows = query(loaded, "hour", real + 60).rows.filter((r) => r[cpu.key] !== undefined);
+    expect(rows.length).toBeGreaterThanOrEqual(50);
+  });
+
+  it("H4: since is never after now", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1_000_000_000, max: 2_000_000_000 }), fc.integer({ min: -400 * 86400, max: 400 * 86400 }), (at, skew) => {
+        const h = normalizeHost(undefined);
+        addSample(h, at, [{ series: cpu, value: 50 }]);
+        for (const tf of TIMEFRAMES) {
+          const since = query(h, tf, at + skew).since;
+          expect(since === null || since <= at + skew).toBe(true);
+        }
+      }),
+      { numRuns },
+    );
   });
 
   it("H5: summarize() gives unique series keys and unique labels, at most 16, values in (-40, 200)", () => {
