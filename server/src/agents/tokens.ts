@@ -98,7 +98,8 @@ function normalizeToken(t: unknown, i: number, bad: (what: string) => Error): Ag
     scope: t.scope as Scope,
     hosts,
     guests,
-    ratePerMin: num(t.ratePerMin) ? t.ratePerMin : DEFAULT_RATE_PER_MIN,
+    // Held to what parseSettings accepts (1..600 a minute), whatever a hand edit put in the file.
+    ratePerMin: num(t.ratePerMin) ? Math.min(600, Math.max(1, Math.round(t.ratePerMin))) : DEFAULT_RATE_PER_MIN,
     approval: approvalPolicy(t.approval),
     approvalTimeoutMin: num(t.approvalTimeoutMin) ? t.approvalTimeoutMin : DEFAULT_APPROVAL_TIMEOUT_MIN,
     createdAt: t.createdAt,
@@ -115,7 +116,20 @@ export function normalizeAgentsData(raw: unknown, file: string): AgentsData {
   if (raw.version !== 1) throw bad("unknown version");
   if (typeof raw.pepper !== "string" || raw.pepper.length < 32) throw bad("pepper is missing");
   if (!Array.isArray(raw.tokens)) throw bad("tokens is not a list");
-  return { version: 1, pepper: raw.pepper, tokens: raw.tokens.map((t, i) => normalizeToken(t, i, bad)) };
+  // Ids are unique in a file the store wrote. A hand edit that repeats one keeps the first
+  // token and drops the rest, so revoking that id cannot leave a twin live.
+  const seen = new Set<string>();
+  const tokens: AgentToken[] = [];
+  raw.tokens.forEach((t, i) => {
+    const token = normalizeToken(t, i, bad);
+    if (seen.has(token.id)) {
+      console.warn(`${file}: token ${i + 1} repeats the id ${token.id}; it is ignored`);
+      return;
+    }
+    seen.add(token.id);
+    tokens.push(token);
+  });
+  return { version: 1, pepper: raw.pepper, tokens };
 }
 
 export function tokenStatus(t: AgentToken, now = Date.now()): PublicToken["status"] {

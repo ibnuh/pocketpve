@@ -96,13 +96,13 @@ describe("agents.json", () => {
   // T4: normalizeAgentsData does not enforce what parseSettings does. Shrunk input: two tokens
   // with the same id. revoke(id) then revokes the first and leaves the second live.
   // Reachable only by hand-editing agents.json (the store mints random 9-byte ids).
-  it.fails("T4: after revoke(id), no token with that id is live (COUNTEREXAMPLE, hand-edited file)", async () => {
+  it("T4: after revoke(id), no token with that id is live (was a counterexample, hand-edited file)", async () => {
     const t = (hash: string) => ({ id: "dup", name: "x", hash, scope: "read", createdAt: 1 });
     const store = AgentStore.memory(normalizeAgentsData({ version: 1, pepper: "p".repeat(43), tokens: [t("h1"), t("h2")] }, "agents.json"));
     await store.revoke("dup", NOW);
     for (const tok of store.list()) expect(tokenStatus(tok, NOW)).toBe("revoked");
   });
-  it.fails("T4b: a loaded token's rate limit is within parseSettings' 1..600 (COUNTEREXAMPLE, hand-edited file)", () => {
+  it("T4b: a loaded token's rate limit is within parseSettings' 1..600 (was a counterexample, hand-edited file)", () => {
     const data = normalizeAgentsData({ version: 1, pepper: "p".repeat(43), tokens: [{ id: "i", name: "x", hash: "h", scope: "read", createdAt: 1, ratePerMin: 1e9 }] }, "agents.json");
     expect(data.tokens[0]!.ratePerMin).toBeLessThanOrEqual(600);
   });
