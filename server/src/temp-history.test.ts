@@ -87,6 +87,56 @@ describe("rings", () => {
   it("an empty host has no rows", () => {
     expect(query(undefined, "day", 1000)).toEqual({ step: 60, series: [], rows: [], since: null });
   });
+
+  it("answers byte for byte what the original row builder did", () => {
+    // The rows loop before it was sped up, kept as the reference.
+    const reference = (h: HostHistory, tf: "hour" | "day" | "week" | "month" | "year", now: number) => {
+      const fast = query(h, tf, now);
+      const { step } = fast;
+      const tier = { hour: 0, day: 0, week: 1, month: 2, year: 3 }[tf];
+      const span = { hour: 3600, day: 86400, week: 7 * 86400, month: 30 * 86400, year: 365 * 86400 }[tf];
+      const ring = h.rings[tier]!;
+      const from = now - span;
+      const byT = new Map<number, Record<string, [number, number]>>();
+      for (const [t, v] of ring.rows) if (t >= from - step) byT.set(t, v);
+      if (ring.cur) {
+        const v: Record<string, [number, number]> = {};
+        for (const [k, [sum, n, peak]] of Object.entries(ring.cur.acc)) if (n > 0) v[k] = [Math.round((sum / n) * 10) / 10, Math.round(peak * 10) / 10];
+        byT.set(ring.cur.t, v);
+      }
+      const times = [...byT.keys()].sort((a, b) => a - b);
+      const rows: Record<string, number>[] = [];
+      if (times.length) {
+        const first = Math.max(times[0]!, Math.floor(from / step) * step);
+        for (let t = first; t <= times[times.length - 1]!; t += step) {
+          const row: Record<string, number> = { time: t };
+          const v = byT.get(t);
+          if (v) for (const [k, [avg, peak]] of Object.entries(v)) {
+            row[k] = avg;
+            row[`${k}:max`] = peak;
+          }
+          rows.push(row);
+        }
+      }
+      return JSON.stringify({ ...fast, rows });
+    };
+    const h = empty();
+    const t0 = 1_700_000_017;
+    const series = [
+      { key: "cpu:a", group: "cpu" as const, label: "CPU" },
+      { key: "drive:b", group: "drive" as const, label: "NVMe" },
+      { key: "12", group: "other" as const, label: "numeric key" },
+    ];
+    // Three days with gaps, and a series that comes and goes.
+    for (let i = 0; i < 3 * 1440; i++) {
+      if (i % 97 < 5) continue;
+      const vals = series.filter((_, j) => j !== 1 || i % 500 < 300).map((s, j) => ({ series: s, value: 30 + j + (i % 13) / 3 }));
+      addSample(h, t0 + i * 60 + (i % 7), vals);
+    }
+    const end = t0 + 3 * 1440 * 60;
+    for (const tf of ["hour", "day", "week", "month", "year"] as const)
+      for (const now of [end, end + 59, end + 60, end + 3601]) expect(JSON.stringify(query(h, tf, now))).toBe(reference(h, tf, now));
+  });
 });
 
 describe("createTempHistory", () => {

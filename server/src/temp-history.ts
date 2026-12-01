@@ -198,19 +198,24 @@ export function query(h: HostHistory | undefined, tf: Timeframe, now: number): O
     byT.set(ring.cur.t, v);
   }
   const used = new Set<string>();
-  for (const v of byT.values()) for (const k of Object.keys(v)) used.add(k);
+  for (const v of byT.values()) for (const k in v) used.add(k);
   const times = [...byT.keys()].sort((a, b) => a - b);
   const rows: Record<string, number>[] = [];
   if (times.length) {
     const first = Math.max(times[0]!, Math.floor(from / step) * step);
     const last = times[times.length - 1]!;
+    // `<key>:max` made once per series, not once per row.
+    const maxKey = new Map<string, string>();
+    for (const k of used) maxKey.set(k, `${k}:max`);
     for (let t = first; t <= last; t += step) {
       const row: Record<string, number> = { time: t };
       const v = byT.get(t);
-      if (v) for (const [k, [avg, peak]] of Object.entries(v)) {
-        row[k] = avg;
-        row[`${k}:max`] = peak;
-      }
+      if (v)
+        for (const k in v) {
+          const pair = v[k]!;
+          row[k] = pair[0];
+          row[maxKey.get(k)!] = pair[1];
+        }
       rows.push(row);
     }
   }
