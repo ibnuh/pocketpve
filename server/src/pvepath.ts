@@ -154,12 +154,42 @@ function backupSelectsProtected(p: Record<string, unknown>, protectedVmids: read
   return needsSelection ? true : null;
 }
 
-/** Whether a guest config key that holds a volume (`scsi0`, `rootfs`, `mp1`) names a volume
- *  of a protected guest. */
+/**
+ * Guests whose volumes the disk keys of a guest config write (`scsi0`, `rootfs`, `mp1`) name.
+ * Every comma field is read, not only the first: `import-from=`, `file=` and `volume=` name a
+ * volume too (`scsi0=local-lvm:0,import-from=local-lvm:vm-103-disk-0`).
+ */
+export function diskVolumeOwners(p: Record<string, unknown>): number[] {
+  const owners: number[] = [];
+  for (const [key, value] of Object.entries(p)) {
+    if (!DISK_KEY.test(key)) continue;
+    for (const field of String(value).split(",")) {
+      const eq = field.indexOf("=");
+      owners.push(...volumeOwners(eq === -1 ? field : field.slice(eq + 1)));
+    }
+  }
+  return owners;
+}
+
+/**
+ * Every guest a write's parameters name besides the one in its path: `vmid`, `newid`,
+ * `target-vmid` (ids that are not plain digits come back as NaN, so callers fail closed), the
+ * owners of every volume in a disk key, and the owners of a restore's `archive` and a volume
+ * copy's `target`. Shared by guardDecision (PROTECTED_VMIDS) and the agent-token guest limit
+ * (agents/policy.ts guestTargets) so the two cannot drift apart.
+ */
+export function paramGuests(body: unknown): number[] {
+  const p = params(body);
+  const ids: number[] = [];
+  for (const key of GUEST_PARAMS) if (present(p[key])) ids.push(...idList(p[key]));
+  ids.push(...diskVolumeOwners(p));
+  for (const key of ["archive", "target"]) if (present(p[key])) ids.push(...volumeOwners(String(p[key])));
+  return ids;
+}
+
+/** Whether a guest config key that holds a volume names a volume of a protected guest. */
 function diskOfProtected(p: Record<string, unknown>, isProtected: (id: number) => boolean): boolean {
-  for (const [key, value] of Object.entries(p))
-    if (DISK_KEY.test(key) && volumeOwners(String(value).split(",")[0] ?? "").some(isProtected)) return true;
-  return false;
+  return diskVolumeOwners(p).some(isProtected);
 }
 
 /** Returns the refusal message, or null when the request may go to PVE. */

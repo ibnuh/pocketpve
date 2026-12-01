@@ -7,7 +7,7 @@
  * a path that is not on the read list needs admin, and a write whose target guests cannot be
  * proven to be inside a token's guest limit is refused.
  */
-import { volumeOwners } from "../pvepath.ts";
+import { paramGuests, volumeOwners } from "../pvepath.ts";
 
 export const SCOPES = ["read", "operate", "admin"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -200,6 +200,7 @@ export interface GuestLimitLike {
 export type Targets = { kind: "none" } | { kind: "guests"; vmids: number[] } | { kind: "unknown" };
 
 const ID = /^\d+$/;
+const unique = (ids: number[]) => [...new Set(ids)];
 const idList = (v: string) => v.split(/[,;\s]+/).filter(Boolean).map((x) => (ID.test(x) ? Number(x) : Number.NaN));
 
 /**
@@ -209,11 +210,15 @@ const idList = (v: string) => v.split(/[,;\s]+/).filter(Boolean).map((x) => (ID.
  */
 export function guestTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
   const s = segments.map((x) => x.toLowerCase());
+  const isGet = method.toUpperCase() === "GET";
   if (s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && segments[3] !== undefined) {
     const id = ID.test(segments[3]) ? Number(segments[3]) : Number.NaN;
-    return Number.isFinite(id) ? { kind: "guests", vmids: [id] } : { kind: "unknown" };
+    if (!Number.isFinite(id)) return { kind: "unknown" };
+    // A write may also name other guests: a disk move's target-vmid, a clone's newid, another
+    // guest's disk attached or imported. Every one of them must be inside the limit.
+    return { kind: "guests", vmids: isGet ? [id] : unique([id, ...paramGuests(params)]) };
   }
-  if (method.toUpperCase() === "GET") {
+  if (isGet) {
     // A task's log or status names its guest in the UPID (`UPID:node:pid:pstart:start:type:id:user:`).
     if (s[0] === "nodes" && s[2] === "tasks" && segments[3]) {
       const id = segments[3].split(":")[6];
@@ -227,14 +232,16 @@ export function guestTargets(method: string, segments: readonly string[], params
     return { kind: "none" };
   }
   if (s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && segments.length === 3)
-    return params.vmid ? { kind: "guests", vmids: idList(params.vmid) } : { kind: "unknown" };
+    // Creating or restoring a guest: its own id, plus any guest whose disk or backup it uses.
+    return params.vmid ? { kind: "guests", vmids: unique(paramGuests(params)) } : { kind: "unknown" };
   if (s[0] === "nodes" && s[2] === "vzdump") {
     if (truthy(params.all) || params.pool || params.exclude || !params.vmid) return { kind: "unknown" };
     return { kind: "guests", vmids: idList(params.vmid) };
   }
   if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && segments[5]) {
     const owners = volumeOwners(segments.slice(5).join("/"));
-    return owners.length ? { kind: "guests", vmids: owners } : { kind: "unknown" };
+    // A copy (`target=vm-103-disk-9`) lands in the guest it is named for.
+    return owners.length ? { kind: "guests", vmids: unique([...owners, ...paramGuests(params)]) } : { kind: "unknown" };
   }
   return { kind: "unknown" };
 }

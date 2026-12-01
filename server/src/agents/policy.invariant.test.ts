@@ -30,27 +30,48 @@ describe("guestTargets vs guardDecision", () => {
     guardDecision({ method, segments: [...segments], body: params, readOnly: false, protectedVmids: [999_999] }) === null;
 
   // A1, minimal counterexample 1: moving a disk into another guest.
-  it.fails("A1: a disk move into guest 102 from guest 101 is seen as touching 102 (COUNTEREXAMPLE)", () => {
+  it("A1: a disk move into guest 102 from guest 101 is seen as touching 102 (was a counterexample)", () => {
     const segments = ["nodes", "pve", "qemu", "101", "move_disk"];
     const params = { disk: "scsi1", "target-vmid": "102" };
     expect(becauseOf("POST", segments, params, 102)).toBe(true); // guardDecision sees guest 102
-    expect(guestTargets("POST", segments, params)).toEqual({ kind: "guests", vmids: [101] }); // ...guestTargets does not
-    expect(covers("POST", segments, params, 102)).toBe(true); // fails: a token limited to 101 may change 102
+    expect(guestTargets("POST", segments, params)).toEqual({ kind: "guests", vmids: [101, 102] }); // ...and so does guestTargets
+    expect(covers("POST", segments, params, 102)).toBe(true);
   });
 
   // A1, minimal counterexample 2: attaching another guest's disk.
-  it.fails("A1: attaching guest 102's disk to guest 101 is seen as touching 102 (COUNTEREXAMPLE)", () => {
+  it("A1: attaching guest 102's disk to guest 101 is seen as touching 102 (was a counterexample)", () => {
     const segments = ["nodes", "pve", "qemu", "101", "config"];
     const params = { scsi1: "local-lvm:vm-102-disk-0" };
     expect(becauseOf("PUT", segments, params, 102)).toBe(true);
-    expect(covers("PUT", segments, params, 102)).toBe(true); // fails
+    expect(covers("PUT", segments, params, 102)).toBe(true);
   });
 
   // A1, minimal counterexample 3 (found by the property below before disk keys were excluded).
-  it.fails("A1: creating guest 101 with guest 102's disk is seen as touching 102 (COUNTEREXAMPLE)", () => {
+  it("A1: creating guest 101 with guest 102's disk is seen as touching 102 (was a counterexample)", () => {
     const params = { vmid: "101", rootfs: "local-lvm:vm-102-disk-0" };
     expect(becauseOf("POST", ["nodes", "pve", "qemu"], params, 102)).toBe(true);
-    expect(covers("POST", ["nodes", "pve", "qemu"], params, 102)).toBe(true); // fails
+    expect(covers("POST", ["nodes", "pve", "qemu"], params, 102)).toBe(true);
+  });
+
+  it("A1: a disk imported from guest 102 in a later comma field is seen as touching 102", () => {
+    const segments = ["nodes", "pve", "qemu", "101", "config"];
+    const params = { scsi0: "local-lvm:0,import-from=local-lvm:vm-102-disk-0" };
+    expect(becauseOf("PUT", segments, params, 102)).toBe(true);
+    expect(covers("PUT", segments, params, 102)).toBe(true);
+  });
+
+  it("A1: a clone's newid must be inside the limit", () => {
+    expect(guestTargets("POST", ["nodes", "pve", "qemu", "101", "clone"], { newid: "150" })).toEqual({ kind: "guests", vmids: [101, 150] });
+  });
+
+  it("A1: restoring guest 102's backup into guest 101 names guest 102", () => {
+    const t = guestTargets("POST", ["nodes", "pve", "qemu"], { vmid: "101", archive: "local:backup/vzdump-qemu-102-2024_01_01-00_00_00.vma.zst", force: "1" });
+    expect(t).toEqual({ kind: "guests", vmids: [101, 102] });
+  });
+
+  it("A1: a disk id that is not plain digits fails closed", () => {
+    const t = guestTargets("POST", ["nodes", "pve", "qemu", "101", "move_disk"], { disk: "scsi1", "target-vmid": "0x66" });
+    expect(t.kind === "unknown" || (t.kind === "guests" && t.vmids.some((id) => !Number.isFinite(id)))).toBe(true);
   });
 
   it("A1 (differential, routes outside nodes/<n>/(qemu|lxc)/<id>, disk keys excluded): guestTargets covers every guest guardDecision refuses for", () => {
@@ -129,10 +150,22 @@ describe("A1 end to end", () => {
     expect(r.writes).toEqual([]);
   });
 
-  it.fails("A1: a token limited to guest 101 cannot move a disk into guest 102 (COUNTEREXAMPLE, end to end)", async () => {
+  it("A1: a token limited to guest 101 cannot move a disk into guest 102 (was a counterexample, end to end)", async () => {
     const r = await run("POST", "/api/pve/nodes/pve/qemu/101/move_disk", { disk: "scsi1", "target-vmid": 102, "target-disk": "scsi1" });
-    expect(r.writes).toEqual([]); // fails: Proxmox receives the move into 102
+    expect(r.writes).toEqual([]);
     expect(r.status).toBe(403);
+  });
+
+  it("A1: the same token cannot attach guest 102's disk to guest 101 (end to end)", async () => {
+    const r = await run("PUT", "/api/pve/nodes/pve/qemu/101/config", { scsi1: "local-lvm:vm-102-disk-0" });
+    expect(r.writes).toEqual([]);
+    expect(r.status).toBe(403);
+  });
+
+  it("A1: the same token may still change its own guest's disk (end to end)", async () => {
+    const r = await run("PUT", "/api/pve/nodes/pve/qemu/101/config", { scsi1: "local-lvm:vm-101-disk-1" });
+    expect(r.status).toBe(200);
+    expect(r.writes.length).toBe(1);
   });
 });
 
