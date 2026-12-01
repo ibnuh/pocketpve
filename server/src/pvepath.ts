@@ -174,16 +174,18 @@ export function diskVolumeOwners(p: Record<string, unknown>): number[] {
 /**
  * Every guest a write's parameters name besides the one in its path: `vmid`, `newid`,
  * `target-vmid` (ids that are not plain digits come back as NaN, so callers fail closed), the
- * owners of every volume in a disk key, and the owners of a restore's `archive` and a volume
- * copy's `target`. Shared by guardDecision (PROTECTED_VMIDS) and the agent-token guest limit
- * (agents/policy.ts guestTargets) so the two cannot drift apart.
+ * owners of every volume in a disk key, and the owners of a restore's backup and a volume
+ * copy's `target`. Used by the agent-token guest limit (agents/policy.ts guestTargets).
+ * guardDecision (PROTECTED_VMIDS) reads the same disk fields through diskVolumeOwners; a
+ * differential test (agents/policy.invariant.test.ts, A1) keeps the two in agreement.
  */
 export function paramGuests(body: unknown): number[] {
   const p = params(body);
   const ids: number[] = [];
   for (const key of GUEST_PARAMS) if (present(p[key])) ids.push(...idList(p[key]));
   ids.push(...diskVolumeOwners(p));
-  for (const key of ["archive", "target"]) if (present(p[key])) ids.push(...volumeOwners(String(p[key])));
+  // A restore names its backup in `archive` (qemu) or `ostemplate` (lxc, restore=1).
+  for (const key of ["archive", "ostemplate", "target"]) if (present(p[key])) ids.push(...volumeOwners(String(p[key])));
   return ids;
 }
 

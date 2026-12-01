@@ -69,6 +69,40 @@ describe("guestTargets vs guardDecision", () => {
     expect(t).toEqual({ kind: "guests", vmids: [101, 102] });
   });
 
+  it("A1: restoring guest 102's container backup into guest 101 (ostemplate, restore=1) names guest 102", () => {
+    const t = guestTargets("POST", ["nodes", "pve", "lxc"], { vmid: "101", ostemplate: "local:backup/vzdump-lxc-102-2024_01_01-00_00_00.tar.zst", restore: "1" });
+    expect(t).toEqual({ kind: "guests", vmids: [101, 102] });
+  });
+
+  it("A1 (differential, guest paths and guest creation, disk keys included): guestTargets covers every guest guardDecision refuses for", () => {
+    const segs = fc.constantFrom(
+      ["nodes", "pve", "qemu", "101", "config"],
+      ["nodes", "pve", "lxc", "101", "config"],
+      ["nodes", "pve", "qemu", "101", "move_disk"],
+      ["nodes", "pve", "lxc", "101", "move_volume"],
+      ["nodes", "pve", "qemu", "101", "clone"],
+      ["nodes", "pve", "qemu", "101", "status", "start"],
+      ["nodes", "pve", "qemu"],
+      ["nodes", "pve", "lxc"],
+    );
+    const params = fc.dictionary(
+      fc.constantFrom("vmid", "newid", "target-vmid", "scsi0", "scsi1", "virtio2", "efidisk0", "mp0", "rootfs", "unused0", "disk", "storage"),
+      fc.constantFrom(
+        "101", "102", "101,102", "0102",
+        "local-lvm:vm-102-disk-0", "local-lvm:vm-101-disk-1",
+        "local-lvm:0,import-from=local-lvm:vm-102-disk-0", "local-lvm:vm-101-disk-0,size=8G,backup=1",
+        "volume=local:102/vm-102-disk-0.raw,mp=/data", "local:backup/vzdump-qemu-102-x.vma.zst", "scsi1", "local-lvm",
+      ),
+      { maxKeys: 4 },
+    );
+    fc.assert(
+      fc.property(fc.constantFrom("POST", "PUT"), segs, params, (method, segments, p) => {
+        if (becauseOf(method, segments, p, 102)) expect(covers(method, segments, p, 102)).toBe(true);
+      }),
+      { numRuns },
+    );
+  });
+
   it("A1: a disk id that is not plain digits fails closed", () => {
     const t = guestTargets("POST", ["nodes", "pve", "qemu", "101", "move_disk"], { disk: "scsi1", "target-vmid": "0x66" });
     expect(t.kind === "unknown" || (t.kind === "guests" && t.vmids.some((id) => !Number.isFinite(id)))).toBe(true);
