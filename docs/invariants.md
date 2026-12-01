@@ -10,7 +10,8 @@ Each row has exactly one status:
   ring tests) so the suite stays fast.
 - **COUNTEREXAMPLE**: the claim is false. The row gives the minimal (shrunk) input. A committed
   test marked `it.fails` holds that input, so the gate stays green until someone fixes it.
-  Nothing has been fixed here.
+- **FIXED**: was a counterexample; the code is fixed and the test that held the input is now a
+  plain passing test (the row keeps its original shrunk input in the notes).
 
 Tests live beside the code as `*.invariant.test.ts`. Useful knobs:
 
@@ -27,29 +28,35 @@ The audit ran every file at `FC_RUNS=1000` (and `MODEL_N=3`), and most files aga
 | --- | --- |
 | PROVED | 9 (7 bounded model-check rows, 2 finite enumerations) |
 | PROPERTY-TESTED | 73 |
-| COUNTEREXAMPLE | 17 (20 `it.fails` tests) |
+| FIXED | 9 (A1, H4, E5b, W2c, S5, T4, T4b, A7b, E7b) |
+| COUNTEREXAMPLE | 8 (8 `it.fails` tests) |
 
-### Counterexamples by severity
+### Counterexamples by severity (open)
 
 | Id | Severity | Reachable from | One line |
 | --- | --- | --- | --- |
-| A1 | **medium** | agent (token) input | A guest-limited token can change a guest outside its limit through disk keys and `target-vmid` (confirmed end to end) |
-| H4 | low-medium | system clock stepping back | One future bucket makes chart reads build ~525 000 rows |
 | A3 | low | real PVE names | A node, storage or snapshot named `monitor`, `agent`, … is unreachable for every token |
 | S7c | low | many source addresses (e.g. one IPv6 /48) | Login failures counted while the limiter table was full are forgotten once it drains |
 | C4 | low | normal use | A read cache answer can be older than one already served for the same key |
-| E5b | low | real PVE data | After a critical alert, 88 % full shows "critical" but 92.9 % shows "warning" |
-| W2c | low | user (window size) | Terminal resizes above 1000 columns or rows are dropped silently; a first resize that large keeps the shell from starting |
-| S5 | low | anyone holding a cookie | Session cookies are malleable: extra characters still verify (not a forgery) |
 | S6c | low | trusted proxy only | `::ffff:0:0:0:0:0:0` and `0:ffff::` get different rate-limit keys |
-| T4 | low | hand-edited `agents.json` | Duplicate token ids: `revoke(id)` leaves the second one live |
-| T4b | low | hand-edited `agents.json` | Loaded rate limits are not bounded to 1..600 |
-| A7b | info | not reachable today | `actionPolicy("__proto__")` returns a prototype member (still fails closed) |
 | E2b | info | not reachable in practice | Two checks with the same timestamp can repeat an alert id |
 | F3b | info | not reachable from PVE | Two samples sharing the newest time make the forecast depend on input order |
-| E7b | cosmetic | real data | `formatSize(1048575)` prints "1024 KiB" |
 | V1b | cosmetic | real data | `formatBytes(102359)` prints "100.0 KiB" (four significant digits) |
 | U1b | cosmetic | real data, rare | Projection x values repeat when the storage is seconds from full |
+
+### Fixed
+
+| Id | Severity | Reachable from | Was | Fix |
+| --- | --- | --- | --- | --- |
+| A1 | **medium** | agent (token) input | A guest-limited token can change a guest outside its limit through disk keys and `target-vmid` (confirmed end to end) | paramGuests in pvepath.ts, shared by guardDecision and guestTargets, names every guest a write touches (target-vmid, newid, every disk-key field, a restore archive); end-to-end tests cover move_disk and attaching another guest's disk |
+| H4 | low-medium | system clock stepping back | One future bucket makes chart reads build ~525 000 rows | query() ignores buckets after now; a new sample or a load drops them |
+| E5b | low | real PVE data | After a critical alert, 88 % full shows "critical" but 92.9 % shows "warning" | a critical alert held in the band below warning drops to warning |
+| W2c | low | user (window size) | Terminal resizes above 1000 columns or rows are dropped silently; a first resize that large keeps the shell from starting | the server clamps resizes to 1000 instead of dropping them |
+| S5 | low | anyone holding a cookie | Session cookies are malleable: extra characters still verify (not a forgery) | only the signature spelling the server issued verifies (session cookie and OIDC transaction cookie) |
+| T4 | low | hand-edited `agents.json` | Duplicate token ids: `revoke(id)` leaves the second one live | loading keeps the first token of a repeated id and drops the rest |
+| T4b | low | hand-edited `agents.json` | Loaded rate limits are not bounded to 1..600 | loaded rate limits are clamped to 1..600 |
+| A7b | info | not reachable today | `actionPolicy("__proto__")` returns a prototype member (still fails closed) | ACTIONS is looked up with Object.hasOwn |
+| E7b | cosmetic | real data | `formatSize(1048575)` prints "1024 KiB" | formatSize bumps the unit as formatBytes does |
 
 ## Table
 
@@ -75,7 +82,7 @@ Locations are `path:line` at commit 3a18f84.
 
 | Id | Invariant | Location | Status | Test | Notes |
 | --- | --- | --- | --- | --- | --- |
-| A1 | `guestTargets` covers every guest that `guardDecision` treats as touched, so a token's guest limit agrees with PROTECTED_VMIDS | server/src/agents/policy.ts:214 | **COUNTEREXAMPLE** | server/src/agents/policy.invariant.test.ts (three unit `it.fails` plus one end-to-end `it.fails`) | Shrunk: `POST nodes/pve/qemu/101/move_disk {target-vmid:102}`; `PUT nodes/pve/qemu/101/config {scsi1:"local-lvm:vm-102-disk-0"}`; `POST nodes/pve/qemu {vmid:101, rootfs:"local-lvm:vm-102-disk-0"}`. For each, `guestTargets` returns `[101]`. **Medium.** A token limited to guest 101 can move a disk into guest 102, or attach or take over 102's disk (read and write its data). These actions are `admin` scope (`guest.move-disk`, `guest.config` and `guest.create` are unlisted, so they map to admin "config"), and they wait for approval under the default policy (`config: true`). An owner who turns approval off for "config" on a guest-limited admin token loses the limit. Confirmed end to end: through `createApp`, with such a token, the mock Proxmox client receives `POST nodes/pve/qemu/101/move_disk [target-vmid=102]`, while the same token is refused on guest 102 directly. This is PocketPVE's own check only; whether Proxmox refuses depends on the privileges of the PVE API token, which was not tested. |
+| A1 | `guestTargets` covers every guest that `guardDecision` treats as touched, so a token's guest limit agrees with PROTECTED_VMIDS | server/src/agents/policy.ts:214 | **FIXED** | server/src/agents/policy.invariant.test.ts (unit and end-to-end tests, formerly `it.fails`) | Shrunk: `POST nodes/pve/qemu/101/move_disk {target-vmid:102}`; `PUT nodes/pve/qemu/101/config {scsi1:"local-lvm:vm-102-disk-0"}`; `POST nodes/pve/qemu {vmid:101, rootfs:"local-lvm:vm-102-disk-0"}`. For each, `guestTargets` returns `[101]`. **Medium.** A token limited to guest 101 can move a disk into guest 102, or attach or take over 102's disk (read and write its data). These actions are `admin` scope (`guest.move-disk`, `guest.config` and `guest.create` are unlisted, so they map to admin "config"), and they wait for approval under the default policy (`config: true`). An owner who turns approval off for "config" on a guest-limited admin token loses the limit. Confirmed end to end: through `createApp`, with such a token, the mock Proxmox client receives `POST nodes/pve/qemu/101/move_disk [target-vmid=102]`, while the same token is refused on guest 102 directly. This is PocketPVE's own check only; whether Proxmox refuses depends on the privileges of the PVE API token, which was not tested. Fixed: paramGuests in pvepath.ts, shared by guardDecision and guestTargets, names every guest a write touches (target-vmid, newid, every disk-key field, a restore archive); end-to-end tests cover move_disk and attaching another guest's disk. |
 | A1′ | Same as A1 on routes outside `nodes/<n>/(qemu\|lxc)/<id>`, with disk keys excluded | server/src/agents/policy.ts:229 | PROPERTY-TESTED | same | Precondition: no disk keys (`scsiN`, `rootfs`, …). That case is A1 |
 | A2 | Every console, shell or guest-agent endpoint is forbidden to tokens, in any letter case | server/src/agents/policy.ts:134 | PROPERTY-TESTED | same | |
 | A3 | `pveForbidden` refuses only console and shell endpoints, not resources whose user-chosen name is one of the keywords | server/src/agents/policy.ts:137 | **COUNTEREXAMPLE** | same | Shrunk: `nodes/monitor/status`. **Low**, fails closed: a node, storage, snapshot or volume named `monitor`, `agent`, `execute`, … is unreachable to every token. Reachable with real PVE names |
@@ -84,13 +91,13 @@ Locations are `path:line` at commit 3a18f84.
 | A5 | When `widens(prev, next)` is empty, `next` grants nothing that `prev` did not (scope, hosts, guests, approval, expiry, rate) | server/src/agents/tokens.ts:225 | PROPERTY-TESTED | same | Checked semantically, against a permission predicate built from `scopeAllows`, `rowAllowed` and `needsApproval` |
 | A6 | Scopes form a total, reflexive, transitive order | server/src/agents/policy.ts:15 | PROVED | same | Exhaustive over the 3×3×3 scope triples |
 | A7 | Every `<object>.<verb>` action gets a known scope and approval key; unknown ones need admin and approval | server/src/agents/policy.ts:101 | PROPERTY-TESTED | same | Domain: the dotted names `describePve` and the alert routes build |
-| A7b | `actionPolicy` gives a known scope for any string | server/src/agents/policy.ts:101 | **COUNTEREXAMPLE** | same | Shrunk: `"__proto__"` (also `"toString"`). `ACTIONS` is a plain object literal. **Info**: no caller builds such a name, and the result fails closed (`scopeAllows(x, undefined)` is false) |
+| A7b | `actionPolicy` gives a known scope for any string | server/src/agents/policy.ts:101 | **FIXED** | same | Shrunk: `"__proto__"` (also `"toString"`). `ACTIONS` is a plain object literal. **Info**: no caller builds such a name, and the result fails closed (`scopeAllows(x, undefined)` is false) Fixed: ACTIONS is looked up with Object.hasOwn. |
 | A8 | Guest status, config, rrddata and snapshot paths are on the read list in any letter case | server/src/agents/policy.ts:165 | PROPERTY-TESTED | same | |
 | T1 | `normalizeAgentsData` of a JSON round trip of valid data is the identity, and is idempotent | server/src/agents/tokens.ts:112 | PROPERTY-TESTED | server/src/agents/tokens.invariant.test.ts | |
 | T2 | `save()` then `open()` gives the same data; concurrent saves leave no temp file | server/src/agents/tokens.ts:285, server/src/alerts/store.ts:78 | PROPERTY-TESTED | same | Real temp directory; 30 runs committed, 1000 in the audit |
 | T3 | A created token verifies, and after `revoke` it never verifies and is never live | server/src/agents/tokens.ts:350 | PROPERTY-TESTED | same | |
-| T4 | After `revoke(id)`, no token with that id is live | server/src/agents/tokens.ts:332 | **COUNTEREXAMPLE** | same | Shrunk: two tokens with id `"dup"`. `get()` finds the first, so the second stays active. **Low**, reachable only by hand-editing `agents.json`: the loader does not check ids for uniqueness |
-| T4b | A loaded token's rate limit is within `parseSettings`' 1..600 | server/src/agents/tokens.ts:101 | **COUNTEREXAMPLE** | same | Shrunk: `ratePerMin: 1e9`. **Low**, hand-edited file only |
+| T4 | After `revoke(id)`, no token with that id is live | server/src/agents/tokens.ts:332 | **FIXED** | same | Shrunk: two tokens with id `"dup"`. `get()` finds the first, so the second stays active. **Low**, reachable only by hand-editing `agents.json`: the loader does not check ids for uniqueness Fixed: loading keeps the first token of a repeated id and drops the rest. |
+| T4b | A loaded token's rate limit is within `parseSettings`' 1..600 | server/src/agents/tokens.ts:101 | **FIXED** | same | Shrunk: `ratePerMin: 1e9`. **Low**, hand-edited file only Fixed: loaded rate limits are clamped to 1..600. |
 | T5 | Accepted settings are in bounds, parsing them again changes nothing, and an empty update keeps everything | server/src/agents/tokens.ts:151 | PROPERTY-TESTED | same | |
 | T6 | Any body is either refused or yields in-bounds settings; parsing never throws | server/src/agents/tokens.ts:151 | PROPERTY-TESTED | same | `fc.anything()` |
 
@@ -127,7 +134,7 @@ makes M2/M4 fail.
 | S2 | Re-signing a verified session (`claimsOf`) is a fixed point (cookie renewal changes nothing) | server/src/session.ts:38 | PROPERTY-TESTED | same | |
 | S3 | A cookie is refused at or after its expiry, and under another secret | server/src/session.ts:77 | PROPERTY-TESTED | same | |
 | S4 | Changing any one character of the payload is refused | server/src/session.ts:77 | PROPERTY-TESTED | same | |
-| S5 | Exactly one spelling of a signed cookie verifies | server/src/session.ts:82 | **COUNTEREXAMPLE** | same | Shrunk: append `"!"`. `Buffer.from(x, "base64url")` skips characters outside the alphabet and ignores the spare low bits. **Low**: malleable, not forgeable. The payload stays authenticated (S4) |
+| S5 | Exactly one spelling of a signed cookie verifies | server/src/session.ts:82 | **FIXED** | same | Shrunk: append `"!"`. `Buffer.from(x, "base64url")` skips characters outside the alphabet and ignores the spare low bits. **Low**: malleable, not forgeable. The payload stays authenticated (S4) Fixed: only the signature spelling the server issued verifies (session cookie and OIDC transaction cookie). |
 | S6 | Every spelling of one IPv6 address (padding, case, `::`) gets the same /64 key | server/src/session.ts:136 | PROPERTY-TESTED | same | Precondition: the address is not in 0:ffff::/32 (see S6c) |
 | S6b | An IPv4-mapped address is keyed like its IPv4 address | server/src/session.ts:137 | PROPERTY-TESTED | same | |
 | S6c | `::ffff:0:0:0:0:0:0` and `0:ffff::` (one address) share a key | server/src/session.ts:137 | **COUNTEREXAMPLE** | same | Found by S6. The prefix is stripped by text match. **Low**: without a trusted proxy the key comes from the socket address (`clientIp`, server/src/http.ts:69), which Node gives in canonical form. Reachable only through a trusted proxy that writes non-canonical X-Forwarded-For, and the range is not routable |
@@ -166,7 +173,7 @@ makes M2/M4 fail.
 | H1 | Chart rows are step-aligned and one step apart, at most span/step + 2 of them, finite, with peak ≥ average | server/src/temp-history.ts:187 | PROPERTY-TESTED | server/src/temp-history.invariant.test.ts | Histories built by `addSample` with the clock moving forward |
 | H2 | Each ring stays within its `keep` | server/src/temp-history.ts:146 | PROPERTY-TESTED | same | |
 | H3 | A saved history loads back with the same chart answers (JSON round trip through `normalizeHost`) | server/src/temp-history.ts:231 | PROPERTY-TESTED | same | Compared as the JSON the API sends: `-0` comes back as `0` |
-| H4 | `query()` returns at most span/step + 2 rows, even after the clock steps back | server/src/temp-history.ts:207 | **COUNTEREXAMPLE** | same | Shrunk: one sample a year ahead, then one at now. The "hour" chart builds 525 601 rows instead of ≤ 62. **Low-medium**: CPU and memory on every chart read until the future bucket leaves the ring (about a day for minute rows, a week for half-hour rows). Reachable from a clock step (dead RTC fixed by NTP, VM snapshot restore), not from user input. Nothing guards it: the service samples at `Date.now()` and `normalizeHost` keeps future rows from the file |
+| H4 | `query()` returns at most span/step + 2 rows, even after the clock steps back | server/src/temp-history.ts:207 | **FIXED** | same | Shrunk: one sample a year ahead, then one at now. The "hour" chart builds 525 601 rows instead of ≤ 62. **Low-medium**: CPU and memory on every chart read until the future bucket leaves the ring (about a day for minute rows, a week for half-hour rows). Reachable from a clock step (dead RTC fixed by NTP, VM snapshot restore), not from user input. Nothing guards it: the service samples at `Date.now()` and `normalizeHost` keeps future rows from the file Fixed: query() ignores buckets after now; a new sample or a load drops them. |
 | H5 | `summarize` gives unique series keys and labels, at most 16, values in (−40, 200), limits in (0, 200) | server/src/temp-history.ts:76 | PROPERTY-TESTED | same | |
 
 ### Alert rules
@@ -179,10 +186,10 @@ makes M2/M4 fail.
 | E3 | Acknowledged and snoozed are never set together | server/src/alerts/engine.ts:800 | PROPERTY-TESTED | same | |
 | E4 | A resolved alert never reopens or changes its resolve time; anything needing attention is open | server/src/alerts/engine.ts:302 | PROPERTY-TESTED | same | |
 | E5 | With no open critical storage alert, a fuller storage never gets a milder severity | server/src/alerts/engine.ts:452 | PROPERTY-TESTED | same | Precondition: no open critical alert for the storage (see E5b). Alerts that are clearing (clearStreak > 0) count as not raised |
-| E5b | Severity is monotone in fill once a critical alert is open | server/src/alerts/engine.ts:467, :476 | **COUNTEREXAMPLE** | same | Shrunk: 96 %, then 88 % (stays **critical**, held in the band warn−2..warn) versus 92.9 % (downgraded to **warning**). **Low**. Reachable from real PVE data |
+| E5b | Severity is monotone in fill once a critical alert is open | server/src/alerts/engine.ts:467, :476 | **FIXED** | same | Shrunk: 96 %, then 88 % (stays **critical**, held in the band warn−2..warn) versus 92.9 % (downgraded to **warning**). **Low**. Reachable from real PVE data Fixed: a critical alert held in the band below warning drops to warning. |
 | E6 | An open critical storage alert stays critical within the hysteresis band | server/src/alerts/engine.ts:467 | PROPERTY-TESTED | same | |
 | E7 | `formatSize` never prints ≥ 1024 next to a unit below PiB | server/src/alerts/engine.ts:484 | PROPERTY-TESTED | same | Precondition: excludes values that round up to the next unit (that case is E7b) |
-| E7b | …including values just under a unit boundary | server/src/alerts/engine.ts:484 | **COUNTEREXAMPLE** | same | Shrunk: 1048575 B prints "1024 KiB". **Cosmetic**. `formatBytes` has the unit bump; `formatSize` does not |
+| E7b | …including values just under a unit boundary | server/src/alerts/engine.ts:484 | **FIXED** | same | Shrunk: 1048575 B prints "1024 KiB". **Cosmetic**. `formatBytes` has the unit bump; `formatSize` does not Fixed: formatSize bumps the unit as formatBytes does. |
 
 ### Credential boundary, framing, files
 
@@ -194,7 +201,7 @@ makes M2/M4 fail.
 | W1b | The browser encoder and the server parser agree: the frames of any text carry exactly its UTF-8 bytes | web/src/lib/term-socket.ts:24 | PROPERTY-TESTED | same | Includes lone surrogates and every chunk size from 4 to 2048 |
 | W2 | Resize frames round trip for 1..1000 and are refused outside it | server/src/shell.ts:21 | PROPERTY-TESTED | same | |
 | W2b | Every resize the browser sends for sizes ≤ 1000 is applied | web/src/lib/term-socket.ts:45 | PROPERTY-TESTED | same | |
-| W2c | Every resize the browser sends is applied | server/src/shell.ts:15 | **COUNTEREXAMPLE** | same | Shrunk: `(2, 1001)`. The browser has no upper bound; the server ignores anything over MAX_DIM = 1000 without a reply (server/src/shell.ts:231). Because the first resize starts the session (:235), a first resize that large leaves the shell unstarted until a smaller one arrives; later ones leave the old size in place. **Low**. Reachable with a zoomed-out browser on a large screen |
+| W2c | Every resize the browser sends is applied | server/src/shell.ts:15 | **FIXED** | same | Shrunk: `(2, 1001)`. The browser has no upper bound; the server ignores anything over MAX_DIM = 1000 without a reply (server/src/shell.ts:231). Because the first resize starts the session (:235), a first resize that large leaves the shell unstarted until a smaller one arrives; later ones leave the old size in place. **Low**. Reachable with a zoomed-out browser on a large screen Fixed: the server clamps resizes to 1000 instead of dropping them. |
 | W3 | For any bytes, an input frame's data lies inside the frame and is at most the declared length | server/src/shell.ts:21 | PROPERTY-TESTED | same | A declared length longer than the data is accepted and the data cut short (lenient, not unsafe) |
 | O1 | `base32Decode(base32Encode(b))` is the identity; decoding ignores case, spaces and padding | server/src/auth/totp.ts:16 | PROPERTY-TESTED | server/src/auth/totp.invariant.test.ts | |
 | O2 | A TOTP code made at t verifies within ±1 step and returns a step in the window, at or before its own | server/src/auth/totp.ts:78 | PROPERTY-TESTED | same | |
