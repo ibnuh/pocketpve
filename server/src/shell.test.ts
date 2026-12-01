@@ -32,9 +32,10 @@ describe("parseTermFrame", () => {
     expect(parse(input("é✓"))).toEqual({ type: "input", data: Buffer.from("é✓") });
     expect(parse("0:2:hixx")).toEqual({ type: "input", data: Buffer.from("hi") });
   });
-  it("accepts sane resizes only", () => {
+  it("accepts sane resizes only, clamping oversized ones to 1000", () => {
     expect(parse("1:100:30:")).toEqual({ type: "resize", cols: 100, rows: 30 });
-    for (const bad of ["1:0:30:", "1:100:30", "1:100:-3:", "1:99999:30:", "1:100:30:\n7 7", "2", "0::x", "0:x:y", "0:0:", "hello"])
+    expect(parse("1:99999:30:")).toEqual({ type: "resize", cols: 1000, rows: 30 });
+    for (const bad of ["1:0:30:", "1:100:30", "1:100:-3:", "1:9999999999:30:", "1:100:30:\n7 7", "2", "0::x", "0:x:y", "0:0:", "hello"])
       expect([bad, parse(bad)]).toEqual([bad, null]);
   });
 });

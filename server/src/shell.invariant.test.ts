@@ -52,15 +52,22 @@ describe("parseTermFrame", () => {
   // rows >= 1); the server drops anything over MAX_DIM = 1000 without a reply, so the shell
   // keeps its old size. Shrunk: (2, 1001). Reachable: a zoomed-out browser on a wide or tall
   // screen. Low severity: a garbled full-screen program, no security effect.
-  it.fails("W2c: every resize the browser sends is applied by the server (COUNTEREXAMPLE)", () => {
-    expect(parseTermFrame(Buffer.from(encodeResize(2, 1001)!, "utf8"))).not.toBeNull();
+  it("W2c: every resize the browser sends is applied by the server, clamped to 1000 (was a counterexample)", () => {
+    expect(parseTermFrame(Buffer.from(encodeResize(2, 1001)!, "utf8"))).toEqual({ type: "resize", cols: 2, rows: 1000 });
+    fc.assert(
+      fc.property(fc.integer({ min: 2, max: 100_000 }), fc.integer({ min: 1, max: 100_000 }), (c, r) => {
+        const f = encodeResize(c, r);
+        if (f !== undefined) expect(parseTermFrame(Buffer.from(f, "utf8"))).toEqual({ type: "resize", cols: Math.min(c, 1000), rows: Math.min(r, 1000) });
+      }),
+      { numRuns },
+    );
   });
 
-  it("W2: resize round trips for every size in range and is refused outside 1..1000", () => {
+  it("W2: resize round trips for every size in range, is clamped above 1000 and refused below 1", () => {
     fc.assert(
       fc.property(fc.integer({ min: 0, max: 9999 }), fc.integer({ min: 0, max: 9999 }), (cols, rows) => {
         const r = parseTermFrame(Buffer.from(`1:${cols}:${rows}:`, "latin1"));
-        if (cols >= 1 && cols <= 1000 && rows >= 1 && rows <= 1000) expect(r).toEqual({ type: "resize", cols, rows });
+        if (cols >= 1 && rows >= 1) expect(r).toEqual({ type: "resize", cols: Math.min(cols, 1000), rows: Math.min(rows, 1000) });
         else expect(r).toBeNull();
       }),
       { numRuns },

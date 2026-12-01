@@ -30,12 +30,14 @@ export function parseTermFrame(frame: Buffer): TermFrame | null {
     return data.length ? { type: "input", data } : null;
   }
   if (frame[0] === 0x31) {
-    const m = /^1:(\d{1,4}):(\d{1,4}):$/.exec(frame.toString("latin1"));
+    const m = /^1:(\d{1,9}):(\d{1,9}):$/.exec(frame.toString("latin1"));
     if (!m) return null;
     const cols = Number(m[1]);
     const rows = Number(m[2]);
-    if (cols < 1 || cols > MAX_DIM || rows < 1 || rows > MAX_DIM) return null;
-    return { type: "resize", cols, rows };
+    if (cols < 1 || rows < 1) return null;
+    // A zoomed-out browser on a big screen can ask for more than MAX_DIM: clamp rather than
+    // drop it, so the first resize always starts the shell.
+    return { type: "resize", cols: Math.min(cols, MAX_DIM), rows: Math.min(rows, MAX_DIM) };
   }
   return null;
 }
