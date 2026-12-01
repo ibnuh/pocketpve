@@ -74,12 +74,27 @@ describe("temperature history", () => {
   // between now and it. Shrunk: one minute row a year ahead -> 525 601 rows for "hour"
   // instead of <= 62. Reachable from a clock step, not from user input; costs CPU and memory
   // on every chart read until the row ages out of the ring.
-  it.fails("H4: query() returns at most span/step + 2 rows, even after a clock step back (COUNTEREXAMPLE)", () => {
+  it("H4: query() returns at most span/step + 2 rows, even after a clock step back (was a counterexample)", () => {
     const h = normalizeHost(undefined);
     const now = 1_800_000_000;
     addSample(h, now + 365 * 86400, [{ series: cpu, value: 50 }]); // clock was a year ahead
     addSample(h, now, [{ series: cpu, value: 50 }]); // corrected
     expect(query(h, "hour", now).rows.length).toBeLessThanOrEqual(3600 / 60 + 2);
+  });
+
+  it("H4: a future-stamped bucket is dropped on the next sample and when a file is loaded", () => {
+    const now = 1_800_000_000;
+    const ahead = normalizeHost(undefined);
+    addSample(ahead, now + 365 * 86400, [{ series: cpu, value: 50 }]);
+    addSample(ahead, now + 365 * 86400 + 60, [{ series: cpu, value: 50 }]); // closes the future minute bucket
+    const loaded = normalizeHost(JSON.parse(JSON.stringify(ahead)), now);
+    for (const ring of loaded.rings) {
+      for (const [t] of ring.rows) expect(t).toBeLessThanOrEqual(now);
+      if (ring.cur) expect(ring.cur.t).toBeLessThanOrEqual(now);
+    }
+    addSample(ahead, now, [{ series: cpu, value: 40 }]);
+    for (const ring of ahead.rings) for (const [t] of ring.rows) expect(t).toBeLessThanOrEqual(now);
+    expect(ahead.first).toBeLessThanOrEqual(now);
   });
 
   it("H5: summarize() gives unique series keys and unique labels, at most 16, values in (-40, 200)", () => {

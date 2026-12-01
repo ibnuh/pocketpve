@@ -153,9 +153,22 @@ function closeBucket(ring: Ring, keep: number) {
   ring.cur = null;
 }
 
+/** Drops buckets stamped after `at`: the clock was ahead once (a dead RTC battery fixed by
+ *  NTP, a VM restored from a snapshot) and has since been corrected. */
+function dropFuture(h: HostHistory, at: number) {
+  TIERS.forEach(({ step }, i) => {
+    const ring = h.rings[i]!;
+    const t = Math.floor(at / step) * step;
+    if (ring.rows.length && ring.rows[ring.rows.length - 1]![0] > t) ring.rows = ring.rows.filter(([rt]) => rt <= t);
+    if (ring.cur && ring.cur.t > t) ring.cur = null;
+  });
+  if (h.first !== null && h.first > at) h.first = at;
+}
+
 /** Adds one sample (time in seconds) to every ring. */
 export function addSample(h: HostHistory, at: number, values: { series: TempSeries; value: number }[]) {
   h.first ??= at;
+  dropFuture(h, at);
   for (const { series } of values) h.series[series.key] = series;
   TIERS.forEach(({ step, keep }, i) => {
     const ring = h.rings[i]!;
@@ -191,8 +204,10 @@ export function query(h: HostHistory | undefined, tf: Timeframe, now: number): O
   const ring = h.rings[tier]!;
   const from = now - span;
   const byT = new Map<number, Record<string, [number, number]>>();
-  for (const [t, v] of ring.rows) if (t >= from - step) byT.set(t, v);
-  if (ring.cur) {
+  // Nothing after now: a bucket from a clock that ran ahead would otherwise make the gap fill
+  // below emit a row for every step up to it.
+  for (const [t, v] of ring.rows) if (t >= from - step && t <= now) byT.set(t, v);
+  if (ring.cur && ring.cur.t <= now) {
     const v: Record<string, [number, number]> = {};
     for (const [k, [sum, n, peak]] of Object.entries(ring.cur.acc)) if (n > 0) v[k] = [r1(sum / n), r1(peak)];
     byT.set(ring.cur.t, v);
@@ -233,7 +248,7 @@ export function query(h: HostHistory | undefined, tf: Timeframe, now: number): O
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Keeps what has the right shape; anything else starts empty. */
-export function normalizeHost(raw: unknown): HostHistory {
+export function normalizeHost(raw: unknown, now?: number): HostHistory {
   const h = emptyHost();
   if (!isRecord(raw)) return h;
   if (typeof raw.first === "number") h.first = raw.first;
@@ -259,6 +274,7 @@ export function normalizeHost(raw: unknown): HostHistory {
     });
   // Files from before `first` was kept: the minute ring's oldest bucket is the best guess.
   h.first ??= h.rings[0]!.rows[0]?.[0] ?? h.rings[0]!.cur?.t ?? null;
+  if (now !== undefined) dropFuture(h, now);
   return h;
 }
 
@@ -291,7 +307,7 @@ export async function createTempHistory(opts: {
   if (file) {
     try {
       const raw = JSON.parse(await readFile(file, "utf8")) as unknown;
-      if (isRecord(raw) && isRecord(raw.hosts)) for (const [id, h] of Object.entries(raw.hosts)) data.set(id, normalizeHost(h));
+      if (isRecord(raw) && isRecord(raw.hosts)) for (const [id, h] of Object.entries(raw.hosts)) data.set(id, normalizeHost(h, Math.floor(now() / 1000)));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`Temperature history: starting empty (${(e as Error).message})`);
     }
