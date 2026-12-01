@@ -81,7 +81,7 @@ describe("session cookie", () => {
   // character outside the alphabet, so the signature part has other spellings that verify.
   // Malleability only: the payload is still authenticated (S4), nothing is forged.
   // Shrunk input: append "!" to the cookie.
-  it.fails("S5: exactly one spelling of a signed cookie verifies (COUNTEREXAMPLE)", () => {
+  it("S5: exactly one spelling of a signed cookie verifies (was a counterexample)", () => {
     const token = signClaims(SECRET, { method: "password", sid: "abc" }, NOW);
     expect(verifySession(SECRET, token, NOW)).not.toBeNull();
     expect(verifySession(SECRET, `${token}!`, NOW)).toBeNull();

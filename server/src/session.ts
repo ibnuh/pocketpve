@@ -79,7 +79,11 @@ export function verifySession(secret: string, token: string | undefined, now = n
   const dot = token.indexOf(".");
   if (dot <= 0 || dot !== token.lastIndexOf(".")) return null;
   const payload = token.slice(0, dot);
-  const given = Buffer.from(token.slice(dot + 1), "base64url");
+  const sig = token.slice(dot + 1);
+  const given = Buffer.from(sig, "base64url");
+  // Decoding skips characters outside the alphabet and the unused low bits of the last one:
+  // only the one spelling the server issued is accepted.
+  if (given.toString("base64url") !== sig) return null;
   const expected = mac(secret, payload);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   try {

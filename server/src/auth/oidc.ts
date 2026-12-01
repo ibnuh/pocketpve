@@ -86,6 +86,7 @@ export function verifyTx(sessionKey: string, token: string | undefined, now = Ma
   const [payload, sig, extra] = token.split(".");
   if (!payload || !sig || extra !== undefined) return null;
   const given = Buffer.from(sig, "base64url");
+  if (given.toString("base64url") !== sig) return null; // one spelling only, as for the session cookie
   const expected = txMac(sessionKey, payload);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   try {
