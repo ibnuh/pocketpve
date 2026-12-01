@@ -57,6 +57,7 @@
     "@xterm/xterm": "^6.0.0",
     "concurrently": "^10.0.7",
     "dompurify": "^3.4.18",
+    "fast-check": "4.11.0",
     "jose": "6.2.18",
     "lucide-react": "^1.75.0",
     "marked": "^18.2.1",
