@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { MAX_CHANGES_BYTES, changesHeaders } from "./routes/pve.ts";
 import { loadConfig } from "./config.ts";
-import { clientIp, hostAllowed } from "./http.ts";
+import { clientIp, forwardedHost, hostAllowed, isHttps, isTrustedProxy, requestHost } from "./http.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
 import { PveError, pveErrorFrom, type Pve } from "./pve.ts";
 import { parseTermTarget, sameOrigin } from "./console.ts";
@@ -345,11 +345,28 @@ describe("app guards", () => {
 
   it("sends HSTS on responses that came over HTTPS, the SPA included", async () => {
     const { app } = setup();
-    const incoming = { url: "/", headers: { "x-forwarded-proto": "https" }, socket: {} } as unknown as IncomingMessage;
+    const incoming = { url: "/", headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage;
     for (const path of ["/", "/api/health", "/api/auth/me"]) {
       const res = await app.request(path, {}, { incoming });
       expect([path, res.headers.get("strict-transport-security")]).toEqual([path, "max-age=31536000"]);
     }
+    // A client that is not a trusted proxy cannot claim HTTPS.
+    const spoofed = { url: "/", headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "203.0.113.9" } } as unknown as IncomingMessage;
+    expect((await app.request("/api/health", {}, { incoming: spoofed })).headers.get("strict-transport-security")).toBeNull();
+  });
+
+  it("builds the CSP's websocket origin only from a trusted proxy's X-Forwarded-Host", async () => {
+    const { app } = setup();
+    const from = (remoteAddress: string) =>
+      ({ url: "/", headers: { host: "127.0.0.1:8600", "x-forwarded-host": "evil.example" }, socket: { remoteAddress } }) as unknown as IncomingMessage;
+    const csp = async (remoteAddress: string) =>
+      (await app.request("/api/health", { headers: { host: "127.0.0.1:8600", "x-forwarded-host": "evil.example" } }, { incoming: from(remoteAddress) })).headers.get(
+        "content-security-policy",
+      );
+    expect(await csp("127.0.0.1")).toContain("wss://evil.example");
+    const untrusted = await csp("203.0.113.9");
+    expect(untrusted).not.toContain("evil.example");
+    expect(untrusted).toContain("wss://127.0.0.1:8600");
   });
 
   it("maps PVE failures", async () => {
@@ -503,6 +520,54 @@ describe("request helpers", () => {
     expect(hostAllowed(allowed, "")).toBe(false);
     expect(hostAllowed(allowed, "127.0.0.1:8600", "pve.tail.ts.net, evil.example")).toBe(false);
     expect(hostAllowed(allowed, "127.0.0.1:8600", ["pve.tail.ts.net"])).toBe(true);
+  });
+
+  it("believes X-Forwarded-Proto and X-Forwarded-Host only from a trusted proxy, and reads their last hop", () => {
+    const req = (remoteAddress: string | undefined, headers: Record<string, string>, encrypted = false) =>
+      ({ headers, socket: { remoteAddress, ...(encrypted ? { encrypted: true } : {}) } }) as unknown as IncomingMessage;
+    expect(isTrustedProxy("127.0.0.1")).toBe(true);
+    expect(isTrustedProxy("::1")).toBe(true);
+    expect(isTrustedProxy("::ffff:127.0.0.1")).toBe(true);
+    expect(isTrustedProxy("10.0.0.5")).toBe(false);
+    expect(isTrustedProxy("::ffff:10.0.0.5", ["10.0.0.5"])).toBe(true);
+    expect(isTrustedProxy(undefined)).toBe(false);
+
+    expect(isHttps(undefined)).toBe(false);
+    expect(isHttps(req("203.0.113.9", {}, true))).toBe(true); // TLS on the socket itself
+    expect(isHttps(req("127.0.0.1", { "x-forwarded-proto": "https" }))).toBe(true);
+    expect(isHttps(req("203.0.113.9", { "x-forwarded-proto": "https" }))).toBe(false); // spoofed
+    expect(isHttps(req("10.0.0.5", { "x-forwarded-proto": "https" }), ["10.0.0.5"])).toBe(true);
+    expect(isHttps(req(undefined, { "x-forwarded-proto": "https" }))).toBe(false);
+    // Several proxies: the last one (ours) decides, not what the client sent first.
+    expect(isHttps(req("127.0.0.1", { "x-forwarded-proto": "https, http" }))).toBe(false);
+    expect(isHttps(req("127.0.0.1", { "x-forwarded-proto": "http, HTTPS" }))).toBe(true);
+
+    const fwd = { host: "127.0.0.1:8600", "x-forwarded-host": "evil.example, Pve.Tail.Ts.Net" };
+    expect(forwardedHost(fwd, req("127.0.0.1", fwd))).toBe("pve.tail.ts.net");
+    expect(forwardedHost(fwd, req("203.0.113.9", fwd))).toBeUndefined();
+    expect(forwardedHost(fwd, req("10.0.0.5", fwd), ["10.0.0.5"])).toBe("pve.tail.ts.net");
+    expect(forwardedHost(fwd, undefined)).toBe("pve.tail.ts.net"); // app.request() in tests
+    expect(requestHost(fwd, req("203.0.113.9", fwd))).toBe("127.0.0.1:8600");
+    expect(requestHost(fwd, req("127.0.0.1", fwd))).toBe("pve.tail.ts.net");
+    expect(requestHost({}, undefined)).toBeUndefined();
+  });
+
+  it("refuses a websocket origin whose scheme is not the connection's", () => {
+    const req = (remoteAddress: string, headers: Record<string, string>, encrypted = false) =>
+      ({ headers, socket: { remoteAddress, ...(encrypted ? { encrypted: true } : {}) } }) as unknown as IncomingMessage;
+    const plain = { origin: "http://pve.tail.ts.net", host: "pve.tail.ts.net" };
+    const secure = { origin: "https://pve.tail.ts.net", host: "pve.tail.ts.net" };
+    expect(sameOrigin(plain, req("192.0.2.1", plain))).toBe(true);
+    expect(sameOrigin(secure, req("192.0.2.1", secure))).toBe(false); // https page, plain connection
+    expect(sameOrigin(plain, req("192.0.2.1", plain, true))).toBe(false); // http page, TLS connection
+    expect(sameOrigin(secure, req("192.0.2.1", secure, true))).toBe(true);
+    const proxied = { ...secure, host: "127.0.0.1:8600", "x-forwarded-host": "pve.tail.ts.net", "x-forwarded-proto": "https" };
+    expect(sameOrigin(proxied, req("127.0.0.1", proxied))).toBe(true);
+    // The same headers from a client that is not a proxy: neither the host nor the scheme counts.
+    expect(sameOrigin(proxied, req("192.0.2.1", proxied))).toBe(false);
+    const spoofedHostOnly = { origin: "http://pve.tail.ts.net", host: "127.0.0.1:8600", "x-forwarded-host": "pve.tail.ts.net" };
+    expect(sameOrigin(spoofedHostOnly, req("192.0.2.1", spoofedHostOnly))).toBe(false);
+    expect(sameOrigin(spoofedHostOnly, req("127.0.0.1", spoofedHostOnly))).toBe(true);
   });
 
   it("checks the websocket origin against the host", () => {

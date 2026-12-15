@@ -757,7 +757,7 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
             value={textSheet ?? ""}
             rows={10}
             onFocus={(e) => e.currentTarget.select()}
-            className="w-full rounded-control border border-line bg-surface-2 p-2 font-mono text-xs leading-snug text-fg"
+            className="w-full rounded-control border border-line bg-surface-2 p-2 font-mono leading-snug text-fg pointer-fine:text-xs"
           />
         </div>
       </BottomSheet>

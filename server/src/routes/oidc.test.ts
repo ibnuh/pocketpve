@@ -9,7 +9,7 @@ import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
-import { COOKIE_NAME, readCookie, signSession, verifySession } from "../session.ts";
+import { COOKIE_NAME, LOCK_COOKIE, readCookie, signLockCookie, signSession, verifySession } from "../session.ts";
 
 const HOST = "pp.test";
 const base = {
@@ -272,6 +272,51 @@ describe("OIDC sign-in on a locked device", () => {
     const again = await flow(s, { cookie });
     expect(again.authorize.searchParams.get("max_age")).toBe("0");
     expect(again.sessionData?.lock).toBe(5);
+  });
+});
+
+describe("OIDC sign-in after signing out of a locked device", () => {
+  it("still asks for a fresh login and keeps the lock: signing out is no way around it", async () => {
+    const s = setup(oidcEnv());
+    const first = await flow(s);
+    let cookie = `${COOKIE_NAME}=${first.session}`;
+    const on = await s.post("/api/lock/settings", { minutes: 5 }, cookie);
+    cookie = `${COOKIE_NAME}=${cookieOf(on, COOKIE_NAME)}`;
+    expect((await s.post("/api/lock/lock", {}, cookie)).status).toBe(200);
+    const out = await s.post("/api/auth/logout", {}, cookie);
+    expect(out.status).toBe(200);
+    expect(cookieOf(out, COOKIE_NAME)).toBeUndefined(); // cleared (empty value)
+    const lockLine = out.headers.getSetCookie().find((l) => l.startsWith(`${LOCK_COOKIE}=`))!;
+    expect(lockLine).toMatch(/HttpOnly/);
+    expect(lockLine).toMatch(/SameSite=Lax/);
+    expect(lockLine).toMatch(/Path=\/api\/auth/);
+    const ppLock = `${LOCK_COOKIE}=${cookieOf(out, LOCK_COOKIE)}`;
+
+    // The browser now has no session, only pp_lock.
+    const start = await s.get("/api/auth/oidc/start", ppLock);
+    const authorize = new URL(start.headers.get("location")!);
+    expect(authorize.searchParams.get("prompt")).toBe("login");
+    expect(authorize.searchParams.get("max_age")).toBe("0");
+    const tx = cookieOf(start, TX_COOKIE)!;
+    expect(verifyTx(s.config.sessionKey, tx)).toMatchObject({ fresh: true, lock: 5 });
+    const approved = await fetch(authorize, { redirect: "manual" });
+    const back = new URL(approved.headers.get("location")!);
+    // pp_lock is Lax on /api/auth, so it comes back with the provider's redirect.
+    const callback = await s.get(`${back.pathname}${back.search}`, `${TX_COOKIE}=${tx}; ${ppLock}`);
+    expect(callback.headers.get("location")).toBe("/");
+    expect(verifySession(s.config.sessionKey, cookieOf(callback, COOKIE_NAME))?.lock).toBe(5);
+    // Spent: the lock lives in the session cookie again.
+    expect(callback.headers.getSetCookie().some((l) => l.startsWith(`${LOCK_COOKIE}=;`) && /Max-Age=0/.test(l))).toBe(true);
+  });
+
+  it("ignores a forged or foreign pp_lock", async () => {
+    const s = setup(oidcEnv());
+    for (const value of ["x.y", signLockCookie("another key".repeat(4), 5), signSession(s.config.sessionKey)]) {
+      const start = await s.get("/api/auth/oidc/start", `${LOCK_COOKIE}=${value}`);
+      const authorize = new URL(start.headers.get("location")!);
+      expect(authorize.searchParams.get("max_age")).toBeNull();
+      expect(verifyTx(s.config.sessionKey, cookieOf(start, TX_COOKIE))?.lock).toBeUndefined();
+    }
   });
 });
 

@@ -23,6 +23,7 @@ import {
   actionPolicy,
   filterListing,
   guestTargets,
+  hostScriptRefusal,
   isReadPath,
   needsApproval,
   pveForbidden,
@@ -104,7 +105,8 @@ const ROUTES: RouteRule[] = [
   { method: "GET", re: /^\/api\/alerts\/?$/, scope: "read", host: "none" },
   { method: "POST", re: /^\/api\/alerts\/(ack|unack|snooze|unsnooze)$/, scope: "operate", host: "alert", action: alertAction },
   { method: "POST", re: /^\/api\/alerts\/dismiss$/, scope: "admin", host: "alert", action: alertAction },
-  { method: "GET", re: /^\/api\/activity\/?$/, scope: "admin", allHosts: true, host: "none" },
+  // Every host's and guest's events, and the owner's sign-ins: only for an unlimited token.
+  { method: "GET", re: /^\/api\/activity\/?$/, scope: "admin", allHosts: true, allGuests: true, host: "none" },
   { method: "GET", re: /^\/api\/hosts\/[^/]+\/status$/, scope: "read", host: "path" },
   { method: "POST", re: /^\/api\/hosts\/[^/]+\/wake$/, scope: "admin", host: "path", action: () => "wol.send" },
   ...["GET", "POST", "PUT", "DELETE"].map((method): RouteRule => ({ method, re: /^\/api\/pve\/./, scope: "read" })),
@@ -305,7 +307,12 @@ export function createAgents(deps: AgentsDeps) {
     let host: Host | undefined = c.var.host;
     let bodyText = "";
     if (rule.host === "path") {
-      const id = decodeURIComponent(c.req.path.split("/")[3] ?? "");
+      let id: string;
+      try {
+        id = decodeURIComponent(c.req.path.split("/")[3] ?? "");
+      } catch {
+        return fail(c, 400, "Bad path encoding");
+      }
       host = hostById(id);
       if (host && !hostAllowed(t, host.id)) return fail(c, 403, hostRefusal(id));
     } else if (rule.host === "alert") {
@@ -364,7 +371,7 @@ export function createAgents(deps: AgentsDeps) {
   /** The passthrough, before its guards: forbidden paths, scope, guest limits. Null = carry on. */
   async function checkPve(c: Ctx, p: AgentPrincipal, method: string, segments: string[], params: Record<string, string>, action: string | null): Promise<string | null> {
     const t = p.token;
-    const forbidden = pveForbidden(segments);
+    const forbidden = pveForbidden(segments) ?? hostScriptRefusal(method, segments, params);
     if (forbidden) return forbidden;
     if (method === "GET") {
       if (t.scope !== "admin" && !isReadPath(segments)) return "Reading this Proxmox path needs a token with the admin scope";
@@ -467,9 +474,11 @@ export function createAgents(deps: AgentsDeps) {
       sweeper = setInterval(() => approvals.sweep(), SWEEP_MS);
       sweeper.unref();
     },
+    /** Stops the sweeper and wakes every long poll (`?wait=`), so a shutdown is not held up by them. */
     stop() {
       if (sweeper) clearInterval(sweeper);
       sweeper = null;
+      approvals.stop();
     },
   };
 }

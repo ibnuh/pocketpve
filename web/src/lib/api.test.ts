@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decodePveChanges, pve } from "./api.ts";
+import { ApiError, app, decodePveChanges, hostScoped, pve } from "./api.ts";
 
 /** What the server does: base64 of the UTF-8 bytes. */
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -34,5 +34,26 @@ describe("pve.getWithChanges", () => {
     const r = await pve.getWithChanges<{ iface: string }[]>("nodes/n/network");
     expect(r).toEqual({ data: [{ iface: "vmbr0" }], changes: { diff: "+auto vmbr1\n", truncated: false } });
     expect(fetch).toHaveBeenCalledWith("/api/pve/nodes/n/network", expect.objectContaining({ method: "GET" }));
+  });
+});
+
+describe("hostScoped", () => {
+  it("is true for the reads of the selected host", () => {
+    for (const url of ["/api/pve/cluster/resources", "/api/host/sensors", "/api/forecast/storage", "/api/backups", "/api/backups?fresh=1", "/api/console/vnc"])
+      expect(hostScoped(url), url).toBe(true);
+  });
+  it("is false for reads that are the same whichever host is selected", () => {
+    for (const url of ["/api/auth/me", "/api/overview", "/api/hosts/h2/wake", "/api/activity", "/api/alerts", "/api/agents", "/api/security", "/api/backupsx", "/api/hostx"])
+      expect(hostScoped(url), url).toBe(false);
+  });
+});
+
+describe("ApiError.need", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("carries what the server wants first", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "Verify it is you first", need: "verify" }), { status: 403 })));
+    const err = await app.post("security/passkeys/x/delete").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).need).toBe("verify");
   });
 });

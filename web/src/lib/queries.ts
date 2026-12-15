@@ -18,6 +18,7 @@ import type {
 } from "./pve-types.ts";
 import { isGuest, isStorage } from "./pve-types.ts";
 import { formatUptime, shortPveVersion } from "./format.ts";
+import { clearTrackedTasks } from "./tasks.ts";
 
 /** Live data cadence. React Query pauses interval refetching while the tab is hidden
  *  (refetchIntervalInBackground defaults to false) and refetches on focus/reconnect. */
@@ -58,9 +59,24 @@ export const qk = {
   rebootRequired: ["host", "reboot-required"] as const,
 };
 
-setUnauthorizedHandler(() => {
-  queryClient.setQueryData<Me>(qk.me, { authenticated: false });
-});
+/** Everything cached except the session itself. */
+const notMe = (q: { queryKey: QueryKey }) => q.queryKey[0] !== "me";
+
+/**
+ * Ends the session on this device: signed out, or the cookie expired (a 401). Drops every
+ * cached answer except `me` (nothing from the old session stays readable in memory), stops
+ * following tasks, shows the login screen at once, and asks `me` again so the login screen
+ * gets the server's sign-in options (OIDC button, OIDC_ONLY) instead of a bare placeholder.
+ */
+export function clearSession(client: QueryClient = queryClient): void {
+  void client.cancelQueries({ predicate: notMe });
+  client.removeQueries({ predicate: notMe });
+  clearTrackedTasks();
+  client.setQueryData<Me>(qk.me, { authenticated: false });
+  void client.invalidateQueries({ queryKey: qk.me });
+}
+
+setUnauthorizedHandler(() => clearSession());
 
 /** Session + server configuration. Never 401s. The per-host fields (`node`,
  *  `protectedVmids`, `features`, `pve`) are those of the selected host (lib/host.ts). */
@@ -98,7 +114,7 @@ export function useSession(): AuthedMe | undefined {
 
 /** Guard helper for mutations: why the server would refuse this, or undefined if it is
  *  allowed. Mirrors the server guards in docs/app-api.md:
- *  - READ_ONLY refuses every non-GET under /api/pve (consoles are not under /api/pve).
+ *  - READ_ONLY refuses every non-GET under /api/pve, and consoles too.
  *  - PROTECTED_VMIDS refuses every non-GET for that guest EXCEPT creating a snapshot,
  *    cloning it and opening a console: pass kind "snapshot-create", "clone-source" or
  *    "console" for those (a clone's NEW id is checked like any change). */
@@ -108,8 +124,8 @@ export function mutationBlock(
   kind: "change" | "snapshot-create" | "clone-source" | "console" = "change",
 ): string | undefined {
   if (!me) return "Not signed in";
-  if (kind === "console") return undefined;
   if (me.readOnly) return "The server is in read-only mode (READ_ONLY=1).";
+  if (kind === "console") return undefined;
   if (kind === "change" && vmid !== undefined && me.protectedVmids.includes(vmid))
     return `Guest ${vmid} is protected on the server (PROTECTED_VMIDS): power, config and delete actions are refused. Snapshots and the console still work.`;
   return undefined;

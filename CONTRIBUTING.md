@@ -44,6 +44,8 @@ its contents into issues or pull requests.
 | `pnpm dev:server` | Only the server: `node --env-file=.env --watch server/src/index.ts` |
 | `pnpm dev:web` | Only Vite on port 5173 |
 | `pnpm build` | Builds the frontend into `dist/` |
+| `pnpm build:demo` | Builds the in-browser demo (simulated backend) into `site/demo/` |
+| `pnpm e2e:demo` | End-to-end check of the built demo at phone width (needs `pnpm build:demo` first and a Chromium Playwright can launch) |
 | `pnpm start` | Production server, serving `dist/` |
 | `pnpm typecheck` | `tsc` for `server/` and `web/` |
 | `pnpm test` | Unit tests (Vitest) |
@@ -51,8 +53,8 @@ its contents into issues or pull requests.
 Before you open a pull request, run what CI runs:
 
 ```sh
-pnpm typecheck && pnpm test && pnpm build
-shellcheck install.sh scripts/pve-setup.sh     # if you changed a shell script
+pnpm typecheck && pnpm test && pnpm build && pnpm build:demo
+shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh   # if you changed a shell script
 ```
 
 `node --env-file=.env server/scripts/console-e2e.ts [http://127.0.0.1:8600]` checks the
@@ -66,8 +68,9 @@ of yours, or to `0` to skip those steps.
   step), on Hono. Tests sit next to the code as `*.test.ts`. The API the frontend uses is
   documented in [docs/app-api.md](docs/app-api.md); keep that file in step with changes.
 - `web/`: the React frontend, built with Vite.
-- `scripts/pve-setup.sh`, `install.sh`: the token setup and the installer (bash,
-  shellcheck clean).
+- `scripts/pve-setup.sh`, `install.sh`, `scripts/pve-install.sh`: the token setup, the
+  installer and the one-command install on the Proxmox host (a new LXC container running
+  `install.sh`) (bash, shellcheck clean).
 - `site/`: the static project page, published to GitHub Pages.
 - `docs/`: installation guide, configuration reference, feature list, the install guide
   for AI agents and the API reference.

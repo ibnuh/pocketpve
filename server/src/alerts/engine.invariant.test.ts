@@ -66,13 +66,14 @@ describe("alert engine", () => {
     );
   });
 
-  // E2b: ids are `key@now`, so an alert that opens, clears and reopens with the same `now`
-  // repeats an id (applyAction then finds the old one). Shrunk: 96 %, 0 %, 0 %, 96 % at one
-  // `now`. Info: the checker runs once a minute on Date.now(), so `now` never repeats in practice.
-  it.fails("E2b: alert ids stay unique when checks share a timestamp (COUNTEREXAMPLE)", () => {
+  // E2b (was a counterexample): ids were `key@now`, so an alert that opened, cleared and
+  // reopened with the same `now` repeated an id. Shrunk: 96 %, 0 %, 0 %, 96 % at one `now`.
+  // A repeated id now gets a `.n` suffix.
+  it("E2b: alert ids stay unique when checks share a timestamp", () => {
     let s = emptyState();
     for (const p of [96, 0, 0, 96]) s = evaluate(s, snap(T0, [storage("local", p)]), DEFAULT_SETTINGS, "h").state;
     const ids = s.alerts.map((a) => a.id);
+    expect(ids.length).toBeGreaterThan(1);
     expect(new Set(ids).size).toBe(ids.length);
   });
 

@@ -28,21 +28,8 @@ The audit ran every file at `FC_RUNS=1000` (and `MODEL_N=3`), and most files aga
 | --- | --- |
 | PROVED | 9 (7 bounded model-check rows, 2 finite enumerations) |
 | PROPERTY-TESTED | 73 |
-| FIXED | 9 (A1, H4, E5b, W2c, S5, T4, T4b, A7b, E7b) |
-| COUNTEREXAMPLE | 8 (8 `it.fails` tests) |
-
-### Counterexamples by severity (open)
-
-| Id | Severity | Reachable from | One line |
-| --- | --- | --- | --- |
-| A3 | low | real PVE names | A node, storage or snapshot named `monitor`, `agent`, … is unreachable for every token |
-| S7c | low | many source addresses (e.g. one IPv6 /48) | Login failures counted while the limiter table was full are forgotten once it drains |
-| C4 | low | normal use | A read cache answer can be older than one already served for the same key |
-| S6c | low | trusted proxy only | `::ffff:0:0:0:0:0:0` and `0:ffff::` get different rate-limit keys |
-| E2b | info | not reachable in practice | Two checks with the same timestamp can repeat an alert id |
-| F3b | info | not reachable from PVE | Two samples sharing the newest time make the forecast depend on input order |
-| V1b | cosmetic | real data | `formatBytes(102359)` prints "100.0 KiB" (four significant digits) |
-| U1b | cosmetic | real data, rare | Projection x values repeat when the storage is seconds from full |
+| FIXED | 17 (A1, A3, C4, E2b, E5b, E7b, F3b, H4, S5, S6c, S7c, T4, T4b, U1b, V1b, W2c, A7b) |
+| COUNTEREXAMPLE | 0 |
 
 ### Fixed
 
@@ -50,13 +37,21 @@ The audit ran every file at `FC_RUNS=1000` (and `MODEL_N=3`), and most files aga
 | --- | --- | --- | --- | --- |
 | A1 | **medium** | agent (token) input | A guest-limited token can change a guest outside its limit through disk keys and `target-vmid` (confirmed end to end) | guestTargets reads every guest a write names through paramGuests in pvepath.ts (target-vmid, newid, every disk-key field, a qemu `archive` or lxc `ostemplate` restore); guardDecision reads the same disk fields through diskVolumeOwners, and a differential property over guest paths keeps the two in agreement; end-to-end tests cover move_disk and attaching another guest's disk |
 | H4 | low-medium | system clock stepping back | One future bucket makes chart reads build ~525 000 rows | query never returns rows after now, and `since` is never after now. Future buckets stay in the ring until they age out: deleting them would lose real history when the clock starts behind |
+| A3 | low | real PVE names | A node, storage or snapshot named `monitor`, `agent`, … is unreachable for every token | `pveForbidden` allows keywords in resource-name positions (node, vmid, storage, snapshot, volume, task, network, service, pool, backup job, HA resource) while still refusing console/shell/agent endpoints in every other position |
+| S7c | low | many source addresses (e.g. one IPv6 /48) | Login failures counted while the limiter table was full are forgotten once it drains | a client whose own failures all came after the overflow bucket's oldest is held to both counts together |
+| C4 | low | normal use | A read cache answer can be older than one already served for the same key | a `maxAge 0` read replaces an existing cached entry for the key (without storing a new entry if none existed) |
+| S6c | low | trusted proxy only | `::ffff:0:0:0:0:0:0` and `0:ffff::` get different rate-limit keys | only a dotted-quad `::ffff:` tail is stripped as IPv4; all IPv6 spellings canonicalize consistently |
 | E5b | low | real PVE data | After a critical alert, 88 % full shows "critical" but 92.9 % shows "warning" | a critical alert held in the band below warning drops to warning |
 | W2c | low | user (window size) | Terminal resizes above 1000 columns or rows are dropped silently; a first resize that large keeps the shell from starting | the server clamps resizes to 1000 instead of dropping them |
 | S5 | low | anyone holding a cookie | Session cookies are malleable: extra characters still verify (not a forgery) | only the signature spelling the server issued verifies (session cookie and OIDC transaction cookie) |
 | T4 | low | hand-edited `agents.json` | Duplicate token ids: `revoke(id)` leaves the second one live | loading keeps the first token of a repeated id and drops the rest |
 | T4b | low | hand-edited `agents.json` | Loaded rate limits are not bounded to 1..600 | loaded rate limits are clamped to 1..600 |
 | A7b | info | not reachable today | `actionPolicy("__proto__")` returns a prototype member (still fails closed) | ACTIONS is looked up with Object.hasOwn |
+| E2b | info | not reachable in practice | Two checks with the same timestamp can repeat an alert id | colliding alert ids receive a deterministic `.1`, `.2`, … suffix |
+| F3b | info | not reachable from PVE | Two samples sharing the newest time make the forecast depend on input order | samples are sorted deterministically by time, then used, then total |
 | E7b | cosmetic | real data | `formatSize(1048575)` prints "1024 KiB" | formatSize bumps the unit as formatBytes does |
+| V1b | cosmetic | real data | `formatBytes(102359)` prints "100.0 KiB" (four significant digits) | decimal precision is re-evaluated after rounding so 3 significant digits holds across the 100 boundary |
+| U1b | cosmetic | real data, rare | Projection x values repeat when the storage is seconds from full | projection timestamps are deduplicated to strictly increasing integer seconds ending at the full value |
 
 ## Table
 
@@ -85,7 +80,7 @@ Locations are `path:line` at commit 3a18f84.
 | A1 | `guestTargets` covers every guest that `guardDecision` treats as touched, so a token's guest limit agrees with PROTECTED_VMIDS | server/src/agents/policy.ts:214 | **FIXED** | server/src/agents/policy.invariant.test.ts (unit and end-to-end tests, formerly `it.fails`) | Shrunk: `POST nodes/pve/qemu/101/move_disk {target-vmid:102}`; `PUT nodes/pve/qemu/101/config {scsi1:"local-lvm:vm-102-disk-0"}`; `POST nodes/pve/qemu {vmid:101, rootfs:"local-lvm:vm-102-disk-0"}`. For each, `guestTargets` returns `[101]`. **Medium.** A token limited to guest 101 can move a disk into guest 102, or attach or take over 102's disk (read and write its data). These actions are `admin` scope (`guest.move-disk`, `guest.config` and `guest.create` are unlisted, so they map to admin "config"), and they wait for approval under the default policy (`config: true`). An owner who turns approval off for "config" on a guest-limited admin token loses the limit. Confirmed end to end: through `createApp`, with such a token, the mock Proxmox client receives `POST nodes/pve/qemu/101/move_disk [target-vmid=102]`, while the same token is refused on guest 102 directly. This is PocketPVE's own check only; whether Proxmox refuses depends on the privileges of the PVE API token, which was not tested. Fixed: guestTargets reads every guest a write names through paramGuests in pvepath.ts (target-vmid, newid, every disk-key field, a qemu `archive` or lxc `ostemplate` restore); guardDecision reads the same disk fields through diskVolumeOwners, and a differential property over guest paths keeps the two in agreement; end-to-end tests cover move_disk and attaching another guest's disk. |
 | A1′ | Same as A1 on routes outside `nodes/<n>/(qemu\|lxc)/<id>`, with disk keys excluded | server/src/agents/policy.ts:229 | PROPERTY-TESTED | same | Precondition: no disk keys (`scsiN`, `rootfs`, …). That case is A1 |
 | A2 | Every console, shell or guest-agent endpoint is forbidden to tokens, in any letter case | server/src/agents/policy.ts:134 | PROPERTY-TESTED | same | |
-| A3 | `pveForbidden` refuses only console and shell endpoints, not resources whose user-chosen name is one of the keywords | server/src/agents/policy.ts:137 | **COUNTEREXAMPLE** | same | Shrunk: `nodes/monitor/status`. **Low**, fails closed: a node, storage, snapshot or volume named `monitor`, `agent`, `execute`, … is unreachable to every token. Reachable with real PVE names |
+| A3 | `pveForbidden` refuses only console and shell endpoints, not resources whose user-chosen name is one of the keywords | server/src/agents/policy.ts:137 | **FIXED** | same | Shrunk: `nodes/monitor/status`. **Low**, fails closed: a node, storage, snapshot or volume named `monitor`, `agent`, `execute`, … is unreachable to every token. Fixed: keywords are allowed in known resource-name positions while still refused in every other position |
 | A4 | `filterListing` returns an ordered sub-list of its input and is idempotent | server/src/agents/policy.ts:261 | PROPERTY-TESTED | same | |
 | A4b | No row of a guest outside the limit survives a guest listing | server/src/agents/policy.ts:261 | PROPERTY-TESTED | same | |
 | A5 | When `widens(prev, next)` is empty, `next` grants nothing that `prev` did not (scope, hosts, guests, approval, expiry, rate) | server/src/agents/tokens.ts:225 | PROPERTY-TESTED | same | Checked semantically, against a permission predicate built from `scopeAllows`, `rowAllowed` and `needsApproval` |
@@ -137,10 +132,10 @@ makes M2/M4 fail.
 | S5 | Exactly one spelling of a signed cookie verifies | server/src/session.ts:82 | **FIXED** | same | Shrunk: append `"!"`. `Buffer.from(x, "base64url")` skips characters outside the alphabet and ignores the spare low bits. **Low**: malleable, not forgeable. The payload stays authenticated (S4) Fixed: only the signature spelling the server issued verifies (session cookie and OIDC transaction cookie). |
 | S6 | Every spelling of one IPv6 address (padding, case, `::`) gets the same /64 key | server/src/session.ts:136 | PROPERTY-TESTED | same | Precondition: the address is not in 0:ffff::/32 (see S6c) |
 | S6b | An IPv4-mapped address is keyed like its IPv4 address | server/src/session.ts:137 | PROPERTY-TESTED | same | |
-| S6c | `::ffff:0:0:0:0:0:0` and `0:ffff::` (one address) share a key | server/src/session.ts:137 | **COUNTEREXAMPLE** | same | Found by S6. The prefix is stripped by text match. **Low**: without a trusted proxy the key comes from the socket address (`clientIp`, server/src/http.ts:69), which Node gives in canonical form. Reachable only through a trusted proxy that writes non-canonical X-Forwarded-For, and the range is not routable |
+| S6c | `::ffff:0:0:0:0:0:0` and `0:ffff::` (one address) share a key | server/src/session.ts:137 | **FIXED** | same | Found by S6. Fixed: only dotted-quad `::ffff:` tails are stripped as IPv4; all IPv6 spellings canonicalize consistently |
 | S7 | Login limiter memory stays within maxKeys + 1 buckets; retryAfter is in [0, window] | server/src/session.ts:147 | PROPERTY-TESTED | same | Table of 4 keys, 10 clients: the overflow bucket is used heavily |
 | S7b | While the table has room, a client is blocked exactly when it has `max` failures in the window | server/src/session.ts:147 | PROPERTY-TESTED | same | Precondition: fewer clients than keys (see S7c) |
-| S7c | Failures counted while the table was full still block the client afterwards (the class comment: a flood cannot "earn anyone extra tries") | server/src/session.ts:163 | **COUNTEREXAMPLE** | same | Shrunk: maxKeys 4. Four clients fail at 0 s, X fails 3 times at 200 s and is not blocked at 301 s: its failures sit in the shared `\0overflow` bucket, and once the table drains X is keyed by its own empty entry. **Low**: needs maxKeys (10 000) distinct keys in the window, e.g. many /64s from one IPv6 /48 |
+| S7c | Failures counted while the table was full still block the client afterwards (the class comment: a flood cannot "earn anyone extra tries") | server/src/session.ts:163 | **FIXED** | same | Shrunk: maxKeys 4. Fixed: a client whose own failures all came after the overflow bucket's oldest is held to both counts together |
 
 ### Caches
 
@@ -149,7 +144,7 @@ makes M2/M4 fail.
 | C1 | A cached answer was stored at most `min(maxAge, ttl)` before the read | server/src/readcache.ts:50 | PROPERTY-TESTED | server/src/readcache.invariant.test.ts | |
 | C2 | The cache holds at most `maxEntries`; `maxAge` 0 is never answered from the cache; answers are for the key asked | server/src/readcache.ts:40 | PROPERTY-TESTED | same | Model with fetches resolved and rejected by hand, in any order |
 | C3 | Nothing fetched before `invalidate()` reaches a read started after it (no pre-write read after a write) | server/src/readcache.ts:75 | PROPERTY-TESTED | same | |
-| C4 | No read returns an answer older than one already returned for the same key | server/src/readcache.ts:63 | **COUNTEREXAMPLE** | same | Shrunk: `get(k,1000)`→0 (stored), `get(k,0)`→1 (not stored), `get(k,1000)`→0. **Low**. Reachable on key `nodes/pve/status`: the passthrough reads it with `maxAgeMs: 0` (server/src/routes/pve.ts:79) and the overview with 2.5 s (server/src/overview.ts:295). The older answer is at most 2.5 s old (C1) |
+| C4 | No read returns an answer older than one already returned for the same key | server/src/readcache.ts:63 | **FIXED** | same | Shrunk: `get(k,1000)`→0 (stored), `get(k,0)`→1 (not stored), `get(k,1000)`→0. Fixed: a `maxAge 0` read replaces an existing cached entry for the key without creating a new entry |
 
 ### Storage forecast and charts
 
@@ -158,10 +153,10 @@ makes M2/M4 fail.
 | F1 | Every number in a forecast is finite (no NaN or Infinity), and spanDays ≥ 0 | server/src/forecast.ts:170 | PROPERTY-TESTED | server/src/forecast.invariant.test.ts | Realistic generator: epoch 2020–2030, step 30 min to 12 h, size 1 GiB to 1 PiB, trend plus noise plus cleanups, nulls, string fields, garbage. Mix: ~18 % growing, ~21 % steady, ~61 % unknown |
 | F2 | "growing" means rate > 0 and at ≤ full90At ≤ full100At, 0 ≤ daysTo90 ≤ daysTo100 ≤ MAX_DAYS | server/src/forecast.ts:214 | PROPERTY-TESTED | same | |
 | F3 | The forecast does not depend on sample order (unique times) | server/src/forecast.ts:178 | PROPERTY-TESTED | same | |
-| F3b | …nor when two samples share the newest time | server/src/forecast.ts:179 | **COUNTEREXAMPLE** | same | Shrunk: `[{t,used:1},{t,used:2}]` versus the reverse order. **Info**: an RRD has one row per time step, so PVE never sends this |
+| F3b | …nor when two samples share the newest time | server/src/forecast.ts:179 | **FIXED** | same | Shrunk: `[{t,used:1},{t,used:2}]` versus the reverse order. Fixed: samples are sorted deterministically by time, then used, then total |
 | F4 | A strictly linear fill is "growing" at the true rate (within 1 %) | server/src/forecast.ts:170 | PROPERTY-TESTED | same | |
 | U1 | The usage projection starts at the anchor, never decreases, stays ≤ the size, and its x never goes back | web/src/lib/forecast.ts:118 | PROPERTY-TESTED | web/src/lib/forecast.invariant.test.ts | |
-| U1b | Projection x values are strictly increasing | web/src/lib/forecast.ts:133 | **COUNTEREXAMPLE** | same | Shrunk: 1 byte left at 1 B/s. `Math.round` repeats x when the projection spans under 12 s. **Cosmetic** (how uPlot draws repeated x was not checked) |
+| U1b | Projection x values are strictly increasing | web/src/lib/forecast.ts:133 | **FIXED** | same | Shrunk: 1 byte left at 1 B/s. Fixed: projection timestamps are deduplicated to strictly increasing integer seconds ending at the full value |
 | U2 | `usageChart`: one value per x in every series, x ascending, history unchanged before the projection | web/src/lib/forecast.ts:152 | PROPERTY-TESTED | same | |
 | U3 | `forecastLevel` is monotone: a sooner full date is never less urgent | web/src/lib/forecast.ts:85 | PROPERTY-TESTED | same | |
 | V4 | `binaryTicks`: step is a power of two, max is a multiple of step that covers the data, 1 ≤ ticks ≤ maxTicks | web/src/lib/format.ts:183 | PROPERTY-TESTED | web/src/lib/format.invariant.test.ts | Includes exact powers of two, NaN and negative input |
@@ -182,7 +177,7 @@ makes M2/M4 fail.
 | --- | --- | --- | --- | --- | --- |
 | E1 | At most one open alert per key | server/src/alerts/engine.ts:223 | PROPERTY-TESTED | server/src/alerts/engine.invariant.test.ts | Random checks (storage around thresholds, inactive storage, temperatures, PVE down) mixed with user actions |
 | E2 | Alert ids are unique while time moves forward | server/src/alerts/engine.ts:274 | PROPERTY-TESTED | same | Precondition: each check is at least 1 ms after the last (see E2b) |
-| E2b | Alert ids are unique even when checks share a timestamp | server/src/alerts/engine.ts:274 | **COUNTEREXAMPLE** | same | Shrunk: 96 %, 0 %, 0 %, 96 % at one `now` repeats `storage:pve/local@…`. **Info**: the checker runs once a minute on `Date.now()` |
+| E2b | Alert ids are unique even when checks share a timestamp | server/src/alerts/engine.ts:274 | **FIXED** | same | Shrunk: 96 %, 0 %, 0 %, 96 % at one `now` repeats `storage:pve/local@…`. Fixed: colliding alert ids receive a deterministic `.1`, `.2`, … suffix |
 | E3 | Acknowledged and snoozed are never set together | server/src/alerts/engine.ts:800 | PROPERTY-TESTED | same | |
 | E4 | A resolved alert never reopens or changes its resolve time; anything needing attention is open | server/src/alerts/engine.ts:302 | PROPERTY-TESTED | same | |
 | E5 | With no open critical storage alert, a fuller storage never gets a milder severity | server/src/alerts/engine.ts:452 | PROPERTY-TESTED | same | Precondition: no open critical alert for the storage (see E5b). Alerts that are clearing (clearStreak > 0) count as not raised |
@@ -217,7 +212,7 @@ makes M2/M4 fail.
 | Id | Invariant | Location | Status | Test | Notes |
 | --- | --- | --- | --- | --- | --- |
 | V1 | `formatBytes` always prints "<number> <unit>", the number < 1024 unless PiB, and a dash for non-finite input | web/src/lib/format.ts:30 | PROPERTY-TESTED | web/src/lib/format.invariant.test.ts | Includes every k·1024−1 |
-| V1b | `formatBytes` shows three significant digits, as its doc comment says | web/src/lib/format.ts:23 | **COUNTEREXAMPLE** | same | Shrunk: 102359 B prints "100.0 KiB". The digit count is chosen before rounding. **Cosmetic** |
+| V1b | `formatBytes` shows three significant digits, as its doc comment says | web/src/lib/format.ts:23 | **FIXED** | same | Shrunk: 102359 B prints "100.0 KiB". Fixed: decimal precision is re-evaluated after rounding so 3 significant digits holds across the 100 boundary |
 | V2 | `formatBytes` is monotone: a larger size never reads smaller | web/src/lib/format.ts:30 | PROPERTY-TESTED | same | |
 | V3 | `formatPercent` never prints NaN or a negative value | web/src/lib/format.ts:56 | PROPERTY-TESTED | same | |
 | V5 | A counter rate is undefined, or finite and ≥ 0 | web/src/lib/format.ts:149 | PROPERTY-TESTED | same | Domain: times < 2^45 ms, values < 2^60 |

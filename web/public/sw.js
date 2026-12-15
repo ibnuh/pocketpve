@@ -13,7 +13,7 @@
  *
  * Bump VERSION only when this file's logic changes; app updates do not need it.
  */
-const VERSION = "v2";
+const VERSION = "v3";
 const SHELL = `pp-shell-${VERSION}`;
 const ASSETS = `pp-assets-${VERSION}`;
 const MAX_ASSETS = 120;
@@ -62,13 +62,14 @@ self.addEventListener("message", (event) => {
   if (event.data === "skip-waiting") self.skipWaiting();
 });
 
-async function navigation(request) {
+/** `event.waitUntil` keeps the worker alive for cache writes that finish after the response. */
+async function navigation(request, event) {
   const shell = await caches.open(SHELL);
   try {
     const res = await fetch(request);
     // Only the SPA document may become the cached shell (not a manifest or image opened in a tab).
     if (res.ok && res.type === "basic" && (res.headers.get("content-type") ?? "").includes("text/html"))
-      shell.put(BASE, res.clone());
+      event.waitUntil(shell.put(BASE, res.clone()).catch(() => {}));
     return res;
   } catch {
     return (await shell.match(BASE, { ignoreVary: true })) ?? Response.error();
@@ -89,30 +90,35 @@ async function hashedAsset(request) {
   return res;
 }
 
-async function staleWhileRevalidate(request) {
+async function staleWhileRevalidate(request, event) {
   const cache = await caches.open(SHELL);
   const hit = await cache.match(request, { ignoreVary: true });
   const fresh = fetch(request)
     .then((res) => {
-      if (res.ok) cache.put(request, res.clone());
+      if (res.ok) return cache.put(request, res.clone()).then(() => res, () => res);
       return res;
     })
     .catch(() => undefined);
+  // The revalidation outlives the response when the cached copy is served.
+  event.waitUntil(fresh);
   return hit ?? (await fresh) ?? Response.error();
 }
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
+  // An explicit no-store request (the app's "Check for update") must reach the network
+  // untouched: never answered from, nor written to, the worker's caches.
+  if (request.cache === "no-store") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (!url.pathname.startsWith(BASE)) return;
   if (url.pathname.startsWith(BASE + "api/")) return; // network only, never cached
   if (url.pathname === BASE + "sw.js") return;
 
-  if (request.mode === "navigate") event.respondWith(navigation(request));
+  if (request.mode === "navigate") event.respondWith(navigation(request, event));
   else if (url.pathname.startsWith(BASE + "assets/")) event.respondWith(hashedAsset(request));
-  else event.respondWith(staleWhileRevalidate(request));
+  else event.respondWith(staleWhileRevalidate(request, event));
 });
 
 /* ------------------------------------------------------------------ Web Push */

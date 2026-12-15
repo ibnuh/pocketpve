@@ -18,9 +18,9 @@ import { requestIp } from "../auth/kit.ts";
 import { OidcError, TX_COOKIE, accessRefusal, signTx, txCookie, verifyTx, type OidcTx, type OidcUser } from "../auth/oidc.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
-import { isHttps } from "../http.ts";
+import { isHttps, requestHost } from "../http.ts";
 import { readCookie } from "../session.ts";
-import { currentSession, oidcHere, startSession } from "./auth.ts";
+import { currentSession, oidcHere, signedOutLock, startSession } from "./auth.ts";
 
 const back = (c: Ctx, error?: OidcError["code"]) => c.redirect(error ? `/?oidc_error=${error}` : "/", 303);
 
@@ -35,8 +35,8 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
   const redirectUri = (c: Ctx): string => {
     if (cfg.redirectUri) return cfg.redirectUri.href;
     // APP_ALLOWED_HOSTS is set (config.ts) and the global check already passed this host.
-    const host = (c.req.header("x-forwarded-host") ?? c.req.header("host") ?? "").split(",")[0]!.trim().toLowerCase();
-    const scheme = isHttps(c.env?.incoming) ? "https" : "http";
+    const host = requestHost(c.req.header(), c.env?.incoming, config.trustedProxies) ?? "";
+    const scheme = isHttps(c.env?.incoming, config.trustedProxies) ? "https" : "http";
     return `${scheme}://${host}${OIDC_CALLBACK_PATH}`;
   };
 
@@ -69,11 +69,13 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
       if (purpose === "unlock") return back(c, "failed");
       return c.redirect(`${cfg.redirectUri!.origin}/api/auth/oidc/start`, 302);
     }
-    const session = currentSession(c, config.sessionKey);
+    const session = currentSession(c, config.sessionKey, config.trustedProxies);
     if (purpose === "unlock" && (!session?.sid || !session.lock)) return back(c, "expired");
     // A device with the app lock on asks for a fresh login for a sign-in too: otherwise a
     // locked phone would get a new, unlocked session from the provider's live SSO session.
-    const fresh = purpose === "unlock" || !!session?.lock;
+    // Signing out first changes nothing: the lock stays behind in `pp_lock`.
+    const lock = session ? session.lock : signedOutLock(c, config.sessionKey);
+    const fresh = purpose === "unlock" || !!lock;
     const tx: OidcTx = {
       state: client.randomState(),
       nonce: client.randomNonce(),
@@ -82,7 +84,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
       purpose,
       iat: Math.floor(Date.now() / 1000),
       ...(fresh ? { fresh: true } : {}),
-      ...(session?.lock ? { lock: session.lock } : {}),
+      ...(lock ? { lock } : {}),
       ...(purpose === "unlock" ? { sid: session!.sid! } : {}),
       ...(purpose === "unlock" && session?.method === "oidc" && session.sub ? { sub: session.sub } : {}),
     };
@@ -93,12 +95,12 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
       console.warn((e as Error).message);
       return back(c, "unavailable");
     }
-    c.header("Set-Cookie", txCookie(signTx(config.sessionKey, tx), isHttps(c.env?.incoming)), { append: true });
+    c.header("Set-Cookie", txCookie(signTx(config.sessionKey, tx), isHttps(c.env?.incoming, config.trustedProxies)), { append: true });
     return c.redirect(url.href, 302);
   });
 
   app.get("/callback", async (c) => {
-    const secure = isHttps(c.env?.incoming);
+    const secure = isHttps(c.env?.incoming, config.trustedProxies);
     const tx = verifyTx(config.sessionKey, readCookie(c.req.header("cookie"), TX_COOKIE));
     // Single use: the transaction cookie goes whatever happens next.
     c.header("Set-Cookie", txCookie("", secure, 0), { append: true });

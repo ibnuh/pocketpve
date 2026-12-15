@@ -53,8 +53,9 @@ every client therefore shares the proxy's one bucket: five wrong passwords from 
 everyone for up to five minutes. List the proxy there.
 
 With `APP_ALLOWED_HOSTS` set (comma list of `host` or `host:port`; an entry without a port
-matches every port), every request, the SPA and `/api/health` included, must carry a listed
-`Host`, and a listed `X-Forwarded-Host` if that header is present. Anything else is answered
+matches every port), every request, the SPA included, must carry a listed `Host`, and a
+listed `X-Forwarded-Host` if that header is present. Only `/api/health` is exempt, so
+container and systemd health checks can use any local address. Anything else is answered
 `421 { message }` before any other check; websocket upgrades get a plain `421`. This is
 DNS-rebinding protection for a server that listens on localhost behind a reverse proxy.
 

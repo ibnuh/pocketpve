@@ -463,11 +463,21 @@ export function mcpRoutes(_deps: Deps, agents: Agents) {
   app.post("/", async (c) => {
     const principal = agents.agentOf(c);
     if (!principal) return fail(c, 401, "MCP needs an agent token: Authorization: Bearer ppa_…");
+    // One JSON-RPC message per request: a batch would run many tool calls for one charge
+    // against the token's rate limit (tool calls are internal requests, never counted again).
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(await c.req.text());
+    } catch {
+      return c.json({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error: Invalid JSON" }, id: null }, 400);
+    }
+    if (Array.isArray(parsedBody))
+      return c.json({ jsonrpc: "2.0", error: { code: -32600, message: "Batch requests are not supported" }, id: null }, 400);
     const server = buildMcpServer(agents, principal);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {
-      return await transport.handleRequest(c.req.raw);
+      return await transport.handleRequest(c.req.raw, { parsedBody });
     } finally {
       void server.close().catch(() => {});
     }

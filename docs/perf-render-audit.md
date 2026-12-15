@@ -3,8 +3,7 @@
 Audit of what PocketPVE costs the phone's main thread: long tasks, re-render counts,
 layout/paint and interaction jank. Network and bytes were audited separately and are not
 covered here. Everything below was measured with the harness in
-[`web/scripts/perf.mjs`](../web/scripts/perf.mjs) on the current code (branch
-`perf/render-audit`), against invented mock data only — no real host was involved.
+[`web/scripts/perf.mjs`](../web/scripts/perf.mjs), against invented mock data only — no real host was involved.
 
 ## How to re-run
 
@@ -121,7 +120,7 @@ likely user-visible typing lag on slower devices.
 5. **Consider select-based subscriptions for the all-hosts cards**
    (`AllHosts.tsx`/`overview.ts`): subscribe each `HostCard` to its own host summary
    via a `select` on the shared overview query, so a poll whose numbers didn't move
-   (the common case on a quiet host — my fixtures jitter maximally) re-renders nothing.
+   (the common case on a quiet host; the fixtures jitter on every poll) re-renders nothing.
    Measured impact: on a quiet host, 98 → ~0 renders per poll; on a jittering one, no
    change.
 6. (Worth knowing, no action taken) The **xterm chunk is the heaviest cold open**

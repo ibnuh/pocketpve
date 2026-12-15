@@ -175,7 +175,8 @@ export function forecastStorage(samples: readonly RrdSample[]): Forecast {
     const total = finite(s.total);
     if (t !== undefined && used !== undefined && used >= 0 && total !== undefined && total > 0) pts.push({ t, used, total });
   }
-  pts.sort((a, b) => a.t - b.t);
+  // Ties on time are broken on the values, so the answer never depends on input order.
+  pts.sort((a, b) => a.t - b.t || a.used - b.used || a.total - b.total);
   const last = pts.at(-1);
   if (!last) return unknown(null, null, null);
   const { t: at, used, total } = last;

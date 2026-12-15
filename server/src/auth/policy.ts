@@ -2,8 +2,9 @@
  * Which sign-ins are allowed, and which relying party (origin and rpId) a WebAuthn request
  * belongs to.
  */
+import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
-import { hostAllowed } from "../http.ts";
+import { forwardedHost, hostAllowed, requestHost } from "../http.ts";
 import type { AuthData } from "./store.ts";
 
 /**
@@ -42,6 +43,8 @@ const first = (v: HeaderValue) => (Array.isArray(v) ? v[0] : v)?.split(",")[0]?.
 export function relyingParty(
   headers: { origin?: HeaderValue; host?: HeaderValue; "x-forwarded-host"?: HeaderValue },
   allowedHosts: readonly string[],
+  req?: IncomingMessage,
+  trustedProxies: readonly string[] = [],
 ): RelyingParty | string {
   const origin = first(headers.origin);
   if (!origin) return "The request has no Origin header";
@@ -56,15 +59,19 @@ export function relyingParty(
   const local = name === "localhost" || name.endsWith(".localhost");
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return "Passkeys need HTTPS";
   if (!hostAllowed(allowedHosts, url.host)) return "This host name is not in APP_ALLOWED_HOSTS";
-  // The same rule as the CSRF origin check: Host or the proxy's X-Forwarded-Host.
-  if (first(headers.host) !== url.host && first(headers["x-forwarded-host"]) !== url.host)
+  // The same rule as the CSRF origin check: Host or a trusted proxy's X-Forwarded-Host.
+  if (first(headers.host) !== url.host && forwardedHost(headers, req, trustedProxies) !== url.host)
     return "The Origin does not match the host the request was sent to";
   return { origin: url.origin, rpId: name };
 }
 
 /** The host name the page was loaded from, for display only (GET requests carry no Origin). */
-export function requestRpId(headers: { host?: HeaderValue; "x-forwarded-host"?: HeaderValue }): string | null {
-  const host = first(headers["x-forwarded-host"]) ?? first(headers.host);
+export function requestRpId(
+  headers: { host?: HeaderValue; "x-forwarded-host"?: HeaderValue },
+  req?: IncomingMessage,
+  trustedProxies: readonly string[] = [],
+): string | null {
+  const host = requestHost(headers, req, trustedProxies);
   if (!host) return null;
   try {
     return new URL(`http://${host}`).hostname;

@@ -4,11 +4,14 @@ import { HOST_HEADER, getHostId } from "./host.ts";
 export class ApiError extends Error {
   status: number;
   errors: Record<string, string> | undefined;
-  constructor(status: number, message: string, errors?: Record<string, string>) {
+  /** What the server wants first, e.g. "verify" (a fresh password or passkey check). */
+  need: string | undefined;
+  constructor(status: number, message: string, errors?: Record<string, string>, need?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.errors = errors;
+    this.need = need;
   }
   /** Network failure, proxy down or PVE unreachable (as opposed to a refused request). */
   get unreachable(): boolean {
@@ -57,6 +60,15 @@ export const apiFetch: (url: string, init?: RequestInit) => Promise<Response> = 
   ? async (url, init) => (await import("../demo/server.ts")).demoFetch(url, init)
   : (url, init) => fetch(url, init);
 
+/** API paths whose answer depends on the selected host (the X-PocketPVE-Host header). */
+const HOST_SCOPED = ["/api/pve/", "/api/host/", "/api/forecast/", "/api/backups", "/api/console/"];
+
+/** Whether a GET to `url` reads the selected host's data (and is dropped on a host switch). */
+export function hostScoped(url: string): boolean {
+  const path = url.split("?")[0]!;
+  return HOST_SCOPED.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p || path.startsWith(`${p}/`)));
+}
+
 export async function request<T>(method: string, url: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   // Every request names the selected Proxmox host; none means the server's first.
@@ -82,11 +94,10 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
 
   const text = await res.text();
   // A read that was sent to the previous host must not land in the cache of the new one.
-  // (Writes still resolve: they did happen, on the host they were sent to.) Cross-host
-  // reads (session, the all-hosts overview, `/api/hosts/<id>/` which names its host in the
-  // path) are the same whichever host was selected.
-  if (method === "GET" && getHostId() !== host && !url.startsWith("/api/auth/") && url !== "/api/overview" && !url.startsWith("/api/hosts/") && url !== "/api/activity")
-    throw new DOMException("The Proxmox host was switched", "AbortError");
+  // (Writes still resolve: they did happen, on the host they were sent to.) Only reads of
+  // the selected host are dropped; the rest (session, overview, alerts, agents...) are the
+  // same whichever host was selected.
+  if (method === "GET" && getHostId() !== host && hostScoped(url)) throw new DOMException("The Proxmox host was switched", "AbortError");
   let data: unknown = undefined;
   if (text) {
     try {
@@ -97,14 +108,14 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   }
 
   if (!res.ok) {
-    const obj = data && typeof data === "object" ? (data as { message?: unknown; errors?: unknown }) : {};
+    const obj = data && typeof data === "object" ? (data as { message?: unknown; errors?: unknown; need?: unknown }) : {};
     const message =
       typeof obj.message === "string" && obj.message ? obj.message : res.statusText || `Request failed (${res.status})`;
     const errors =
       obj.errors && typeof obj.errors === "object" ? (obj.errors as Record<string, string>) : undefined;
     if (res.status === 401 && !opts.noAuthRedirect) onUnauthorized();
     if (res.status === 423) onLocked();
-    throw new ApiError(res.status, message.trim(), errors);
+    throw new ApiError(res.status, message.trim(), errors, typeof obj.need === "string" ? obj.need : undefined);
   }
   opts.onHeaders?.(res.headers);
   return data as T;

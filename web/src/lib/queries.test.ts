@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver, focusManager } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getHostId, setHostId } from "./host.ts";
 import { shortPveVersion } from "./format.ts";
-import { nodeHeadline, prefetchMe, qk, shellPollCheckMs, shellPollTick } from "./queries.ts";
+import { clearSession, mutationBlock, nodeHeadline, prefetchMe, qk, shellPollCheckMs, shellPollTick } from "./queries.ts";
 import type { AuthedMe, HostInfo } from "./pve-types.ts";
 
 afterEach(() => {
@@ -144,5 +144,36 @@ describe("nodeHeadline", () => {
     client.setQueryData(k, status(0.7, 90_000 + 3600));
     expect(seen.length).toBe(before + 1);
     off();
+  });
+});
+
+describe("clearSession", () => {
+  it("drops every cached answer but the session, shows the login and asks the server again", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(qk.me, { authenticated: true });
+    for (const k of [["pve", "x"], ["host", "sensors"], ["alerts"], ["security"], ["agents"], ["overview"]]) client.setQueryData(k, 1);
+    // The login screen's observer: it must get the server's sign-in options (OIDC button).
+    const queryFn = vi.fn(async () => ({ authenticated: false, login: { password: false, oidc: { name: "SSO" } } }));
+    const observer = new QueryObserver(client, { queryKey: qk.me, queryFn, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+
+    clearSession(client);
+    expect(client.getQueryData(qk.me)).toEqual({ authenticated: false });
+    expect(client.getQueryCache().getAll().map((q) => q.queryKey)).toEqual([qk.me]);
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(client.getQueryData(qk.me)).toMatchObject({ login: { oidc: { name: "SSO" } } }));
+    unsubscribe();
+  });
+});
+
+describe("mutationBlock", () => {
+  const me = (over: Partial<AuthedMe>) => ({ protectedVmids: [], readOnly: false, ...over }) as AuthedMe;
+  it("refuses consoles in read-only mode, as the server does", () => {
+    expect(mutationBlock(me({ readOnly: true }), 100, "console")).toMatch(/read-only/);
+    expect(mutationBlock(me({}), 100, "console")).toBeUndefined();
+  });
+  it("still opens a console on a protected guest", () => {
+    expect(mutationBlock(me({ protectedVmids: [100] }), 100, "console")).toBeUndefined();
+    expect(mutationBlock(me({ protectedVmids: [100] }), 100)).toMatch(/protected/);
   });
 });

@@ -5,7 +5,8 @@ import { totpCode } from "../auth/totp.ts";
 import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
-import { signSession, verifySession } from "../session.ts";
+import { readCookie, signSession, verifySession } from "../session.ts";
+import { PASSKEY_OPTIONS_PER_MINUTE } from "../auth/kit.ts";
 
 const env = {
   PVE_URL: "https://pve.test:8006",
@@ -47,7 +48,7 @@ function setup(extra: Record<string, string> = {}, store = AuthStore.memory()) {
     });
   const login = (body: unknown) => send("/api/auth/login", body, { cookie: "" });
   const sessionOf = (res: Response) => verifySession(config.sessionKey, /pp_session=([^;]*)/.exec(res.headers.get("set-cookie") ?? "")?.[1]);
-  return { app, store, send, login, sessionOf };
+  return { app, config, store, send, login, sessionOf };
 }
 
 /** Enrols TOTP through the API; returns the secret and the recovery codes. */
@@ -205,8 +206,72 @@ describe("security settings", () => {
     expect((await t.send("/api/security/passkeys/cred/rename", { name: " Pixel\n 9 " })).status).toBe(200);
     expect(store.data.passkeys[0]!.name).toBe("Pixel 9");
     expect((await t.send("/api/security/passkeys/nope/delete", {})).status).toBe(404);
-    expect((await t.send("/api/security/passkeys/cred/delete", {})).status).toBe(200);
+    expect((await t.send("/api/security/passkeys/cred/delete", { password: "correct horse" })).status).toBe(200);
     expect(store.data.passkeys).toEqual([]);
     expect((await t.send("/api/security")).status).toBe(200);
+  });
+
+  it("removes a passkey only after the password, or a verification in the last minutes", async () => {
+    const store = AuthStore.memory();
+    const t = setup({}, store);
+    const add = (id: string) =>
+      store.data.passkeys.push({ id, publicKey: "AA", counter: 0, transports: [], rpId: "pocket.example.dev", origin: "https://pocket.example.dev", name: id, createdAt: 1, lastUsedAt: null, backedUp: false });
+    add("a");
+    add("b");
+    // The test cookie was never verified here (no sign-in on this server): the password is needed.
+    expect((await t.send("/api/security/passkeys/a/delete", {})).status).toBe(403);
+    expect((await t.send("/api/security/passkeys/a/delete", { password: "wrong" })).status).toBe(403);
+    expect(store.data.passkeys.map((p) => p.id)).toEqual(["a", "b"]);
+    expect((await t.send("/api/security/passkeys/a/delete", { password: "correct horse" })).status).toBe(200);
+    expect(store.data.passkeys.map((p) => p.id)).toEqual(["b"]);
+    // A session that just signed in has verified a factor: no password needed.
+    const login = await t.login({ password: "correct horse" });
+    const fresh = `pp_session=${readCookie(login.headers.get("set-cookie")!.split(";")[0], "pp_session")}`;
+    expect((await t.send("/api/security/passkeys/b/delete", {}, { cookie: fresh })).status).toBe(200);
+    expect(store.data.passkeys).toEqual([]);
+  });
+
+  it("with OIDC_ONLY, wants a recent verification where it would ask for the password", async () => {
+    const store = AuthStore.memory();
+    const t = setup({ APP_ALLOWED_HOSTS: "pocket.example.dev", OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "x", OIDC_ALLOWED_GROUPS: "g", OIDC_ONLY: "1" }, store);
+    store.data.passkeys.push({ id: "a", publicKey: "AA", counter: 0, transports: [], rpId: "pocket.example.dev", origin: "https://pocket.example.dev", name: "a", createdAt: 1, lastUsedAt: null, backedUp: false });
+    for (const [path, body] of [
+      ["/api/security/passkeys/a/delete", { password: "correct horse" }],
+      ["/api/security/totp/setup", { password: "correct horse" }],
+      ["/api/security/passkeys/options", { password: "correct horse" }],
+    ] as const) {
+      const res = await t.send(path, body);
+      expect([path, res.status, await res.json()]).toEqual([path, 403, { message: "Verify it is you first", need: "verify" }]);
+    }
+    expect(store.data.passkeys).toHaveLength(1);
+  });
+
+  it("keeps a TOTP enrolment per session: a second tab does not replace the first one's secret", async () => {
+    const t = setup();
+    const a = `pp_session=${signSession(t.config.sessionKey, undefined, "password", "sidA")}`;
+    const b = `pp_session=${signSession(t.config.sessionKey, undefined, "password", "sidB")}`;
+    const setupA = (await (await t.send("/api/security/totp/setup", { password: "correct horse" }, { cookie: a })).json()) as { secret: string };
+    const setupB = (await (await t.send("/api/security/totp/setup", { password: "correct horse" }, { cookie: b })).json()) as { secret: string };
+    expect(setupA.secret).not.toBe(setupB.secret);
+    // A's code does not finish B's enrolment, and each finishes with its own secret.
+    expect((await t.send("/api/security/totp/enable", { code: totpCode(setupA.secret) }, { cookie: b })).status).toBe(400);
+    const enabled = await t.send("/api/security/totp/enable", { code: totpCode(setupA.secret) }, { cookie: a });
+    expect(enabled.status).toBe(200);
+    expect(t.store.data.totp?.secret).toBe(setupA.secret);
+    // TOTP is on now: B's pending enrolment is gone.
+    expect((await t.send("/api/security/totp/enable", { code: totpCode(setupB.secret) }, { cookie: b })).status).toBe(409);
+  });
+});
+
+describe("passkey sign-in options", () => {
+  it("are limited per client address, so a flood gets 429 with Retry-After", async () => {
+    const t = setup();
+    const ask = () => t.send("/api/auth/passkey/options", {}, { cookie: "", origin: "https://pocket.example.dev" });
+    for (let i = 0; i < PASSKEY_OPTIONS_PER_MINUTE; i++) expect((await ask()).status).toBe(200);
+    const refused = await ask();
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    // Asking for options is not a failed sign-in: the password still works.
+    expect((await t.login({ password: "correct horse" })).status).toBe(200);
   });
 });

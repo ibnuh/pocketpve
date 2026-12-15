@@ -49,8 +49,6 @@ The quickest way: one script, run in the Proxmox host shell as root, creates the
 and a small container, installs PocketPVE in it and prints the address and password. You
 never copy a token secret. It does not install PocketPVE on the host itself.
 
-<!-- TODO(release-prep: public-urls): this URL works only once the repository is public. -->
-
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
 ```
@@ -136,8 +134,9 @@ letters and digits) unless you typed one or set `APP_PASSWORD`; it is stored onl
 | `--yes` | | Ask nothing: take the defaults and the flags. Without a terminal and without `--yes` the script stops |
 | `--uninstall` | | Remove the container (see below) |
 
-While the repository is private, set `GITHUB_TOKEN` (a token that can read it) or use
-`--local` with a tarball (`git archive --format=tar.gz -o pocketpve.tar.gz HEAD`).
+If `GITHUB_TOKEN` is set, the downloads from GitHub use it (also inside the container). To
+install your own changes, use `--local` with a checkout or a tarball
+(`git archive --format=tar.gz -o pocketpve.tar.gz HEAD`).
 
 **SSH features.** With `--ssh`, or "y" at the question, the script adds the key that
 `install.sh` created in the container to `/root/.ssh/authorized_keys` on the host (comment
@@ -193,8 +192,8 @@ hardened unit), `/dev/net/tun` passthrough, a re-run as upgrade, `--uninstall`, 
 refusals (an untagged existing container, a missing storage, no terminal without
 `--yes`); interactively through a terminal, as `bash -c "$(...)"`: changing the plan with
 `e`, cancelling, the SSH question, a failure inside the container (the list of what was
-created) followed by `--uninstall` without `--ctid`. Not verified: the download from GitHub
-(the repository is private), `--root`, `--strict`, a static `--ip`, the Debian 12 fallback
+created) followed by `--uninstall` without `--ctid`. Not verified: the download from GitHub,
+`--root`, `--strict`, a static `--ip`, the Debian 12 fallback
 and the template download (the template was already present), Tailscale itself.
 
 ## Step 1: create the API token
@@ -320,8 +319,9 @@ Things to know:
   `:edge`, or build the image from a checkout under the same name:
   `docker build -t ghcr.io/ibnuh/pocketpve:latest .`
 - **`/data`** (`DATA_DIR` in the image) is where the server keeps its state:
-  `alerts.json` (alerts, push subscriptions, the VAPID key pair), `auth.json` (passkeys,
-  TOTP) and `activity.jsonl` (the activity log); see [the data directory](#backing-up-data_dir).
+  `alerts.json` (alerts, push subscriptions, the VAPID key pair), `channels.json`
+  (notification channels), `auth.json` (passkeys, TOTP), `agents.json` (agent API tokens),
+  `temps.json` (temperature history) and `activity.jsonl` (the activity log); see [the data directory](#backing-up-data_dir).
   It also holds your optional files: the hosts file (`HOSTS_FILE=/data/hosts.json`), the CA
   certificate (`PVE_CA_FILE=/data/pve-root-ca.pem`) and the SSH key and `known_hosts` for
   the [SSH features](#ssh-features-root-shell-and-temperatures). The container runs as
@@ -373,7 +373,8 @@ generate the login password. Then it:
    instead when present). Nothing is installed system-wide;
 3. fetches PocketPVE, runs `pnpm install --frozen-lockfile` and `pnpm build` as an
    unprivileged user, and removes the build-only dependencies;
-4. creates the system user `pocketpve`, writes `/opt/pocketpve/.env` (mode 600) and a
+4. creates the system user `pocketpve`, writes `/opt/pocketpve/.env` (owned
+   `root:pocketpve`, mode 640, so only root and the service user can read it) and a
    hardened systemd unit `pocketpve.service`, starts it and waits for it to answer;
 5. logs in to the running app and asks Proxmox for its version, so a wrong token or
    certificate is reported immediately;
@@ -440,7 +441,7 @@ Verified:
 - `--docker --local` on a Docker host: image build, start, upgrade, uninstall.
 - Not verified: Debian 12, Ubuntu 22.04, arm64, a full VM, and the download from GitHub
   for this repository (the download and unpack code was run against another public
-  repository before this one was published).
+  repository).
 
 ### Option C: by hand
 
@@ -605,8 +606,9 @@ over the network:
    on your LAN) and turn on **Force SSL**.
 
 Without websocket support everything works except the consoles and the upgrade terminal.
-Without `TRUSTED_PROXIES` every client shares NPM's address in the login rate limit and the
-activity log.
+Without `TRUSTED_PROXIES`, forwarded headers from NPM are ignored: every client shares NPM's
+address in the login rate limit and activity log, cookies lose `Secure`, HSTS is omitted,
+derived OIDC redirect URIs use `http://`, and console upgrades answer `403`.
 
 **Plain nginx**:
 
@@ -631,8 +633,10 @@ working.
 When the proxy runs on another machine, PocketPVE has to listen on an address that
 machine can reach: set `HOST=0.0.0.0` (or the LAN address) and keep `APP_ALLOWED_HOSTS`
 set, so a request straight to `<ip>:8600` gets `421`. Put the proxy's IP in
-`TRUSTED_PROXIES`, otherwise every login attempt counts against the proxy's address in the
-rate limit. A firewall rule that lets only the proxy reach port 8600 is a good addition.
+`TRUSTED_PROXIES`, otherwise `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`
+from it are ignored (rate limits share the proxy's address, cookies lose `Secure`, HSTS is
+omitted, and console upgrades answer `403`). A firewall rule that lets only the proxy reach
+port 8600 is a good addition.
 
 **Several addresses.** You can serve the same PocketPVE under two names, say a reverse
 proxy name on the LAN and the Tailscale name. List both in `APP_ALLOWED_HOSTS`. Passkeys
@@ -1142,11 +1146,11 @@ last check is older than five minutes.
 | `auth.json` | Passkeys, the TOTP secret, hashed recovery codes | Every passkey and TOTP is gone; the password alone signs in |
 | `activity.jsonl`, `.1` to `.3` | The activity log | The history is gone |
 | `temps.json` | Temperature history | The temperature charts start over |
+| `agents.json` | Agent API tokens (hashed) and their settings | Every agent token is gone; make new ones |
 | your own files: `hosts.json`, `pve-root-ca.pem`, `ssh/` or `.ssh/` | Hosts, CA, SSH key and `known_hosts` | You set them up again |
 
-
 Back up the directory together with `.env`. Both hold secrets (the token, the password, the
-TOTP secret, the VAPID private key, channel tokens), so store the backup encrypted or on a machine you
+TOTP secret, the VAPID private key, channel tokens, the agent token pepper), so store the backup encrypted or on a machine you
 trust as much as the Proxmox host. The server writes each file atomically, so a copy
 taken while it runs is consistent per file; stop it first for a copy that is consistent as
 a whole:
@@ -1179,8 +1183,7 @@ Back up `DATA_DIR` and `.env` first (above). Then:
 - **Docker**: `docker compose pull && docker compose up -d`. A compose file from before
   alerts mounts `./data:/data:ro`: drop the `:ro`, add `DATA_DIR: /data` under
   `environment:` and `chown -R 1000:1000 data`, or alerts, passkeys and the activity log
-  stay off. Not verified, as no image has been published yet; with a locally built image,
-  rebuild and `docker compose up -d`.
+  stay off. With a locally built image, rebuild and `docker compose up -d`.
 - **By hand**: `git pull && pnpm install --frozen-lockfile && pnpm build`, then restart
   the service (`systemctl restart pocketpve`, or `systemctl --user restart pocketpve`).
 

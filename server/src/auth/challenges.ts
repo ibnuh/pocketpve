@@ -15,7 +15,12 @@ export interface Challenge {
 export const CHALLENGE_TTL_MS = 2 * 60_000;
 
 export class ChallengeStore {
-  private entries = new Map<string, Challenge>();
+  /**
+   * One table per purpose, each capped on its own: the login options endpoint is open to
+   * anyone, and a flood of login challenges must never push out a signed-in user's unlock or
+   * registration challenge.
+   */
+  private buckets: Record<ChallengeKind, Map<string, Challenge>> = { login: new Map(), unlock: new Map(), register: new Map() };
   private ttlMs: number;
   private max: number;
 
@@ -24,14 +29,12 @@ export class ChallengeStore {
     this.max = max;
   }
 
-  /**
-   * Remembers a challenge. The login options endpoint is open to anyone, so the table is
-   * capped: past `max` the oldest entries go first (a Map keeps insertion order).
-   */
+  /** Remembers a challenge. Past `max` of its kind the oldest go first (a Map keeps insertion order). */
   add(challenge: string, kind: ChallengeKind, rpId: string, origin: string, now = Date.now()): void {
-    this.sweep(now);
-    while (this.entries.size >= this.max) this.entries.delete(this.entries.keys().next().value!);
-    this.entries.set(challenge, { kind, rpId, origin, expires: now + this.ttlMs });
+    const entries = this.buckets[kind];
+    this.sweep(entries, now);
+    while (entries.size >= this.max) entries.delete(entries.keys().next().value!);
+    entries.set(challenge, { kind, rpId, origin, expires: now + this.ttlMs });
   }
 
   /**
@@ -39,19 +42,26 @@ export class ChallengeStore {
    * kind and relying party. It is removed in every case, so a wrong use burns it too.
    */
   take(challenge: string, kind: ChallengeKind, rpId: string, now = Date.now()): Challenge | null {
-    const entry = this.entries.get(challenge);
-    if (!entry) return null;
-    this.entries.delete(challenge);
-    if (entry.expires <= now || entry.kind !== kind || entry.rpId !== rpId) return null;
+    let entry: Challenge | undefined;
+    for (const entries of Object.values(this.buckets)) {
+      const found = entries.get(challenge);
+      if (!found) continue;
+      entries.delete(challenge);
+      entry ??= found;
+    }
+    if (!entry || entry.expires <= now || entry.kind !== kind || entry.rpId !== rpId) return null;
     return entry;
   }
 
-  private sweep(now: number): void {
-    for (const [key, entry] of this.entries) if (entry.expires <= now) this.entries.delete(key);
+  private sweep(entries: Map<string, Challenge>, now: number): void {
+    for (const [key, entry] of entries) if (entry.expires <= now) entries.delete(key);
   }
 
+  /** Challenges held, all kinds together. */
   get size(): number {
-    return this.entries.size;
+    let n = 0;
+    for (const entries of Object.values(this.buckets)) n += entries.size;
+    return n;
   }
 }
 

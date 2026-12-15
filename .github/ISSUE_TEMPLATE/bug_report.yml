@@ -37,6 +37,7 @@ body:
       options:
         - install.sh (systemd service)
         - install.sh --docker
+        - scripts/pve-install.sh (Proxmox host LXC)
         - Docker Compose / container image
         - By hand (pnpm start, systemd unit)
         - Development (pnpm dev)

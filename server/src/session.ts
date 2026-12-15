@@ -133,12 +133,65 @@ export function sessionCookie(value: string, secure: boolean, maxAge = SESSION_T
   return `${COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
+// ---- App lock cookie (pp_lock) -------------------------------------------------------------
+
+/**
+ * Set on sign-out by a device that had the app lock on, so that signing out cannot be a way
+ * around it: the next sign-in on this browser keeps the lock, and an OIDC sign-in asks the
+ * provider for a fresh login (its SSO session alone would otherwise let anyone back in). Lax
+ * and on /api/auth so it reaches the OIDC callback, the provider's redirect back.
+ */
+export const LOCK_COOKIE = "pp_lock";
+export const LOCK_COOKIE_TTL_S = 30 * 24 * 3600;
+const LOCK_COOKIE_PATH = "/api/auth";
+
+export interface LockCookie {
+  /** The app lock of the device (minutes). */
+  lock: number;
+  /** The next sign-in must be a fresh one. */
+  forcedFresh: true;
+}
+
+/** A key of its own, so this cookie can never pass as a session or OIDC cookie (or back). */
+const lockKey = (secret: string) => createHmac("sha256", secret).update("pocketpve-lock-cookie").digest();
+
+export function signLockCookie(secret: string, lock: number, now = nowS()): string {
+  const payload = Buffer.from(JSON.stringify({ k: "lock", lk: lock, iat: now })).toString("base64url");
+  return `${payload}.${createHmac("sha256", lockKey(secret)).update(payload).digest("base64url")}`;
+}
+
+export function verifyLockCookie(secret: string, token: string | undefined, now = nowS()): LockCookie | null {
+  if (!token || token.length > 1024) return null;
+  const [payload, sig, extra] = token.split(".");
+  if (!payload || !sig || extra !== undefined) return null;
+  const given = Buffer.from(sig, "base64url");
+  if (given.toString("base64url") !== sig) return null; // one spelling only
+  const expected = createHmac("sha256", lockKey(secret)).update(payload).digest();
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  try {
+    const t = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { k?: unknown; lk?: unknown; iat?: unknown };
+    if (t.k !== "lock" || typeof t.iat !== "number" || t.iat > now + 60 || now - t.iat > LOCK_COOKIE_TTL_S) return null;
+    if (typeof t.lk !== "number" || !LOCK_MINUTES.includes(t.lk)) return null;
+    return { lock: t.lk, forcedFresh: true };
+  } catch {
+    return null;
+  }
+}
+
+export function lockCookie(value: string, secure: boolean, maxAge = LOCK_COOKIE_TTL_S): string {
+  return `${LOCK_COOKIE}=${value}; Path=${LOCK_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+}
+
 /**
  * The rate-limit key for a client address. IPv6 clients usually own a whole /64, so they are
  * counted per /64; anything else is used as is.
  */
 export function limiterKey(ip: string): string {
-  const a = ip.replace(/^::ffff:/i, "");
+  // IPv4-mapped (::ffff:a.b.c.d): keyed as the IPv4 address. Only the dotted spelling is
+  // stripped by text; any other spelling is parsed as IPv6 below, so "::ffff:0:0:0:0:0:0"
+  // and "0:ffff::" (one address) cannot end up with different keys.
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  const a = mapped ? mapped[1]! : ip;
   if (!a.includes(":")) return a;
   const [head = "", tail] = a.split("::");
   const left = head ? head.split(":") : [];
@@ -146,6 +199,9 @@ export function limiterKey(ip: string): string {
   const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
   return `${groups.slice(0, 4).map((g) => g.toLowerCase().replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
+
+/** The bucket that clients share once the limiter's table is full. */
+const OVERFLOW = "\0overflow";
 
 /** Sliding-window failure counter keyed by client address. */
 export class LoginLimiter {
@@ -168,7 +224,7 @@ export class LoginLimiter {
     const key = limiterKey(raw);
     if (this.failures.has(key) || this.failures.size < this.maxKeys) return key;
     for (const k of this.failures.keys()) this.recent(k, now);
-    return this.failures.size < this.maxKeys ? key : "\0overflow";
+    return this.failures.size < this.maxKeys ? key : OVERFLOW;
   }
 
   private recent(key: string, now: number): number[] {
@@ -178,11 +234,22 @@ export class LoginLimiter {
     return list;
   }
 
-  /** Seconds until the client may try again, or 0 when it is not blocked. */
+  /**
+   * Seconds until the client may try again, or 0 when it is not blocked. Failures counted in
+   * the shared overflow bucket (table full) still count once the client has an entry again:
+   * a client whose own failures all came after the overflow's oldest one is held to both
+   * together. A client whose entry predates the flood is held to its own failures only.
+   */
   retryAfter(ip: string, now = Date.now()): number {
-    const list = this.recent(this.key(ip, now), now);
+    const key = this.key(ip, now);
+    let list = this.recent(key, now);
+    if (key !== OVERFLOW && this.failures.has(OVERFLOW)) {
+      const shared = this.recent(OVERFLOW, now);
+      if (shared.length && (list.length === 0 || list[0]! > shared[0]!)) list = [...shared, ...list].sort((a, b) => a - b);
+    }
     if (list.length < this.max) return 0;
-    return Math.max(1, Math.ceil((list[0]! + this.windowMs - now) / 1000));
+    // Blocked until enough of the oldest failures leave the window to fall below `max`.
+    return Math.max(1, Math.ceil((list[list.length - this.max]! + this.windowMs - now) / 1000));
   }
 
   /** Counts a failure; returns its time, which `forgive` takes to take it back. */
@@ -198,10 +265,10 @@ export class LoginLimiter {
    * cannot all pass `retryAfter`, and forgives it when the check succeeds.
    */
   forgive(ip: string, at: number): void {
-    const key = limiterKey(ip);
-    const list = this.failures.get(key) ?? this.failures.get("\0overflow");
-    const i = list?.indexOf(at) ?? -1;
-    if (list && i >= 0) list.splice(i, 1);
+    for (const list of [this.failures.get(limiterKey(ip)), this.failures.get(OVERFLOW)]) {
+      const i = list?.indexOf(at) ?? -1;
+      if (list && i >= 0) return void list.splice(i, 1);
+    }
   }
 
   get size(): number {

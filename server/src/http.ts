@@ -62,6 +62,25 @@ export function isLoopback(address: string | undefined): boolean {
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 /**
+ * Whether the peer is a proxy whose `X-Forwarded-*` headers are believed: loopback (tailscale
+ * serve, the Vite dev proxy) or an address listed in TRUSTED_PROXIES.
+ */
+export function isTrustedProxy(remote: string | undefined, trustedProxies: readonly string[] = []): boolean {
+  if (isLoopback(remote)) return true;
+  const plain = remote?.replace(/^::ffff:/i, "").toLowerCase();
+  return !!plain && trustedProxies.includes(plain);
+}
+
+/** The last entry of a comma-separated forwarding header: the one the nearest proxy added. */
+function lastHop(value: string | string[] | undefined): string | undefined {
+  return (Array.isArray(value) ? value.join(",") : value ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .at(-1);
+}
+
+/**
  * The address used for rate limiting. `X-Forwarded-For` is believed only when the peer is
  * loopback (tailscale serve / the Vite dev proxy) or listed in TRUSTED_PROXIES (a reverse
  * proxy on another machine); the last entry is the one that proxy added.
@@ -72,13 +91,8 @@ export function clientIp(
   trustedProxies: readonly string[] = [],
 ): string {
   const peer = remote ?? "unknown";
-  const plain = remote?.replace(/^::ffff:/i, "").toLowerCase();
-  if (!isLoopback(remote) && !(plain && trustedProxies.includes(plain))) return peer;
-  const hops = (Array.isArray(forwardedFor) ? forwardedFor.join(",") : forwardedFor ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return hops.at(-1) ?? peer;
+  if (!isTrustedProxy(remote, trustedProxies)) return peer;
+  return lastHop(forwardedFor) ?? peer;
 }
 
 type HeaderValue = string | string[] | undefined;
@@ -101,10 +115,40 @@ export function hostAllowed(allowed: readonly string[], host: HeaderValue, forwa
   return forwarded === undefined || forwarded.split(",").every(listed);
 }
 
-export function isHttps(req: IncomingMessage | undefined): boolean {
+/**
+ * Whether the request came over HTTPS: a TLS socket, or `X-Forwarded-Proto: https` from a
+ * trusted proxy (`isTrustedProxy`; its last entry, the one the nearest proxy set). Anyone
+ * else's header is ignored.
+ */
+export function isHttps(req: IncomingMessage | undefined, trustedProxies: readonly string[] = []): boolean {
   if (!req) return false;
-  if ("encrypted" in req.socket && req.socket.encrypted) return true;
-  return first(req.headers["x-forwarded-proto"])?.split(",")[0]?.trim().toLowerCase() === "https";
+  const socket = req.socket as (IncomingMessage["socket"] & { encrypted?: boolean }) | undefined;
+  if (socket?.encrypted) return true;
+  if (!isTrustedProxy(socket?.remoteAddress, trustedProxies)) return false;
+  return lastHop(req.headers["x-forwarded-proto"])?.toLowerCase() === "https";
+}
+
+/**
+ * The `X-Forwarded-Host` of a request, lower-cased (its last entry, the one the nearest proxy
+ * added), or undefined when there is none or the peer is not a trusted proxy. `req` is absent
+ * only when the app is driven through `app.request()` (tests, internal calls): then it is read.
+ */
+export function forwardedHost(
+  headers: { "x-forwarded-host"?: HeaderValue },
+  req: IncomingMessage | undefined,
+  trustedProxies: readonly string[] = [],
+): string | undefined {
+  if (req && !isTrustedProxy(req.socket?.remoteAddress, trustedProxies)) return undefined;
+  return lastHop(headers["x-forwarded-host"])?.toLowerCase();
+}
+
+/** The host the browser asked for: a trusted proxy's `X-Forwarded-Host`, else `Host` (lower-cased). */
+export function requestHost(
+  headers: { host?: HeaderValue; "x-forwarded-host"?: HeaderValue },
+  req: IncomingMessage | undefined,
+  trustedProxies: readonly string[] = [],
+): string | undefined {
+  return forwardedHost(headers, req, trustedProxies) ?? first(headers.host)?.split(",")[0]?.trim().toLowerCase();
 }
 
 export function fail(c: Ctx, status: number, message: string, errors?: Record<string, string>) {

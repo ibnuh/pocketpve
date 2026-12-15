@@ -1,10 +1,10 @@
 /**
  * Settings > Security: passkeys (add, rename, remove) and the optional authenticator-app
- * codes (TOTP) with their recovery codes. Adding a factor or turning codes off asks for the
- * password again. A passkey works only on the address (host name) it was made on.
+ * codes (TOTP) with their recovery codes. Adding or removing a factor, or turning codes off,
+ * asks for the password again (OIDC_ONLY: a fresh passkey or OIDC check instead). A passkey works only on the address (host name) it was made on.
  */
 import { Copy, KeyRound, LogIn, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { renderSVG } from "uqr";
@@ -29,7 +29,7 @@ import {
 import { formatRelative } from "../../lib/format.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../guest/shared.tsx";
-import { AppLockSettings } from "./AppLock.tsx";
+import { AppLockSettings, VerifySheet, needsVerify } from "./AppLock.tsx";
 import {
   BottomSheet,
   Button,
@@ -121,6 +121,7 @@ function PasswordSheet({
     <BottomSheet
       open={open}
       onClose={onClose}
+      locked={busy}
       title={title}
       footer={
         <Button variant={danger ? "danger" : "primary"} full loading={busy} disabled={!password} onClick={() => void submit()}>
@@ -173,6 +174,9 @@ function RecoveryCodesSheet({ codes, onClose }: { codes: string[] | null; onClos
 
 // ---- Passkeys ----------------------------------------------------------------------------
 
+const REMOVE_MESSAGE =
+  "It stops working for sign-in here. Sessions already signed in stay signed in. Also delete it from your phone or password manager.";
+
 function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -211,6 +215,7 @@ function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: (
     <BottomSheet
       open={open}
       onClose={onClose}
+      locked={busy}
       title="Add a passkey"
       subtitle={`For ${window.location.host}`}
       footer={
@@ -232,13 +237,35 @@ function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: (
   );
 }
 
-function PasskeySheet({ passkey, onClose, onChanged }: { passkey: Passkey | null; onClose: () => void; onChanged: () => void }) {
+function PasskeySheet({
+  passkey,
+  onClose,
+  onChanged,
+  state,
+}: {
+  passkey: Passkey | null;
+  onClose: () => void;
+  onChanged: () => void;
+  state: SecurityState;
+}) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Passkey | null>(null);
+  /** OIDC_ONLY: the server asked for a fresh check before removing this passkey. */
+  const [verify, setVerify] = useState<Passkey | null>(null);
+  // Kept while the sheets animate out.
+  const lastConfirm = useRef<Passkey | null>(null);
+  if (confirm) lastConfirm.current = confirm;
+  const shown = confirm ?? lastConfirm.current;
+  const oidcOnly = !!state.oidc?.only;
   useEffect(() => {
     if (passkey) setName(passkey.name);
   }, [passkey]);
+
+  const removed = () => {
+    toast("Passkey removed", { tone: "ok" });
+    onChanged();
+  };
 
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -285,25 +312,63 @@ function PasskeySheet({ passkey, onClose, onChanged }: { passkey: Passkey | null
           <TextField label="Name" id="passkey-rename" value={name} onChange={setName} maxLength={64} />
         </form>
       </BottomSheet>
-      <ConfirmSheet
-        open={confirm !== null}
-        onClose={() => setConfirm(null)}
-        title="Remove this passkey?"
-        subject={confirm?.name}
-        subjectDetail={confirm?.origin}
-        message="It stops working for sign-in here. Sessions already signed in stay signed in. Also delete it from your phone or password manager."
-        confirmLabel="Remove passkey"
-        onConfirm={async () => {
-          if (!confirm) return;
-          try {
-            await removePasskey(confirm.id);
-            toast("Passkey removed", { tone: "ok" });
-            onChanged();
-          } catch (err) {
-            toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) });
+      {oidcOnly ? (
+        <>
+          <ConfirmSheet
+            open={confirm !== null}
+            onClose={() => setConfirm(null)}
+            title="Remove this passkey?"
+            subject={shown?.name}
+            subjectDetail={shown?.origin}
+            message={REMOVE_MESSAGE}
+            confirmLabel="Remove passkey"
+            onConfirm={async () => {
+              if (!confirm) return;
+              try {
+                await removePasskey(confirm.id);
+                removed();
+              } catch (err) {
+                // Without a password the server wants a recent passkey or OIDC check.
+                if (needsVerify(err)) setVerify(confirm);
+                else toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) });
+              }
+            }}
+          />
+          <VerifySheet
+            open={verify !== null}
+            onClose={() => setVerify(null)}
+            state={state}
+            reason="Removing a passkey needs a fresh check that it is you, so a borrowed or stolen phone cannot take away your way in."
+            onVerified={() => {
+              const p = verify;
+              setVerify(null);
+              if (!p) return;
+              removePasskey(p.id).then(removed, (err: unknown) =>
+                toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) }),
+              );
+            }}
+          />
+        </>
+      ) : (
+        <PasswordSheet
+          open={confirm !== null}
+          onClose={() => setConfirm(null)}
+          title="Remove this passkey?"
+          message={
+            <>
+              <span className="font-medium text-fg">{shown?.name}</span> ({shown?.origin}). {REMOVE_MESSAGE}
+            </>
           }
-        }}
-      />
+          confirmLabel="Remove passkey"
+          danger
+          action={async (password) => {
+            if (!confirm) return;
+            await removePasskey(confirm.id, password);
+            setConfirm(null);
+            removed();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -363,7 +428,7 @@ function Passkeys({ state, refresh }: { state: SecurityState; refresh: () => voi
         </div>
       </Card>
       <AddPasskeySheet open={adding} onClose={() => setAdding(false)} onAdded={refresh} />
-      <PasskeySheet passkey={editing} onClose={() => setEditing(null)} onChanged={refresh} />
+      <PasskeySheet passkey={editing} onClose={() => setEditing(null)} onChanged={refresh} state={state} />
     </Section>
   );
 }
@@ -429,6 +494,7 @@ function TotpSetupSheet({ open, onClose, onEnabled }: { open: boolean; onClose: 
     <BottomSheet
       open={open}
       onClose={onClose}
+      locked={busy}
       title="Set up an authenticator app"
       subtitle={stage === "password" ? "Step 1 of 2" : "Step 2 of 2"}
       footer={

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import type { AppEnv, Deps } from "./http.ts";
-import { fail, hostAllowed, isHttps } from "./http.ts";
+import { fail, forwardedHost, hostAllowed, isHttps, requestHost } from "./http.ts";
 import { HOST_HEADER } from "./hosts.ts";
 import { activityMiddleware } from "./activity/middleware.ts";
 import { activityRoutes } from "./routes/activity.ts";
@@ -79,14 +79,14 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
   app.use(async (c, next) => {
     const started = Date.now();
     await next();
-    c.header("Content-Security-Policy", csp(c.req.header("x-forwarded-host") ?? c.req.header("host")));
+    c.header("Content-Security-Policy", csp(requestHost(c.req.header(), c.env?.incoming, config.trustedProxies)));
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "no-referrer");
     c.header("Cross-Origin-Opener-Policy", "same-origin");
     c.header("Permissions-Policy", PERMISSIONS_POLICY);
     // Only on a response that came over HTTPS (directly or through the proxy): browsers ignore it on http.
-    if (isHttps(c.env?.incoming)) c.header("Strict-Transport-Security", "max-age=31536000");
+    if (isHttps(c.env?.incoming, config.trustedProxies)) c.header("Strict-Transport-Security", "max-age=31536000");
     if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
     // Path only: query strings and bodies never reach the log.
     if (c.res.status >= 400) console.warn(`${c.req.method} ${c.req.path} ${c.res.status} ${Date.now() - started}ms`);
@@ -117,7 +117,10 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
     const safe = c.req.method === "GET" || c.req.method === "HEAD";
     if (!safe && c.req.header(CSRF_HEADER) !== CSRF_VALUE) return fail(c, 403, "Missing X-Requested-With header");
     // Defence in depth next to the header: a browser that names a foreign Origin is refused.
-    if (!safe && c.req.header("origin") !== undefined && !sameOrigin({ origin: c.req.header("origin"), host: c.req.header("host"), "x-forwarded-host": c.req.header("x-forwarded-host") }))
+    // X-Forwarded-Host counts only from a trusted proxy. The scheme is not compared here: the
+    // CSRF header already forces a preflight that a page on another scheme cannot pass.
+    const fwd = forwardedHost(c.req.header(), c.env?.incoming, config.trustedProxies);
+    if (!safe && c.req.header("origin") !== undefined && !sameOrigin({ origin: c.req.header("origin"), host: c.req.header("host"), ...(fwd ? { "x-forwarded-host": fwd } : {}) }))
       return fail(c, 403, "Cross-origin request refused");
     await next();
   });
@@ -134,7 +137,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
 
   app.use("/api/*", async (c, next) => {
     if (c.get("agent")) return next();
-    const session = currentSession(c, config.sessionKey);
+    const session = currentSession(c, config.sessionKey, config.trustedProxies);
     if (!session) return fail(c, 401, "unauthenticated");
     // The app lock: a locked session gets nothing until it unlocks. A refused request is
     // not activity; an accepted one moves the lock timer on.

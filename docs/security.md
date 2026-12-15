@@ -18,7 +18,8 @@ This page describes how PocketPVE protects that access and what it expects from 
 - **Request hygiene.** A CSRF header on every write, same-origin websockets, a strict
   Content-Security-Policy, a Permissions-Policy, HSTS over HTTPS, and `APP_ALLOWED_HOSTS`
   against DNS rebinding. A Proxmox parameter may be sent only once, so the guards check the
-  value Proxmox uses. `X-Forwarded-For` is believed only from loopback and `TRUSTED_PROXIES`.
+  value Proxmox uses. `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` are
+  believed only from loopback and `TRUSTED_PROXIES`.
 - **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
   the app asks: protected guests also cannot be put into HA rules, replication or a
   pruning backup, and read-only mode also refuses reads that make the node connect to an
@@ -30,10 +31,10 @@ This page describes how PocketPVE protects that access and what it expects from 
   for the owner's approval, then run exactly as asked, once. Making a token, or widening
   one, needs a passkey or the password verified in the last 5 minutes; the owner is
   notified when one is made, raised or revoked ([details](agents.md#security-model)).
-- **Outbound connections.** Notification channels keep their tokens on the server, speak
-  `https` (plain `http` only to a private address you allow), never connect to loopback or
-  link-local addresses and never follow redirects. Downloads onto a storage are fetched by
-  the Proxmox node itself, from its own network.
+- **Outbound connections.** Notification channels (including SMTP email) keep their tokens
+  on the server, speak `https` (plain `http` only to a private address you allow), never
+  connect to loopback or link-local addresses and never follow redirects. Downloads onto a
+  storage are fetched by the Proxmox node itself, from its own network.
 - **TLS pinning.** The Proxmox certificate is checked against `PVE_FINGERPRINT` or
   `PVE_CA_FILE`.
 - **Least privilege.** The default token from `pve-setup.sh` cannot touch the host's power,
@@ -45,4 +46,3 @@ This page describes how PocketPVE protects that access and what it expects from 
 The details are in [install.md](install.md#passkeys-and-two-factor-sign-in) and
 [app-api.md](app-api.md). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
-<!-- TODO(release-prep: security-audit): reconcile this summary with the security re-audit once it merges. -->

@@ -21,11 +21,18 @@ describe("formatBytes", () => {
     );
     for (const bad of [Number.NaN, Infinity, -Infinity, null, undefined]) expect(formatBytes(bad)).toBe("–");
   });
-  // V1b: the doc comment promises three significant digits; the digit count is chosen before
-  // rounding, so 99.96 KiB prints as "100.0 KiB" (four). Cosmetic. Shrunk: 102359 B.
-  it.fails("V1b: formatBytes shows at most three significant digits above bytes (COUNTEREXAMPLE)", () => {
-    const out = formatBytes(102_359); // 99.96 KiB
-    expect(out.replace(/\D/g, "").replace(/^0+/, "").length).toBeLessThanOrEqual(3);
+  // V1b: the decimals are chosen after rounding, so 99.96 KiB prints "100 KiB", not "100.0 KiB".
+  it("V1b: formatBytes shows at most three significant digits above bytes", () => {
+    expect(formatBytes(102_359)).toBe("100 KiB"); // 99.96 KiB, the shrunk counterexample
+    expect(formatBytes(10_235)).toBe("10.0 KiB"); // 9.995 KiB
+    // Decimals only while they are within three significant digits (1000-1023 print whole).
+    fc.assert(
+      fc.property(fc.double({ min: 1024, max: 2 ** 50, noNaN: true }), (n) => {
+        const [whole, frac = ""] = formatBytes(n).split(" ")[0]!.split(".");
+        expect(whole!.replace(/^0+/, "").length + frac.length).toBeLessThanOrEqual(Math.max(3, whole!.length));
+      }),
+      { numRuns },
+    );
   });
   it("V2: formatBytes is monotone: a larger size never reads smaller (same sign, compared in bytes)", () => {
     const value = (s: string) => {

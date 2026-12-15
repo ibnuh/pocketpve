@@ -17,8 +17,9 @@ export interface ReadCacheOptions {
 export interface ReadCache<T> {
   /**
    * The cached value when it is at most `maxAgeMs` old, else a (shared) fetch. With
-   * `maxAgeMs` 0 nothing cached is used and, unless another caller accepts an age, the
-   * result is not stored either: concurrent identical reads are only de-duplicated.
+   * `maxAgeMs` 0 nothing cached is used and, unless another caller accepts an age or an
+   * older answer is stored for the key (which it then replaces), the result is not stored
+   * either: concurrent identical reads are only de-duplicated.
    */
   get(key: string, maxAgeMs: number): Promise<T>;
   invalidate(): void;
@@ -63,7 +64,9 @@ export function createReadCache<T>(fetch: (key: string) => Promise<T>, options: 
       const flight: Flight<T> = { keep: maxAgeMs > 0, promise: undefined as unknown as Promise<T> };
       flight.promise = fetch(key)
         .then((value) => {
-          if (gen === generation && flight.keep) store(key, value);
+          // A dedupe-only read still replaces an older stored answer: a later read that accepts
+          // an age must never get back something older than what was already handed out.
+          if (gen === generation && (flight.keep || entries.has(key))) store(key, value);
           return value;
         })
         .finally(() => {

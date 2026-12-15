@@ -93,7 +93,7 @@ export function Textarea({ label, hint, error, value, onChange, mono, className,
         onChange={(e) => onChange(e.target.value)}
         aria-invalid={error ? true : undefined}
         aria-describedby={error || hint ? `${fid}-msg` : undefined}
-        className={cx(CONTROL, "block py-2.5 leading-snug", mono && "font-mono text-sm", error ? "border-err" : "")}
+        className={cx(CONTROL, "block py-2.5 leading-snug", mono && "font-mono pointer-fine:text-sm", error ? "border-err" : "")}
         {...rest}
       />
     </FieldShell>
@@ -135,10 +135,10 @@ export function Select<T extends string>({ label, hint, error, value, onChange, 
       className={cx(
         CONTROL,
         "appearance-none pr-9",
-        compact ? "h-9 rounded-full border-line bg-surface pl-3 font-medium text-fg-2" : "h-12",
+        // Touch screens keep the base 16px (iOS zooms the page into a smaller control on focus).
+        compact ? "h-9 rounded-full border-line bg-surface pl-3 font-medium text-fg-2 pointer-fine:text-13" : "h-12",
         error ? "border-err" : "",
       )}
-      style={compact ? { fontSize: 13 } : undefined}
     >
       {options.map((o) => (
         <option key={o.value} value={o.value} disabled={o.disabled}>

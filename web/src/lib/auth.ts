@@ -151,7 +151,9 @@ export async function addPasskey(password: string, name: string): Promise<Passke
 }
 
 export const renamePasskey = (id: string, name: string) => app.post(`security/passkeys/${encodeURIComponent(id)}/rename`, { name });
-export const removePasskey = (id: string) => app.post(`security/passkeys/${encodeURIComponent(id)}/delete`);
+/** Needs the password (or a recent verification; OIDC-only servers send none). */
+export const removePasskey = (id: string, password?: string) =>
+  app.post(`security/passkeys/${encodeURIComponent(id)}/delete`, password !== undefined ? { password } : undefined);
 
 export const startTotp = (password: string) => app.post<{ secret: string; uri: string }>("security/totp/setup", { password });
 export const enableTotp = (code: string) => app.post<{ recoveryCodes: string[] }>("security/totp/enable", { code });

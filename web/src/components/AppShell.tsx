@@ -86,7 +86,8 @@ export function AppShell() {
       )}
       <div
         className={cx(
-          !fullscreen && "pb-[calc(var(--spacing-nav)+var(--sab)+16px)] wide:pb-4 wide:pl-20",
+          // Beside the rail the shell already clears the left safe area, so pages skip it (--page-sal).
+          !fullscreen && "pb-[calc(var(--spacing-nav)+var(--sab)+16px)] wide:pb-4 wide:pl-[calc(5rem+var(--sal))] wide:[--page-sal:0px]",
         )}
       >
         <Outlet />

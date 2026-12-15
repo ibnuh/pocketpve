@@ -203,7 +203,7 @@ function TokenSheet({
             {errors.hosts && <p className="text-xs text-err">{errors.hosts}</p>}
           </div>
         )}
-        <TextField label="Only these guests" value={ids} onChange={setIds} mono inputMode="numeric" placeholder="All guests" hint="Guest ids, comma separated. Empty with no tags = every guest." error={errors.guests} />
+        <TextField label="Only these guests" value={ids} onChange={setIds} mono placeholder="All guests" hint="Guest ids, comma separated. Empty with no tags = every guest." error={errors.guests} />
         <TextField label="...or guests with these tags" value={tags} onChange={setTags} mono placeholder="agent-ok" hint="Proxmox tags, comma separated." />
         <div className="grid grid-cols-2 gap-3">
           <TextField label="Requests / min" value={rate} onChange={setRate} inputMode="numeric" error={errors.ratePerMin} />

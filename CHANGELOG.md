@@ -9,8 +9,6 @@ All notable changes to PocketPVE are listed here. The format follows
 The first release. PocketPVE is a phone-first web app for Proxmox VE: a small Node server
 on your network holds the API token and serves an installable app.
 
-<!-- TODO(release-prep: security-audit): parameter, header, PROTECTED_VMIDS and read-only hardening from main is folded in below; add any further re-audit changes. -->
-
 ### Hosts and Home
 
 - A dashboard per host: CPU, memory, load, storage, temperatures, top consumers, recent

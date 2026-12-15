@@ -15,6 +15,7 @@ import {
   buildWebhook,
   DeliveryError,
   linkFor,
+  createNodemailerSend,
   mailError,
   nodemailerSend,
   sendHttp,
@@ -262,6 +263,8 @@ describe("sending and retries", () => {
     expect(mailError({ responseCode: 451 })).toMatchObject({ message: "SMTP 451", retry: true });
     expect(mailError({ code: "EAUTH", message: "Invalid login: SECRET" }).message).toBe("EAUTH (login refused)");
     expect(mailError({ code: "ETIMEDOUT" }).message).toBe("timeout");
+    // The egress policy's refusal is final, as for the HTTP channels.
+    expect(mailError({ code: "EBLOCKED" })).toMatchObject({ message: "blocked address", retry: false });
   });
 });
 
@@ -315,13 +318,55 @@ function mockSmtp(opts: { authReply?: string } = {}): Promise<{ server: Server; 
 
 /** The built request against the plain mock: no TLS there, so only for the test. */
 const plain = (r: MailRequest): MailRequest => ({ ...r, transport: { ...r.transport, requireTLS: false, ignoreTLS: true } as MailRequest["transport"] });
+/** The mock listens on loopback, which the egress policy refuses: only these tests allow it. */
+const loopbackSend = createNodemailerSend({ allowed: new Set(["public", "private", "blocked"]) });
+/** A saved email channel pointed at `host` afterwards (saving refuses loopback hosts). */
+const emailTo = (host: string, port: number, over: Record<string, unknown> = {}) => ({
+  ...ch("email", { host: "smtp.example.com", port, username: "pp", from: "pp@example.com", to: "ops@example.com", secrets: { password: "pw" }, ...over }),
+  host,
+});
 
 describe("email through a mock SMTP server", () => {
+  it("never connects to loopback, localhost or the metadata service: a final 'blocked address'", async () => {
+    const { server, port, log } = await mockSmtp();
+    let connections = 0;
+    server.on("connection", () => connections++);
+    try {
+      for (const host of ["127.0.0.1", "[::1]", "localhost", "169.254.169.254", "0.0.0.0", "[::ffff:127.0.0.1]"]) {
+        const c = emailTo(host, port);
+        const err = await nodemailerSend(plain(buildEmail(c, msg(), null))).catch((e: unknown) => e);
+        expect(err, host).toBeInstanceOf(DeliveryError);
+        expect(err, host).toMatchObject({ message: "blocked address", retry: false });
+      }
+      expect(connections).toBe(0);
+      expect(log.commands).toEqual([]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("refuses a loopback or metadata SMTP host when the channel is saved", () => {
+    for (const host of ["localhost", "127.0.0.1", "[::1]", "169.254.169.254", "mail.localhost"])
+      expect(applyChannelPatch("email", defaultChannel("email"), { host }), host).toHaveProperty("errors.host");
+    expect(applyChannelPatch("email", defaultChannel("email"), { host: "10.0.0.5" })).not.toHaveProperty("errors.host");
+  });
+
+  it("keeps a loopback SMTP host saved before the rule (sending says 'blocked address'), and the other channels", () => {
+    const data = normalizeChannelsData({
+      channels: {
+        email: { enabled: true, host: "localhost", port: 25, security: "starttls", from: "a@example.com", to: "b@example.com" },
+        ntfy: { enabled: true, server: "https://ntfy.example.com", topic: "pp" },
+      },
+    });
+    expect(data.channels.email).toMatchObject({ host: "localhost", enabled: true });
+    expect(data.channels.ntfy).toMatchObject({ topic: "pp", enabled: true });
+  });
+
   it("logs in, sends the envelope and a message with the link", async () => {
     const { server, port, log } = await mockSmtp();
     try {
-      const c = ch("email", { host: "127.0.0.1", port, username: "pp", from: "pp@example.com", to: "ops@example.com", secrets: { password: "pw" } });
-      await nodemailerSend(plain(buildEmail(c, msg(), "https://pve.example.com/x")));
+      const c = emailTo("127.0.0.1", port);
+      await loopbackSend(plain(buildEmail(c, msg(), "https://pve.example.com/x")));
       expect(log.commands.some((l) => l.startsWith("AUTH PLAIN"))).toBe(true);
       expect(log.commands).toContain("MAIL FROM:<pp@example.com>");
       expect(log.commands).toContain("RCPT TO:<ops@example.com>");
@@ -336,8 +381,8 @@ describe("email through a mock SMTP server", () => {
   it("reports a refused login as SMTP 535 without the server's text", async () => {
     const { server, port } = await mockSmtp({ authReply: "535 5.7.8 Authentication failed for pw" });
     try {
-      const c = ch("email", { host: "127.0.0.1", port, username: "pp", from: "pp@example.com", to: "ops@example.com", secrets: { password: "pw" } });
-      const err = await nodemailerSend(plain(buildEmail(c, msg(), null))).catch((e: unknown) => e);
+      const c = emailTo("127.0.0.1", port);
+      const err = await loopbackSend(plain(buildEmail(c, msg(), null))).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(DeliveryError);
       expect((err as Error).message).toMatch(/^(SMTP 535|EAUTH \(login refused\))$/);
     } finally {

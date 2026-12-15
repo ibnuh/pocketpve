@@ -175,6 +175,7 @@ export default function NewVm() {
           onStorage={setStorage}
           sizeGiB={diskGiB}
           onSize={setDiskGiB}
+          storageError={attempted ? errors.storage : undefined}
           emptyHint={`No storage on ${node ?? "this node"} holds VM disks.`}
           extraGiB={bios === "ovmf" ? 1 : 0}
         />
@@ -193,7 +194,11 @@ export default function NewVm() {
       <Button variant="primary" size="lg" full disabled={!!block} onClick={openReview}>
         Review
       </Button>
-      {attempted && invalid && <p className="mt-2 text-center text-13 text-err">Fix the marked fields first.</p>}
+      {attempted && invalid && (
+        <p role="alert" className="mt-2 text-center text-13 text-err">
+          Fix the marked fields first.
+        </p>
+      )}
       <div className="h-6" aria-hidden />
       <DockSpacer />
 

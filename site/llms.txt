@@ -10,8 +10,6 @@ questions to ask first, the exact commands, how to verify the install and how to
 Never paste secrets (API token secret, APP_PASSWORD, SESSION_SECRET, .env) into a chat, and stop to
 ask before anything destructive.
 
-<!-- TODO(release-prep: public-urls): the repository is private for now; these are the future public URLs. -->
-
 ## Install
 
 - [Install with an AI agent](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/install-with-agent.md): the procedure for agents, with decisions, commands, verification and rollback

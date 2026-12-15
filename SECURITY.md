@@ -17,8 +17,6 @@ is confirmed, a fix is prepared in a private advisory, released, and the advisor
 published with credit to you unless you prefer otherwise. Please give us a reasonable time to fix the problem before
 you disclose it.
 
-<!-- TODO(release-prep: security-audit): update the scope and add notes from the security re-audit once it merges. -->
-
 ## Supported versions
 
 PocketPVE is young; only the latest release and `main` receive security fixes.
@@ -34,8 +32,8 @@ In scope, for example:
   guard, or acting on one Proxmox host through another host's session.
 - Secrets or request bodies reaching the activity log, push notifications or logs.
 - Reaching a Proxmox API path or a console the server should refuse.
-- Command or argument injection in the SSH features, `install.sh` or
-  `scripts/pve-setup.sh`.
+- Command or argument injection in the SSH features, `install.sh`,
+  `scripts/pve-setup.sh` or `scripts/pve-install.sh`.
 - Weaknesses in the container image or the systemd unit the installer writes.
 
 Out of scope:

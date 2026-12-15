@@ -26,6 +26,18 @@ function digitsFor(value: number, idx: number): number {
   return a >= 100 ? 0 : a >= 10 ? 1 : 2;
 }
 
+/** `value` with the decimals for its size, chosen on the ROUNDED number: 99.96 rounds to
+ *  "100", not "100.0" (three significant digits, also at 10 and 100). */
+function fixedFor(value: number, idx: number): string {
+  let digits = digitsFor(value, idx);
+  let out = value.toFixed(digits);
+  while (digits > 0 && digitsFor(Number(out), idx) < digits) {
+    digits = digitsFor(Number(out), idx);
+    out = value.toFixed(digits);
+  }
+  return out;
+}
+
 /** 1536 -> "1.50 KiB". Binary units, three significant digits. */
 export function formatBytes(n: number | null | undefined, opts: { short?: boolean } = {}): string {
   if (!ok(n)) return DASH;
@@ -33,11 +45,11 @@ export function formatBytes(n: number | null | undefined, opts: { short?: boolea
   let v = value;
   let i = idx;
   // 1023.99 would round to "1024": bump the unit instead.
-  if (Number(Math.abs(v).toFixed(digitsFor(v, i))) >= 1024 && i < UNITS.length - 1) {
+  if (Math.abs(Number(fixedFor(v, i))) >= 1024 && i < UNITS.length - 1) {
     v /= 1024;
     i++;
   }
-  const num = v.toFixed(digitsFor(v, i));
+  const num = fixedFor(v, i);
   return opts.short ? `${num}${SHORT_UNITS[i]}` : `${num} ${UNITS[i]}`;
 }
 

@@ -173,12 +173,28 @@ function shutdown(signal: string): void {
   consoles.closeAll();
   alerts?.stop();
   temps.stop();
+  // Also wakes every approval long poll (`?wait=60`), which would otherwise hold server.close().
   app.agents.stop();
+  // The stores are written now, not only once every connection has closed: the force-exit
+  // timer below must never skip them.
+  const flushStores = () => Promise.allSettled([activity?.flush(), agentStore.flush(), temps.flush()]);
+  const firstFlush = flushStores();
+  // Deliveries already started get the grace period too (retries can take longer: not awaited by the timer).
+  const channelsIdle = alerts?.channels?.idle() ?? Promise.resolve();
   server.close(() =>
-    void Promise.allSettled([...hosts.list.map((h) => h.pve.close()), activity?.flush(), agentStore.flush(), temps.flush()]).finally(() => process.exit(0)),
+    // Again after the last request: one still draining may have written since.
+    void Promise.allSettled([firstFlush, channelsIdle, ...hosts.list.map((h) => h.pve.close())])
+      .then(flushStores)
+      .finally(() => process.exit(0)),
   );
   server.closeIdleConnections();
-  setTimeout(() => process.exit(0), 5000).unref();
+  // Long polls woken above answer after the first sweep and leave their keep-alive sockets idle.
+  setInterval(() => server.closeIdleConnections(), 250).unref();
+  // Forced exit: the stores are flushed once more (what draining requests wrote), for at most 1 s.
+  setTimeout(() => {
+    const cap = new Promise((r) => setTimeout(r, 1000).unref());
+    void Promise.race([firstFlush.then(flushStores), cap]).finally(() => process.exit(0));
+  }, 5000).unref();
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));

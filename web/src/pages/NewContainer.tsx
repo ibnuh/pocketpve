@@ -231,6 +231,7 @@ export default function NewContainer() {
           onStorage={setStorage}
           sizeGiB={diskGiB}
           onSize={setDiskGiB}
+          storageError={attempted ? errors.storage : undefined}
           emptyHint={`No storage on ${node ?? "this node"} holds container volumes.`}
         />
       </FormSection>
@@ -259,8 +260,8 @@ export default function NewContainer() {
         </div>
         {netForm.ip4 === "static" && (
           <>
-            <TextField label="IPv4 address" value={netForm.address4} onChange={(v) => setN({ address4: v })} placeholder="192.168.1.20/24" inputMode="decimal" mono error={show("address4", netForm.address4 !== "")} />
-            <TextField label="IPv4 gateway (optional)" value={netForm.gateway4} onChange={(v) => setN({ gateway4: v })} placeholder="192.168.1.1" inputMode="decimal" mono error={show("gateway4", netForm.gateway4 !== "")} />
+            <TextField label="IPv4 address" value={netForm.address4} onChange={(v) => setN({ address4: v })} placeholder="192.168.1.20/24" mono error={show("address4", netForm.address4 !== "")} />
+            <TextField label="IPv4 gateway (optional)" value={netForm.gateway4} onChange={(v) => setN({ gateway4: v })} placeholder="192.168.1.1" mono error={show("gateway4", netForm.gateway4 !== "")} />
           </>
         )}
         <div>
@@ -294,7 +295,11 @@ export default function NewContainer() {
       <Button variant="primary" size="lg" full disabled={!!block} onClick={openReview}>
         Review
       </Button>
-      {attempted && invalid && <p className="mt-2 text-center text-13 text-err">Fix the marked fields first.</p>}
+      {attempted && invalid && (
+        <p role="alert" className="mt-2 text-center text-13 text-err">
+          Fix the marked fields first.
+        </p>
+      )}
       <div className="h-6" aria-hidden />
       <DockSpacer />
 

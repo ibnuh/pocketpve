@@ -772,8 +772,9 @@ health_url() {
   esac
 }
 
-# With APP_ALLOWED_HOSTS set the server answers 421 to any other Host header, so the
-# local probes present the first allowed name.
+# With APP_ALLOWED_HOSTS set the server answers 421 to any other Host header (except on
+# /api/health, which is exempt), so the login and Proxmox probes present the first
+# allowed name.
 PROBE_HOST=()
 set_probe_host() {
   local allowed
@@ -800,14 +801,30 @@ wait_healthy() {
 # Logs in with the app password and asks Proxmox for its version through PocketPVE.
 # Proves the token and the certificate trust. The password travels on stdin, not argv.
 verify_pve() {
-  local base="$1" password jar code body
+  local base="$1" password jar code body login
   password="$(env_get "$DIR/.env" APP_PASSWORD)"
   env_safe "$password" || return 0
   jar="$WORK/cookies"
-  code="$(printf '{"password":"%s"}' "$password" | curl -sS -m 10 -o /dev/null -w '%{http_code}' -c "$jar" \
+  login="$WORK/login.json"
+  rm -f "$jar" "$login"
+  code="$(printf '{"password":"%s"}' "$password" | curl -sS -m 10 -o "$login" -w '%{http_code}' -c "$jar" \
     "${PROBE_HOST[@]}" -H 'Content-Type: application/json' -H 'X-Requested-With: pocketpve' --data @- "$base/api/auth/login" || true)"
+  # The password alone does not sign in once a second factor is required (an authenticator
+  # code, AUTH_REQUIRE_2FA or OIDC_ONLY): that is not a Proxmox problem, so skip the check.
+  if [ "$code" = "403" ] || { [ "$code" = "200" ] && grep -q '"need":"totp"' "$login" 2>/dev/null; }; then
+    info "Skipped the Proxmox connection test: signing in needs more than the password here."
+    rm -f "$jar" "$login"
+    return 0
+  fi
   if [ "$code" != "200" ]; then
     warn "Could not log in to PocketPVE to test the Proxmox connection (HTTP $code)."
+    rm -f "$jar" "$login"
+    return 0
+  fi
+  rm -f "$login"
+  if ! grep -q 'pp_session' "$jar" 2>/dev/null; then
+    info "Skipped the Proxmox connection test: the login set no session cookie."
+    rm -f "$jar"
     return 0
   fi
   body="$WORK/version.json"
@@ -979,8 +996,19 @@ install_docker() {
 
   mkdir -p "$DIR/data/ssh" 2>/dev/null || die "Cannot create $DIR. Run as root or choose a --dir you can write to."
   printf 'mode=docker\n' >"$DIR/.pocketpve-install"
-  # The container runs as uid 1000 and writes alerts.json into data/.
-  chown 1000:1000 "$DIR/data" && chmod 700 "$DIR/data"
+  # The container runs as uid 1000 and keeps its state (alerts.json, auth.json, ...) and
+  # the SSH key in data/, so all of it must belong to 1000:1000.
+  if [ "$(id -u)" -eq 0 ]; then
+    chown -R 1000:1000 "$DIR/data"
+    chmod 700 "$DIR/data"
+  elif [ "$(id -u)" -eq 1000 ] && [ "$(id -g)" -eq 1000 ]; then
+    chmod 700 "$DIR/data"
+  else
+    # chown would fail (and stop the script) without root.
+    chmod 700 "$DIR/data"
+    warn "$DIR/data must belong to 1000:1000 (the user the container runs as), but you are $(id -u):$(id -g)."
+    warn "Run: sudo chown -R 1000:1000 $DIR/data   Until then alerts, passkeys and the activity log stay off."
+  fi
 
   step "Container image"
   if [ -n "$LOCAL_SRC" ] && [ -z "$IMAGE" ]; then
@@ -1100,7 +1128,7 @@ EOF
 
 ${C_YELLOW}No systemd here, so nothing was started.${C_OFF} Start PocketPVE with:
 
-  cd $DIR/app && runuser -u $SVC_USER -- env NODE_ENV=production \\
+  cd $DIR/app && runuser -u $SVC_USER -- env NODE_ENV=production DATA_DIR=$DIR/data \\
     $NODE_BIN --env-file=$DIR/.env server/src/index.ts
 EOF
   fi
@@ -1193,8 +1221,11 @@ uninstall() {
     ok "Removed $DIR"
   fi
   if [ "$mode" != "docker" ] && id "$SVC_USER" >/dev/null 2>&1; then
-    userdel "$SVC_USER" >/dev/null 2>&1 || warn "Could not remove the user $SVC_USER."
-    ok "System user $SVC_USER removed"
+    if userdel "$SVC_USER" >/dev/null 2>&1; then
+      ok "System user $SVC_USER removed"
+    else
+      warn "Could not remove the user $SVC_USER."
+    fi
   fi
   info "Packages installed as prerequisites (curl, openssl, python3, ...) were left in place."
   info "The API token still exists on the Proxmox host: bash pve-setup.sh --remove"

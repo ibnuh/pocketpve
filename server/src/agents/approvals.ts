@@ -67,11 +67,14 @@ export const MAX_PENDING_PER_TOKEN = 10;
 /** Decided requests kept for the owner's list and the agents' polls. */
 const KEEP_DONE = 200;
 
+export type WaitResult = "changed" | "timeout" | "aborted" | "stopped";
+
 export type NewApproval = Omit<Approval, "id" | "status" | "createdAt" | "expiresAt" | "decidedAt" | "result" | "consumed"> & { timeoutMin: number };
 
 export class Approvals {
   private items = new Map<string, Approval>();
-  private waiters = new Map<string, Set<() => void>>();
+  private waiters = new Map<string, Set<(why: WaitResult) => void>>();
+  private stopped = false;
   private listeners = new Set<(a: Approval) => void>();
   private now: () => number;
 
@@ -95,7 +98,7 @@ export class Approvals {
     const w = this.waiters.get(a.id);
     if (w) {
       this.waiters.delete(a.id);
-      for (const fn of w) fn();
+      for (const fn of w) fn("changed");
     }
   }
 
@@ -201,19 +204,39 @@ export class Approvals {
       }
   }
 
-  /** Resolves when the request changes status, or after `ms`. */
-  wait(id: string, ms: number): Promise<void> {
+  /**
+   * Resolves when the request changes status ("changed"), after `ms` ("timeout"), when `signal`
+   * aborts ("aborted", the client went away) or at once after `stop()` ("stopped").
+   */
+  wait(id: string, ms: number, signal?: AbortSignal): Promise<WaitResult> {
+    if (this.stopped) return Promise.resolve("stopped");
+    if (signal?.aborted) return Promise.resolve("aborted");
     return new Promise((resolve) => {
       let set = this.waiters.get(id);
       if (!set) this.waiters.set(id, (set = new Set()));
-      const done = () => {
+      const done = (why: WaitResult) => {
         clearTimeout(timer);
-        set!.delete(done);
-        resolve();
+        signal?.removeEventListener("abort", onAbort);
+        const current = this.waiters.get(id);
+        if (current) {
+          current.delete(done);
+          if (!current.size) this.waiters.delete(id);
+        }
+        resolve(why);
       };
-      const timer = setTimeout(done, ms);
+      const onAbort = () => done("aborted");
+      const timer = setTimeout(() => done("timeout"), ms);
       set.add(done);
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
+  }
+
+  /** Shutdown: every waiting long poll answers now, and later waits do not wait. */
+  stop(): void {
+    this.stopped = true;
+    const all = [...this.waiters.values()];
+    this.waiters.clear();
+    for (const set of all) for (const fn of [...set]) fn("stopped");
   }
 
   private trim(): void {

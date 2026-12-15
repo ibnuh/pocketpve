@@ -270,8 +270,13 @@ class Run {
       }
       return existing;
     }
+    // `key@now`, unique: an alert that opened, cleared and opened again within one `now`
+    // (several checks on one timestamp) gets a `.1`, `.2`... suffix from the ids already kept.
+    const base = `${key}@${this.now.toString(36)}`;
+    let id = base;
+    for (let n = 1; this.s.alerts.some((a) => a.id === id); n++) id = `${base}.${n}`;
     const alert: Alert = {
-      id: `${key}@${this.now.toString(36)}`,
+      id,
       key,
       rule,
       severity,

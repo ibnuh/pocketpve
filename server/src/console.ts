@@ -4,7 +4,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { Config } from "./config.ts";
 import type { Host, Hosts } from "./hosts.ts";
-import { NODE_NAME, clientIp, hostAllowed, parseVmid } from "./http.ts";
+import { NODE_NAME, clientIp, forwardedHost, hostAllowed, isHttps, parseVmid } from "./http.ts";
 import { whoFromHeaders } from "./activity/device.ts";
 import type { Activity } from "./activity/log.ts";
 import type { ActivityGuest } from "./activity/types.ts";
@@ -24,6 +24,8 @@ export const MAX_CONSOLES = 16;
 export const MAX_PENDING_VNC = 8;
 /** Browser sockets are pinged this often and dropped when the previous ping went unanswered. */
 const HEARTBEAT_MS = 30_000;
+/** Heartbeats a socket paused for backpressure may miss before it is dropped anyway. */
+const MAX_PAUSED_BEATS = 4;
 
 export type TermKind = "node" | "upgrade" | "lxc" | "qemu";
 export interface TermTarget {
@@ -41,19 +43,24 @@ export function parseTermTarget(params: URLSearchParams): TermTarget | null {
   return vmid === null ? null : { kind, node, vmid };
 }
 
-/** Browsers always send Origin on websocket handshakes; it must name the host we were reached on. */
-export function sameOrigin(headers: IncomingMessage["headers"]): boolean {
+/**
+ * Browsers always send Origin on websocket handshakes; it must name the host we were reached
+ * on (Host, or a trusted proxy's X-Forwarded-Host). With the connection (`req`) at hand the
+ * scheme must match too: an http:// page on the same host name cannot open an https console.
+ */
+export function sameOrigin(headers: IncomingMessage["headers"], req?: IncomingMessage, trustedProxies: readonly string[] = []): boolean {
   const origin = headers.origin;
   if (!origin) return false;
-  let originHost: string;
+  let url: URL;
   try {
-    originHost = new URL(origin).host.toLowerCase();
+    url = new URL(origin);
   } catch {
     return false;
   }
-  const forwarded = headers["x-forwarded-host"];
-  const candidates = [headers.host, Array.isArray(forwarded) ? forwarded[0] : forwarded];
-  return candidates.some((h) => h?.split(",")[0]?.trim().toLowerCase() === originHost);
+  const originHost = url.host.toLowerCase();
+  if (req && url.protocol !== (isHttps(req, trustedProxies) ? "https:" : "http:")) return false;
+  const host = headers.host?.split(",")[0]?.trim().toLowerCase();
+  return host === originHost || forwardedHost({ "x-forwarded-host": headers["x-forwarded-host"] }, req, trustedProxies) === originHost;
 }
 
 const toBuffer = (data: RawData): Buffer =>
@@ -70,6 +77,7 @@ function forward(from: WebSocket, to: WebSocket, data: Buffer): void {
 
 function stop(ws: WebSocket | undefined): void {
   if (!ws) return;
+  if (ws.isPaused) ws.resume(); // paused for backpressure: let the close handshake through
   if (ws.readyState === WebSocket.OPEN) ws.close();
   else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
 }
@@ -106,18 +114,32 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
   // A phone that drops off the network never sends a close; without this its console (and
   // one of the few SSH shells) would stay open until TCP gives up, which can take hours.
   const alive = new WeakSet<WebSocket>();
+  // The session behind each open console: the heartbeat closes the ones whose app lock ran out.
+  const sessions = new WeakMap<WebSocket, Session>();
+  const pausedBeats = new WeakMap<WebSocket, number>();
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
-      if (!alive.has(ws)) {
-        ws.terminate();
+      const session = sessions.get(ws);
+      if (lock && session?.lock && lock.state(session).locked) {
+        ws.close(1008, "Locked");
         continue;
       }
+      // A socket paused for backpressure does not read its pongs: it is busy, not gone. But
+      // only for a few beats, or one whose peer vanished while paused would never go.
+      if (!alive.has(ws)) {
+        const beats = (pausedBeats.get(ws) ?? 0) + 1;
+        if (!ws.isPaused || beats > MAX_PAUSED_BEATS) {
+          ws.terminate();
+          continue;
+        }
+        pausedBeats.set(ws, beats);
+      } else pausedBeats.delete(ws);
       alive.delete(ws);
       ws.ping();
     }
   }, heartbeatMs);
   heartbeat.unref();
-  // App lock: the consoles of each locked-capable session, closed the moment it locks.
+  // The consoles of each session, closed the moment it locks or signs out.
   const bySid = new Map<string, Set<WebSocket>>();
   lock?.onLock((sid) => {
     for (const ws of bySid.get(sid) ?? []) ws.close(1008, "Locked");
@@ -126,8 +148,9 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     ws.on("error", () => {}); // until a bridge attaches its own; an unhandled one would crash the server
     alive.add(ws);
     ws.on("pong", () => alive.add(ws));
+    sessions.set(ws, session);
     const sid = session.sid;
-    if (!lock || !session.lock || !sid) return;
+    if (!lock || !sid) return;
     const set = bySid.get(sid) ?? new Set<WebSocket>();
     set.add(ws);
     bySid.set(sid, set);
@@ -135,6 +158,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       set.delete(ws);
       if (!set.size && bySid.get(sid) === set) bySid.delete(sid);
     });
+    if (!session.lock) return;
     // Typing in a console is activity; once the time is up the console closes instead.
     ws.on("message", () => {
       if (lock.state(session).locked) ws.close(1008, "Locked");
@@ -232,8 +256,14 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       if (isBinary) return;
       const text = toBuffer(data).toString("utf8");
       if (!/^[01]:/.test(text)) return; // only input and resize frames; the keepalive is ours
-      if (ready) upstream?.send(text);
-      else if (queuedBytes + text.length <= MAX_QUEUED_BYTES) {
+      if (ready && upstream) {
+        // A slow PVE link: stop reading the browser until the upstream has caught up.
+        const up = upstream;
+        up.send(text, () => {
+          if (browser.isPaused && up.bufferedAmount < HIGH_WATER / 4) browser.resume();
+        });
+        if (up.bufferedAmount > HIGH_WATER && !browser.isPaused) browser.pause();
+      } else if (queuedBytes + text.length <= MAX_QUEUED_BYTES) {
         queuedBytes += text.length;
         queued.push(text);
       }
@@ -274,24 +304,22 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
   }
 
   /** Opens the upstream VNC socket right away: PVE only waits about 10 s for a client on the port. */
-  async function vnc(host: Host, node: string, vmid: number): Promise<{ id: string; password: string }> {
-    const { pve } = host;
-    if (pendingVnc.size >= maxPendingVnc) throw new PveError(429, "Too many graphical consoles are being opened at once");
-    const base = `nodes/${node}/qemu/${vmid}`;
-    const { data } = await pve.request("POST", `${base}/vncproxy`, { form: "websocket=1" });
-    const proxy = data as { port?: number | string; ticket?: string; password?: string };
-    if (!proxy?.port || !proxy.ticket) throw new PveError(502, "Proxmox returned no VNC ticket");
+  /** VNC sessions being opened right now (ticket asked, upstream not open yet). */
+  let openingVnc = 0;
 
-    const upstream = track(
-      pve.websocket(`${base}/vncwebsocket?port=${encodeURIComponent(proxy.port)}&vncticket=${encodeURIComponent(proxy.ticket)}`),
-    );
-    // Listen before the socket opens: the RFB greeting can arrive in the same tick as "open".
-    const buffered: Buffer[] = [];
-    upstream.on("message", (d) => buffered.push(toBuffer(d)));
-    await new Promise<void>((resolve, reject) => {
-      upstream.once("open", resolve);
-      upstream.once("error", (e) => reject(new PveError(502, `VNC connection failed: ${e.message}`)));
-    });
+  /** Opens the upstream VNC socket right away: PVE only waits about 10 s for a client on the port. */
+  async function vnc(host: Host, node: string, vmid: number): Promise<{ id: string; password: string }> {
+    // Reserved before any await, so concurrent requests cannot all pass the check.
+    if (pendingVnc.size + openingVnc >= maxPendingVnc) throw new PveError(429, "Too many graphical consoles are being opened at once");
+    openingVnc++;
+    let opened: { upstream: WebSocket; buffered: Buffer[]; proxy: { port?: number | string; ticket?: string; password?: string } };
+    const base = `nodes/${node}/qemu/${vmid}`;
+    try {
+      opened = await openVncUpstream(host, base);
+    } finally {
+      openingVnc--;
+    }
+    const { upstream, buffered, proxy } = opened;
 
     const id = randomBytes(16).toString("hex");
     const entry: PendingVnc = {
@@ -313,7 +341,33 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     upstream.on("error", () => drop("upstream error"));
     upstream.on("close", () => drop("upstream closed"));
     pendingVnc.set(id, entry);
-    return { id, password: proxy.password ?? proxy.ticket };
+    return { id, password: proxy.password ?? proxy.ticket! };
+  }
+
+  async function openVncUpstream({ pve }: Host, base: string) {
+    const { data } = await pve.request("POST", `${base}/vncproxy`, { form: "websocket=1" });
+    const proxy = data as { port?: number | string; ticket?: string; password?: string };
+    if (!proxy?.port || !proxy.ticket) throw new PveError(502, "Proxmox returned no VNC ticket");
+
+    const upstream = track(
+      pve.websocket(`${base}/vncwebsocket?port=${encodeURIComponent(proxy.port)}&vncticket=${encodeURIComponent(proxy.ticket)}`),
+    );
+    // Listen before the socket opens: the RFB greeting can arrive in the same tick as "open".
+    const buffered: Buffer[] = [];
+    upstream.on("message", (d) => buffered.push(toBuffer(d)));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        upstream.once("open", resolve);
+        upstream.once("error", (e) => reject(new PveError(502, `VNC connection failed: ${e.message}`)));
+        // A close before "open" without an error event must not leave the request hanging.
+        upstream.once("close", () => reject(new PveError(502, "VNC connection closed before it opened")));
+      });
+    } catch (e) {
+      upstream.on("error", () => {});
+      upstream.terminate();
+      throw e;
+    }
+    return { upstream, buffered, proxy };
   }
 
   function bridgeVnc(browser: WebSocket, entry: PendingVnc): void {
@@ -388,7 +442,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     const session = verifySession(config.sessionKey, readCookie(req.headers.cookie, COOKIE_NAME));
     if (!session) return refuse(401, "Unauthorized");
     if (lock?.state(session).locked) return refuse(423, "Locked");
-    if (!sameOrigin(req.headers)) return refuse(403, "Forbidden");
+    if (!sameOrigin(req.headers, req, config.trustedProxies)) return refuse(403, "Forbidden");
     if (config.readOnly) return refuse(403, "Forbidden");
     if (wss.clients.size >= maxConsoles) return refuse(503, "Service Unavailable");
 

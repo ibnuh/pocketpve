@@ -8,8 +8,8 @@
 
 ## Checklist
 
-- [ ] `pnpm typecheck`, `pnpm test` and `pnpm build` pass
-- [ ] `shellcheck install.sh scripts/pve-setup.sh` passes (if a shell script changed)
+- [ ] `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm build:demo` pass
+- [ ] `shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh` passes (if a shell script changed)
 - [ ] Server changes respect `READ_ONLY`, `PROTECTED_VMIDS` and the CSRF and origin checks, and have tests
 - [ ] Docs updated (`README.md`, `docs/install.md`, `docs/app-api.md`, `.env.example`) where behaviour or settings changed
 - [ ] A line under "Unreleased" in `CHANGELOG.md` for user-visible changes

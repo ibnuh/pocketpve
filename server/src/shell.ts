@@ -113,7 +113,8 @@ export function createShells(options: ShellOptions): Shells {
   let active = 0;
 
   function kill(child: ChildProcess): void {
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    // No pid: it never started (spawn failed), so there is nothing to signal.
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
     // The helper takes the whole session down on SIGTERM; SIGKILL is for a helper that hangs
     // (the kernel then hangs up the terminal, which ends ssh as well).
     child.kill("SIGTERM");
@@ -156,6 +157,7 @@ export function createShells(options: ShellOptions): Shells {
       active--;
       clearTimeout(sizeTimer);
       if (child) kill(child);
+      if (browser.isPaused) browser.resume(); // paused for backpressure: let the close handshake through
       if (browser.readyState === WebSocket.OPEN) browser.close();
       else if (browser.readyState === WebSocket.CONNECTING) browser.terminate();
       const secs = Math.round((Date.now() - started) / 1000);
@@ -210,7 +212,11 @@ export function createShells(options: ShellOptions): Shells {
         // Later diagnostics ("Connection to host closed.") belong on the terminal.
         output(Buffer.from(chunk.toString("utf8").replace(/\r?\n/g, "\r\n")), proc.stderr!);
       });
-      proc.on("error", (e) => failWith(`Cannot start the shell helper: ${e.message}`));
+      proc.on("error", (e) => {
+        // A failed spawn never emits "close" in every Node version: forget it here as well.
+        children.delete(proc);
+        failWith(`Cannot start the shell helper: ${e.message}`);
+      });
       proc.on("close", (code, signal) => {
         children.delete(proc);
         const how = signal ? `signal ${signal}` : `exit ${code}`;
@@ -236,7 +242,11 @@ export function createShells(options: ShellOptions): Shells {
         if (control) control.write(`${frame.cols} ${frame.rows}\n`);
         else start(); // the first resize is the size the session starts with
       } else if (ready) {
-        stdin!.write(frame.data);
+        // A busy terminal: stop reading the browser until the helper has taken the input.
+        if (!stdin!.write(frame.data) && !browser.isPaused) {
+          browser.pause();
+          stdin!.once("drain", () => browser.resume());
+        }
       } else if (queuedBytes + frame.data.length <= MAX_QUEUED_BYTES) {
         queuedBytes += frame.data.length;
         queued.push(frame.data);

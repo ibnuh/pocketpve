@@ -15,7 +15,8 @@ import { AppLock } from "../auth/applock.ts";
 import type { ActivityInput } from "../activity/types.ts";
 import type { ActivityLog } from "../activity/log.ts";
 import { AgentStore, parseSettings, type TokenSettings } from "./tokens.ts";
-import { DEFAULT_APPROVAL, actionPolicy, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
+import { Approvals } from "./approvals.ts";
+import { DEFAULT_APPROVAL, actionPolicy, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
 
 const env = {
@@ -91,7 +92,7 @@ function setup(extra: Record<string, string> = {}) {
     agentStore,
     alerts,
     lock,
-    activity: { record: (e: ActivityInput) => events.push(e) } as unknown as ActivityLog,
+    activity: { record: (e: ActivityInput) => events.push(e), query: async () => ({ events: [], nextBefore: null }) } as unknown as ActivityLog,
   });
   const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "owner-sid")}`;
   const staleCookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "stale-sid")}`;
@@ -205,6 +206,26 @@ describe("policy", () => {
     ])
       expect(pveForbidden(p.split("/")), p).not.toBeNull();
     expect(pveForbidden("nodes/pve/qemu/100/status/start".split("/"))).toBeNull();
+  });
+
+  it("lets a keyword be a name: a node, storage or snapshot called 'monitor' or 'agent'", () => {
+    for (const p of ["nodes/monitor/status", "nodes/agent/qemu/100/status/current", "nodes/pve/storage/execute/status", "nodes/pve/qemu/100/snapshot/agent/rollback", "storage/monitor"])
+      expect(pveForbidden(p.split("/")), p).toBeNull();
+    for (const p of ["nodes/monitor/termproxy", "nodes/agent/qemu/100/agent/exec", "nodes/pve/storage/local/file-restore/list", "nodes/qemu/vncshell"])
+      expect(pveForbidden(p.split("/")), p).not.toBeNull();
+  });
+
+  it("never lets a token set a hook script or raw QEMU args, whatever the scope", () => {
+    expect(hostScriptRefusal("POST", "cluster/backup".split("/"), { script: "/root/x.sh" })).toMatch(/hook/i);
+    expect(hostScriptRefusal("PUT", "cluster/backup/backup-1".split("/"), { script: "/root/x.sh" })).toMatch(/hook/i);
+    expect(hostScriptRefusal("POST", "nodes/pve/vzdump".split("/"), { script: "/root/x.sh" })).toMatch(/hook/i);
+    for (const t of ["qemu", "lxc"]) {
+      expect(hostScriptRefusal("PUT", `nodes/pve/${t}/100/config`.split("/"), { hookscript: "local:snippets/x.sh" })).toMatch(/hook/i);
+      expect(hostScriptRefusal("POST", `nodes/pve/${t}/100/config`.split("/"), { args: "-chardev x" })).toMatch(/hook/i);
+      expect(hostScriptRefusal("POST", `nodes/pve/${t}`.split("/"), { vmid: "150", hookscript: "local:snippets/x.sh" })).toMatch(/hook/i);
+    }
+    expect(hostScriptRefusal("PUT", "nodes/pve/qemu/100/config".split("/"), { memory: "2048", delete: "hookscript" })).toBeNull();
+    expect(hostScriptRefusal("GET", "cluster/backup".split("/"), { script: "x" })).toBeNull();
   });
 
   it("keeps read tokens to status, metrics, tasks and logs", () => {
@@ -350,6 +371,50 @@ describe("scopes and guards", () => {
     expect(ro.writes()).toEqual([]);
   });
 
+  it("an admin token can never set a hook script or raw QEMU args (refused, not held)", async () => {
+    const t = setup();
+    const noApproval = Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"];
+    for (const approval of [noApproval, { ...DEFAULT_APPROVAL }]) {
+      const { call } = await t.token({ name: `admin-${t.pushes.length}-${Math.random()}`, scope: "admin", approval });
+      for (const [method, path, body] of [
+        ["PUT", "/api/pve/nodes/pve/qemu/113/config", { hookscript: "local:snippets/x.sh" }],
+        ["POST", "/api/pve/nodes/pve/qemu/113/config", { args: "-chardev socket,id=x" }],
+        ["PUT", "/api/pve/nodes/pve/lxc/112/config", { hookscript: "local:snippets/x.sh" }],
+        ["POST", "/api/pve/nodes/pve/qemu", { vmid: 150, hookscript: "local:snippets/x.sh" }],
+        ["POST", "/api/pve/cluster/backup", { schedule: "daily", all: 1, script: "/root/x.sh" }],
+        ["PUT", "/api/pve/cluster/backup/backup-1", { script: "/root/x.sh" }],
+        ["PUT", "/api/pve/nodes/pve/qemu/113/config?hookscript=local:snippets/x.sh", {}],
+      ] as const) {
+        const res = await call(method, path, body);
+        expect(res.status, `${method} ${path}`).toBe(403);
+        expect(((await res.json()) as { message: string }).message, path).toMatch(/hook script/i);
+      }
+    }
+    expect(t.writes()).toEqual([]);
+    expect(t.pushes).toEqual([]);
+  });
+
+  it("a malformed percent-encoding in a host path is 400, not 500", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    const res = await call("GET", "/api/hosts/%E0%A4%A/status");
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { message: string }).message).toBe("Bad path encoding");
+    expect((await call("POST", "/api/hosts/%ZZ/wake", {})).status).toBe(400);
+  });
+
+  it("a guest-limited admin token cannot read the global activity log", async () => {
+    const t = setup();
+    const limited = await t.token({ name: "limited", scope: "admin", guests: { vmids: [112], tags: [] } });
+    const res = await limited.call("GET", "/api/activity");
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { message: string }).message).toMatch(/every guest/);
+    const hostLimited = await t.token({ name: "hosts", scope: "admin", hosts: ["default"] });
+    expect((await hostLimited.call("GET", "/api/activity")).status).toBe(403);
+    const full = await t.token({ name: "full", scope: "admin" });
+    expect((await full.call("GET", "/api/activity")).status).toBe(200);
+  });
+
   it("a guard refusal is never held for approval", async () => {
     const t = setup();
     const { call } = await t.token({ scope: "admin" });
@@ -478,6 +543,55 @@ describe("approvals", () => {
     const poll = call("GET", `/api/agent/approvals/${id}?wait=5`);
     setTimeout(() => void t.owner("POST", `/api/approvals/${id}/deny`), 20);
     expect(await (await poll).json()).toMatchObject({ status: "denied" });
+  });
+
+  it("a long poll answers at once when the server shuts down (agents.stop)", async () => {
+    const t = setup();
+    const { call } = await t.token();
+    const id = await held(t, call);
+    const started = Date.now();
+    const poll = call("GET", `/api/agent/approvals/${id}?wait=60`);
+    setTimeout(() => t.app.agents.stop(), 20);
+    expect(await (await poll).json()).toMatchObject({ id, status: "pending" });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // Later polls do not wait either.
+    const again = Date.now();
+    expect((await call("GET", `/api/agent/approvals/${id}?wait=60`)).status).toBe(200);
+    expect(Date.now() - again).toBeLessThan(5_000);
+  });
+
+  it("a long poll stops waiting when the agent hangs up", async () => {
+    const t = setup();
+    const { call, secret } = await t.token();
+    const id = await held(t, call);
+    const ac = new AbortController();
+    const started = Date.now();
+    const path = `/api/agent/approvals/${id}?wait=60`;
+    const poll = Promise.resolve(
+      t.app.request(path, { method: "GET", headers: { authorization: `Bearer ${secret}` }, signal: ac.signal }, {
+        incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage,
+      }),
+    );
+    setTimeout(() => ac.abort(), 20);
+    expect(await poll.then((r) => r.status).catch(() => "aborted")).toBeDefined();
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("Approvals.wait reports why it woke, and stop() wakes every waiter", async () => {
+    const ap = new Approvals();
+    expect(await ap.wait("x", 10)).toBe("timeout");
+    const ac = new AbortController();
+    const aborted = ap.wait("x", 60_000, ac.signal);
+    ac.abort();
+    expect(await aborted).toBe("aborted");
+    const pre = new AbortController();
+    pre.abort();
+    expect(await ap.wait("x", 60_000, pre.signal)).toBe("aborted");
+    const a = ap.wait("y", 60_000);
+    const b = ap.wait("z", 60_000);
+    ap.stop();
+    expect(await Promise.all([a, b])).toEqual(["stopped", "stopped"]);
+    expect(await ap.wait("y", 60_000)).toBe("stopped");
   });
 
   it("alert actions follow the policy too", async () => {
@@ -641,6 +755,34 @@ describe("MCP", () => {
     const status = (await client.callTool({ name: "approval_status", arguments: { id } })) as { content: { text: string }[] };
     expect(JSON.parse(status.content[0]!.text)).toMatchObject({ status: "executed", upid: UPID });
     await client.close();
+  });
+
+  it("refuses JSON-RPC batches, so many tool calls cannot ride on one rate-limit charge", async () => {
+    const t = setup();
+    const { secret } = await t.token({ scope: "operate", ratePerMin: 2, approval: { ...DEFAULT_APPROVAL, start: false } });
+    const headers = { authorization: `Bearer ${secret}`, accept: "application/json, text/event-stream" };
+    const batch = Array.from({ length: 20 }, (_, i) => ({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name: "start_guest", arguments: { vmid: 112 } } }));
+    const res = await t.raw("POST", "/api/mcp", headers, batch);
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toMatch(/Batch requests are not supported/);
+    // Nothing reached Proxmox.
+    expect(t.calls).toEqual([]);
+    // The batch still counted once; a second request is the last one the limit allows.
+    const one = await t.raw("POST", "/api/mcp", headers, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(one.status).toBe(200);
+    expect((await t.raw("POST", "/api/mcp", headers, batch)).status).toBe(429);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("answers a JSON parse error without running anything", async () => {
+    const t = setup();
+    const { secret } = await t.token({ scope: "read" });
+    const res = await t.app.request(
+      "/api/mcp",
+      { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{nope" },
+      { incoming: { url: "/api/mcp", headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+    );
+    expect(res.status).toBe(400);
   });
 
   it("refuses a session cookie and an unknown token", async () => {

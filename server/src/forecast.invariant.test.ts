@@ -92,12 +92,14 @@ describe("forecastStorage", () => {
     );
   });
 
-  // F3b: with two usable samples at the newest time, `at`, `used` and `total` come from
-  // whichever is last in the input. Not reachable from PVE (one RRD row per time step).
-  it.fails("F3b: the answer does not depend on sample order when two samples share the newest time (COUNTEREXAMPLE)", () => {
+  // F3b (was a counterexample): with two usable samples at the newest time, `at`, `used` and
+  // `total` came from whichever was last in the input. Ties are now sorted on the values.
+  it("F3b: the answer does not depend on sample order when two samples share the newest time", () => {
     const a = { time: 1_700_000_000, used: 1, total: 10 };
     const b = { time: 1_700_000_000, used: 2, total: 10 };
     expect(forecastStorage([a, b])).toEqual(forecastStorage([b, a]));
+    const c = { time: 1_700_000_000, used: 1, total: 20 };
+    expect(forecastStorage([a, c, b])).toEqual(forecastStorage([b, c, a]));
   });
 
   it("F4: a strictly linear fill that clears the noise floor is 'growing' with the true rate (to 1%)", () => {

@@ -218,6 +218,25 @@ describe.skipIf(!python)("shell bridge", () => {
     const noPython = open();
     await noPython.closed;
     expect(noPython.control[0]?.message).toMatch(/^Cannot start the shell helper/);
+    // The failed spawn is forgotten: nothing left to count or to kill.
+    expect(next.shells.active).toBe(0);
+    expect(() => next!.shells.closeAll()).not.toThrow();
     next = null;
+  });
+
+  it("holds browser input back while the terminal is busy, and loses none of it", async () => {
+    // Raw mode, so the bytes arrive as sent; the command reads nothing for a while.
+    next = { shells: createShells({ command: ["/bin/sh", "-c", "stty raw -echo; echo go; sleep 1; head -c 600000 | wc -c"], sizeWaitMs: 20 }) };
+    const term = open((ws) => ws.send("1:80:24:"));
+    try {
+      await term.waitFor("ready", () => term.control.length > 0);
+      const chunk = "x".repeat(2000);
+      for (let i = 0; i < 300; i++) term.send(chunk);
+      await term.waitFor("count", () => /\b600000\b/.test(term.output()));
+    } finally {
+      term.ws.close();
+      await term.closed;
+      next = null;
+    }
   });
 });

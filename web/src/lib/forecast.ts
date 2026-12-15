@@ -130,7 +130,15 @@ export function projectUsage(
   const y: number[] = [];
   for (let i = 0; i <= points; i++) {
     const dt = (end * i) / points;
-    x.push(Math.round(anchor.time + dt));
+    const t = Math.round(anchor.time + dt);
+    // Whole seconds: a projection only seconds long would repeat x values. Keep the first
+    // point of each second, except that the endpoint (the full value) replaces its second's.
+    if (x.length > 0 && t <= x[x.length - 1]!) {
+      if (i < points || x.length === 1) continue;
+      x.pop();
+      y.pop();
+    }
+    x.push(t);
     y.push(Math.min(anchor.total, anchor.used + perSec * dt));
   }
   return { x, y };

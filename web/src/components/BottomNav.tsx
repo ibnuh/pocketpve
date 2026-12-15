@@ -31,7 +31,8 @@ export function BottomNav() {
       aria-label="Main"
       className={cx(
         "fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/90 pb-sab backdrop-blur-md",
-        "wide:inset-y-0 wide:right-auto wide:w-20 wide:border-t-0 wide:border-r wide:pb-0 wide:pt-3",
+        // Landscape phones: the rail grows by the left safe area (notch) and keeps its icons clear of it.
+        "wide:inset-y-0 wide:right-auto wide:w-[calc(5rem+var(--sal))] wide:border-t-0 wide:border-r wide:pb-0 wide:pl-[var(--sal)] wide:pt-[max(12px,var(--sat))]",
       )}
     >
       <ul className="mx-auto flex h-nav max-w-page items-stretch wide:h-auto wide:flex-col wide:gap-1">

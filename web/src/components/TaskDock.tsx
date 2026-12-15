@@ -1,5 +1,6 @@
 import { ChevronRight, CircleAlert, CircleCheck, CloudOff, LoaderCircle, WifiOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { cx } from "../lib/cx.ts";
 import { useOnline } from "../lib/hooks.ts";
@@ -119,6 +120,9 @@ function dockBottom(nav: boolean, bar: number, area: VisibleArea): string {
   return "calc(var(--spacing-nav-outer) + var(--sab) + 8px)";
 }
 
+/** Clears the side rail (BottomNav), which grows by the left safe area. */
+const RAIL = "wide:left-[calc(5rem+var(--sal))]";
+
 /** Floating stack above the bottom nav: connection state, tracked tasks, toasts.
  *  Non-blocking: only the pills themselves take pointer events. The toasts sit in their
  *  own layer above modal sheets (z-50), so a toast fired while one is open stays visible;
@@ -142,7 +146,7 @@ export function Dock({ nav }: { nav: boolean }) {
   return (
     <>
       <div
-        className={cx("pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2 px-3", nav && "wide:left-20")}
+        className={cx("pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2 px-3", nav && RAIL)}
         style={{ bottom: `calc(${bottom} + ${toastH}px + 8px)` }}
       >
         <ConnectionPill />
@@ -150,13 +154,17 @@ export function Dock({ nav }: { nav: boolean }) {
           <TaskPill key={t.upid} task={t} />
         ))}
       </div>
-      <div
-        ref={toastLayer}
-        className={cx("pointer-events-none fixed inset-x-0 z-[55] flex flex-col items-center px-3", nav && "wide:left-20")}
-        style={{ bottom }}
-      >
-        <Toaster />
-      </div>
+      {/* Outside #root: an open sheet makes the app behind it inert (BottomSheet). */}
+      {createPortal(
+        <div
+          ref={toastLayer}
+          className={cx("pointer-events-none fixed inset-x-0 z-[55] flex flex-col items-center px-3", nav && RAIL)}
+          style={{ bottom }}
+        >
+          <Toaster />
+        </div>,
+        document.body,
+      )}
     </>
   );
 }

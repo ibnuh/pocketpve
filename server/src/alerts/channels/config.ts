@@ -5,6 +5,7 @@
  * browser only learns whether each one is set.
  */
 import type { Severity } from "../types.ts";
+import { checkHostEgress } from "./egress.ts";
 
 export type ChannelKind = "ntfy" | "telegram" | "gotify" | "email" | "webhook";
 export const CHANNEL_KINDS = ["ntfy", "telegram", "gotify", "email", "webhook"] as const satisfies readonly ChannelKind[];
@@ -191,6 +192,8 @@ export function applyChannelPatch<K extends ChannelKind>(
   kind: K,
   current: StoredChannel<K>,
   patch: unknown,
+  /** `stored`: reading channels.json back. A host saved before the egress rule existed is kept (sending reports "blocked address"). */
+  { stored = false }: { stored?: boolean } = {},
 ): { channel: StoredChannel<K>; changed: string[] } | { errors: Errors } {
   if (!isRecord(patch)) return { errors: { body: "must be a JSON object" } };
   const next = structuredClone(current) as unknown as Record<string, unknown> & { secrets: Record<string, string> };
@@ -258,7 +261,16 @@ export function applyChannelPatch<K extends ChannelKind>(
       str("url", 500, (v) => checkUrl(v, "Server", true));
       break;
     case "email": {
-      str("host", 253, (v) => (HOSTNAME.test(v) ? null : "must be a host name or IP address"));
+      str("host", 253, (v) => {
+        if (!HOSTNAME.test(v)) return "must be a host name or IP address";
+        if (stored) return null;
+        try {
+          checkHostEgress(v);
+        } catch {
+          return "must not be this server (localhost), a loopback, link-local or reserved address";
+        }
+        return null;
+      });
       if (patch.port !== undefined) {
         const p = patch.port;
         if (typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 65535) set("port", p);
@@ -419,7 +431,7 @@ export function normalizeChannelsData(raw: unknown): ChannelsData {
     const { secrets, last, enabled, ...fields } = c;
     // `lan` first: an http:// address is only valid with it.
     for (const [k, v] of Object.entries(fields).sort(([a], [b]) => (a === "lan" ? -1 : b === "lan" ? 1 : 0))) {
-      const r = applyChannelPatch(kind, ch as StoredChannel<typeof kind>, { [k]: v });
+      const r = applyChannelPatch(kind, ch as StoredChannel<typeof kind>, { [k]: v }, { stored: true });
       if ("channel" in r) ch = r.channel as StoredChannel;
     }
     if (isRecord(secrets))

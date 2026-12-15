@@ -216,10 +216,41 @@ describe("pveForbidden", () => {
     );
   });
 
-  // A3: the keyword match is on any segment, so a resource whose user-chosen name is a keyword
-  // (a node called "monitor", a snapshot called "agent") is unreachable for every token.
-  it.fails("A3: a node named 'monitor' can still be read by an admin token (COUNTEREXAMPLE)", () => {
+  // A3 (was a counterexample): the keyword match was on any segment, so a resource whose
+  // user-chosen name is a keyword (a node called "monitor", a snapshot called "agent") was
+  // unreachable for every token. Names are now skipped; endpoint positions are still checked.
+  it("A3: a node named 'monitor' can still be read by an admin token", () => {
     expect(pveForbidden(["nodes", "monitor", "status"])).toBeNull();
+  });
+
+  const keyword = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
+  it("A3: a node, storage, snapshot or volume named after a keyword is reachable", () => {
+    fc.assert(
+      fc.property(keyword, fc.constantFrom("qemu", "lxc"), (w, t) => {
+        expect(pveForbidden(["nodes", w, "status"])).toBeNull();
+        expect(pveForbidden(["nodes", w, t, "101", "status", "current"])).toBeNull();
+        expect(pveForbidden(["nodes", "pve", "storage", w, "status"])).toBeNull();
+        expect(pveForbidden(["nodes", "pve", "storage", "local", "content", `local:backup/${w}`])).toBeNull();
+        expect(pveForbidden(["nodes", "pve", t, "101", "snapshot", w, "rollback"])).toBeNull();
+        expect(pveForbidden(["storage", w])).toBeNull();
+      }),
+      { numRuns },
+    );
+  });
+
+  it("A2 with A3: a keyword endpoint stays forbidden whatever the node, guest or storage is named", () => {
+    fc.assert(
+      fc.property(keyword, keyword, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, name, t, upper) => {
+        const s = upper ? w.toUpperCase() : w;
+        expect(pveForbidden(["nodes", name, s])).not.toBeNull();
+        expect(pveForbidden(["nodes", name, t, "101", s])).not.toBeNull();
+        expect(pveForbidden(["nodes", name, t, "101", s, "exec"])).not.toBeNull();
+        expect(pveForbidden(["nodes", t, s])).not.toBeNull(); // a node named "qemu"
+        expect(pveForbidden(["nodes", "pve", "storage", name, s, "list"])).not.toBeNull();
+        expect(pveForbidden(["nodes", name, t, "101", "snapshot", name, s])).not.toBeNull();
+      }),
+      { numRuns },
+    );
   });
 });
 

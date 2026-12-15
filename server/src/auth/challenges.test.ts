@@ -37,6 +37,18 @@ describe("ChallengeStore", () => {
     expect(s.take("n0", "login", "a.test", now + 120_000)).toBeNull();
     expect(s.take("n4", "login", "a.test", now + 120_000)).not.toBeNull();
   });
+
+  it("keeps unlock and register challenges when login challenges flood the store", () => {
+    const s = new ChallengeStore(60_000, 3);
+    s.add("unlock1", "unlock", "a.test", "https://a.test", now);
+    s.add("reg1", "register", "a.test", "https://a.test", now);
+    for (let i = 0; i < 100; i++) s.add(`flood${i}`, "login", "a.test", "https://a.test", now);
+    expect(s.size).toBe(5);
+    expect(s.take("unlock1", "unlock", "a.test", now)).not.toBeNull();
+    expect(s.take("reg1", "register", "a.test", now)).not.toBeNull();
+    expect(s.take("flood0", "login", "a.test", now)).toBeNull();
+    expect(s.take("flood99", "login", "a.test", now)).not.toBeNull();
+  });
 });
 
 describe("clientChallenge", () => {

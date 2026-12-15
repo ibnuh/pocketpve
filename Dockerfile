@@ -10,9 +10,11 @@
 ARG NODE_VERSION=24
 
 FROM node:${NODE_VERSION}-bookworm-slim AS pnpm
+# pnpm_config_store_dir points pnpm's store at the cache mount the installs below use.
 ENV CI=1 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     PNPM_HOME=/pnpm \
+    pnpm_config_store_dir=/pnpm/store \
     PATH=/pnpm:$PATH
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yam[l] .npmr[c] ./
@@ -65,17 +67,17 @@ ENV NODE_ENV=production \
     DATA_DIR=/data
 
 # /data is DATA_DIR: alerts.json (alerts, push subscriptions, VAPID keys), channels.json
-# (notification channels), auth.json (passkeys, TOTP) and activity.jsonl (the activity
-# log), written by the server, so the
-# volume must be writable by uid 1000. Optional files: hosts.json (HOSTS_FILE), the PVE CA
+# (notification channels), auth.json (passkeys, TOTP), agents.json (agent API tokens),
+# temps.json (temperature history) and activity.jsonl (the activity log), written by the
+# server, so the volume must be writable by uid 1000. Optional files: hosts.json (HOSTS_FILE), the PVE CA
 # certificate (PVE_CA_FILE=/data/pve-root-ca.pem) and ssh/id_ed25519 + ssh/known_hosts
 # for the SSH features. Mounted read-only, alerts, passkeys, TOTP and the activity log are off.
 VOLUME /data
 EXPOSE 8600
 USER node
 
-# With APP_ALLOWED_HOSTS set the server answers 421 to other Host headers, /api/health
-# included, so the probe presents the first allowed name.
+# /api/health is exempt from APP_ALLOWED_HOSTS, so any Host header works; the probe still
+# presents the first allowed name, which is harmless and matches what a proxy would send.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["node", "-e", "const h=(process.env.APP_ALLOWED_HOSTS||'').split(',')[0].trim();require('http').get({host:'127.0.0.1',port:process.env.PORT||8600,path:'/api/health',headers:h?{host:h}:{}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
 

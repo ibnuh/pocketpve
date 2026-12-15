@@ -106,8 +106,6 @@ describe("limiterKey", () => {
   it("S6: every spelling of one IPv6 address gets the same /64 key, and that key names the first 4 groups", () => {
     fc.assert(
       fc.property(v6, fc.boolean(), fc.boolean(), fc.nat(7), (g, pad, upper, at) => {
-        // Precondition: not in 0:ffff::/32 (see S6c); that range is not routable.
-        fc.pre(!(g[0] === 0 && g[1] === 0xffff));
         const canonical = `${g.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
         expect(limiterKey(spell(g, false, false, null))).toBe(canonical);
         expect(limiterKey(spell(g, pad, upper, null))).toBe(canonical);
@@ -116,9 +114,10 @@ describe("limiterKey", () => {
       { numRuns },
     );
   });
-  // S6c: the IPv4-mapped prefix is stripped by text (/^::ffff:/), so the non-canonical spelling
-  // "::ffff:0:0:0:0:0:0" of 0:ffff:: loses its first two groups. Found by S6 (shrunk).
-  it.fails("S6c: '::ffff:0:0:0:0:0:0' and '0:ffff::' (one address) share a key (COUNTEREXAMPLE)", () => {
+  // S6c (fixed): the IPv4-mapped prefix used to be stripped by text (/^::ffff:/), so the
+  // non-canonical spelling "::ffff:0:0:0:0:0:0" of 0:ffff:: lost its first two groups. Now only
+  // a dotted-quad tail is treated as IPv4. Found by S6 (shrunk).
+  it("S6c: '::ffff:0:0:0:0:0:0' and '0:ffff::' (one address) share a key", () => {
     expect(limiterKey("::ffff:0:0:0:0:0:0")).toBe(limiterKey("0:ffff::"));
   });
   it("S6b: an IPv4-mapped address is keyed like the IPv4 address", () => {
@@ -181,15 +180,27 @@ describe("LoginLimiter", () => {
     );
   });
 
-  // S7c: failures counted in the shared overflow bucket (table full) are forgotten for that
-  // client once the table drains: it is keyed by its own, empty entry again. Shrunk:
+  // S7c (fixed): failures counted in the shared overflow bucket (table full) used to be
+  // forgotten for that client once the table drained (it was keyed by its own, empty entry
+  // again). A client with no failures of its own is now held to the overflow bucket. Shrunk:
   // maxKeys 4, four clients fail at 0 s, X fails 3 times at 200 s, X is not blocked at 301 s.
-  // Contradicts "cannot earn anyone extra tries". Low: needs maxKeys (10 000) distinct keys
-  // in the window, e.g. many IPv6 /64s from one /48.
-  it.fails("S7c: failures counted while the table was full still block the client afterwards (COUNTEREXAMPLE)", () => {
+  it("S7c: failures counted while the table was full still block the client afterwards", () => {
     const lim = new LoginLimiter(3, 300_000, 4);
     for (const ip of ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]) lim.fail(ip, 0);
     for (let i = 0; i < 3; i++) lim.fail("10.9.9.9", 200_000);
     expect(lim.retryAfter("10.9.9.9", 301_000)).toBeGreaterThan(0);
+    // Partly in overflow, partly on its own entry once there is room: still counted together.
+    const mixed = new LoginLimiter(3, 300_000, 4);
+    for (const ip of ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]) mixed.fail(ip, 0);
+    for (let i = 0; i < 2; i++) mixed.fail("10.9.9.9", 200_000);
+    mixed.fail("10.9.9.9", 301_000);
+    expect(mixed.retryAfter("10.9.9.9", 301_001)).toBeGreaterThan(0);
+    // A client whose entry predates the flood is held to its own failures only.
+    const known = new LoginLimiter(3, 300_000, 2);
+    known.fail("10.0.0.1", 0);
+    known.fail("10.0.0.2", 0);
+    for (let i = 0; i < 3; i++) known.fail("10.9.9.9", 1000);
+    expect(known.retryAfter("10.9.9.9", 1001)).toBeGreaterThan(0);
+    expect(known.retryAfter("10.0.0.1", 1001)).toBe(0);
   });
 });

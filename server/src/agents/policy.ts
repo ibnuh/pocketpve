@@ -130,11 +130,58 @@ const NEVER = new Set([
 
 export const NO_SHELL = "Consoles, shells and command execution are never available to agent tokens";
 
-/** Why a token may never call this Proxmox path (any method), or null. */
+/**
+ * Positions in a path that hold a name the owner chose (a node, a storage, a snapshot, a
+ * volume...), where a keyword above is just a name. Every other position is an endpoint, so a
+ * keyword there is refused: this fails closed on paths not listed here.
+ */
+function nameSlots(s: readonly string[]): Set<number> {
+  const slots = new Set<number>();
+  const at = (i: number) => slots.add(i);
+  if (s[0] === "nodes") {
+    at(1);
+    if (s[2] === "qemu" || s[2] === "lxc") {
+      at(3); // vmid
+      if (s[4] === "snapshot") at(5);
+      if (s[4] === "firewall" && (s[5] === "ipset" || s[5] === "aliases" || s[5] === "rules")) at(6);
+    } else if (s[2] === "storage") {
+      at(3);
+      // A volume id (`local:backup/vzdump-...`) may span the rest of the path.
+      if (s[4] === "content") for (let i = 5; i < s.length; i++) at(i);
+    } else if (s[2] === "network" || s[2] === "services" || s[2] === "tasks") at(3);
+  } else if (s[0] === "storage" || s[0] === "pools") at(1);
+  else if (s[0] === "cluster" && (s[1] === "backup" || s[1] === "replication")) at(2);
+  else if (s[0] === "cluster" && s[1] === "ha" && (s[2] === "resources" || s[2] === "groups" || s[2] === "rules")) at(3);
+  return slots;
+}
+
+/**
+ * Why a token may never call this Proxmox path (any method), or null. A keyword is refused in
+ * every endpoint position (`nodes/<n>/termproxy`, `nodes/<n>/qemu/<id>/agent/exec`,
+ * `nodes/<n>/storage/<s>/file-restore/...`), but not where it is a name the owner chose (a
+ * node called "monitor", a snapshot called "agent").
+ */
 export function pveForbidden(segments: readonly string[]): string | null {
   const s = segments.map((x) => x.toLowerCase());
   if (s[0] === "access") return "Proxmox users, tokens and permissions are not available to agent tokens";
-  if (s.some((x) => NEVER.has(x))) return NO_SHELL;
+  const names = nameSlots(s);
+  if (s.some((x, i) => NEVER.has(x) && !names.has(i))) return NO_SHELL;
+  return null;
+}
+
+/**
+ * Parameters that make Proxmox run something on the host, refused for every token whatever its
+ * scope: a backup job's hook `script`, a guest's `hookscript`, and raw QEMU `args`.
+ */
+export function hostScriptRefusal(method: string, segments: readonly string[], params: Record<string, string>): string | null {
+  if (method.toUpperCase() === "GET") return null;
+  const s = segments.map((x) => x.toLowerCase());
+  const keys = new Set(Object.keys(params).map((k) => k.toLowerCase()));
+  if (s[0] === "cluster" && s[1] === "backup" && s.length <= 3 && keys.has("script")) return "Backup hook scripts are not available to agent tokens";
+  if (s[0] === "nodes" && s[2] === "vzdump" && keys.has("script")) return "Backup hook scripts are not available to agent tokens";
+  const guestConfig = s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && (s.length === 3 || (s.length === 5 && s[4] === "config"));
+  if (guestConfig && (keys.has("hookscript") || keys.has("args")))
+    return "Hook scripts and raw QEMU arguments run on the host and are not available to agent tokens";
   return null;
 }
 

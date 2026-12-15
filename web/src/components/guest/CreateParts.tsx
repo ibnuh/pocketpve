@@ -114,6 +114,7 @@ export function DiskFields({
   onSize,
   emptyHint,
   extraGiB = 0,
+  storageError,
 }: {
   storages: readonly NodeStorage[];
   storage: string;
@@ -123,6 +124,8 @@ export function DiskFields({
   emptyHint: string;
   /** EFI/TPM volumes that come on top. */
   extraGiB?: number;
+  /** The form's own complaint about the storage (none picked), once it is shown. */
+  storageError?: string | undefined;
 }) {
   const picked = storages.find((s) => s.storage === storage);
   const fits = fitsGiB(picked, sizeGiB + extraGiB);
@@ -137,9 +140,10 @@ export function DiskFields({
         disabled={storages.length === 0}
         hint={storages.length === 0 ? emptyHint : picked?.type ? `${picked.type}${usedFraction !== undefined ? `, ${Math.round(usedFraction * 100)}% used` : ""}` : undefined}
         error={
-          fits === false
+          storageError ??
+          (fits === false
             ? `Only ${formatBytes(toNum(picked?.avail))} free on ${storage}.${picked?.type === "lvmthin" || picked?.type === "zfspool" ? " Thin storage allows it, but the disk cannot fill up." : ""}`
-            : undefined
+            : undefined)
         }
       />
       <Stepper

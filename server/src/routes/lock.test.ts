@@ -5,7 +5,7 @@ import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
-import { COOKIE_NAME, readCookie, signSession, verifySession } from "../session.ts";
+import { COOKIE_NAME, LOCK_COOKIE, readCookie, signSession, verifyLockCookie, verifySession } from "../session.ts";
 
 const env = {
   PVE_URL: "https://pve.test:8006",
@@ -142,6 +142,49 @@ describe("app lock", () => {
     expect(session?.lock).toBe(5);
     // Signing in is a verification: the new session starts unlocked.
     expect((await s.req("GET", "/api/overview")).status).toBe(200);
+  });
+
+  it("keeps the lock across signing out: pp_lock carries it to the next sign-in, then goes", async () => {
+    const s = setup();
+    await s.signIn();
+    await s.req("POST", "/api/lock/settings", { minutes: 5 });
+    await s.req("POST", "/api/lock/lock");
+    const out = await s.req("POST", "/api/auth/logout");
+    expect(s.cookie()).toBe("");
+    const line = out.headers.getSetCookie().find((l) => l.startsWith(`${LOCK_COOKIE}=`))!;
+    expect(line).toMatch(/; Path=\/api\/auth; HttpOnly; SameSite=Lax; Max-Age=2592000/);
+    const value = readCookie(line.split(";")[0], LOCK_COOKIE)!;
+    expect(verifyLockCookie(s.config.sessionKey, value)).toEqual({ lock: 5, forcedFresh: true });
+    // Signed in again on this browser (no session cookie, only pp_lock): the lock is back.
+    const login = await s.app.request("/api/auth/login", {
+      method: "POST",
+      headers: { cookie: `${LOCK_COOKIE}=${value}`, "x-requested-with": "pocketpve", "content-type": "application/json" },
+      body: JSON.stringify({ password: env.APP_PASSWORD }),
+    });
+    expect(login.status).toBe(200);
+    const sessionValue = login.headers.getSetCookie().map((l) => readCookie(l.split(";")[0], COOKIE_NAME)).find(Boolean);
+    expect(verifySession(s.config.sessionKey, sessionValue)?.lock).toBe(5);
+    expect(login.headers.getSetCookie().some((l) => l.startsWith(`${LOCK_COOKIE}=;`) && /Max-Age=0/.test(l))).toBe(true);
+  });
+
+  it("sets no pp_lock when the device had no lock, and signing out twice is harmless", async () => {
+    const s = setup();
+    await s.signIn();
+    const out = await s.req("POST", "/api/auth/logout");
+    expect(out.headers.getSetCookie().some((l) => l.startsWith(`${LOCK_COOKIE}=`))).toBe(false);
+    const again = await s.req("POST", "/api/auth/logout");
+    expect(again.status).toBe(200);
+    expect(again.headers.getSetCookie().some((l) => l.startsWith(`${LOCK_COOKIE}=`))).toBe(false);
+  });
+
+  it("closes the session's consoles when it signs out", async () => {
+    const s = setup();
+    const closed: string[] = [];
+    s.lock.onLock((sid) => closed.push(sid));
+    await s.signIn();
+    const sid = verifySession(s.config.sessionKey, s.cookie().split("=")[1])!.sid!;
+    await s.req("POST", "/api/auth/logout");
+    expect(closed).toEqual([sid]);
   });
 
   it("refuses a password unlock with OIDC_ONLY", async () => {

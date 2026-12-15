@@ -16,6 +16,7 @@ import { app, setLockedHandler } from "./api.ts";
 import { loadWebAuthn, passkeysSupported } from "./auth.ts";
 import type { LockState, LockedMe, Me } from "./pve-types.ts";
 import { qk, queryClient } from "./queries.ts";
+import { clearTrackedTasks } from "./tasks.ts";
 
 export const LOCK_CHOICES = [1, 5, 15, 60] as const;
 const PREF_KEY = "pocketpve.lockMinutes";
@@ -38,8 +39,10 @@ function savePreference(minutes: number): void {
   }
 }
 
-/** Shows the lock screen now and drops what the app had loaded. */
-export function showLocked(): void {
+/** Shows the lock screen now and drops what the app had loaded: every cached answer but
+ *  `me`, and the followed tasks (their polls would only get 423 and mark them failed).
+ *  `refetch: false` leaves asking `me` again to the caller (see lockNow). */
+export function showLocked(opts?: { refetch?: boolean }): void {
   const prev = queryClient.getQueryData<Me>(qk.me);
   if (prev?.authenticated && !prev.locked) {
     const placeholder: LockedMe = {
@@ -51,15 +54,19 @@ export function showLocked(): void {
     };
     queryClient.setQueryData<Me>(qk.me, placeholder);
   }
-  for (const key of [["pve"], ["host"], ["security"], ["activity"], ["overview"], ["alerts"]]) queryClient.removeQueries({ queryKey: key });
-  void queryClient.invalidateQueries({ queryKey: qk.me });
+  const notMe = (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "me";
+  void queryClient.cancelQueries({ predicate: notMe });
+  queryClient.removeQueries({ predicate: notMe });
+  clearTrackedTasks();
+  if (opts?.refetch !== false) void queryClient.invalidateQueries({ queryKey: qk.me });
 }
 
-setLockedHandler(showLocked);
+setLockedHandler(() => showLocked());
 
-/** "Lock now". */
+/** "Lock now". `me` is asked only after the server has locked: an earlier answer would
+ *  still say unlocked and take the lock screen away again. */
 export async function lockNow(): Promise<void> {
-  showLocked();
+  showLocked({ refetch: false });
   await app.post("lock/lock").catch(() => {});
   await queryClient.invalidateQueries({ queryKey: qk.me });
 }

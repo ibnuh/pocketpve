@@ -76,8 +76,6 @@ Proxmox host itself.** [docs/install.md](docs/install.md) explains every step an
 an AI agent with shell access can follow [docs/install-with-agent.md](docs/install-with-agent.md)
 for you.
 
-<!-- TODO(release-prep: public-urls): the raw.githubusercontent.com and ghcr.io URLs work only once the repository and image are public. -->
-
 ### Easiest: one command on the Proxmox host
 
 In the Proxmox host shell, as root:

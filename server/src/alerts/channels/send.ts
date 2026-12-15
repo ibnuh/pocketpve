@@ -8,7 +8,7 @@ import { createHmac } from "node:crypto";
 import type { RuleId, Severity } from "../types.ts";
 import type { ChannelKind, EmailFields, FieldsOf, StoredChannel } from "./config.ts";
 import { emailList } from "./config.ts";
-import { guardedFetch, type EgressPolicy } from "./egress.ts";
+import { BlockedAddressError, checkHostEgress, guardedConnect, SMTP_ALLOWED, type AddressClass, type EgressPolicy, guardedFetch } from "./egress.ts";
 
 export type MessageKind = "open" | "escalate" | "resolve" | "remind" | "test" | "summary" | "batch";
 
@@ -226,6 +226,8 @@ export async function sendHttp(req: HttpRequest, fetchFn: Fetch, timeoutMs = TIM
 /** Wraps a nodemailer-style failure into a fixed-form detail (`SMTP 535`, `EAUTH`, `timeout`). */
 export function mailError(e: unknown): DeliveryError {
   const err = e as { code?: unknown; responseCode?: unknown };
+  // The egress policy refused the server (loopback, metadata, localhost...): final, like HTTP.
+  if (e instanceof BlockedAddressError || err?.code === "EBLOCKED") return new DeliveryError("blocked address", false);
   const status = typeof err?.responseCode === "number" ? err.responseCode : undefined;
   const code = typeof err?.code === "string" && CODE.test(err.code) ? err.code : undefined;
   // 4xx replies are transient by definition (try again later); 5xx are final.
@@ -236,18 +238,39 @@ export function mailError(e: unknown): DeliveryError {
   return new DeliveryError(code ?? "email error", true);
 }
 
-/** nodemailer, loaded when first used (most installs never send email). */
-export const nodemailerSend: SendMail = async (req) => {
-  const { createTransport } = await import("nodemailer");
-  const transport = createTransport(req.transport);
-  try {
-    await transport.sendMail(req.mail);
-  } catch (e) {
-    throw mailError(e);
-  } finally {
-    transport.close();
-  }
-};
+/**
+ * nodemailer, loaded when first used (most installs never send email). The TCP connection is
+ * opened by `guardedConnect` (egress policy, DNS checked inside the connection) and handed to
+ * nodemailer through `getSocket`; nodemailer then speaks SMTP over it and, for `secure`, runs
+ * the TLS handshake on it itself (servername = the configured host). `allowed` is for tests.
+ */
+export function createNodemailerSend({ allowed = SMTP_ALLOWED }: { allowed?: ReadonlySet<AddressClass> } = {}): SendMail {
+  return async (req) => {
+    let host: string;
+    try {
+      host = checkHostEgress(req.transport.host, allowed);
+    } catch (e) {
+      throw mailError(e);
+    }
+    const { createTransport } = await import("nodemailer");
+    const getSocket = (_opts: unknown, cb: (err: Error | null, socketOptions?: { connection: import("node:net").Socket }) => void) => {
+      guardedConnect(host, req.transport.port, { allowed, timeoutMs: req.transport.connectionTimeout }).then(
+        (connection) => cb(null, { connection }),
+        (e: Error) => cb(e),
+      );
+    };
+    const transport = createTransport({ ...req.transport, host, getSocket } as Parameters<typeof createTransport>[0]);
+    try {
+      await transport.sendMail(req.mail);
+    } catch (e) {
+      throw mailError(e);
+    } finally {
+      transport.close();
+    }
+  };
+}
+
+export const nodemailerSend: SendMail = createNodemailerSend();
 
 export interface SendDeps {
   fetch: Fetch;

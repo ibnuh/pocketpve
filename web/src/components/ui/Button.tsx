@@ -1,5 +1,5 @@
 import { LoaderCircle } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
 import { Link } from "react-router";
 import { cx } from "../../lib/cx.ts";
 
@@ -20,6 +20,23 @@ const SIZE: Record<ButtonSize, string> = {
   lg: "h-13 px-5 text-base gap-2",
 };
 
+/** The props of a button that also make sense on a link (aria-*, data-*, title, onClick...):
+ *  the form-only ones are dropped. Event handlers are typed for the button but get the
+ *  same events from the anchor. */
+function linkProps({
+  form: _form,
+  formAction: _formAction,
+  formEncType: _formEncType,
+  formMethod: _formMethod,
+  formNoValidate: _formNoValidate,
+  formTarget: _formTarget,
+  name: _name,
+  value: _value,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement>): AnchorHTMLAttributes<HTMLAnchorElement> {
+  return rest as AnchorHTMLAttributes<HTMLAnchorElement>;
+}
+
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
@@ -27,7 +44,7 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   icon?: ReactNode;
   loading?: boolean;
   full?: boolean;
-  /** Render as a router link instead of a button. */
+  /** Render as a router link instead of a button (a disabled button while disabled or loading). */
   to?: string;
   children?: ReactNode;
 }
@@ -59,9 +76,9 @@ export function Button({
       {children !== undefined && <span className="truncate">{children}</span>}
     </>
   );
-  if (to && !disabled) {
+  if (to && !disabled && !loading) {
     return (
-      <Link to={to} className={cls}>
+      <Link to={to} {...linkProps(rest)} className={cls}>
         {body}
       </Link>
     );
@@ -88,15 +105,15 @@ export function IconButton({ label, icon, variant = "ghost", to, className, type
     variant === "surface" && "border border-line bg-surface-2",
     className,
   );
-  if (to) {
+  if (to && !rest.disabled) {
     return (
-      <Link to={to} className={cls} aria-label={label} title={label}>
+      <Link to={to} title={label} {...linkProps(rest)} className={cls} aria-label={label}>
         {icon}
       </Link>
     );
   }
   return (
-    <button type={type ?? "button"} className={cls} aria-label={label} title={label} {...rest}>
+    <button type={type ?? "button"} title={label} {...rest} className={cls} aria-label={label}>
       {icon}
     </button>
   );

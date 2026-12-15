@@ -37,6 +37,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm build:demo
 
   scripts:
     name: Shell scripts
@@ -45,6 +46,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck install.sh scripts/pve-setup.sh
+        run: shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh
       - name: Syntax
-        run: bash -n install.sh && bash -n scripts/pve-setup.sh
+        run: bash -n install.sh && bash -n scripts/pve-setup.sh && bash -n scripts/pve-install.sh

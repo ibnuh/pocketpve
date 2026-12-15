@@ -14,11 +14,20 @@ import type { AuthData, AuthStore } from "./store.ts";
 import { passwordLoginPolicy } from "./policy.ts";
 import { hashRecoveryCode, looksLikeTotp, matchHash, verifyTotp } from "./totp.ts";
 
+/** Passkey sign-in options one client address may ask for per minute. */
+export const PASSKEY_OPTIONS_PER_MINUTE = 30;
+
 export interface AuthKit {
   config: Config;
   store: AuthStore;
   challenges: ChallengeStore;
   limiter: LoginLimiter;
+  /**
+   * Requests for passkey sign-in options, per client address. That endpoint is open to anyone
+   * and each answer holds a challenge in memory: far more than a person needs, far fewer than
+   * a flood. Kept apart from `limiter`, so asking for options never blocks a sign-in.
+   */
+  optionsLimiter: LoginLimiter;
   /** The app lock of every session (in memory). */
   lock: AppLock;
   /** OpenID Connect, when OIDC_ISSUER is set. */
@@ -31,6 +40,7 @@ export function createAuthKit(config: Config, store: AuthStore, lock = new AppLo
     store,
     challenges: new ChallengeStore(),
     limiter: new LoginLimiter(),
+    optionsLimiter: new LoginLimiter(PASSKEY_OPTIONS_PER_MINUTE, 60_000),
     lock,
     oidc: config.oidc ? new OidcClient(config.oidc) : null,
   };
@@ -38,7 +48,7 @@ export function createAuthKit(config: Config, store: AuthStore, lock = new AppLo
 
 export function requestIp(c: Ctx, config: Config): string {
   const incoming = c.env?.incoming;
-  return clientIp(incoming?.socket.remoteAddress, incoming?.headers["x-forwarded-for"], config.trustedProxies);
+  return clientIp(incoming?.socket?.remoteAddress, incoming?.headers["x-forwarded-for"], config.trustedProxies);
 }
 
 /** Saves the store. A failure is logged, not thrown: used where the change must stand anyway. */

@@ -7,6 +7,7 @@ import { guestApi } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import type { PowerAction } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
+import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, ConfirmSheet, SheetAction } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
@@ -31,7 +32,7 @@ const ACTIONS: Record<Action, ActionDef> = {
   shutdown: {
     label: "Shutdown",
     icon: <Power size={20} aria-hidden />,
-    confirm: "The guest OS is asked to power off cleanly. Services on it stop until you start it again.",
+    confirm: sharedConfirm("shutdown") ?? "",
   },
   reboot: { label: "Reboot", icon: <RotateCw size={20} aria-hidden />, confirm: sharedConfirm("reboot") ?? "", danger: true },
   stop: { label: "Stop", icon: <Square size={20} aria-hidden />, confirm: sharedConfirm("stop") ?? "", danger: true },
@@ -90,6 +91,9 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
   const idLabel = `${kind.short} ${g.vmid}`;
   const running = isRunning(g) || paused;
   const off = !!block;
+  // READ_ONLY refuses consoles too (protected guests still get one).
+  const consoleBlock = mutationBlock(useSession(), g.vmid, "console");
+  const noConsole = !running || !!consoleBlock;
 
   const ask = (a: Action) => {
     setMore(false);
@@ -100,17 +104,17 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
   const console_ =
     g.type === "qemu" ? (
       <div className={cx("grid gap-2.5", hasSerial ? "grid-cols-2" : "grid-cols-1")}>
-        <Button full disabled={!running} icon={<Monitor size={18} aria-hidden />} to={`/console/qemu/${g.vmid}?mode=vnc`}>
+        <Button full disabled={noConsole} icon={<Monitor size={18} aria-hidden />} to={`/console/qemu/${g.vmid}?mode=vnc`}>
           Console
         </Button>
         {hasSerial && (
-          <Button full disabled={!running} icon={<SquareTerminal size={18} aria-hidden />} to={`/console/qemu/${g.vmid}?mode=serial`}>
+          <Button full disabled={noConsole} icon={<SquareTerminal size={18} aria-hidden />} to={`/console/qemu/${g.vmid}?mode=serial`}>
             Serial terminal
           </Button>
         )}
       </div>
     ) : (
-      <Button full disabled={!running} icon={<SquareTerminal size={18} aria-hidden />} to={`/console/lxc/${g.vmid}`}>
+      <Button full disabled={noConsole} icon={<SquareTerminal size={18} aria-hidden />} to={`/console/lxc/${g.vmid}`}>
         Console
       </Button>
     );
@@ -140,7 +144,11 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
         </>
       )}
       {console_}
-      {!running && <p className="px-1 text-xs text-fg-3">The console is available while the guest is running.</p>}
+      {consoleBlock ? (
+        <p className="px-1 text-xs text-fg-3">The console is not available in read-only mode.</p>
+      ) : (
+        !running && <p className="px-1 text-xs text-fg-3">The console is available while the guest is running.</p>
+      )}
 
       <BottomSheet pad="none" open={more} onClose={() => setMore(false)} title="More power actions" subtitle={`${guestName(g)} · ${idLabel}`}>
         {paused ? (

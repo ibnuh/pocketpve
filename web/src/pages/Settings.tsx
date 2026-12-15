@@ -1,7 +1,7 @@
 import { CircleCheck, Download, Ellipsis, History, LogOut, RefreshCw, Share, SquarePlus } from "lucide-react";
 import { Suspense, lazy, useState } from "react";
 import { app } from "../lib/api.ts";
-import { qk, queryClient, useSession } from "../lib/queries.ts";
+import { clearSession, useSession } from "../lib/queries.ts";
 import { promptInstall, useInstallState } from "../lib/install.ts";
 import { checkForUpdate } from "../lib/sw.ts";
 import { NotificationSettings } from "../components/settings/Notifications.tsx";
@@ -124,9 +124,7 @@ export default function Settings() {
     } catch {
       /* the cookie may already be gone; show the login screen either way */
     }
-    queryClient.setQueryData(qk.me, { authenticated: false });
-    queryClient.removeQueries({ queryKey: ["pve"] });
-    queryClient.removeQueries({ queryKey: ["host"] });
+    clearSession();
   };
 
   const update = async () => {

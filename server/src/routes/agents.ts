@@ -229,9 +229,11 @@ export function agentRoutes({ hosts }: Deps, agents: Agents) {
     const deadline = Date.now() + wait * 1000;
     while ((a.status === "pending" || a.status === "approved") && Date.now() < deadline) {
       const left = deadline - Date.now();
-      await agents.approvals.wait(id, Math.max(50, a.status === "pending" ? Math.min(left, a.expiresAt - Date.now() + 50) : left));
+      const why = await agents.approvals.wait(id, Math.max(50, a.status === "pending" ? Math.min(left, a.expiresAt - Date.now() + 50) : left), c.req.raw.signal);
       a = mine();
       if (!a) return fail(c, 404, "No such approval for this token");
+      // The server is shutting down, or the agent hung up: answer with what is known now.
+      if (why === "stopped" || why === "aborted") break;
     }
     return c.json(publicApproval(a));
   });

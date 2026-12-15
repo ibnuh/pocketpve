@@ -73,6 +73,7 @@ export const POWER_ACTIONS: PowerActionDef[] = [
     action: "shutdown",
     label: "Shutdown",
     destructive: false,
+    confirm: "The guest OS is asked to power off cleanly. Services on it stop until you start it again.",
     when: isRunning,
   },
   {

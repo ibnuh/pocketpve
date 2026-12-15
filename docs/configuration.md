@@ -103,7 +103,7 @@ open provider can never let all of its users in. Setting other `OIDC_*` variable
 | `PORT` | | `8600` | Listen port |
 | `HOST` | | `127.0.0.1` | Listen address. `0.0.0.0` for all interfaces; the container image and the install script set it |
 | `APP_ALLOWED_HOSTS` | | any | Comma list of `host` or `host:port` the app answers to. Other `Host` headers get `421` (DNS-rebinding protection), except `/api/health`. Required for OIDC without `OIDC_REDIRECT_URI`, and it limits the names passkeys can be made for |
-| `TRUSTED_PROXIES` | | none | Comma list of reverse-proxy IP addresses (e.g. Nginx Proxy Manager on another machine) whose `X-Forwarded-For` is believed for the login rate limit and the activity log. Loopback is always trusted |
+| `TRUSTED_PROXIES` | | none | Comma list of reverse-proxy IP addresses (e.g. Nginx Proxy Manager on another machine) whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` headers are trusted (for rate limits, `Secure` cookies, HSTS, OIDC redirect URIs and console origins). Loopback is always trusted |
 | `STATIC_DIR` | | `dist/` next to the server | Directory of the built frontend |
 
 ## Safety switches
@@ -211,10 +211,10 @@ What the server writes there, each file atomically and with mode 600:
 | `auth.json` | Passkeys, the TOTP secret, hashed recovery codes | Every passkey and TOTP is gone; the password alone signs in. This is also the lockout escape |
 | `activity.jsonl` (+ `.1` to `.3`) | The activity log, rotated at 5 MB with 3 older files kept (20 MB at most) | The history is gone |
 | `temps.json` | Temperature history (a year of per-minute to per-day samples), saved every 5 minutes and on shutdown | The temperature charts start over |
+| `agents.json` | [Agent API tokens](agents.md): each token's settings and an HMAC of it with a random pepper (never the token itself) | Every agent token is gone; make new ones. A damaged file stops the server so revocations are never forgotten |
 
-
-`auth.json`, `alerts.json` and `channels.json` hold secrets (the TOTP secret, the VAPID
-private key, channel tokens and passwords):
+`auth.json`, `alerts.json`, `channels.json` and `agents.json` hold secrets (the TOTP secret,
+the VAPID private key, channel tokens and passwords, the agent token pepper):
 protect the directory and its backups like `.env`. If `DATA_DIR` is not writable, alerts
 and the activity log turn themselves off and the server logs why; a damaged `auth.json`
 stops the server rather than starting without your second factor. Backing up and moving

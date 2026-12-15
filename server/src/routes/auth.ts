@@ -6,16 +6,20 @@ import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit
 import { relyingParty, requestRpId } from "../auth/policy.ts";
 import type { Host } from "../hosts.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
-import { fail, isHttps } from "../http.ts";
+import { fail, isHttps, requestHost } from "../http.ts";
 import type { Config } from "../config.ts";
 import {
   COOKIE_NAME,
+  LOCK_COOKIE,
   RENEW_AFTER_S,
   claimsOf,
+  lockCookie,
   newSid,
   readCookie,
   sessionCookie,
   signClaims,
+  signLockCookie,
+  verifyLockCookie,
   verifySession,
   type AuthMethod,
   type Session,
@@ -23,27 +27,38 @@ import {
 } from "../session.ts";
 
 /** Validates the session cookie and re-issues it once a day so the 30 days keep rolling. */
-export function currentSession(c: Ctx, secret: string): Session | null {
+export function currentSession(c: Ctx, secret: string, trustedProxies: readonly string[] = []): Session | null {
   const session = verifySession(secret, readCookie(c.req.header("cookie"), COOKIE_NAME));
   if (!session) return null;
   if (Date.now() / 1000 - session.iat > RENEW_AFTER_S)
-    c.header("Set-Cookie", sessionCookie(signClaims(secret, claimsOf(session)), isHttps(c.env?.incoming)), { append: true });
+    c.header("Set-Cookie", sessionCookie(signClaims(secret, claimsOf(session)), isHttps(c.env?.incoming, trustedProxies)), { append: true });
   return session;
+}
+
+/** The app lock a signed-out browser kept from its last session (`pp_lock`), if any. */
+export function signedOutLock(c: Ctx, secret: string): number | undefined {
+  return verifyLockCookie(secret, readCookie(c.req.header("cookie"), LOCK_COOKIE))?.lock;
 }
 
 /**
  * Starts a new session (any sign-in method). A device that had the app lock on keeps it:
- * the lock is a setting of the device, and signing in again must not be a way around it.
+ * the lock is a setting of the device, and signing in again (or signing out first, see
+ * `pp_lock`) must not be a way around it.
  */
 export function startSession(c: Ctx, kit: AuthKit, method: AuthMethod, extra: Pick<Session, "sub" | "email"> = {}, keepLock?: number): string {
   const { config, lock } = kit;
+  const secure = isHttps(c.env?.incoming, config.trustedProxies);
+  const cookies = c.req.header("cookie");
   // `keepLock`: the OIDC callback, which does not get the (SameSite=Strict) cookie.
-  const previous = keepLock ?? verifySession(config.sessionKey, readCookie(c.req.header("cookie"), COOKIE_NAME))?.lock;
+  const previous =
+    keepLock ?? verifySession(config.sessionKey, readCookie(cookies, COOKIE_NAME))?.lock ?? signedOutLock(c, config.sessionKey);
   const sid = newSid();
   lock.verify(sid);
   const claims: SessionClaims = { method, sid, ...extra, ...(previous ? { lock: previous } : {}) };
-  const cookie = sessionCookie(signClaims(config.sessionKey, claims), isHttps(c.env?.incoming));
+  const cookie = sessionCookie(signClaims(config.sessionKey, claims), secure);
   c.header("Set-Cookie", cookie, { append: true });
+  // The lock now lives in the session cookie again.
+  if (readCookie(cookies, LOCK_COOKIE) !== undefined) c.header("Set-Cookie", lockCookie("", secure, 0), { append: true });
   return cookie;
 }
 
@@ -60,8 +75,7 @@ const nodeOf = (host: Host, ms = 3000): Promise<string | null> =>
 export function oidcHere(c: Ctx, config: Config): boolean {
   const fixed = config.oidc?.redirectUri;
   if (!fixed) return true;
-  const host = (c.req.header("x-forwarded-host") ?? c.req.header("host"))?.split(",")[0]?.trim().toLowerCase();
-  return host === fixed.host;
+  return requestHost(c.req.header(), c.env?.incoming, config.trustedProxies) === fixed.host;
 }
 
 function tooMany(c: Ctx, wait: number) {
@@ -71,7 +85,7 @@ function tooMany(c: Ctx, wait: number) {
 
 export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
   const app = new Hono<AppEnv>();
-  const { limiter, store, challenges } = kit;
+  const { limiter, optionsLimiter, store, challenges } = kit;
   const signIn = (c: Ctx, method: AuthMethod) => startSession(c, kit, method);
 
   app.post("/login", async (c) => {
@@ -89,7 +103,15 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
 
   /** Options for `navigator.credentials.get`: any passkey of this host name (discoverable). */
   app.post("/passkey/options", async (c) => {
-    const rp = relyingParty(c.req.header(), config.allowedHosts);
+    // Open to anyone, and each answer holds a challenge: limited per client address.
+    const ip = requestIp(c, config);
+    const wait = optionsLimiter.retryAfter(ip);
+    if (wait > 0) {
+      c.header("Retry-After", String(wait));
+      return fail(c, 429, "Too many passkey requests, try again later");
+    }
+    optionsLimiter.fail(ip);
+    const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
     const options = await generateAuthenticationOptions({ rpID: rp.rpId, userVerification: "required", timeout: CHALLENGE_TTL_MS });
     challenges.add(options.challenge, "login", rp.rpId, rp.origin);
@@ -102,7 +124,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     const wait = limiter.retryAfter(ip);
     if (wait > 0) return tooMany(c, wait);
     const counted = limiter.fail(ip);
-    const rp = relyingParty(c.req.header(), config.allowedHosts);
+    const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
     const response = body?.response as AuthenticationResponseJSON | undefined;
     const challenge = clientChallenge(response);
@@ -140,18 +162,26 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
   });
 
   app.post("/logout", (c) => {
-    c.header("Set-Cookie", sessionCookie("", isHttps(c.env?.incoming), 0));
+    const secure = isHttps(c.env?.incoming, config.trustedProxies);
+    // Not `currentSession`: a session on its way out gets no renewed cookie.
+    const session = verifySession(config.sessionKey, readCookie(c.req.header("cookie"), COOKIE_NAME));
+    // Its consoles close now (they would otherwise outlive the cookie).
+    if (session?.sid) kit.lock.lock(session.sid);
+    // A device with the app lock on keeps it signed out: the next sign-in here keeps the lock,
+    // and an OIDC one asks the provider for a fresh login.
+    if (session?.lock) c.header("Set-Cookie", lockCookie(signLockCookie(config.sessionKey, session.lock), secure), { append: true });
+    c.header("Set-Cookie", sessionCookie("", secure, 0), { append: true });
     return c.json({ ok: true });
   });
 
   app.get("/me", async (c) => {
-    const session = currentSession(c, config.sessionKey);
+    const session = currentSession(c, config.sessionKey, config.trustedProxies);
     if (!session) return c.json({ authenticated: false, login: loginOptions(config) });
     // `state` does not count as activity: /me is polled, and is the first call after a resume.
     const lock = kit.lock.state(session);
     if (lock.locked) {
       // Nothing about the hosts while locked: only what the lock screen needs.
-      const rpId = requestRpId(c.req.header());
+      const rpId = requestRpId(c.req.header(), c.env?.incoming, config.trustedProxies);
       return c.json({
         authenticated: true,
         locked: true,

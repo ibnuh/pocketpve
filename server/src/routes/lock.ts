@@ -35,7 +35,7 @@ export function lockRoutes(kit: AuthKit) {
   };
 
   app.use(async (c, next) => {
-    const session = currentSession(c, config.sessionKey);
+    const session = currentSession(c, config.sessionKey, config.trustedProxies);
     if (!session) return fail(c, 401, "unauthenticated");
     c.set("session", session);
     await next();
@@ -49,7 +49,7 @@ export function lockRoutes(kit: AuthKit) {
   });
 
   app.post("/passkey/options", async (c) => {
-    const rp = relyingParty(c.req.header(), config.allowedHosts);
+    const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
     const options = await generateAuthenticationOptions({
       rpID: rp.rpId,
@@ -63,7 +63,7 @@ export function lockRoutes(kit: AuthKit) {
 
   /** Checks a passkey assertion; null when it passed, else the refusal to send. */
   async function refusePasskey(c: Ctx, response: AuthenticationResponseJSON | undefined, ip: string) {
-    const rp = relyingParty(c.req.header(), config.allowedHosts);
+    const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
     const counted = limiter.fail(ip);
     const challenge = clientChallenge(response);
@@ -130,7 +130,7 @@ export function lockRoutes(kit: AuthKit) {
     if (minutes) next.lock = minutes;
     else delete next.lock;
     if (minutes) lock.start(next.sid!);
-    c.header("Set-Cookie", sessionCookie(signClaims(config.sessionKey, claimsOf(next)), isHttps(c.env?.incoming)), { append: true });
+    c.header("Set-Cookie", sessionCookie(signClaims(config.sessionKey, claimsOf(next)), isHttps(c.env?.incoming, config.trustedProxies)), { append: true });
     return c.json(lock.state(next));
   });
 

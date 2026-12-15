@@ -104,11 +104,10 @@ describe("createReadCache", () => {
     );
   });
 
-  // C4: freshness is not monotone across callers. A maxAge 0 read fetches a new answer without
-  // storing it, so a later read that accepts an age gets the older stored answer back.
-  // Reachable: the passthrough reads node status with maxAge 0 and the overview reads it with
-  // SHARED_MAX_AGE_MS. Staleness stays bounded by the TTL (C1). Minimal sequence below.
-  it.fails("C4: no read returns an answer older than one already returned for the same key (COUNTEREXAMPLE)", async () => {
+  // C4 (fixed): freshness is monotone across callers. A maxAge 0 read used to fetch a new
+  // answer without storing it, so a later read that accepts an age got the older stored answer
+  // back. It now replaces an answer already stored for the key (and still stores nothing new).
+  it("C4: no read returns an answer older than one already returned for the same key", async () => {
     let now = 0;
     let n = 0;
     const cache = createReadCache(async () => n++, { ttlMs: 30_000, now: () => now });

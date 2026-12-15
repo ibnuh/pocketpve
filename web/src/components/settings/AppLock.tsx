@@ -23,7 +23,7 @@ const ITEMS: { value: Choice; label: string }[] = [
   { value: "60", label: "60" },
 ];
 
-export const needsVerify = (e: unknown) => e instanceof ApiError && e.status === 403 && e.message === "Verify it is you first";
+export const needsVerify = (e: unknown) => e instanceof ApiError && e.status === 403 && (e.need === "verify" || e.message === "Verify it is you first");
 
 /** Asks for a passkey or the password again (`POST /api/lock/unlock`); `reason` says why. */
 export function VerifySheet({
@@ -93,6 +93,7 @@ export function VerifySheet({
     <BottomSheet
       open={open}
       onClose={onClose}
+      locked={busy !== null}
       title="Verify it is you"
       footer={
         canPassword ? (

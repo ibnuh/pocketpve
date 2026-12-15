@@ -1,12 +1,10 @@
 # Publishes the static landing site in site/ to GitHub Pages.
 #
-# NOTE: GitHub Pages is not available for a private repository on the Free plan, so this
-# workflow cannot succeed until the repository is public (or the account is on a paid
-# plan). After that, enable it once under Settings > Pages > Build and deployment >
-# Source: "GitHub Actions". Until then the deploy job fails at "Configure Pages".
+# Enable it once under Settings > Pages > Build and deployment > Source: "GitHub Actions".
 #
-# The site has no build step: site/ is uploaded as it is, minus site/scripts (the
-# screenshot tooling, which is not part of the published pages).
+# The landing pages are static, but the in-browser demo under site/demo/ is built from the
+# app (pnpm build:demo, see vite.config.ts) before site/ is uploaded, minus site/scripts
+# (the screenshot tooling, which is not part of the published pages).
 name: Deploy site to GitHub Pages
 
 on:
@@ -14,6 +12,12 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "web/**"
+      - "vite.config.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      # The demo's simulated backend imports from it.
+      - "server/src/backups.ts"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -36,6 +40,19 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
+
+      # No version: the action reads "packageManager" from package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the demo
+        run: pnpm build:demo
 
       - name: Configure Pages
         uses: actions/configure-pages@v6

@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { connect as tcpConnect, type AddressInfo } from "node:net";
+import { EventEmitter } from "node:events";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { loadConfig } from "./config.ts";
@@ -149,6 +150,50 @@ describe("app lock", () => {
     } finally {
       locked.closeAll();
       srv.close();
+    }
+  });
+});
+
+describe("app lock timeout and sign-out", () => {
+  async function serve(heartbeatMs: number) {
+    const lock = new AppLock();
+    const consoles = createConsoles(config, mainHosts, { heartbeatMs }, null, lock);
+    const srv = createServer().on("upgrade", consoles.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const open = (sessionCookie: string) =>
+      new WebSocket(`ws://${at}/api/console/term?kind=lxc&node=proxmox&vmid=109`, { headers: { cookie: sessionCookie }, origin: `http://${at}` });
+    return { lock, open, close: () => (consoles.closeAll(), srv.close()) };
+  }
+
+  it("closes an idle console once the app lock's time runs out, without waiting for input", async () => {
+    const s = await serve(100);
+    try {
+      const sessionCookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "sidIdle", { lock: 1 })}`;
+      // Last active almost a minute ago: unlocked at the upgrade, locked a second later.
+      s.lock.verify("sidIdle", Date.now() - 60_000 + 1000);
+      const ws = s.open(sessionCookie);
+      const done = collect(ws);
+      await new Promise((r) => ws.once("open", r));
+      const started = Date.now();
+      const { code } = await done;
+      expect(code).toBe(1008);
+      expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("closes the console of a session without the app lock when that session signs out", async () => {
+    const s = await serve(30_000);
+    try {
+      const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", "sidPlain")}`);
+      const done = collect(ws);
+      await new Promise((r) => ws.once("open", r));
+      s.lock.lock("sidPlain"); // what POST /api/auth/logout does
+      expect((await done).code).toBe(1008);
+    } finally {
+      s.close();
     }
   });
 });
@@ -406,6 +451,49 @@ describe("vnc bridge", () => {
     await new Promise((r) => ws.on("open", r));
     await expect(consoles.vnc(mainHosts.list[0]!, "proxmox", 106)).resolves.toHaveProperty("id");
     ws.close();
+  });
+});
+
+describe("VNC reservations", () => {
+  it("never lets concurrent requests past the pending limit", async () => {
+    const upstreamPort = (upstream.address() as AddressInfo).port;
+    const slow: Pve = {
+      request: () => new Promise((r) => setTimeout(() => r({ status: 200, data: { port: 5900, ticket: "T", password: "p" } }), 30)),
+      websocket: (path) => new WebSocket(`ws://127.0.0.1:${upstreamPort}/${path}`, ["binary"]),
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    const limited = createConsoles(config, hostsWith(slow), { maxPendingVnc: 2 });
+    try {
+      const host = hostsWith(slow).list[0]!;
+      const results = await Promise.allSettled(Array.from({ length: 6 }, () => limited.vnc(host, "proxmox", 106)));
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+      expect(results.filter((r) => r.status === "rejected").map((r) => (r as PromiseRejectedResult).reason.status)).toEqual([429, 429, 429, 429]);
+    } finally {
+      limited.closeAll();
+    }
+  });
+
+  it("fails instead of hanging when the upstream closes before it opens, and frees the slot", async () => {
+    const silent: Pve = {
+      request: async () => ({ status: 200, data: { port: 5900, ticket: "T" } }),
+      websocket: () => {
+        const fake = Object.assign(new EventEmitter(), { readyState: 0, terminate: () => {} });
+        setTimeout(() => fake.emit("close", 1006, Buffer.alloc(0)), 10);
+        return fake as unknown as WebSocket;
+      },
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    const hosts = hostsWith(silent);
+    const limited = createConsoles(config, hosts, { maxPendingVnc: 1 });
+    try {
+      await expect(limited.vnc(hosts.list[0]!, "proxmox", 106)).rejects.toMatchObject({ status: 502 });
+      // The reservation was given back: the next attempt is not refused with 429.
+      await expect(limited.vnc(hosts.list[0]!, "proxmox", 106)).rejects.toMatchObject({ status: 502 });
+    } finally {
+      limited.closeAll();
+    }
   });
 });
 

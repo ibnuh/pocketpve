@@ -6,10 +6,25 @@ import { cx } from "../../lib/cx.ts";
 import { IconButton } from "./Button.tsx";
 
 let openSheets = 0;
+/** Scroll lock, and the app behind the sheets (portalled to <body>) taken out of reach:
+ *  `inert` stops focus, clicks and find-in-page; `aria-hidden` hides it from screen readers
+ *  on browsers that do not know `inert` yet. */
 function lockScroll(lock: boolean): void {
   openSheets = Math.max(0, openSheets + (lock ? 1 : -1));
-  if (openSheets > 0) document.documentElement.dataset.sheetOpen = "";
-  else delete document.documentElement.dataset.sheetOpen;
+  const root = document.getElementById("root");
+  if (openSheets > 0) {
+    document.documentElement.dataset.sheetOpen = "";
+    if (root) {
+      root.inert = true;
+      root.setAttribute("aria-hidden", "true");
+    }
+  } else {
+    delete document.documentElement.dataset.sheetOpen;
+    if (root) {
+      root.inert = false;
+      root.removeAttribute("aria-hidden");
+    }
+  }
 }
 
 /** Who opened each sheet, so a sheet opened from inside another (menu -> confirm) can

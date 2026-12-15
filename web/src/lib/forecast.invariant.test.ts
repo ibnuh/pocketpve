@@ -32,12 +32,20 @@ describe("projectUsage", () => {
     );
   });
 
-  // U1b: x is rounded to whole seconds, so a projection that ends within 12 s of the anchor
-  // (a storage seconds from full) repeats x values: the chart's x axis is not strictly
-  // increasing. Shrunk: 1 byte left at 1 byte/s. Cosmetic: uPlot draws a vertical step.
-  it.fails("U1b: projection x values are strictly increasing (COUNTEREXAMPLE)", () => {
+  // U1b: x is whole seconds, so a projection that ends within 12 s of the anchor (a storage
+  // seconds from full) drops the points that would repeat a second, keeping the endpoint.
+  it("U1b: projection x values are strictly increasing and still end at the full value", () => {
     const p = projectUsage(growing(86_400), { time: 1_700_000_000, used: 1e9 - 1, total: 1e9 }, 86_400);
-    for (let i = 1; i < p.x.length; i++) expect(p.x[i]!).toBeGreaterThan(p.x[i - 1]!);
+    expect(p.x).toEqual([1_700_000_000, 1_700_000_001]);
+    expect(p.y.at(-1)).toBe(1e9);
+    fc.assert(
+      fc.property(anchorArb, fc.double({ min: 1, max: 2 ** 45, noNaN: true }), fc.integer({ min: 1, max: 30 }), (anchor, perDay, horizon) => {
+        const q = projectUsage(growing(perDay), anchor, horizon);
+        for (let i = 1; i < q.x.length; i++) expect(q.x[i]!).toBeGreaterThan(q.x[i - 1]!);
+        if (q.x.length > 1) expect(q.y.at(-1)).toBeCloseTo(Math.min(anchor.total, anchor.used + (perDay / 86_400) * horizon), 0);
+      }),
+      { numRuns },
+    );
   });
 });
 

@@ -8,9 +8,8 @@
 # Running it again upgrades that container. See --help and docs/install.md.
 #
 # Everything lives in functions and `main` is called on the very last line, so a
-# download that was cut off cannot run half a script.
-# TODO(release-prep: public-urls): the raw.githubusercontent.com URLs in this file work
-# only once the repository is public (until then: GITHUB_TOKEN, or --local).
+# download that was cut off cannot run half a script. GITHUB_TOKEN, if set, authenticates
+# the downloads from GitHub; --local installs from a checkout or tarball instead.
 set -euo pipefail
 
 REPO="${POCKETPVE_REPO:-ibnuh/pocketpve}"
@@ -903,7 +902,9 @@ main() {
 
   if [ "$UPGRADE" -eq 1 ]; then
     step "Upgrading PocketPVE in CT $CTID"
-    resolve_pve_url
+    # A --pve-url given on the command line is checked now; otherwise the address comes
+    # from the install's .env below, and the bridge default only if --ssh needs one.
+    [ "$PVE_URL_GIVEN" -eq 0 ] || resolve_pve_url
     get_sources
     wait_for_network
     ct test -f "$APP_DIR/.pocketpve-install" \
@@ -918,6 +919,9 @@ main() {
         PVE_URL="$url"
         PVE_IP="${BASH_REMATCH[1]}"
       fi
+    fi
+    if [ -z "$PVE_URL" ] && [ "$SSH_MODE" = "yes" ]; then
+      resolve_pve_url
     fi
     run_install
   else

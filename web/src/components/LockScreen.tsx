@@ -9,8 +9,8 @@ import type { FormEvent } from "react";
 import { ApiError, app } from "../lib/api.ts";
 import { canUsePasskey, unlockWithPasskey, unlockWithPassword } from "../lib/applock.ts";
 import { loadWebAuthn, passkeyError, startOidc, takeOidcError } from "../lib/auth.ts";
-import type { LockedMe, Me } from "../lib/pve-types.ts";
-import { qk, queryClient } from "../lib/queries.ts";
+import type { LockedMe } from "../lib/pve-types.ts";
+import { clearSession } from "../lib/queries.ts";
 import { Button, TextField } from "./ui/index.ts";
 
 function unlockError(e: unknown, step: "password" | "code"): string {
@@ -78,8 +78,7 @@ export function LockScreen({ me }: { me: LockedMe }) {
   const signOut = async () => {
     setBusy("out");
     await app.post("auth/logout").catch(() => {});
-    queryClient.setQueryData<Me>(qk.me, { authenticated: false });
-    void queryClient.invalidateQueries({ queryKey: qk.me });
+    clearSession();
   };
 
   return (

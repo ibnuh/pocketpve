@@ -35,7 +35,7 @@ export interface GuestActionSheetProps {
   hideDetails?: boolean;
 }
 
-/** Quick power actions for one guest. Start/Shutdown fire immediately; Reboot/Stop ask
+/** Quick power actions for one guest. Start fires immediately; Shutdown/Reboot/Stop ask
  *  for confirmation first. Protected guests and read-only servers disable everything
  *  with the reason spelled out. Reuse this on the guest detail page. */
 export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionSheetProps) {
@@ -57,6 +57,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
   const kind = GUEST_KIND[g.type];
   const cloneBlock = mutationBlock(me, undefined, "clone-source");
   const block = mutationBlock(me, g.vmid);
+  const consoleBlock = mutationBlock(me, g.vmid, "console");
   const isProtected = !!me?.protectedVmids.includes(g.vmid);
   const actions = POWER_ACTIONS.filter((a) => a.when(g));
 
@@ -118,8 +119,8 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
         <SheetAction
           icon={<SquareTerminal size={18} aria-hidden />}
           label="Console"
-          disabled={!isRunning(g)}
-          description={isRunning(g) ? undefined : "The guest is not running"}
+          disabled={!!consoleBlock || !isRunning(g)}
+          description={consoleBlock ? "Refused in read-only mode" : isRunning(g) ? undefined : "The guest is not running"}
           onClick={() => {
             onClose();
             void navigate(`/console/${g.type}/${g.vmid}`);

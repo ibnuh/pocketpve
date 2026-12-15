@@ -24,7 +24,7 @@ import {
   verifyTotp,
 } from "../auth/totp.ts";
 import type { AppEnv, Ctx } from "../http.ts";
-import { fail, isHttps } from "../http.ts";
+import { fail, isHttps, requestHost } from "../http.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { safeEqual } from "../session.ts";
@@ -32,6 +32,8 @@ import { safeEqual } from "../session.ts";
 export const MAX_PASSKEYS = 50;
 /** How long a TOTP secret shown for enrolment waits for its first code. */
 export const TOTP_SETUP_TTL_MS = 10 * 60_000;
+/** TOTP enrolments waiting for their first code, one per session, at most this many. */
+export const MAX_PENDING_TOTP = 64;
 
 /** 1-64 printable characters, trimmed; null when there is nothing usable. */
 export function passkeyName(raw: unknown): string | null {
@@ -66,13 +68,13 @@ function writeFailed(c: Ctx, e: unknown) {
 function oidcStatus(config: AuthKit["config"], c: Ctx) {
   const o = config.oidc;
   if (!o) return null;
-  const host = (c.req.header("x-forwarded-host") ?? c.req.header("host") ?? "").split(",")[0]!.trim();
+  const host = requestHost(c.req.header(), c.env?.incoming, config.trustedProxies) ?? "";
   return {
     name: o.name,
     issuer: o.issuer.href,
     clientId: o.clientId,
     publicClient: o.clientSecret === null,
-    redirectUri: o.redirectUri?.href ?? `${isHttps(c.env?.incoming) ? "https" : "http"}://${host}${OIDC_CALLBACK_PATH}`,
+    redirectUri: o.redirectUri?.href ?? `${isHttps(c.env?.incoming, config.trustedProxies) ? "https" : "http"}://${host}${OIDC_CALLBACK_PATH}`,
     scopes: o.scopes,
     rules: { subjects: o.allowedSubjects.length, emails: o.allowedEmails.length, groups: o.allowedGroups, groupsClaim: o.groupsClaim },
     only: config.oidcOnly,
@@ -80,19 +82,32 @@ function oidcStatus(config: AuthKit["config"], c: Ctx) {
 }
 
 export function securityRoutes(kit: AuthKit) {
-  const { config, store, challenges, limiter } = kit;
+  const { config, store, challenges, limiter, lock } = kit;
   const app = new Hono<AppEnv>();
-  let pendingTotp: { secret: string; expires: number } | null = null;
+  /** TOTP enrolments in progress, per session (sid): two tabs or devices never mix them up. */
+  const pendingTotp = new Map<string, { secret: string; expires: number }>();
+  const pendingKey = (c: Ctx) => c.var.session.sid ?? "";
+  const prunePending = (now = Date.now()) => {
+    for (const [k, p] of pendingTotp) if (p.expires <= now) pendingTotp.delete(k);
+  };
 
   const readBody = async (c: Ctx) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
 
-  /** Checks a re-entered password. Returns a response to send when it is not accepted. */
+  /**
+   * Checks a re-entered password. Returns a response to send when it is not accepted. Where
+   * password sign-in is off (OIDC_ONLY) there is no password to re-enter: a factor verified in
+   * the last few minutes (sign-in, unlock) stands in for it, else 403 with `need: "verify"`.
+   */
   const refusePassword = (c: Ctx, password: unknown) => {
     const ip = requestIp(c, config);
     const wait = limiter.retryAfter(ip);
     if (wait > 0) {
       c.header("Retry-After", String(wait));
       return fail(c, 429, "Too many failed attempts, try again later");
+    }
+    if (config.oidcOnly || !config.appPassword) {
+      if (lock.recentlyVerified(c.var.session.sid)) return null;
+      return c.json({ message: "Verify it is you first", need: "verify" }, 403);
     }
     // 403, not 401: the session is fine, and a 401 would send the app to the login screen.
     if (typeof password !== "string" || !safeEqual(password, config.appPassword)) {
@@ -105,7 +120,7 @@ export function securityRoutes(kit: AuthKit) {
   app.get("/", (c) => {
     const { data } = store;
     return c.json({
-      rpId: requestRpId(c.req.header()),
+      rpId: requestRpId(c.req.header(), c.env?.incoming, config.trustedProxies),
       method: c.var.session.method,
       require2fa: config.require2fa,
       passwordLogin: passwordLoginPolicy(data, config.require2fa),
@@ -126,7 +141,7 @@ export function securityRoutes(kit: AuthKit) {
     const body = await readBody(c);
     const refused = refusePassword(c, body.password);
     if (refused) return refused;
-    const rp = relyingParty(c.req.header(), config.allowedHosts);
+    const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
     if (store.data.passkeys.length >= MAX_PASSKEYS) return fail(c, 409, `At most ${MAX_PASSKEYS} passkeys`);
     const options = await generateRegistrationOptions({
@@ -150,7 +165,7 @@ export function securityRoutes(kit: AuthKit) {
 
   app.post("/passkeys", async (c) => {
     const body = await readBody(c);
-    const rp = relyingParty(c.req.header(), config.allowedHosts);
+    const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
     const response = body.response as RegistrationResponseJSON | undefined;
     const challenge = clientChallenge(response);
@@ -207,11 +222,17 @@ export function securityRoutes(kit: AuthKit) {
     return c.json({ ok: true });
   });
 
+  /** Removing a passkey can lock its owner out: a recent verification, or the password again. */
   app.post("/passkeys/:id/delete", async (c) => {
+    const body = await readBody(c);
     const id = c.req.param("id");
     const passkey = store.passkey(id);
     if (!passkey) return fail(c, 404, "No such passkey");
     addAudit(c, { fields: { name: passkey.name } });
+    if (!lock.recentlyVerified(c.var.session.sid)) {
+      const refused = refusePassword(c, body.password);
+      if (refused) return refused;
+    }
     try {
       await commit(store, (d) => void (d.passkeys = d.passkeys.filter((p) => p.id !== id)));
     } catch (e) {
@@ -228,8 +249,13 @@ export function securityRoutes(kit: AuthKit) {
     if (refused) return refused;
     if (store.data.totp) return fail(c, 409, "Two-factor codes are already on. Turn them off first to start again.");
     const secret = generateTotpSecret();
-    pendingTotp = { secret, expires: Date.now() + TOTP_SETUP_TTL_MS };
-    const account = requestRpId(c.req.header()) ?? "pocketpve";
+    prunePending();
+    const key = pendingKey(c);
+    pendingTotp.delete(key);
+    // Full of live enrolments: the oldest gives way (a Map keeps insertion order).
+    while (pendingTotp.size >= MAX_PENDING_TOTP) pendingTotp.delete(pendingTotp.keys().next().value!);
+    pendingTotp.set(key, { secret, expires: Date.now() + TOTP_SETUP_TTL_MS });
+    const account = requestRpId(c.req.header(), c.env?.incoming, config.trustedProxies) ?? "pocketpve";
     return c.json({ secret, uri: otpauthUri(secret, account), period: TOTP_STEP_S });
   });
 
@@ -242,7 +268,7 @@ export function securityRoutes(kit: AuthKit) {
       c.header("Retry-After", String(wait));
       return fail(c, 429, "Too many failed attempts, try again later");
     }
-    const pending = pendingTotp;
+    const pending = pendingTotp.get(pendingKey(c));
     if (!pending || pending.expires <= Date.now()) return fail(c, 409, "Start the setup again: the code expired");
     if (store.data.totp) return fail(c, 409, "Two-factor codes are already on");
     const step = typeof code === "string" ? verifyTotp(pending.secret, code, null) : null;
@@ -250,7 +276,8 @@ export function securityRoutes(kit: AuthKit) {
       limiter.fail(ip);
       return fail(c, 400, "That code is not right. Check the time on your phone and try the newest code.", { code: "Wrong code" });
     }
-    pendingTotp = null;
+    // TOTP is on now: every other enrolment in progress is moot.
+    pendingTotp.clear();
     const { codes, salt, hashes } = await newRecoveryCodes();
     try {
       await commit(store, (d) => {
@@ -266,7 +293,7 @@ export function securityRoutes(kit: AuthKit) {
   app.post("/totp/disable", async (c) => {
     const refused = refusePassword(c, (await readBody(c)).password);
     if (refused) return refused;
-    pendingTotp = null;
+    pendingTotp.clear();
     try {
       await commit(store, (d) => {
         d.totp = null;

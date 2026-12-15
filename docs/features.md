@@ -11,7 +11,7 @@ were not all exercised with a least-privilege token.
 - [Snapshots, backups and restore](#snapshots-backups-and-restore) · [Firewall](#firewall)
 - [Storage](#storage) · [Node](#node) · [Clusters](#clusters) · [Consoles](#consoles)
 - [Alerts](#alerts) · [Tasks and activity](#tasks-and-activity) · [Sign-in and security](#sign-in-and-security)
-- [The app](#the-app)
+- [AI agents](#ai-agents) · [The app](#the-app)
 
 ## Hosts and Home
 
@@ -62,7 +62,6 @@ were not all exercised with a least-privilege token.
 | Snapshots: take (with RAM for VMs), roll back, delete | default token |
 | Backups: run now, list per guest, delete | default token; deleting may need `Datastore.Allocate` |
 | Restore a backup over its guest (stopped first, confirmed by typing its name) or as a new guest with its own VMID, storage, name and fresh MAC addresses; a protected guest's backup only as a new guest | `VM.Allocate`, `VM.Backup`, `Datastore.AllocateSpace` |
-
 | Backups screen (Storage › Backup coverage, also linked from Home and the node): per guest the last backup, its age, size and place, how many separate disks hold a copy, which job covers it and what it leaves out; guests with no recent backup or no job; backups of deleted guests; backup storages with the disk under them and its SMART state; recent runs with each failed guest | default token; the disks under a storage need `SSH_TARGET` |
 | Backup jobs: create, edit, enable or disable, run now and delete, with schedule presets, the next runs in words and retention; allow the `backup` content type on a storage | default token for jobs and run now (`Sys.Modify`, `VM.Backup`; jobs not with `--strict`); `Datastore.Allocate` to change a storage's content types |
 | Delete backups of deleted guests (typed confirmation; protected backups never) | `Datastore.Allocate` |
@@ -172,8 +171,6 @@ A job that includes a protected guest must use snapshot mode and keep its backup
   allow-lists; `OIDC_ONLY=1` turns the password off.
 - **App lock**: locks the app after 1 to 60 minutes in the background or idle, enforced by
   the server; unlock with a passkey, the password or OIDC.
-
-<!-- TODO(release-prep: security-audit): reflect the findings and fixes of the security re-audit once it merges. -->
 
 ## AI agents
 

@@ -6,10 +6,6 @@ that installs PocketPVE for a person. It is the same procedure as
 the scripts it calls, but the procedure as a whole has **not been run end to end by an agent**
 yet; report anything that does not work.
 
-<!-- TODO(release-prep: public-urls): the repository is private for now. Every
-https://raw.githubusercontent.com/ibnuh/pocketpve/main/... and https://github.com/ibnuh/pocketpve
-URL below is the future public one; check that they resolve once the repository is public. -->
-
 ## Rules for the agent
 
 1. **Never show a secret in the chat.** That covers the API token secret, `APP_PASSWORD`,
@@ -141,7 +137,8 @@ SSH once the person has set it up).
 ## Step 3: install PocketPVE
 
 On the **PocketPVE machine** as root. Generate the login password into the environment of
-the installer only; the installer writes it to `.env` (mode 600) and, because it was given,
+the installer only; the installer writes it to `.env` (`root:pocketpve` mode 640 for a native
+install, so the service user can read it; mode 600 with `--docker`) and, because it was given,
 does not print it. It generates `SESSION_SECRET` itself.
 
 ```sh
@@ -163,9 +160,11 @@ shred -u /root/pocketpve-token.env
   of trusting whatever the host presents.
 - The installer logs in and asks Proxmox for its version through PocketPVE. "Connected to
   Proxmox VE 9.x" means the token and certificate pin work.
-- Files: native install in `/opt/pocketpve` (`.env`, `data/`, the service `pocketpve`);
-  `--docker` writes `docker-compose.yml`, `.env` and `data/` into `/opt/pocketpve` too.
-- `--docker` pulls `ghcr.io/ibnuh/pocketpve:edge` (the `main` branch). <!-- TODO(release-prep: public-urls): image must be public; until then use --docker --local <checkout>. -->
+- Files: native install in `/opt/pocketpve` (`.env` owned `root:pocketpve` with mode 640, so
+  the `pocketpve` service user can read it; `data/`; the service `pocketpve`); `--docker`
+  writes `docker-compose.yml`, `.env` (mode 600) and `data/` into `/opt/pocketpve` too.
+- `--docker` pulls `ghcr.io/ibnuh/pocketpve:edge` (the `main` branch); `--docker --local
+  <checkout>` builds the image from a checkout instead.
 
 ## Step 4: SSH features (only if chosen)
 
@@ -199,9 +198,9 @@ systemctl restart pocketpve
   websockets and keep the `Host` header. If it runs on another machine, add its IP to
   `TRUSTED_PROXIES`.
 
-Then pin the name: add `APP_ALLOWED_HOSTS=<name>` to `/opt/pocketpve/.env` (keep the file
-mode 600) and restart (`systemctl restart pocketpve`, or `docker compose up -d` in
-`/opt/pocketpve`).
+Then pin the name: add `APP_ALLOWED_HOSTS=<name>` to `/opt/pocketpve/.env` (keep its owner
+and mode: `root:pocketpve` 640 for a native install, 600 for Docker) and restart
+(`systemctl restart pocketpve`, or `docker compose up -d` in `/opt/pocketpve`).
 
 ## Step 6: verify
 
@@ -226,7 +225,8 @@ Tell the person:
 
 - the address (`https://<name>/`);
 - that the password is `APP_PASSWORD` in `/opt/pocketpve/.env` on the PocketPVE machine,
-  readable by root only (`sudo grep APP_PASSWORD /opt/pocketpve/.env`). Suggest moving it to
+  readable by root only (and, for a native install, the `pocketpve` service user)
+  (`sudo grep APP_PASSWORD /opt/pocketpve/.env`). Suggest moving it to
   their password manager;
 - which guests are protected, and whether the SSH features are on;
 - next steps in the app: "Add to Home Screen" on the phone, then Settings > Security for a
