@@ -1,4 +1,5 @@
-// Renders web/public/icons/icon.svg into the PNG icons the manifest and iOS need.
+// Renders web/public/icons/icon.svg (and badge.svg) into the PNG icons the manifest,
+// iOS and push notifications need.
 //   node web/scripts/icons.mjs
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,6 +9,7 @@ import { chromium } from "playwright-core";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "icons");
 const svg = readFileSync(join(dir, "icon.svg"), "utf8");
+const badge = readFileSync(join(dir, "badge.svg"), "utf8");
 const cache = join(homedir(), ".cache", "ms-playwright");
 const executablePath =
   process.env.CHROME_PATH ??
@@ -31,6 +33,8 @@ const targets = [
   { file: "maskable-192.png", size: 192, svg: fullBleed(0.8) },
   { file: "maskable-512.png", size: 512, svg: fullBleed(0.8) },
   { file: "apple-touch-icon.png", size: 180, svg: fullBleed(0.92) },
+  // Notification badge (status bar): Android reads only its alpha, so it must be monochrome.
+  { file: "badge-96.png", size: 96, svg: badge },
 ];
 
 const browser = await chromium.launch({ executablePath });
