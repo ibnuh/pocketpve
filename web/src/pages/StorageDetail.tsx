@@ -30,7 +30,6 @@ import {
   SheetAction,
   Skeleton,
   TimeChart,
-  type CardTone,
 } from "../components/ui/index.ts";
 
 const SERIES = [
@@ -46,8 +45,6 @@ const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "sho
 function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading: boolean }) {
   if (!f && loading) return <Skeleton className="h-[76px] rounded-card" />;
   const level = forecastLevel(f);
-  const cardTone: CardTone = level === "crit" ? "err" : level === "warn" ? "warn" : "default";
-  const tone = level === "crit" ? "text-err" : level === "warn" ? "text-warn" : "text-fg";
   const when =
     f?.trend === "growing" && f.full100At !== null && (f.daysTo100 ?? 0) > 0
       ? `Full around ${dateFmt.format(f.full100At * 1000)}`
@@ -59,12 +56,12 @@ function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading:
       ? `trend of the last ${Math.max(1, Math.round(Math.min(f.spanDays, 30)))} days, updated hourly`
       : "The forecast needs about a week of usage history";
   return (
-    <Card tone={cardTone}>
-      <div className={`flex items-start gap-2 text-15 font-semibold leading-snug ${tone}`}>
+    <Card>
+      <div className="flex items-start gap-2 text-15 font-semibold leading-snug">
         {level === "normal" ? (
           <TrendingUp size={18} className="mt-0.5 shrink-0 text-fg-2" aria-hidden />
         ) : (
-          <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-label={level === "crit" ? "critical" : "warning"} />
+          <TriangleAlert size={18} className={`mt-0.5 shrink-0 ${level === "crit" ? "text-err" : "text-warn"}`} aria-label={level === "crit" ? "critical" : "warning"} />
         )}
         <span className="num">{forecastSentence(f)}</span>
       </div>
@@ -181,22 +178,22 @@ export default function StorageDetail() {
                   detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
                   detailRight={offline ? undefined : `${formatBytes(st.avail)} free`}
                 />
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
                   <StorageState st={st} />
                   <ContentTags content={st.content} />
                 </div>
               </Card>
               {downloadable.length > 0 && (
-                <div className="mt-3 flex flex-col gap-2">
-                  <Button full icon={<Download size={18} aria-hidden />} disabled={!!block} onClick={() => setDownloading(true)}>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button className="grow whitespace-nowrap" icon={<Download size={18} className="max-[380px]:hidden" aria-hidden />} disabled={!!block} onClick={() => setDownloading(true)}>
                     Download from URL
                   </Button>
                   {downloadable.includes("vztmpl") && (
-                    <Button full icon={<PackageOpen size={18} aria-hidden />} to={`/storage/library/templates?storage=${encodeURIComponent(st.storage)}`}>
+                    <Button className="grow whitespace-nowrap" icon={<PackageOpen size={18} className="max-[380px]:hidden" aria-hidden />} to={`/storage/library/templates?storage=${encodeURIComponent(st.storage)}`}>
                       CT templates
                     </Button>
                   )}
-                  {block && <p className="text-13 leading-snug text-fg-2">{block}</p>}
+                  {block && <p className="w-full text-13 leading-snug text-fg-2">{block}</p>}
                 </div>
               )}
             </Section>

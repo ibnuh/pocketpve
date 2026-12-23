@@ -3,41 +3,19 @@ import { Link } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { ContentTags, StorageState } from "../components/storage/StorageBits.tsx";
 import { FullHint } from "../components/storage/FullHint.tsx";
-import { cx } from "../lib/cx.ts";
 import { findForecast, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
 import { useNodeName, useStorages } from "../lib/queries.ts";
 import { storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
 import type { NodeStorage } from "../lib/storage-queries.ts";
-import { Card, EmptyState, ErrorState, Freshness, ListRow, Meter, MeterRow, Page, Section, Skeleton, usageLevel, type CardTone } from "../components/ui/index.ts";
-
-const CARD_HOVER: Record<CardTone, string> = {
-  default: "hover:border-line-strong",
-  warn: "hover:border-warn/60",
-  err: "hover:border-err/60",
-  ok: "hover:border-ok/60",
-  accent: "hover:border-accent/60",
-};
+import { Card, EmptyState, ErrorState, Freshness, ListRow, Meter, MeterRow, Page, Section, Skeleton } from "../components/ui/index.ts";
 
 function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForecast | undefined }) {
   const offline = st.enabled === 0 || st.active === 0;
   const used = offline ? undefined : (st.used_fraction ?? ratio(st.used, st.total));
-  const level = usageLevel(used);
-  const tone: CardTone = offline
-    ? st.enabled === 0
-      ? "warn"
-      : "err"
-    : level === "crit"
-      ? "err"
-      : level === "warn"
-        ? "warn"
-        : "default";
   return (
-    <Card
-      tone={tone}
-      pad="none"
-      className={cx("divide-y-0 transition-[transform,border-color] duration-150 pressable-tile", CARD_HOVER[tone])}
-    >
+    // The meter carries a filling storage and the badge an offline one: no tinted card on top.
+    <Card pad="none" className="divide-y-0 transition-[transform,border-color] duration-150 pressable-tile hover:border-line-strong">
       <Link to={`/storage/${encodeURIComponent(st.storage)}`} className="group pressable block p-4">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
@@ -62,7 +40,7 @@ function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForec
             aria-hidden
           />
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
           <StorageState st={st} />
           <ContentTags content={st.content} />
         </div>
@@ -95,7 +73,6 @@ export default function StorageList() {
 
   const totals = list ? storageTotals(list) : undefined;
   const used = totals ? ratio(totals.used, totals.total) : undefined;
-  const level = usageLevel(used);
 
   return (
     <Page
@@ -131,21 +108,13 @@ export default function StorageList() {
         <>
           {totals && (
             <Section>
-              <Card tone={level === "crit" ? "err" : level === "warn" ? "warn" : "default"}>
+              <Card>
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="text-xs font-medium text-fg-2">All storages</div>
                   <div className="num text-xs text-fg-2">{formatBytes(totals.avail)} free</div>
                 </div>
                 <div className="num mt-1 flex items-baseline gap-2">
-                  <span
-                    className={
-                      level === "crit"
-                        ? "text-26 font-semibold leading-8 tracking-[-0.02em] text-err"
-                        : level === "warn"
-                          ? "text-26 font-semibold leading-8 tracking-[-0.02em] text-warn"
-                          : "text-26 font-semibold leading-8 tracking-[-0.02em]"
-                    }
-                  >
+                  <span className="text-26 font-semibold leading-8 tracking-[-0.02em]">
                     {formatPercent(used, 0)}
                   </span>
                   <span className="text-sm text-fg-2">{formatBytesPair(totals.used, totals.total)} used</span>
@@ -190,7 +159,7 @@ export default function StorageList() {
               <ListRow
                 leading={<Disc3 size={20} className="text-fg-2" aria-hidden />}
                 title="ISO images"
-                subtitle="Installers on every storage, download from a URL"
+                subtitle="Installers on every storage, or from a URL"
                 chevron
                 to="/storage/library/iso"
               />

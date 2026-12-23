@@ -34,14 +34,14 @@ import {
 } from "../lib/queries.ts";
 import { describeTask } from "../lib/tasks.ts";
 import { HostBar } from "../components/HostSwitcher.tsx";
-import { HostCards, NeedsAttention, hostsLine } from "../components/home/AllHosts.tsx";
+import { HostCards, NeedsAttention } from "../components/home/AllHosts.tsx";
 import { AllFavourites, HostFavourites } from "../components/home/Favourites.tsx";
 import { HostDownCard } from "../components/WakeHostButton.tsx";
 import { FullHint } from "../components/storage/FullHint.tsx";
 import { BackupsHomeRow } from "../components/backup/BackupsHomeRow.tsx";
-import { findForecast, useStorageForecasts } from "../lib/forecast.ts";
+import { findForecast, forecastLevel, useStorageForecasts } from "../lib/forecast.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
-import { setHomeView, useOverview } from "../lib/overview.ts";
+import { hostsLine, setHomeView, topStorages, useOverview, type HostsLine } from "../lib/overview.ts";
 import {
   Card,
   ErrorState,
@@ -197,14 +197,18 @@ const selectRootfs = (s: NodeStatus) => s.rootfs;
 const RootRow = memo(function RootRow({ node }: { node: string | undefined }) {
   const root = useNodeStatus(node, selectRootfs).data;
   return (
-    <div className="px-gutter py-3">
-      <MeterRow
-        label="Root filesystem"
-        hint="/"
-        value={ratio(root?.used, root?.total)}
-        detail={formatBytesPair(root?.used, root?.total)}
-        detailRight={root ? `${formatBytes(root.avail ?? root.free)} free` : undefined}
-      />
+    <div className="flex items-center gap-2 px-gutter py-3">
+      <div className="min-w-0 flex-1">
+        <MeterRow
+          label="Root filesystem"
+          hint="/"
+          value={ratio(root?.used, root?.total)}
+          detail={formatBytesPair(root?.used, root?.total)}
+          detailRight={root ? `${formatBytes(root.avail ?? root.free)} free` : undefined}
+        />
+      </div>
+      {/* Lines its numbers up with the rows that have a chevron. */}
+      <span className="-mr-1 w-[18px] shrink-0" aria-hidden />
     </div>
   );
 });
@@ -252,6 +256,9 @@ const StorageRow = memo(function StorageRow({
   );
 });
 
+/** With the root filesystem above them, four rows: the rest are behind "All storage". */
+const HOME_STORAGES = 3;
+
 const StorageSection = memo(function StorageSection({ node }: { node: string | undefined }) {
   const storages = useStorages();
   const forecasts = useStorageForecasts().data;
@@ -259,10 +266,17 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
   // of a shared storage and name the node of the others. Only the local node's open a page.
   const multi = new Set(storages.data?.map((st) => st.node)).size > 1;
   const list = useMemo(() => (storages.data && multi ? clusterStorages(storages.data, node) : storages.data), [storages.data, multi, node]);
+  const shown =
+    list &&
+    topStorages(list, HOME_STORAGES, (st) => {
+      const use = usageLevel(ratio(st.disk, st.maxdisk));
+      const full = forecastLevel(findForecast(forecasts, st.node, st.storage));
+      return use === "crit" || full === "crit" ? "crit" : use === "warn" || full === "warn" ? "warn" : "normal";
+    });
   return (
     <Section title="Storage" to="/storage" toLabel="All storage">
       <Card pad="none">
-        {!list ? (
+        {!shown ? (
           storages.isError ? (
             <ErrorState error={storages.error} onRetry={() => void storages.refetch()} />
           ) : (
@@ -275,7 +289,7 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
         ) : (
           <>
             <RootRow node={node} />
-            {list.map((st) => {
+            {shown.map((st) => {
               const offline = st.status !== undefined && st.status !== "available";
               const elsewhere = multi && !st.shared && st.node !== node;
               const kind = [st.plugintype, multi ? (st.shared ? "shared" : st.node) : undefined, offline ? st.status : undefined].filter(Boolean).join(" · ");
@@ -433,6 +447,26 @@ const PageActions = () => (
   </div>
 );
 
+/** "3 hosts · 1 down · 21 of 26 guests running". A phone's header has room for less: the
+ *  host count goes first when a host is down (the cards show them all), then "guests". */
+function HostsSubtitle({ line }: { line: HostsLine }) {
+  return (
+    <span className="num">
+      <span className={line.down ? "max-sm:hidden" : undefined}>
+        {line.hosts}
+        {(line.down || line.running) && " · "}
+      </span>
+      {line.down}
+      {line.down && line.running && " · "}
+      {line.running && (
+        <>
+          {line.running} <span className="max-sm:hidden">guests </span>running
+        </>
+      )}
+    </span>
+  );
+}
+
 /** Every host at once: a card per host, the favourites and what needs attention. */
 function AllHostsHome() {
   // Only the subtitle here: the sections subscribe to the overview themselves, so a poll that
@@ -442,7 +476,7 @@ function AllHostsHome() {
     <Page
       wide
       title="All hosts"
-      subtitle={summary ?? hostsLine(undefined)}
+      subtitle={summary ? <HostsSubtitle line={summary} /> : "Checking hosts…"}
       actions={<PageActions />}
       toolbar={<HostBar allHosts />}
     >

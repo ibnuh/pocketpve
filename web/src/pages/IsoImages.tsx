@@ -10,7 +10,7 @@ import { formatBytes, formatDateTime } from "../lib/format.ts";
 import { mutationBlock, useGuests, useNodeName, useSession } from "../lib/queries.ts";
 import { parseVolid, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import type { StorageVolume } from "../lib/storage-queries.ts";
-import { Button, Card, EmptyState, ErrorState, IconButton, ListRow, Page, Section, SkeletonRows } from "../components/ui/index.ts";
+import { Button, Card, EmptyState, ErrorState, ListRow, Page, Section, SkeletonRows } from "../components/ui/index.ts";
 
 /** Every ISO image on the node's storages, plus "Download from URL" and the common images. */
 export default function IsoImages() {
@@ -40,7 +40,6 @@ export default function IsoImages() {
       back="/storage"
       title="ISO images"
       subtitle={storages.data ? <span className="num">{count} on {node}</span> : undefined}
-      actions={<IconButton label="Download from URL" icon={<Download size={20} aria-hidden />} disabled={!!block} onClick={() => download()} />}
     >
       <Section>
         <Button full className="desk:w-auto desk:px-6" variant="primary" icon={<Download size={18} aria-hidden />} disabled={!!block || isoStorages.length === 0} onClick={() => download()}>

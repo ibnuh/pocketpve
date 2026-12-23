@@ -2,18 +2,15 @@ import { splitContent, contentLabel } from "../../lib/storage-queries.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { StatusBadge } from "../ui/index.ts";
 
-/** "available" / "offline" / "disabled" pill plus "shared" when it applies. */
+const TAG = "inline-flex h-[22px] shrink-0 items-center rounded-chip bg-surface-3 px-1.5 text-2xs font-medium text-fg-2";
+
+/** Only what is unusual about a storage: "offline" or "disabled" (an active one says nothing),
+ *  and "shared" as a plain tag, a property rather than a status. */
 export function StorageState({ st }: { st: Pick<NodeStorage, "active" | "enabled" | "shared"> }) {
   return (
     <>
-      {st.enabled === 0 ? (
-        <StatusBadge tone="off" label="disabled" />
-      ) : st.active === 0 ? (
-        <StatusBadge tone="err" label="offline" />
-      ) : (
-        <StatusBadge tone="ok" label="active" />
-      )}
-      {st.shared === 1 && <StatusBadge tone="accent" label="shared" />}
+      {st.enabled === 0 ? <StatusBadge tone="off" label="disabled" /> : st.active === 0 ? <StatusBadge tone="err" label="offline" /> : null}
+      {st.shared === 1 && <span className={TAG}>shared</span>}
     </>
   );
 }
@@ -25,7 +22,7 @@ export function ContentTags({ content }: { content: string | undefined }) {
   return (
     <>
       {types.map((t) => (
-        <span key={t} className="inline-flex h-[22px] shrink-0 items-center rounded-chip bg-surface-3 px-1.5 text-2xs font-medium text-fg-2">
+        <span key={t} className={TAG}>
           {contentLabel(t, true)}
         </span>
       ))}

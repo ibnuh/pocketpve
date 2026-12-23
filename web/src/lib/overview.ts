@@ -144,6 +144,17 @@ export interface AttentionItem {
   /** In-app path with `?host=`. */
   url: string;
   kind: "alert" | "stopped";
+  /** When the alert opened (ms); a stopped guest has no time. */
+  since?: number;
+}
+
+/** "lab needs a reboot" reads "Needs a reboot" beside "lab". Only the alerts about the host
+ *  itself: elsewhere a leading word equal to the host name may be a guest of that name. */
+export function alertTitle(a: Pick<OverviewAlert, "rule" | "title">, hostName: string): string {
+  if (a.rule !== "unreachable" && a.rule !== "rebootRequired") return a.title;
+  if (!a.title.startsWith(`${hostName} `)) return a.title;
+  const rest = a.title.slice(hostName.length + 1).replace(/^is /, "");
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
 
 /** Open alerts and stopped start-at-boot guests of every host, critical first. */
@@ -151,7 +162,7 @@ export function needsAttention(overview: Overview | undefined): AttentionItem[] 
   const items: AttentionItem[] = [];
   for (const h of overview?.hosts ?? []) {
     for (const a of h.alerts?.items ?? [])
-      items.push({ key: `a:${a.id}`, hostId: h.id, hostName: h.name, severity: a.severity, title: a.title, url: a.url, kind: "alert" });
+      items.push({ key: `a:${a.id}`, hostId: h.id, hostName: h.name, severity: a.severity, title: alertTitle(a, h.name), url: a.url, kind: "alert", since: a.firstSeen });
     if (!h.ok) continue;
     for (const g of h.stoppedOnboot ?? [])
       items.push({
@@ -166,6 +177,47 @@ export function needsAttention(overview: Overview | undefined): AttentionItem[] 
   }
   const rank = (i: AttentionItem) => (i.severity === "critical" ? 0 : 1);
   return items.sort((a, b) => rank(a) - rank(b));
+}
+
+/** The parts of the "All hosts" subtitle; a narrow screen leaves out the least important
+ *  words. `down` is null with every host answering; guests are those of the hosts that do. */
+export interface HostsLine {
+  hosts: string;
+  down: string | null;
+  running: string | null;
+}
+
+export function hostsLine(overview: Overview): HostsLine {
+  const up = overview.hosts.filter((h) => h.ok);
+  const down = overview.hosts.length - up.length;
+  const total = up.reduce((n, h) => n + h.guests.total, 0);
+  return {
+    hosts: `${overview.hosts.length} ${overview.hosts.length === 1 ? "host" : "hosts"}`,
+    down: down ? `${down} down` : null,
+    running: up.length ? `${up.reduce((n, h) => n + h.guests.running, 0)} of ${total}` : null,
+  };
+}
+
+/* ---------------------------------------------------------------- One host's storages */
+
+export interface RankedStorage {
+  storage: string;
+  status?: string;
+  disk?: number;
+  maxdisk?: number;
+}
+
+/** The `limit` storages worth a place on Home: unavailable, critical, warned, then the
+ *  fullest. Fill counts in steps of 5 % with the name as tie break, so rows do not trade
+ *  places while the numbers wobble. */
+export function topStorages<T extends RankedStorage>(list: readonly T[], limit: number, level: (s: T) => "normal" | "warn" | "crit"): T[] {
+  const rank = (s: T): number => {
+    if (s.status !== undefined && s.status !== "available") return 0;
+    const l = level(s);
+    return l === "crit" ? 1 : l === "warn" ? 2 : 3;
+  };
+  const step = (s: T) => (s.maxdisk ? Math.round(((s.disk ?? 0) / s.maxdisk) * 20) : -1);
+  return [...list].sort((a, b) => rank(a) - rank(b) || step(b) - step(a) || a.storage.localeCompare(b.storage)).slice(0, limit);
 }
 
 /* ---------------------------------------------------------------- Home's view mode */

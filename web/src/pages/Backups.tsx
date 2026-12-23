@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveX, CircleCheck, Copy, HardDrive, Lock, RotateCw, ShieldAlert, TestTube, Trash2, TriangleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { AllowBackupSheet } from "../components/backup/AllowBackupSheet.tsx";
@@ -63,21 +63,26 @@ const ago = (s: number | undefined | null) => (s ? formatRelative(s * 1000) : "n
 // What needs attention
 // ---------------------------------------------------------------------------------------
 
+/** One thing to do: the icon carries the severity, the text stays normal, the way there is on
+ *  the right. */
 function Finding({ tone, icon, title, children, action }: { tone: "warn" | "err" | "ok"; icon: ReactNode; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
-  const color = tone === "err" ? "bg-err-soft text-err" : tone === "warn" ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok";
+  const color = tone === "err" ? "text-err" : tone === "warn" ? "text-warn" : "text-ok";
   return (
-    <div className={`flex items-start gap-3 px-gutter py-3 ${color}`}>
-      <span className="mt-0.5 shrink-0">{icon}</span>
+    <div className="flex items-start gap-3 px-gutter py-3">
+      <span className={`mt-0.5 shrink-0 ${color}`}>{icon}</span>
       <div className="min-w-0 flex-1">
-        <div className="text-15 font-semibold leading-snug">{title}</div>
-        {children && <div className="mt-0.5 text-13 leading-snug">{children}</div>}
-        {action && <div className="mt-2">{action}</div>}
+        <div className="text-15 font-medium leading-snug">
+          <span className="sr-only">{tone === "err" ? "Critical: " : tone === "warn" ? "Warning: " : ""}</span>
+          {title}
+        </div>
+        {children && <div className="mt-0.5 break-words text-13 leading-snug text-fg-2">{children}</div>}
       </div>
+      {action && <div className="shrink-0 self-center">{action}</div>}
     </div>
   );
 }
 
-function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilter) => void; onTab: (t: Tab) => void }) {
+function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => void }) {
   const s = c.summary;
   const failingDisks = new Map<string, { name: string; problems: string[]; storages: Set<string> }>();
   for (const st of c.storages)
@@ -89,11 +94,8 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
       }
   const lastJob = c.runs.find((r) => r.vmid === null && r.ok !== null);
   const items: ReactNode[] = [];
-  let hasErr = false;
-  let hasWarn = false;
   if (s.onDegradedOnly)
     for (const d of failingDisks.values()) {
-      hasErr = true;
       items.push(
         <Finding key={`disk-${d.name}`} tone="err" icon={<HardDrive size={18} aria-hidden />} title={<>The only backups of <span className="num">{s.onDegradedOnly}</span> {s.onDegradedOnly === 1 ? "guest are" : "guests are"} on failing disk {d.name}</>}>
           {[...d.storages].join(", ")} {d.storages.size === 1 ? "is" : "are"} on {d.name}: {d.problems.join(", ")}. If it dies, these backups go with it. Add a backup storage on another disk and a job that writes there.
@@ -101,7 +103,6 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
       );
     }
   if (c.failStreak > 0 && lastJob) {
-    hasErr = true;
     items.push(
       <Finding
         key="streak"
@@ -121,27 +122,23 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
     );
   }
   if (s.stale) {
-    hasWarn = true;
     items.push(
       <Finding key="stale" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.stale}</span> {s.stale === 1 ? "guest has" : "guests have"} no backup from the last {c.staleDays} {c.staleDays === 1 ? "day" : "days"}</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("stale")}>Show them</Button>} />,
     );
   }
   if (s.noJob) {
-    hasWarn = true;
     items.push(
-      <Finding key="nojob" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.noJob}</span> {s.noJob === 1 ? "guest is" : "guests are"} not in any backup job</>} action={<div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => onFilter("nojob")}>Show them</Button><Button size="sm" variant="secondary" onClick={() => onTab("jobs")}>Jobs</Button></div>} />,
+      <Finding key="nojob" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.noJob}</span> {s.noJob === 1 ? "guest is" : "guests are"} not in any backup job</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("nojob")}>Show them</Button>} />,
     );
   }
   if (s.singleCopy && s.singleCopy !== s.onDegradedOnly) {
-    hasWarn = true;
     items.push(
       <Finding key="single" tone="warn" icon={<Copy size={18} aria-hidden />} title={<><span className="num">{s.singleCopy}</span> {s.singleCopy === 1 ? "guest has" : "guests have"} backups in one place only</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("single")}>Show them</Button>}>
-        All their backups sit on one disk or storage. A second copy elsewhere survives losing it.
+        A second copy on another disk survives losing this one.
       </Finding>,
     );
   }
   if (s.orphans) {
-    hasWarn = true;
     items.push(
       <Finding key="orphans" tone="warn" icon={<Archive size={18} aria-hidden />} title={<>Backups of <span className="num">{s.orphans}</span> deleted {s.orphans === 1 ? "guest" : "guests"} ({formatBytes(s.orphanBytes)})</>}>
         Listed below under Orphaned backups. Keep them if you may need them; delete them to free the space.
@@ -150,10 +147,9 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
   }
   if (!items.length)
     items.push(<Finding key="ok" tone="ok" icon={<CircleCheck size={18} aria-hidden />} title="Every guest has a recent backup, in a job, in more than one place" />);
-  const cardTone = hasErr ? "err" : hasWarn ? "warn" : "ok";
   return (
     <Section title="Needs attention">
-      <Card pad="none" tone={cardTone} className="overflow-hidden">
+      <Card pad="none">
         {items}
       </Card>
       {!c.complete && <p className="mt-2 text-13 leading-snug text-warn">A backup storage could not be read: ages and copies may look worse than they are.</p>}
@@ -239,7 +235,14 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
   );
 }
 
-function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter; setFilter: (f: GuestFilter) => void }) {
+function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: GuestFilter; setFilter: (f: GuestFilter) => void; limit: ReactNode }) {
+  const strip = useRef<HTMLDivElement>(null);
+  // "Show them" picks a chip that may be scrolled out of the strip on a phone.
+  useEffect(() => {
+    const el = strip.current;
+    const chip = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (el && chip && el.scrollWidth > el.clientWidth) el.scrollTo?.({ left: chip.offsetLeft - (el.clientWidth - chip.offsetWidth) / 2 });
+  }, [filter]);
   const [open, setOpen] = useState<GuestCoverage | null>(null);
   const [test, setTest] = useState<TestTarget | null>(null);
   const results = useBackupTests().data?.results;
@@ -252,8 +255,8 @@ function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter;
     single: filterGuests(c.guests, "single").length,
   };
   return (
-    <Section title="Guests">
-      <div className="mb-3 flex flex-wrap gap-1.5">
+    <Section title="Guests" action={limit}>
+      <div ref={strip} className="no-scrollbar relative -mx-gutter mb-2.5 flex gap-1.5 overflow-x-auto px-gutter py-1">
         <Chip selected={filter === "all"} onClick={() => setFilter("all")} count={c.guests.length}>
           All
         </Chip>
@@ -275,11 +278,15 @@ function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter;
           <EmptyState icon={<CircleCheck size={22} aria-hidden />} title="Nothing here" description="No guest matches this filter." />
         ) : (
           list.map((g) => {
-            const tone = guestTone(g);
+            // One copy alone is raised by the summary above: it does not colour the row too.
+            const onlyOneCopy = g.singleCopy && testOf(g)?.outcome !== "failed" && !g.stale && !g.noJob && g.lastAttempt?.ok !== false && !g.excludedVolumes.some((v) => v.reason === "disabled");
+            const raw = guestTone(g);
+            const tone = raw === "warn" && onlyOneCopy ? "ok" : raw;
+            const oneCopy = g.singleCopy && !g.onDegradedOnly;
             const flags = [
               g.last !== null && g.stale ? "old" : null,
               g.noJob && !g.template ? "no job" : null,
-              g.onDegradedOnly ? "failing disk" : g.singleCopy ? "1 copy" : null,
+              g.onDegradedOnly ? "failing disk" : null,
               g.lastAttempt?.ok === false ? "last run failed" : null,
               g.excludedVolumes.some((v) => v.reason === "disabled") ? "backup=0 disk" : null,
             ].filter(Boolean) as string[];
@@ -292,7 +299,7 @@ function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter;
                 subtitle={
                   <span className="num">
                     <span className="block truncate">
-                      {kind(g)} · {g.last ? `${ago(g.last.at)} · ${formatBytes(g.last.size)} · ${g.last.storage}` : "no backup"}
+                      {kind(g)} · {g.last ? `${ago(g.last.at)}${oneCopy ? " · 1 copy" : ""} · ${g.last.storage}` : "no backup"}
                     </span>
                     {tested ? <span className={`block truncate ${resultTone(tested)}`}>{resultShort(tested)}</span> : null}
                     {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
@@ -440,17 +447,15 @@ function Storages({ c }: { c: Coverage }) {
           return (
             <div key={`${s.node}/${s.storage}`} className="px-gutter py-3">
               <div className="flex items-center gap-2">
-                <Link to={`/storage/${encodeURIComponent(s.storage)}`} className="min-w-0 truncate text-15 font-medium text-accent">
-                  {s.storage}
+                <Link to={`/storage/${encodeURIComponent(s.storage)}`} className="relative min-w-0 text-15 font-medium text-accent before:absolute before:-inset-x-2 before:-inset-y-3">
+                  <span className="block truncate">{s.storage}</span>
                 </Link>
                 {several && <span className="text-13 text-fg-3">{s.node}</span>}
-                <span className="ml-auto shrink-0">
-                  {s.allowsBackup ? (
-                    <StatusBadge tone={s.degraded ? "err" : "ok"} label={s.degraded ? "failing disk" : "backups"} />
-                  ) : (
-                    <StatusBadge tone="off" label="no backups allowed" />
-                  )}
-                </span>
+                {(s.degraded || !s.allowsBackup) && (
+                  <span className="ml-auto shrink-0">
+                    {s.allowsBackup ? <StatusBadge tone="err" label="failing disk" /> : <StatusBadge tone="off" label="no backups allowed" />}
+                  </span>
+                )}
               </div>
               <p className="num mt-1 text-13 leading-snug text-fg-2">
                 {s.allowsBackup ? `${s.backups} ${s.backups === 1 ? "backup" : "backups"} · ${formatBytes(s.bytes)}` : `Holds ${s.content.join(", ") || "nothing"}`}
@@ -604,20 +609,25 @@ export default function Backups() {
               setFilter(f);
               requestAnimationFrame(() => document.getElementById("backup-guests")?.scrollIntoView({ behavior: "smooth", block: "start" }));
             }}
-            onTab={setTab}
           />
-          <div className="mb-3 flex items-end justify-between gap-3">
-            <Select compact label="Old after" value={days} onChange={setDays} options={DAYS.map((d) => ({ value: d, label: `Old after ${d} ${d === "1" ? "day" : "days"}` }))} />
-            <Freshness className="text-xs" updatedAt={q.dataUpdatedAt} stale={q.isError} />
-          </div>
           <div id="backup-guests" className="scroll-mt-28">
-            <GuestRows c={c} filter={filter} setFilter={setFilter} />
+            <GuestRows
+              c={c}
+              filter={filter}
+              setFilter={setFilter}
+              limit={
+                <Select compact label="Old after" value={days} onChange={setDays} options={DAYS.map((d) => ({ value: d, label: `Old after ${d} ${d === "1" ? "day" : "days"}` }))} />
+              }
+            />
           </div>
           <Orphans c={c} />
           <Storages c={c} />
           <p className="flex items-start gap-2 text-13 leading-snug text-fg-3">
             <ShieldAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
-            Ages come from the backup files on every backup storage; job results from the logs of the last runs.
+            <span>
+              Ages come from the backup files on every backup storage; job results from the logs of the last runs.{" "}
+              <Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />
+            </span>
           </p>
         </>
       )}

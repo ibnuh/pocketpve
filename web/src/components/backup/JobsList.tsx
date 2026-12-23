@@ -107,7 +107,7 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
                     <span className="min-w-0 truncate text-15 font-medium">{backupSelection(j)}</span>
-                    <StatusBadge className="ml-auto shrink-0" tone={on ? "ok" : "off"} label={on ? "enabled" : "disabled"} />
+                    {!on && <StatusBadge className="ml-auto shrink-0" tone="off" label="disabled" />}
                   </span>
                   <span className="mt-0.5 block font-mono text-13 text-fg-3">{j.id}</span>
                   <span className="num mt-1 block text-13 leading-snug text-fg-2">
