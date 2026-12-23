@@ -403,7 +403,7 @@ export default function GuestList() {
               className="w-[116px] shrink-0 desk:hidden"
             />
           </div>
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter py-0.5">
+          <div className="no-scrollbar -my-0.5 flex items-center gap-2 overflow-x-auto px-gutter py-1">
             {!desk && selecting && order.length > 0 && (
               <>
                 <Chip

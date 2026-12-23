@@ -253,7 +253,7 @@ async function clusterSuite(view) {
     await settle(page);
     assert(new URL(page.url()).searchParams.get("node") === "pve2", "tab switch keeps ?node=");
     assert((await page.getByRole("button", { name: "Upgrade…" }).count()) === 0, "no one-tap upgrade on pve2");
-    const shell = page.getByRole("link", { name: "Upgrade in the shell" });
+    const shell = page.getByRole("link", { name: "Open shell" });
     assert((await shell.getAttribute("href")) === "/console/node?node=pve2", "upgrade-in-shell opens pve2's shell");
     await shot(page, view, "node-pve2-updates");
     // Back to the local node: the param goes away.

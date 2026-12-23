@@ -209,7 +209,7 @@ export default function NewVm() {
           hint={
             <>
               {isoStores.length === 0 ? "No storage here holds ISO images. " : isos.length === 0 && storagesQ.data ? "No ISO image on this node yet. " : ""}
-              <Link to="/storage/library/iso" className="font-medium text-accent">
+              <Link to="/storage/library/iso" className="tap-area font-medium text-accent">
                 ISO images
               </Link>
             </>

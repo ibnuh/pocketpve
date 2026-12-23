@@ -159,7 +159,7 @@ export function FirewallLog({
           {follow ? "Live" : "Paused"}
         </Button>
       </div>
-      <div className="-mx-gutter flex gap-2 overflow-x-auto px-gutter pb-1">
+      <div className="-mx-gutter -mt-1 flex gap-2 overflow-x-auto px-gutter py-1">
         <Chip selected={f.action === "all"} onClick={() => set("action", "all")}>
           All
         </Chip>

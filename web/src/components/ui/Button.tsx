@@ -14,8 +14,8 @@ const VARIANT: Record<ButtonVariant, string> = {
   "danger-soft": "bg-err-soft text-err hover:brightness-125 active:brightness-90",
 };
 const SIZE: Record<ButtonSize, string> = {
-  // 36 px to look at, 44 px to touch (the ::before reaches 4 px above and below).
-  sm: "relative h-9 px-3 text-sm gap-1.5 before:absolute before:-inset-y-1 before:inset-x-0",
+  // 36 px to look at, 44 px to touch.
+  sm: "tap-area h-9 px-3 text-sm gap-1.5",
   md: "h-touch px-4 text-15 gap-2",
   lg: "h-13 px-5 text-base gap-2",
 };

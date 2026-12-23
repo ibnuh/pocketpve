@@ -154,7 +154,7 @@ export function OciImagePanel({ node, storage, onStorage, targets, storagesLoade
           {error && <Notice tone="warn" copyable>{error}</Notice>}
           <div>
             <div className="mb-1.5 text-13 font-medium text-fg-2">Popular images</div>
-            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-0.5">
+            <div className="no-scrollbar -mx-4 -my-0.5 flex gap-2 overflow-x-auto px-4 py-1">
               {OCI_PRESETS.map((p) => (
                 <Chip key={p.id} selected={preset?.id === p.id && reference === p.reference} onClick={() => pick(p)}>
                   {p.name}

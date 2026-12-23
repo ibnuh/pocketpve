@@ -146,13 +146,17 @@ export interface AttentionItem {
   kind: "alert" | "stopped";
   /** When the alert opened (ms); a stopped guest has no time. */
   since?: number;
+  /** The title starts with the host's name ("lab needs a reboot"), so nothing need repeat it. */
+  namesHost?: boolean;
 }
 
-/** "lab needs a reboot" reads "Needs a reboot" beside "lab". Only the alerts about the host
- *  itself: elsewhere a leading word equal to the host name may be a guest of that name. */
+const namesHost = (a: Pick<OverviewAlert, "rule" | "title">, hostName: string): boolean =>
+  // Only the alerts about the host itself: elsewhere the first word may be a guest of that name.
+  (a.rule === "unreachable" || a.rule === "rebootRequired") && a.title.startsWith(`${hostName} `);
+
+/** An alert title on the card of its own host: "lab needs a reboot" reads "Needs a reboot". */
 export function alertTitle(a: Pick<OverviewAlert, "rule" | "title">, hostName: string): string {
-  if (a.rule !== "unreachable" && a.rule !== "rebootRequired") return a.title;
-  if (!a.title.startsWith(`${hostName} `)) return a.title;
+  if (!namesHost(a, hostName)) return a.title;
   const rest = a.title.slice(hostName.length + 1).replace(/^is /, "");
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
@@ -162,7 +166,7 @@ export function needsAttention(overview: Overview | undefined): AttentionItem[] 
   const items: AttentionItem[] = [];
   for (const h of overview?.hosts ?? []) {
     for (const a of h.alerts?.items ?? [])
-      items.push({ key: `a:${a.id}`, hostId: h.id, hostName: h.name, severity: a.severity, title: alertTitle(a, h.name), url: a.url, kind: "alert", since: a.firstSeen });
+      items.push({ key: `a:${a.id}`, hostId: h.id, hostName: h.name, severity: a.severity, title: a.title, url: a.url, kind: "alert", since: a.firstSeen, namesHost: namesHost(a, h.name) });
     if (!h.ok) continue;
     for (const g of h.stoppedOnboot ?? [])
       items.push({

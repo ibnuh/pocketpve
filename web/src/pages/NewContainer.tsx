@@ -238,7 +238,7 @@ export default function NewContainer() {
             hint={
               <>
                 <span className="font-mono [overflow-wrap:anywhere]">{volumeFile(ostemplate)}</span> on {ostemplate.split(":")[0]}.{" "}
-                <Link to="/storage/library/templates" className="font-medium text-accent">
+                <Link to="/storage/library/templates" className="tap-area font-medium text-accent">
                   More templates
                 </Link>
               </>

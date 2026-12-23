@@ -21,7 +21,7 @@ export function Chip({ selected, onClick, count, icon, children, className }: Ch
       aria-pressed={selected ?? false}
       onClick={onClick}
       className={cx(
-        "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors before:absolute before:-inset-y-1 before:inset-x-0",
+        "tap-area inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors",
         selected ? "border-transparent bg-fg text-bg" : "border-line bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg",
         className,
       )}

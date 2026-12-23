@@ -18,6 +18,7 @@ palette and fails when the CSS is stale. Never hardcode a colour that a palette 
 | Accent | `text-accent`, `bg-accent` + `text-accent-fg`, `bg-accent-soft` |
 | Status | `ok` running/success, `warn` warning, `err` error (`bg-err-solid` + white for danger buttons), `paused`, `off` stopped; each has `text-*`, `bg-*`, `bg-*-soft` |
 | Radii | `rounded-chip` 6, `rounded-control` 10, `rounded-card` 14, `rounded-sheet` 20 |
+| Tap area | `tap-area` on a control smaller than 44 px (chips, pills, inline links): 44 px to touch, nothing moves. A scrolling row clips it, so give the row `-my-1 py-1` |
 | Spacing | `px-gutter` 16 (page side padding), `h-touch`/`size-touch` 44 (min touch target), `h-header` 52 (64 at `desk:`), `h-nav` 56, `pt-sat`/`pb-sab` safe areas |
 | Widths | `max-w-page` 720 (default column), `max-w-wide` 1120 (dashboards), `max-w-desk` 1400 (`desk:` only) |
 | Breakpoints | `wide:` >= 900 px (nav becomes a left rail, Home goes two columns); `desk:` >= 1200 px (see Desktop below). Both are in px and Tailwind's `sm:`/`md:` in rem, which it sorts apart: `sm:` beats `wide:`/`desk:` on the same property, so write `sm:max-desk:` |
@@ -60,7 +61,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `Freshness` | `<Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />` renders "updated just now" / "updated 20 s ago" / "updated 3 min ago" (10 s steps; all instances share one 10 s clock that pauses while the app is hidden) |
 | `TapWord` | `<TapWord /> an address to copy it.` reads "Tap" on touch and "Click" with a mouse |
 | `Sparkline` | `<Sparkline data={samples} max={1} label="CPU last hour" />` (inline SVG, no axes; pair with the value as text) |
-| `TimeChart` | `<TimeChart label="CPU, last hour" x={epochSeconds} y={[cpu, iowait]} series={[{label:"CPU",color:1,fill:true},{label:"IO wait",color:2}]} format={(v)=>formatPercent(v,0)} />` (uPlot, lazy; ONE unit per chart, max 4 series); `dash: true` on a series draws a projection (null over the measured part, starting at the newest measured point, where the idle legend stays) |
+| `TimeChart` | `<TimeChart label="CPU, last hour" x={epochSeconds} y={[cpu, iowait]} series={[{label:"CPU",color:1,fill:true},{label:"IO wait",color:2}]} format={(v)=>formatPercent(v,0)} />` (uPlot, lazy; ONE unit per chart, max 4 series); `dash: true` on a series draws a projection (null over the measured part, starting at the newest measured point, where the idle legend stays), `limit: true` draws a constant ceiling (total, maximum) as a thin neutral line left out of average and peak |
 | `TextField` | `<TextField label="Name" value={v} onChange={setV} error={err?.errors?.name} hint="…" mono trailing={…} />` |
 | `Textarea` | `<Textarea label="Notes" value={v} onChange={setV} rows={4} />` |
 | `Select` | `<Select label="Storage" value={v} onChange={setV} options={[{value:"local",label:"local"}]} />`; `compact` for toolbars (36 px to look at, 44 px+ to touch: the wrapping `label`'s padding is the hit band, a native `select` cannot carry a `before:` layer) |

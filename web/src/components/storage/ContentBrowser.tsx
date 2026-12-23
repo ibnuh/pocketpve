@@ -268,7 +268,7 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
       ) : (
         <>
           {counts.length > 1 && (
-            <div className="no-scrollbar -mx-gutter mb-2.5 flex gap-2 overflow-x-auto px-gutter py-0.5">
+            <div className="no-scrollbar -mx-gutter -mt-0.5 mb-2 flex gap-2 overflow-x-auto px-gutter py-1">
               <Chip selected={active === ""} count={all.length} onClick={() => setC("")}>
                 All
               </Chip>

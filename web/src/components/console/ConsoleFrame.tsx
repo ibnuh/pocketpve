@@ -210,7 +210,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
 
   return (
     <>
-      <div
+      <main
         className="fixed z-20 flex flex-col overflow-hidden bg-bg"
         style={{ top: area.top, left: area.left, width: area.width, height: area.height }}
         data-keyboard={area.keyboardOpen ? "open" : "closed"}
@@ -256,7 +256,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
             {bar(area)}
           </div>
         )}
-      </div>
+      </main>
       {canSwitch && (
         <BottomSheet
           pad="none"

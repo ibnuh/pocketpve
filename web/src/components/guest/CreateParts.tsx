@@ -86,7 +86,7 @@ export function PresetStrip({
                     ))
                   : p.spec}
               </span>
-              {p.note && <span className="num text-2xs leading-tight text-fg-3">{p.note}</span>}
+              {p.note && <span className="num text-2xs leading-tight text-fg-2">{p.note}</span>}
             </button>
           );
         })}
@@ -326,7 +326,7 @@ export function FormJumpStrip({ sections }: { sections: readonly JumpSection[] }
             aria-current={active ? "location" : undefined}
             onClick={() => jumpTo(s.id)}
             className={cx(
-              "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors before:absolute before:-inset-y-1 before:inset-x-0",
+              "tap-area inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors",
               active
                 ? "border-accent bg-accent-soft text-accent"
                 : s.status === "error"

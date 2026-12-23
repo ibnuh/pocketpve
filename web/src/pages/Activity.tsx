@@ -268,7 +268,7 @@ export default function Activity() {
               />
             )}
           </div>
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter">
+          <div className="no-scrollbar -my-1 flex items-center gap-2 overflow-x-auto px-gutter py-1">
             <Chip selected={!kind} onClick={() => setParam("kind", undefined)}>
               All
             </Chip>

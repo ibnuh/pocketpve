@@ -1,6 +1,6 @@
 import { Check, ChevronDown, Download, HardDrive, PackageOpen, TrendingUp, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { TF_VALUES, TIMEFRAMES } from "../components/node/timeframes.ts";
 import { useUrlParam } from "../components/node/url.ts";
 import { ContentBrowser } from "../components/storage/ContentBrowser.tsx";
@@ -34,7 +34,7 @@ import {
 
 const SERIES = [
   { label: "Used", color: 1 as const, fill: true },
-  { label: "Total", color: 4 as const },
+  { label: "Total", color: 4 as const, limit: true },
 ];
 const PROJECTED = [...SERIES, { label: "Forecast", color: 2 as const, dash: true }];
 /** Timeframes long enough for a projection, and how far it runs (share of the shown span). */
@@ -131,7 +131,7 @@ export default function StorageDetail() {
             onClick={() => setSwitching(true)}
             aria-label={`${titleText}. Switch storage`}
             aria-haspopup="dialog"
-            className="pressable relative -my-1 inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-control py-1 text-left before:absolute before:-inset-x-1 before:-inset-y-2"
+            className="pressable tap-area -my-1 inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-control py-1 text-left"
           >
             <span className="truncate">{titleText}</span>
             <ChevronDown size={18} strokeWidth={2.5} className="-ml-0.5 shrink-0 text-fg-2" aria-hidden />
@@ -142,16 +142,7 @@ export default function StorageDetail() {
       }
       subtitle={
         st ? (
-          <>
-            {st.type ?? "storage"} on{" "}
-            {node ? (
-              <Link to="/node" className="font-medium text-accent hover:underline">
-                {node}
-              </Link>
-            ) : (
-              "node"
-            )}
-          </>
+          `${st.type ?? "storage"} on ${node ?? "node"}`
         ) : undefined
       }
     >

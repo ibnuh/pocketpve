@@ -66,9 +66,9 @@ export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, t
         <div className={cx("mx-auto flex h-header items-center gap-1", column, back ? (inSidebar ? "pl-1 desk:pl-8" : "pl-1 desk:pl-5") : "pl-gutter desk:pl-8", "pr-1 desk:pr-6")}>
           {back && <IconButton label="Back" icon={<ChevronLeft size={24} />} onClick={goBack} {...(inSidebar ? { className: "desk:hidden" } : {})} />}
           <div className="min-w-0 flex-1 py-1">
-            <h1 className="truncate text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
+            <h1 className="truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
             {(section || subtitle) && (
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-tight text-fg-2">
+              <div className={cx("mt-0.5 flex min-w-0 items-center text-xs leading-tight text-fg-2", section === pathname ? "gap-1.5" : "gap-1")}>
                 {section && <HostScope menu={pathname === section} />}
                 {subtitle && <div className="min-w-0 truncate">{subtitle}</div>}
               </div>

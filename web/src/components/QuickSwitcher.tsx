@@ -51,7 +51,7 @@ import { defaultEntries, groupEntries, searchEntries } from "../lib/quick-search
 import type { QuickGroup, Searchable } from "../lib/quick-search.ts";
 import { setTheme, useAppearance } from "../lib/theme.ts";
 import { toast } from "../lib/toast.ts";
-import { useHosts } from "./HostSwitcher.tsx";
+import { useAllHostsView, useHosts } from "./HostSwitcher.tsx";
 import { BottomSheet, ConfirmSheet, StatusDot } from "./ui/index.ts";
 
 interface EntryBadge {
@@ -169,6 +169,7 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
   const appearance = useAppearance();
   const hostId = useHostId();
   const { hosts, current, choose } = useHosts();
+  const allHosts = useAllHostsView();
   if (!me) return { entries: [], loading: true };
   const data = resources.data ?? [];
   const cluster = data.filter(isNode).length > 1;
@@ -327,11 +328,12 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
   });
 
   const others = hosts
-    .filter((h) => h.id !== current?.id)
+    // On All hosts no host is open yet, so the last used one is a place to go as well.
+    .filter((h) => allHosts || h.id !== current?.id)
     .map((h): Entry => ({
       key: `host:${h.id}`,
       group: "host",
-      label: `Switch to ${h.name}`,
+      label: `${allHosts ? "Open" : "Switch to"} ${h.name}`,
       names: [`Switch to ${h.name}`, h.name],
       icon: icon(ArrowRightLeft),
       run: () => choose(h.id),

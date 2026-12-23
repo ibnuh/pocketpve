@@ -214,7 +214,7 @@ export function HostSwitcher({ leading, compact }: { leading?: ReactNode; compac
 }
 
 const PILL =
-  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0";
+  "tap-area inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors";
 const pillClass = (selected: boolean) =>
   cx(PILL, selected ? "border-transparent bg-fg text-bg" : "border-line bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg");
 
@@ -239,7 +239,7 @@ export function HostBar({ allHosts }: { allHosts?: boolean }) {
   const inline = hosts.length <= MAX_INLINE_HOSTS;
 
   return (
-    <nav aria-label="Hosts" className="no-scrollbar relative flex items-center gap-1.5 overflow-x-auto px-gutter pb-2 pt-0.5 desk:hidden">
+    <nav aria-label="Hosts" className="no-scrollbar relative -mt-1 flex items-center gap-1.5 overflow-x-auto px-gutter pb-2 pt-1.5 desk:hidden">
       <button type="button" aria-current={allHosts ? "page" : undefined} onClick={openAllHosts} className={pillClass(!!allHosts)}>
         <LayoutGrid size={14} aria-hidden />
         All
@@ -287,7 +287,13 @@ export function HostScope({ menu }: { menu: boolean }) {
   const [open, setOpen] = useState(false);
   const overview = useOverview({ enabled: hosts.length > 1, interval: false }).data;
   if (hosts.length < 2 || !current) return null;
-  if (!menu) return <span className="max-w-[40%] shrink-0 truncate font-medium text-fg">{current.name}</span>;
+  if (!menu)
+    return (
+      <span className="flex max-w-[40%] shrink-0 items-center gap-1">
+        <span className="truncate">{current.name}</span>
+        <span aria-hidden>·</span>
+      </span>
+    );
   const summary = overview?.hosts.find((h) => h.id === current.id);
   return (
     <>

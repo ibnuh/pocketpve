@@ -32,9 +32,9 @@ export function useRunningTaskCount(): number {
 /** The empty side panel of Sidebar.tsx, also shown while that chunk loads. */
 export function SidebarFrame({ children }: { children?: ReactNode }) {
   return (
-    <div className="fixed inset-y-0 left-0 z-40 flex w-[calc(var(--rail)+var(--sal))] flex-col border-r border-line bg-surface pb-sab pl-[var(--sal)] pt-sat">
+    <aside aria-label="Sidebar" className="fixed inset-y-0 left-0 z-40 flex w-[calc(var(--rail)+var(--sal))] flex-col border-r border-line bg-surface pb-sab pl-[var(--sal)] pt-sat">
       {children}
-    </div>
+    </aside>
   );
 }
 

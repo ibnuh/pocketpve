@@ -18,13 +18,13 @@ const LANDING_URL = "../";
 /** Thin strip above every screen: says this is the demo, links to its explanation. */
 export function DemoStrip() {
   return (
-    <div className="border-b border-line bg-accent-soft pt-sat desk:pl-[var(--rail)]">
+    <div role="region" aria-label="Demo" className="border-b border-line bg-accent-soft pt-sat desk:pl-[var(--rail)]">
       <div className="mx-auto flex max-w-page items-center gap-2 px-gutter py-1.5 text-13 desk:max-w-desk desk:px-8">
         <span className="rounded-chip bg-accent px-1.5 py-0.5 text-2xs font-semibold uppercase tracking-wide text-accent-fg" data-testid="demo-badge">
           Demo
         </span>
         <span className="min-w-0 flex-1 truncate text-fg-2">Simulated data, all in your browser</span>
-        <Link to="/settings" className="shrink-0 font-medium text-accent">
+        <Link to="/settings" className="tap-area shrink-0 font-medium text-accent">
           About
         </Link>
       </div>

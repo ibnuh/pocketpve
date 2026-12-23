@@ -22,12 +22,12 @@ import { BottomSheet, Card, KeyValue, ListRow, Skeleton, StatusBadge, TONE_SOFT 
 import { Notice } from "../guest/shared.tsx";
 
 /** ACCEPT / DROP / REJECT (or a group name) as a coloured word: never colour alone. */
-export function ActionBadge({ action, className }: { action: string; className?: string }) {
+export function ActionBadge({ action, muted, className }: { action: string; /** Grey: a rule that is off. */ muted?: boolean; className?: string }) {
   return (
     <span
       className={cx(
         "inline-flex h-5 shrink-0 items-center rounded-chip px-1.5 text-2xs font-semibold tracking-wide",
-        TONE_SOFT[actionTone(action)],
+        TONE_SOFT[muted ? "off" : actionTone(action)],
         className,
       )}
     >
@@ -62,20 +62,20 @@ function RuleRow({ r, onOpen }: { r: FirewallRule; onOpen?: (r: FirewallRule) =>
       onClick={onOpen ? () => onOpen(r) : undefined}
       align="start"
       leading={
-        <span className={cx("mt-0.5 w-11 shrink-0 font-mono text-2xs leading-5 text-fg-2", !enabled && "opacity-55")}>
+        <span className={cx("mt-0.5 w-11 shrink-0 font-mono text-2xs leading-5", enabled ? "text-fg-2" : "text-fg-3")}>
           <span className="num block text-fg-3">#{r.pos}</span>
           {group ? "" : ruleDirection(r.type)}
         </span>
       }
       title={
-        <span className={cx("flex min-w-0 items-center gap-2", !enabled && "opacity-55")}>
-          <ActionBadge action={group ? "GROUP" : r.action} />
+        <span className={cx("flex min-w-0 items-center gap-2", !enabled && "text-fg-3")}>
+          <ActionBadge action={group ? "GROUP" : r.action} muted={!enabled} />
           <span className={cx("truncate", group ? "font-medium" : "font-mono text-14", !enabled && "line-through decoration-fg-3")}>
             {group ? r.action : ruleMatch(r)}
           </span>
         </span>
       }
-      subtitle={sub ? <span className={cx(!enabled && "opacity-55")}>{sub}</span> : undefined}
+      subtitle={sub ? <span className={cx(!enabled && "text-fg-3")}>{sub}</span> : undefined}
       trailing={enabled ? undefined : <span className="text-13 text-fg-2">off</span>}
       chevron={!!onOpen}
     />

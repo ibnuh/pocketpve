@@ -55,7 +55,11 @@ describe("needsAttention", () => {
       generatedAt: 0,
       hosts: [up("a", { name: "lab", alerts: { open: 3, critical: 0, items: [alert("rebootRequired", "lab needs a reboot"), alert("unreachable", "lab is unreachable"), alert("guestStopped", "lab stopped unexpectedly")] } })],
     });
-    expect(items.map((i) => [i.title, i.since])).toEqual([["Needs a reboot", 5], ["Unreachable", 5], ["lab stopped unexpectedly", 5]]);
+    expect(items.map((i) => [i.title, i.since, i.namesHost])).toEqual([
+      ["lab needs a reboot", 5, true],
+      ["lab is unreachable", 5, true],
+      ["lab stopped unexpectedly", 5, false],
+    ]);
   });
   it("is empty without data", () => {
     expect(needsAttention(undefined)).toEqual([]);

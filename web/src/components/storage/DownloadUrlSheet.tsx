@@ -213,7 +213,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
         {content === "iso" && (
           <div>
             <div className="mb-1.5 text-13 font-medium text-fg-2">Common images</div>
-            <div className="no-scrollbar -mx-gutter flex gap-2 overflow-x-auto px-gutter py-0.5">
+            <div className="no-scrollbar -mx-gutter -my-0.5 flex gap-2 overflow-x-auto px-gutter py-1">
               {ISO_PRESETS.map((p) => (
                 <Chip key={p.id} selected={preset?.id === p.id} onClick={() => pickPreset(p)}>
                   {p.name}

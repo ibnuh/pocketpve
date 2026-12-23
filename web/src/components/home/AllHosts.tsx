@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatPercent, formatRelative, ratio } from "../../lib/format.ts";
-import { alertTitle, hostCardViews, needsAttention, setHomeView, useOverview, type HostCardView, type Usage } from "../../lib/overview.ts";
+import { alertTitle, hostCardViews, needsAttention, setHomeView, useOverview, type AttentionItem, type HostCardView, type Usage } from "../../lib/overview.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { switchHost } from "../../lib/switch-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
@@ -205,6 +205,10 @@ export function HostCards() {
   );
 }
 
+/** The host, unless the title starts with it, and the age. */
+const attentionMeta = (i: AttentionItem, now: number): string =>
+  [(!i.namesHost || !i.since) && i.hostName, i.since && formatRelative(i.since, now)].filter(Boolean).join(" · ");
+
 export function NeedsAttention() {
   const navigate = useNavigate();
   // The rows themselves: a poll that only moves gauges or guest usage leaves them equal, and
@@ -225,7 +229,7 @@ export function NeedsAttention() {
               key={i.key}
               leading={<StatusDot tone={i.severity === "critical" ? "err" : "warn"} status={i.severity} />}
               title={i.title}
-              subtitle={<span className="num">{i.since ? `${i.hostName} · ${formatRelative(i.since, now)}` : i.hostName}</span>}
+              subtitle={<span className="num">{attentionMeta(i, now)}</span>}
               chevron
               onClick={() => openAlertUrl(i.url, (path) => void navigate(path))}
             />

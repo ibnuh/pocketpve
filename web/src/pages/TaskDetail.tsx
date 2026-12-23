@@ -90,7 +90,7 @@ export default function TaskDetail() {
                   info.vmid !== undefined && {
                     label: "Guest",
                     value: info.guestPath ? (
-                      <Link to={info.guestPath} className="font-medium text-accent">
+                      <Link to={info.guestPath} className="tap-area font-medium text-accent">
                         {info.guest?.name?.trim() ? `${info.guest.name.trim()} · ${info.guestLabel}` : info.guestLabel}
                       </Link>
                     ) : (

@@ -495,9 +495,9 @@ function BackupJobs() {
                   <dt className="text-fg-2">Next run</dt>
                   <dd className="text-right">{on ? formatDateTime(j["next-run"]) : "never (disabled)"}</dd>
                   <dt className="text-fg-2">Storage</dt>
-                  <dd className="min-w-0 truncate text-right">
+                  <dd className="min-w-0 break-words text-right">
                     {j.storage ? (
-                      <Link to={`/storage/${encodeURIComponent(j.storage)}`} className="font-medium text-accent">
+                      <Link to={`/storage/${encodeURIComponent(j.storage)}`} className="tap-area font-medium text-accent">
                         {j.storage}
                       </Link>
                     ) : (

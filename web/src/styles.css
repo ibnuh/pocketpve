@@ -51,19 +51,21 @@
   --color-fg-3: var(--fg-3);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
-  --color-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  /* Tints are mixed into the card colour, not see-through: text on a tint then keeps the same
+     contrast on a card, a selected row or the page itself. */
+  --color-accent-soft: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --color-ok: var(--ok);
-  --color-ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+  --color-ok-soft: color-mix(in srgb, var(--ok) 14%, var(--surface));
   --color-warn: var(--warn);
-  --color-warn-soft: color-mix(in srgb, var(--warn) 15%, transparent);
+  --color-warn-soft: color-mix(in srgb, var(--warn) 15%, var(--surface));
   --color-serious: var(--serious);
   --color-err: var(--err);
   --color-err-solid: var(--err-solid);
-  --color-err-soft: color-mix(in srgb, var(--err) 14%, transparent);
+  --color-err-soft: color-mix(in srgb, var(--err) 14%, var(--surface));
   --color-paused: var(--paused);
-  --color-paused-soft: color-mix(in srgb, var(--paused) 15%, transparent);
+  --color-paused-soft: color-mix(in srgb, var(--paused) 15%, var(--surface));
   --color-off: var(--off);
-  --color-off-soft: color-mix(in srgb, var(--off) 15%, transparent);
+  --color-off-soft: color-mix(in srgb, var(--off) 15%, var(--surface));
   --color-track: var(--track);
   --color-scrim: var(--scrim);
 
@@ -258,6 +260,21 @@
     .pressable-tile:active:not(:disabled) {
       transform: scale(0.992);
     }
+  }
+  /* A control smaller than 44 px to look at but not to touch: the layer grows the tap area
+     around its centre without moving anything. A scrolling row clips it, so give that row
+     the missing height as padding (`-my-1 py-1` around 36 px chips). */
+  .tap-area {
+    position: relative;
+  }
+  .tap-area::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--spacing-touch));
+    height: max(100%, var(--spacing-touch));
+    translate: -50% -50%;
   }
   .no-callout {
     -webkit-touch-callout: none;
