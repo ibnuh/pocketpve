@@ -427,21 +427,24 @@ export function LogViewer({ log, running, filename = "task-log.txt" }: LogViewer
         className="sticky top-[calc(var(--spacing-header)+var(--sat))] z-20 border-b border-line bg-bg/90 backdrop-blur-md"
       >
         <div className="flex h-11 items-center gap-0.5 pl-gutter pr-1">
-          <h2 className="min-w-0 flex-1 truncate text-14 font-semibold text-fg">
+          {/* Two lines on a phone: beside five 44 px buttons one line is cut off. */}
+          <h2 className="flex min-w-0 flex-1 flex-col text-14 font-semibold leading-tight text-fg sm:flex-row sm:items-baseline sm:gap-2">
             Log
-            <span className="num ml-2 font-medium normal-case tracking-normal text-fg-3">
-              {log.loading ? "loading…" : `${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`}
-              {log.capped ? "+" : ""}
-            </span>
-            {log.tailing && running && (
-              <span className="ml-2 inline-flex items-center gap-1.5 normal-case tracking-normal text-accent" role="status">
-                <span className="relative flex size-2" aria-hidden>
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
-                  <span className="relative inline-flex size-2 rounded-full bg-accent" />
-                </span>
-                live
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <span className="num text-xs font-medium text-fg-3 sm:text-14">
+                {log.loading ? "loading…" : `${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`}
+                {log.capped ? "+" : ""}
               </span>
-            )}
+              {log.tailing && running && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-accent sm:text-14" role="status">
+                  <span className="relative flex size-2" aria-hidden>
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
+                    <span className="relative inline-flex size-2 rounded-full bg-accent" />
+                  </span>
+                  live
+                </span>
+              )}
+            </span>
           </h2>
           <button
             type="button"

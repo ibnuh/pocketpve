@@ -1,4 +1,4 @@
-import { AlarmClock, AlarmClockOff, BellOff, BellRing, Check, CheckCheck, ChevronDown, ChevronLeft, CircleCheck, EllipsisVertical, ExternalLink, Settings as SettingsIcon, Undo2, X } from "lucide-react";
+import { AlarmClock, AlarmClockOff, BellOff, BellRing, Check, CheckCheck, ChevronDown, ChevronLeft, CircleCheck, EllipsisVertical, ExternalLink, OctagonAlert, Settings as SettingsIcon, TriangleAlert, Undo2, X } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
@@ -8,21 +8,29 @@ import { cx } from "../lib/cx.ts";
 import { formatRelative, formatTimeLeft } from "../lib/format.ts";
 import { useLongPress, useNow } from "../lib/hooks.ts";
 import { toast } from "../lib/toast.ts";
-import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, ListRow, Page, Section, Select, SheetAction, SkeletonRows, StatusBadge, StatusDot } from "../components/ui/index.ts";
+import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, ListRow, Page, Section, Select, SheetAction, SkeletonRows } from "../components/ui/index.ts";
 
 type SeverityFilter = "all" | "critical" | "warning";
 
 const untilLabel = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+/** The age of the alert, or what was done with it. The host goes in front of this. */
 function timeLine(a: Alert, now: number): string {
   if (a.resolvedAt !== null) {
     const how = a.closedBy === "dismissed" ? "dismissed" : a.closedBy === "muted" ? "muted" : "resolved";
-    return `${how} ${formatRelative(a.resolvedAt, now)} · opened ${formatRelative(a.firstSeen, now)}`;
+    return `${how} ${formatRelative(a.resolvedAt, now)}`;
   }
-  if (a.snoozedUntil !== null && a.snoozedUntil > now) return `snoozed, ${formatTimeLeft(a.snoozedUntil, now)} left · since ${formatRelative(a.firstSeen, now)}`;
-  if (a.ackedAt !== null) return `acknowledged ${formatRelative(a.ackedAt, now)} · since ${formatRelative(a.firstSeen, now)}`;
-  return `since ${formatRelative(a.firstSeen, now)}`;
+  if (a.snoozedUntil !== null && a.snoozedUntil > now) return `snoozed, ${formatTimeLeft(a.snoozedUntil, now)} left`;
+  if (a.ackedAt !== null) return `acknowledged ${formatRelative(a.ackedAt, now)}`;
+  return formatRelative(a.firstSeen, now);
+}
+
+/** Severity by shape (octagon, triangle, check), coloured only while it needs attention. */
+function SeverityIcon({ alert, open, quiet }: { alert: Alert; open: boolean; quiet: boolean }) {
+  const Icon = !open ? CircleCheck : alert.severity === "critical" ? OctagonAlert : TriangleAlert;
+  const colour = !open || quiet ? "text-fg-3" : alert.severity === "critical" ? "text-err" : "text-warn";
+  return <Icon size={16} className={cx("mt-0.5 shrink-0", colour)} role="img" aria-label={open ? alert.severity : "resolved"} />;
 }
 
 const DONE: Record<AlertAction["type"], string> = {
@@ -87,13 +95,11 @@ function useRunAlertAction() {
 function QuickPill({
   label,
   ariaLabel,
-  icon,
   disabled,
   onClick,
 }: {
   label: string;
   ariaLabel: string;
-  icon: ReactNode;
   disabled?: boolean;
   onClick: () => void;
 }) {
@@ -106,10 +112,9 @@ function QuickPill({
         e.stopPropagation();
         onClick();
       }}
-      className="pressable relative inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-line bg-surface-2 px-2.5 text-xs font-medium text-fg-2 transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0 hover:bg-surface-3 hover:text-fg disabled:opacity-45"
+      className="pressable relative inline-flex h-8 min-w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2 px-2 text-xs font-medium text-fg-2 transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0 hover:bg-surface-3 hover:text-fg disabled:opacity-45"
     >
-      {icon}
-      <span>{label}</span>
+      {label}
     </button>
   );
 }
@@ -117,6 +122,7 @@ function QuickPill({
 function AlertRow({
   alert,
   now,
+  multiHost,
   showHost,
   busy,
   onMenu,
@@ -124,6 +130,9 @@ function AlertRow({
 }: {
   alert: Alert;
   now: number;
+  /** Buttons are named with their host, so two alike stay apart. */
+  multiHost: boolean;
+  /** The list mixes hosts: the row says which one. */
   showHost: boolean;
   busy?: boolean;
   onMenu?: (a: Alert) => void;
@@ -133,32 +142,28 @@ function AlertRow({
   const open = alert.resolvedAt === null;
   const quiet = alert.ackedAt !== null || (alert.snoozedUntil !== null && alert.snoozedUntil > now);
   const isActiveOpen = open && !quiet;
-  const tone = !open ? "off" : alert.severity === "critical" ? "err" : "warn";
   const longPress = useLongPress(() => onMenu?.(alert));
-  const title = showHost ? `${alert.hostName}: ${alert.title}` : alert.title;
+  const name = multiHost ? `${alert.hostName}: ${alert.title}` : alert.title;
 
   const quickPills =
     isActiveOpen && onQuickAction ? (
       <>
         <QuickPill
           label="Ack"
-          ariaLabel={`Acknowledge ${title}`}
-          icon={<Check size={13} aria-hidden />}
+          ariaLabel={`Acknowledge ${name}`}
           disabled={busy}
           onClick={() => onQuickAction(alert, { type: "ack" }, "It stays listed until it resolves.")}
         />
         <QuickPill
           label="Snooze 1h"
-          ariaLabel={`Snooze ${title} for 1 hour`}
-          icon={<AlarmClock size={13} aria-hidden />}
+          ariaLabel={`Snooze ${name} for 1 hour`}
           disabled={busy}
           onClick={() => onQuickAction(alert, { type: "snooze", duration: "1h" }, "For 1 hour")}
         />
         {alert.event && (
           <QuickPill
             label="Dismiss"
-            ariaLabel={`Dismiss ${title}`}
-            icon={<X size={13} aria-hidden />}
+            ariaLabel={`Dismiss ${name}`}
             disabled={busy}
             onClick={() => onQuickAction(alert, { type: "dismiss" })}
           />
@@ -167,20 +172,21 @@ function AlertRow({
     ) : null;
 
   const accentBorder = isActiveOpen ? (alert.severity === "critical" ? "border-l-2 border-l-err" : "border-l-2 border-l-warn") : undefined;
+  const meta = (
+    <span className="num text-xs text-fg-3">{[showHost && alert.hostName, timeLine(alert, now)].filter(Boolean).join(" · ")}</span>
+  );
 
   const row = (
     <ListRow
       align="start"
       className={quickPills ? undefined : accentBorder}
-      leading={<StatusDot tone={tone} status={open ? alert.severity : "resolved"} />}
-      title={<span className="line-clamp-2 whitespace-normal">{title}</span>}
+      leading={<SeverityIcon alert={alert} open={open} quiet={quiet} />}
+      title={<span className="line-clamp-2 whitespace-normal">{alert.title}</span>}
       subtitle={
         <>
-          <span className="block whitespace-normal">{alert.body}</span>
-          <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
-            {open && <StatusBadge tone={quiet ? "off" : tone} label={alert.severity} />}
-            <span className="num text-fg-3">{timeLine(alert, now)}</span>
-          </span>
+          <span className="block whitespace-normal [overflow-wrap:anywhere]">{alert.body}</span>
+          {/* On a phone the age shares the line with the quick actions, below the row. */}
+          <span className={cx("mt-0.5 block", quickPills && "max-sm:hidden")}>{meta}</span>
         </>
       }
       chevron={!onMenu}
@@ -192,7 +198,7 @@ function AlertRow({
               <div className="flex items-center gap-1.5">
                 {quickPills && <div className="hidden items-center gap-1.5 sm:flex">{quickPills}</div>}
                 <IconButton
-                  label={`Actions for ${title}`}
+                  label={`Actions for ${name}`}
                   icon={<EllipsisVertical size={20} />}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -211,8 +217,11 @@ function AlertRow({
   return (
     <div className={accentBorder}>
       {row}
-      <div className="flex flex-wrap items-center gap-1.5 pb-2.5 pl-[calc(var(--spacing-gutter)+22px)] pr-gutter sm:hidden">
-        {quickPills}
+      {/* Indented to the text above: gutter, 16 px icon, 12 px gap. gap-y keeps wrapped hit areas apart. */}
+      <div className="-mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-3 pb-2.5 pl-[calc(var(--spacing-gutter)+28px)] pr-gutter sm:hidden">
+        {meta}
+        {/* One group: when it does not fit beside the age, the buttons move down together. */}
+        <div className="ml-auto flex items-center gap-1">{quickPills}</div>
       </div>
     </div>
   );
@@ -307,7 +316,7 @@ function AlertActionSheet({
       open={!!alert}
       onClose={close}
       title={view === "snooze" ? "Snooze for" : a.title}
-      subtitle={view === "snooze" ? a.title : `${a.hostName} · ${a.severity}${snoozed ? ` · snoozed, ${formatTimeLeft(a.snoozedUntil, now)} left` : acked ? " · acknowledged" : ""}`}
+      subtitle={view === "snooze" ? a.title : `${a.hostName} · ${a.severity} · opened ${formatRelative(a.firstSeen, now)}${snoozed ? ` · snoozed, ${formatTimeLeft(a.snoozedUntil, now)} left` : acked ? " · acknowledged" : ""}`}
     >
       {view === "snooze" ? (
         <>
@@ -391,7 +400,7 @@ export default function Alerts() {
   // Never behind the data just loaded (an acknowledgement is not "in the future").
   const now = Math.max(useNow(15_000), q.dataUpdatedAt);
   const data = q.data;
-  const showHost = (data?.hosts?.length ?? 1) > 1;
+  const multiHost = (data?.hosts?.length ?? 1) > 1;
   const [menu, setMenu] = useState<Alert | undefined>();
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [host, setHost] = useState<string>("all");
@@ -406,7 +415,7 @@ export default function Alerts() {
   const allRecent = data?.recent ?? [];
 
   const hasAnyAlerts = allOpen.length + allSnoozed.length + allAcknowledged.length + allRecent.length > 0;
-  const activeHost = showHost && host !== "all" && (data?.hosts ?? []).some((h) => h.id === host) ? host : "all";
+  const activeHost = multiHost && host !== "all" && (data?.hosts ?? []).some((h) => h.id === host) ? host : "all";
   const isFiltered = severity !== "all" || activeHost !== "all";
 
   const { byHostAll, critCount, warnCount, open, snoozed, acknowledged, recent } = useMemo(() => {
@@ -428,6 +437,7 @@ export default function Alerts() {
     };
   }, [allOpen, allSnoozed, allAcknowledged, allRecent, activeHost, severity]);
 
+  const showHost = multiHost && activeHost === "all";
   const nextWake = snoozed.reduce<number | null>((m, a) => (a.snoozedUntil !== null && (m === null || a.snoozedUntil < m) ? a.snoozedUntil : m), null);
 
   const clearFilters = () => {
@@ -489,7 +499,7 @@ export default function Alerts() {
                 Warning
               </Chip>
             </div>
-            {showHost && (
+            {multiHost && (
               <div className="ml-auto">
                 <Select
                   compact
@@ -522,6 +532,7 @@ export default function Alerts() {
                 <Button
                   size="sm"
                   variant="ghost"
+                  className="font-normal! text-fg-2!"
                   loading={ackingAll}
                   icon={<CheckCheck size={16} aria-hidden />}
                   onClick={() => void acknowledgeAll()}
@@ -563,7 +574,7 @@ export default function Alerts() {
                     key={a.id}
                     alert={a}
                     now={now}
-                    showHost={showHost}
+                    multiHost={multiHost} showHost={showHost}
                     busy={busyId === a.id || ackingAll}
                     onMenu={setMenu}
                     onQuickAction={runAction}
@@ -575,29 +586,30 @@ export default function Alerts() {
           {snoozed.length > 0 && (
             <Group id="snoozed" title="Snoozed" count={snoozed.length} hint={nextWake !== null ? `next in ${formatTimeLeft(nextWake, now)}` : undefined}>
               {snoozed.map((a) => (
-                <AlertRow key={a.id} alert={a} now={now} showHost={showHost} onMenu={setMenu} />
+                <AlertRow key={a.id} alert={a} now={now} multiHost={multiHost} showHost={showHost} onMenu={setMenu} />
               ))}
             </Group>
           )}
           {acknowledged.length > 0 && (
             <Group id="acknowledged" title="Acknowledged" count={acknowledged.length}>
               {acknowledged.map((a) => (
-                <AlertRow key={a.id} alert={a} now={now} showHost={showHost} onMenu={setMenu} />
+                <AlertRow key={a.id} alert={a} now={now} multiHost={multiHost} showHost={showHost} onMenu={setMenu} />
               ))}
             </Group>
           )}
           <Section title="Recent">
             {recent.length === 0 ? (
-              <Card>
+              <Card pad="none">
                 <EmptyState
-                  icon={<BellRing size={22} />}
+                  compact
+                  icon={<BellRing size={18} aria-hidden />}
                   title={isFiltered && allRecent.length > 0 ? "No matching recent alerts" : "Nothing resolved this week"}
                 />
               </Card>
             ) : (
               <Card pad="none">
                 {recent.slice(0, 50).map((a) => (
-                  <AlertRow key={a.id} alert={a} now={now} showHost={showHost} />
+                  <AlertRow key={a.id} alert={a} now={now} multiHost={multiHost} showHost={showHost} />
                 ))}
               </Card>
             )}

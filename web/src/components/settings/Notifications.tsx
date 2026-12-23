@@ -381,8 +381,8 @@ function Muted() {
   if (!muted) return <Skeleton className="h-14 w-full" />;
   if (!muted.length)
     return (
-      <Card>
-        <EmptyState icon={<BellOff size={22} />} title="Nothing muted" description="Mute a guest, storage, disk or sensor from an alert's menu on the Alerts screen." />
+      <Card pad="none">
+        <EmptyState compact icon={<BellOff size={18} aria-hidden />} title="Nothing muted" description="Mute a guest, storage, disk or sensor from an alert's menu on the Alerts screen." />
       </Card>
     );
 

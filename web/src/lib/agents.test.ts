@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { RISKY_ACTIONS, mcpSnippets, parseGuestLimit } from "./agents.ts";
+import { RISKY_ACTIONS, approvalTimeLeft, mcpSnippets, parseGuestLimit } from "./agents.ts";
 
 describe("agents", () => {
+  it("says how long an approval still waits", () => {
+    expect(approvalTimeLeft(-1)).toBe("timing out");
+    expect(approvalTimeLeft(1000)).toBe("1 s left");
+    expect(approvalTimeLeft(59_000)).toBe("59 s left");
+    expect(approvalTimeLeft(61_000)).toBe("2 min left");
+    expect(approvalTimeLeft(720 * 60_000)).toBe("12 h left");
+    expect(approvalTimeLeft(3600_000)).toBe("1 h left");
+    expect(approvalTimeLeft(3660_000)).toBe("1 h 1 min left");
+    expect(approvalTimeLeft(48 * 3600_000)).toBe("2 d left");
+  });
   it("parses guest limits", () => {
     expect(parseGuestLimit("", " ")).toBeNull();
     expect(parseGuestLimit("104, 112", "agent-ok")).toEqual({ vmids: [104, 112], tags: ["agent-ok"] });
