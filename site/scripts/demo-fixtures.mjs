@@ -581,4 +581,5 @@ export const channels = () => ({
     channel("webhook", "Webhook", { secrets: { header: false, signingKey: false }, missing: ["url"] }),
   ],
   summary: { enabled: true, time: "08:00", channels: ["email"], lastDate: null, last: null },
+  ping: { enabled: true, lan: false, urlSet: true, target: "https://hc-ping.com", last: { at: ms() - 40_000, ok: true } },
 });

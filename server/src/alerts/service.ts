@@ -293,6 +293,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
     // Per host, in configuration order, so the pushes come out the same whichever host answers first.
     const notes: Tagged[][] = hosts.map(() => []);
     let changed = false;
+    let complete = true;
     await Promise.all(
       hosts.map(async (host, i) => {
         try {
@@ -306,12 +307,16 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
           for (const note of result.notifications) notes[i]!.push({ host, note, alert: byId(note.alertId) });
           for (const note of result.quietResolves ?? []) notes[i]!.push({ host, note, alert: byId(note.alertId), quiet: true });
         } catch (e) {
+          complete = false;
           console.error(`alerts: ${host.id}: check failed:`, e);
         }
       }),
     );
     if (changed) await store.save().catch((e: Error) => console.warn(`alerts: cannot save: ${e.message}`));
     deliver(notes.flat());
+    // The outage ping: only once a whole pass is through, so a hung or failing checker stops it.
+    // An unreachable Proxmox host is a result like any other, not a failure.
+    if (complete && !stopped) void notifier?.ping();
   }
 
   function check(): Promise<void> {

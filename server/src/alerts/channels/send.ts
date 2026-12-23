@@ -26,7 +26,7 @@ export const TIMEOUT_MS = 10_000;
 /** Retries after the first attempt, so at most 1 + 3 sends. */
 export const MAX_RETRIES = 3;
 export const BACKOFF_MS = [2_000, 6_000, 15_000];
-const USER_AGENT = "PocketPVE";
+export const USER_AGENT = "PocketPVE";
 
 export function linkFor(appUrl: string, path: string): string | null {
   if (!appUrl) return null;
@@ -41,10 +41,13 @@ export interface HttpRequest {
   url: string;
   /** The owner marked the target as on the LAN: http:// to a private address is allowed. */
   lan?: boolean;
-  method: "POST";
+  method: "GET" | "POST";
   headers: Record<string, string>;
-  body: string;
+  body?: string;
 }
+
+/** What the channels send. */
+export type PostRequest = HttpRequest & { method: "POST"; body: string };
 
 const NTFY_PRIORITY: Record<MessageKind, number> = { open: 4, escalate: 5, remind: 4, resolve: 2, test: 3, summary: 3, batch: 4 };
 const priorityOf = (m: Message, table: Record<MessageKind, number>) =>
@@ -58,7 +61,7 @@ function emojiTag(m: Message): string {
 }
 
 /** ntfy: JSON published to the server root (topic in the body), so titles with "…" or "·" need no header encoding. */
-export function buildNtfy(cfg: StoredChannel<"ntfy">, m: Message, link: string | null): HttpRequest {
+export function buildNtfy(cfg: StoredChannel<"ntfy">, m: Message, link: string | null): PostRequest {
   const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": USER_AGENT };
   if (cfg.auth === "token" && cfg.secrets.token) headers.Authorization = `Bearer ${cfg.secrets.token}`;
   if (cfg.auth === "basic" && cfg.secrets.password !== undefined)
@@ -77,7 +80,7 @@ export function buildNtfy(cfg: StoredChannel<"ntfy">, m: Message, link: string |
 const TELEGRAM_ICON: Record<string, string> = { critical: "\u{1F6A8}", warning: "⚠️", resolve: "✅", test: "\u{1F514}", summary: "\u{1F4CB}" };
 
 /** Telegram: plain text (no parse_mode), so nothing in a title needs escaping. */
-export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: string | null, api = "https://api.telegram.org"): HttpRequest {
+export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: string | null, api = "https://api.telegram.org"): PostRequest {
   const icon = m.kind === "resolve" || m.kind === "test" ? TELEGRAM_ICON[m.kind] : m.kind === "summary" ? TELEGRAM_ICON.summary : TELEGRAM_ICON[m.severity];
   const text = [`${icon} ${m.title}`, m.body, link].filter(Boolean).join("\n\n").slice(0, 4000);
   return {
@@ -91,7 +94,7 @@ export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: 
 const GOTIFY_PRIORITY: Record<MessageKind, number> = { open: 5, escalate: 8, remind: 5, resolve: 2, test: 4, summary: 4, batch: 5 };
 
 /** Gotify: the app token in `X-Gotify-Key` (never `?token=`, which ends up in logs). */
-export function buildGotify(cfg: StoredChannel<"gotify">, m: Message, link: string | null): HttpRequest {
+export function buildGotify(cfg: StoredChannel<"gotify">, m: Message, link: string | null): PostRequest {
   const body: Record<string, unknown> = { title: m.title, message: m.body || m.title, priority: priorityOf(m, GOTIFY_PRIORITY) };
   if (link) body.extras = { "client::notification": { click: { url: link } } };
   return {
@@ -120,7 +123,7 @@ export function webhookPayload(m: Message, link: string | null, now: number) {
 /** HMAC-SHA256 over `<timestamp>.<body>`, hex: what `X-PocketPVE-Signature: sha256=<hex>` carries. */
 export const signWebhook = (key: string, timestamp: string, body: string) => createHmac("sha256", key).update(`${timestamp}.${body}`).digest("hex");
 
-export function buildWebhook(cfg: StoredChannel<"webhook">, m: Message, link: string | null, now: number): HttpRequest {
+export function buildWebhook(cfg: StoredChannel<"webhook">, m: Message, link: string | null, now: number): PostRequest {
   const body = JSON.stringify(webhookPayload(m, link, now));
   const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": USER_AGENT, "X-PocketPVE-Event": m.kind };
   if (cfg.headerName && cfg.secrets.headerValue) headers[cfg.headerName] = cfg.secrets.headerValue;
@@ -209,7 +212,7 @@ export async function sendHttp(req: HttpRequest, fetchFn: Fetch, timeoutMs = TIM
     // redirect "manual": never followed, so secret headers never go to another host.
     res = await fetchFn(
       req.url,
-      { method: req.method, headers: req.headers, body: req.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) },
+      { method: req.method, headers: req.headers, ...(req.body === undefined ? {} : { body: req.body }), redirect: "manual", signal: AbortSignal.timeout(timeoutMs) },
       { lan: !!req.lan },
     );
   } catch (e) {
@@ -291,7 +294,7 @@ export const realSendDeps = (): SendDeps => ({
 /** One attempt on one channel. Throws DeliveryError. */
 export async function sendOnce(kind: ChannelKind, cfg: StoredChannel, m: Message, appUrl: string, deps: SendDeps): Promise<void> {
   const link = linkFor(appUrl, m.path);
-  let req: HttpRequest;
+  let req: PostRequest;
   switch (kind) {
     case "ntfy":
       req = buildNtfy(cfg as StoredChannel<"ntfy">, m, link);

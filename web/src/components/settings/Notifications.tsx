@@ -21,6 +21,7 @@ import {
 import { useInstallState } from "../../lib/install.ts";
 import { toast } from "../../lib/toast.ts";
 import { ChannelSettings } from "./Channels.tsx";
+import { PingSettings } from "./Ping.tsx";
 import { Button, Card, EmptyState, ErrorState, ListRow, Section, Select, Skeleton, Switch } from "../ui/index.ts";
 
 const Note = ({ tone = "warn", children }: { tone?: "warn" | "plain"; children: React.ReactNode }) => (
@@ -450,6 +451,9 @@ export function NotificationSettings() {
       </Section>
       <Section title="Alert rules">
         <Rules />
+      </Section>
+      <Section title="Outage ping">
+        <PingSettings />
       </Section>
       <Section title="Muted">
         <Muted />

@@ -625,11 +625,13 @@ server, often a relay on the same machine.
 
 | Route | Notes |
 |---|---|
-| `GET /api/alerts/channels` | `{ appUrl, channels: Channel[], summary: { enabled, time, channels, lastDate, last } }` |
+| `GET /api/alerts/channels` | `{ appUrl, channels: Channel[], summary: { enabled, time, channels, lastDate, last }, ping: { enabled, lan, urlSet, target, last } }` |
 | `PUT /api/alerts/channels` | `{ appUrl?, summary?: { enabled?, time?: "HH:MM", channels?: kind[] } }`. `appUrl` is the address phones open the app at; messages link to `appUrl + alert.url` (empty: no links). Answers the `GET` shape |
 | `PUT /api/alerts/channels/:kind` | Partial channel (`enabled`, `minSeverity`, `sendResolved`, fields, `secrets`). `400 { message, errors }` per field (`topic`, `secrets.botToken`); unknown fields are refused. Answers the `GET` shape |
 | `DELETE /api/alerts/channels/:kind` | Forgets the channel's settings and secrets (and takes it out of the summary) |
 | `POST /api/alerts/channels/:kind/test` | One attempt, no retries, also while the channel is off. `{ ok: true, view }`; `502 { message: "failed: HTTP 401" }`; `409` while fields are missing; `429` for a second test of the same channel within 5 s, or more than 10 tests (summary included) in 10 minutes |
+| `PUT /api/alerts/ping` | `{ enabled?, lan?, url?: string \| null }`, the [outage ping](#outage-ping); `url: null` forgets it. `400 { message, errors }`. Answers the `GET /api/alerts/channels` shape |
+| `POST /api/alerts/ping/test` | One ping now, also while off. `{ ok: true, view }`; `502 { message: "failed: HTTP 404" }`; `409` without a URL; `429` as for channel tests |
 | `POST /api/alerts/summary/test` | Sends the daily summary now to its chosen channels that are complete (on or off). `{ sent, failed: { kind, detail }[], skipped, view }`; `502` when all failed, `409` with no channel, `429` as for channel tests |
 
 **Delivery.** Every notification the checker makes goes to each enabled channel whose
@@ -679,7 +681,19 @@ count, backups (`vzdump`) that failed in the last 24 h, storages whose forecast 
 100 % within 14 days, and open SMART alerts (also acknowledged or snoozed ones). It is
 built from the checker's state and the forecast cache: it reads nothing from Proxmox.
 
-**Activity log.** `channel.update` (with `channel` and `changed`: the names of the fields
+#### Outage ping
+
+A "dead man's switch" for when the server or its host dies: a URL of a monitor that runs
+elsewhere (healthchecks.io, an Uptime Kuma push monitor), requested with `GET` after every
+completed alert check, so about once a minute. The monitor alerts when the pings stop. A
+check that hangs or fails inside sends none; a Proxmox host that does not answer does not stop
+them, and they need no rule or channel to be on. Never two at once; 10 s timeout; the channel
+egress rules above (`http://` only with `lan`, redirects not followed). The URL is stored with
+the channel secrets and never sent back: `urlSet`, and `target` (scheme and host only). A
+failing ping is logged when it starts and when it recovers, and sends no notification.
+`last` is `{ at, ok, detail?, test? }`.
+
+**Activity log.** `settings.ping` (changed field names), `ping.test`, `channel.update` (with `channel` and `changed`: the names of the fields
 and secrets that changed, never a value), `channel.remove`, `channel.test` (failed tests
 with the fixed-form detail), `settings.notify` (`appUrl`, `summary`) and `summary.test`, all
 of kind `settings`.

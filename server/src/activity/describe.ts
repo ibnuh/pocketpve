@@ -306,6 +306,10 @@ function summariseCore(e: ActivityEvent): string {
     }
     case "settings.notify":
       return done(e, ["change notification settings", "Changed notification settings"], "", f.changed ? ` (${String(f.changed)})` : "");
+    case "settings.ping":
+      return done(e, ["change the outage ping", "Changed the outage ping"], "", f.changed ? ` (${String(f.changed)})` : "");
+    case "ping.test":
+      return done(e, ["send a test outage ping", "Sent a test outage ping"], "");
     case "summary.test":
       return done(e, ["send a test daily summary", "Sent a test daily summary"], "");
     case "wol.send":
