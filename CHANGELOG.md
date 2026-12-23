@@ -43,6 +43,9 @@ on your network holds the API token and serves an installable app.
   with each failed guest. Backup jobs can be created, edited, enabled or disabled, run now
   and deleted, with schedule presets, the next runs in words and retention. Jobs that
   include a protected guest must use snapshot mode and keep its backups.
+- "Test this backup": the server restores it to a temporary guest without network, starts
+  it, checks that it stays up (and that the guest agent answers, when the VM has one), then
+  stops and deletes it. The result shows on the backup and on the guest's row in Backups.
 - Backup alerts: a guest not backed up in N days (default 2), only backups on a failing
   disk, and a failed job's run count in a row.
 - Guest firewall editing: rules (add, edit, move, delete, with macros, aliases and IP

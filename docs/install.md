@@ -321,6 +321,7 @@ Things to know:
 - **`/data`** (`DATA_DIR` in the image) is where the server keeps its state:
   `alerts.json` (alerts, push subscriptions, the VAPID key pair), `channels.json`
   (notification channels), `auth.json` (passkeys, TOTP), `agents.json` (agent API tokens),
+  `restore-tests.json` (backup tests),
   `temps.json` (temperature history) and `activity.jsonl` (the activity log); see [the data directory](#backing-up-data_dir).
   It also holds your optional files: the hosts file (`HOSTS_FILE=/data/hosts.json`), the CA
   certificate (`PVE_CA_FILE=/data/pve-root-ca.pem`) and the SSH key and `known_hosts` for

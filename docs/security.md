@@ -25,6 +25,15 @@ This page describes how PocketPVE protects that access and what it expects from 
   pruning backup, and read-only mode also refuses reads that make the node connect to an
   address from the request. Network changes that would cut a host off its management
   address are refused.
+- **Restore tests** start a copy of a real machine and delete it again, so they fail closed.
+  After the restore (never with `start` or `force`) the config is cut down by an allowlist
+  before the start: only disks of the new id on the chosen storage stay; network devices, PCI,
+  USB and serial passthrough, bind and device mounts, ISOs, `args`, hook scripts and unknown
+  keys do not. What cannot be removed stops the test. The job stops and deletes only the guest
+  carrying its random marker, re-read just before, with `destroy-unreferenced-disks=0` and
+  `purge=0`; when in doubt it leaves the guest and says so. It goes through the same
+  `PROTECTED_VMIDS` and `READ_ONLY` guards as everything else, never changes the backup, and
+  agent tokens cannot use it.
 - **Agent tokens.** Shown once, stored as an HMAC (`DATA_DIR/agents.json`, mode 600), sent as
   `Authorization: Bearer` (exempt from the CSRF header). They go through every guard above,
   never reach consoles, shells, sign-in, security or token settings, and risky actions wait

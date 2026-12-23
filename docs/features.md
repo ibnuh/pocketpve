@@ -65,10 +65,34 @@ were not all exercised with a least-privilege token.
 | Backups screen (Storage › Backup coverage, also linked from Home and the node): per guest the last backup, its age, size and place, how many separate disks hold a copy, which job covers it and what it leaves out; guests with no recent backup or no job; backups of deleted guests; backup storages with the disk under them and its SMART state; recent runs with each failed guest | default token; the disks under a storage need `SSH_TARGET` |
 | Backup jobs: create, edit, enable or disable, run now and delete, with schedule presets, the next runs in words and retention; allow the `backup` content type on a storage | default token for jobs and run now (`Sys.Modify`, `VM.Backup`; jobs not with `--strict`); `Datastore.Allocate` to change a storage's content types |
 | Delete backups of deleted guests (typed confirmation; protected backups never) | `Datastore.Allocate` |
+| [Test this backup](#testing-a-backup): restore it to a temporary guest without network, start it, then delete it | `VM.Allocate`, `VM.Backup`, `VM.PowerMgmt`, `Datastore.AllocateSpace`, the `VM.Config.*` privileges (`Disk`, `CDROM`, `CPU`, `Memory`, `Network`, `Options`, `HWType`, `Cloudinit`), `SDN.Use` on the bridges the backup names; a writable `DATA_DIR` |
 | Backup alerts: a guest not backed up in N days, only backups on a failing disk, a job that failed several runs in a row | default token |
 
 A job that includes a protected guest must use snapshot mode and keep its backups
 (`remove=0`, no `prune-backups`); the server refuses it otherwise.
+
+### Testing a backup
+
+A backup that exists is not a backup that works. "Test this backup" (on a backup of a guest
+or of a storage, and "Test newest backup" on the Backups screen) restores it to a new guest,
+takes out its network devices and everything that reaches the host, starts it, watches it for
+60 s, stops it and deletes it. It runs on the server, one at a time per host, so the app can
+be closed. You pick the storage and see the temporary id and name, the space needed and the
+free memory first; with too little of either it does not start.
+
+"Passed" means the restore ended OK, the guest started and was still running after 60 s, and,
+for a VM with the guest agent enabled, that the agent answered within 5 minutes. Without an
+agent (and for containers) nothing inside the guest is checked, and the result says so.
+
+Limits:
+
+- A backup whose config cannot be made safe is deleted again without being started ("could
+  not be tested safely"): for example one with a disk that would belong to another guest.
+- Proxmox itself only lets `root@pam` (not a token) restore some configs, such as raw PCI or
+  USB devices or container bind mounts. Those report a failed restore.
+- A backup job set to all guests that runs during a test may back up the temporary guest too.
+- It uses CPU (capped at 2 cores), memory and disk on the node while it runs.
+- No schedule: each test is started by hand.
 
 ## Firewall
 
