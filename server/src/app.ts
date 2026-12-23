@@ -19,6 +19,7 @@ import { ctUpdateRoutes } from "./routes/ct-updates.ts";
 import { overviewRoutes } from "./routes/overview.ts";
 import { forecastRoutes } from "./routes/forecast.ts";
 import { backupRoutes } from "./routes/backups.ts";
+import { restoreTestRoutes } from "./routes/restore-tests.ts";
 import { pveRoutes } from "./routes/pve.ts";
 import { sensorRoutes } from "./routes/sensors.ts";
 import { wolRoutes } from "./routes/wol.ts";
@@ -172,6 +173,8 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
   app.route("/api/overview", overviewRoutes(deps));
   if (deps.forecasts) app.route("/api/forecast", forecastRoutes(deps.forecasts));
   if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups));
+  // Not on the agent allowlist (agents/service.ts), so no token reaches it.
+  if (deps.restoreTests) app.route("/api/backup-tests", restoreTestRoutes(deps.restoreTests));
   app.all("/api/*", (c) => fail(c, 404, "Not found"));
 
   app.all("*", serveSpa(deps.distDir));

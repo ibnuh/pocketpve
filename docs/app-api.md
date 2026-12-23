@@ -876,6 +876,35 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
 - `failStreak`: job runs in a row, newest first, that ended with an error.
 - `complete`: false when a backup storage could not be read (then ages and copies may be understated).
 
+## Backup tests
+
+`/api/backup-tests`, for the selected host: restore a backup to a temporary guest, start it,
+watch it, delete it ([what it checks](features.md#testing-a-backup)). Session only (agent
+tokens get 403); writes need the CSRF header like any other.
+
+- `GET /` answers `{ available, reason, active, leftovers, results, last }`. `active` is the
+  running test `{ id, node, type, volid, sourceVmid, sourceName, backupTime, storage, vmid,
+  name, phase, cancel, watchUntil?, ... }` with `phase` one of `restore`, `secure`, `start`,
+  `watch`, `stop`, `delete`; `leftovers` are tests whose temporary guest is still there
+  (`phase: "leftover"`, `leftover` says why). `results[]`, newest first and one per backup:
+  `{ volid, vmid, type, backupTime, at, outcome: "passed"|"failed"|"unsafe", message, ranSeconds, agent: "answered"|"silent"|"none"|"unchecked" }`.
+  `last` is how the newest test ended, `cancelled` included.
+- `GET /plan?node&volid[&storage]` reads the backup and the cluster and answers what a test
+  would do: `{ planId, blocked, type, vmid, name, storage, storages: { storage, avail, fits }[], spaceNeeded, memoryNeeded, memoryAvailable, memoryReserve, ... }`.
+  `planId` is null when `blocked` says why. A plan is kept for 15 minutes.
+- `POST /` `{ planId }` starts it (201). 409 when the plan is out of date (the id was taken,
+  or less space or memory is free), another test runs on the host, or it is blocked; 503
+  without a writable `DATA_DIR`.
+- `POST /:id/cancel` stops the test and cleans up. `POST /:id/retry` tries the cleanup of a
+  left-over guest again. `POST /:id/forget` drops the record and deletes nothing.
+
+The Proxmox calls of one test: `POST nodes/{node}/{qemu|lxc}` (restore with `unique=1`,
+`onboot=0` and the temporary name), `GET` then `PUT .../config`, `GET .../pending`,
+`POST .../status/start`, `GET .../status/current`, `POST .../agent/ping`,
+`POST .../status/stop`, `DELETE nodes/{node}/{type}/{vmid}?destroy-unreferenced-disks=0&purge=0`.
+State is written to `DATA_DIR/restore-tests.json` before each step; after a restart the server
+does not resume a test, it cleans up.
+
 ## Wake-on-LAN
 
 These name the host in the path, so they work on any host, not just the one in
