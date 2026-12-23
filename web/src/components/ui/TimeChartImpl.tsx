@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
+import { cx } from "../../lib/cx.ts";
+import { niceTicks } from "../../lib/chart-ticks.ts";
 import { DASH, binaryTicks, formatBytesTick } from "../../lib/format.ts";
 import { useColorKey } from "../../lib/theme.ts";
 import type { TimeChartProps } from "./TimeChart.tsx";
@@ -35,6 +37,10 @@ export default function TimeChartImpl({
   label,
   syncKey,
   showSummary = true,
+  title,
+  titleAs: Title = "h2",
+  note,
+  peaks,
 }: TimeChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | undefined>(undefined);
@@ -49,7 +55,7 @@ export default function TimeChartImpl({
   );
   const dataRef = useRef(data);
   dataRef.current = data;
-  const seriesKey = series.map((s) => `${s.label}:${s.color ?? ""}:${s.fill ? 1 : 0}:${s.dash ? 1 : 0}`).join("|");
+  const seriesKey = series.map((s) => `${s.label}:${s.color ?? ""}:${s.fill ? 1 : 0}:${s.dash ? 1 : 0}:${s.limit ? 1 : 0}`).join("|");
 
   // (Re)build when structure, theme or sync group changes; data updates go through setData below.
   useEffect(() => {
@@ -57,7 +63,11 @@ export default function TimeChartImpl({
     if (!el) return;
     const grid = cssVar("--line");
     const axis = cssVar("--fg-3");
-    const font = `11px ${cssVar("--font-sans") || "system-ui, sans-serif"}`;
+    // Canvas text does not inherit the app's text size.
+    const textScale = parseFloat(cssVar("--text-scale")) || 1;
+    const fontFamily = cssVar("--font-sans") || "system-ui, sans-serif";
+    const fontPx = 11 * textScale;
+    const font = `${fontPx}px ${fontFamily}`;
     const span = () => {
       const xs = dataRef.current[0];
       return xs.length > 1 ? (xs[xs.length - 1] ?? 0) - (xs[0] ?? 0) : 0;
@@ -71,10 +81,30 @@ export default function TimeChartImpl({
 
     const sync = syncKey ? getSync(syncKey) : undefined;
 
+    // Time labels are drawn by hand (see the draw hook): uPlot centres them on their tick, so
+    // the last one needs a wide empty margin or it is cut off.
+    let timeSplits: number[] = [];
+    const drawTimes = (u: uPlot) => {
+      const { ctx } = u;
+      const pr = uPlot.pxRatio;
+      ctx.save();
+      ctx.font = `${fontPx * pr}px ${fontFamily}`;
+      ctx.fillStyle = axis;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      for (const s of timeSplits) {
+        const text = span() > 2 * 86400 ? dayFmt.format(s * 1000) : timeFmt.format(s * 1000);
+        const half = ctx.measureText(text).width / 2;
+        const x = u.valToPos(s, "x", true);
+        ctx.fillText(text, Math.min(ctx.canvas.width - half, Math.max(half, x)), u.bbox.top + u.bbox.height + 5 * pr);
+      }
+      ctx.restore();
+    };
+
     const opts: uPlot.Options = {
       width: Math.max(120, el.clientWidth),
       height,
-      padding: [8, 28, 0, 0],
+      padding: [8, 6, 0, 0],
       legend: { show: false },
       cursor: {
         y: false,
@@ -86,8 +116,8 @@ export default function TimeChartImpl({
         x: { time: true },
         y: {
           range: (_u, _min, max) => {
-            if (yUnit) return [yMin, yMax ?? binaryTicks(max, maxTicks).max];
-            return [yMin, yMax ?? (max > yMin ? max * 1.1 : yMin + 1)];
+            if (yMax !== undefined) return [yMin, yMax];
+            return [yMin, yUnit ? binaryTicks(max, maxTicks).max : niceTicks(yMin, max, maxTicks).max];
           },
         },
       },
@@ -95,35 +125,34 @@ export default function TimeChartImpl({
         {
           stroke: axis,
           font,
-          size: 24,
+          size: Math.ceil(24 * textScale),
           gap: 4,
           grid: { show: false },
           ticks: { show: false },
           space: 84,
-          values: (_u, splits) =>
-            splits.map((s) => (span() > 2 * 86400 ? dayFmt.format(s * 1000) : timeFmt.format(s * 1000))),
+          values: (_u, splits) => {
+            timeSplits = splits;
+            return splits.map(() => "");
+          },
         },
         {
           stroke: axis,
           font,
           size: (_u, values) => {
             const longest = (values ?? []).reduce((m, v) => Math.max(m, v.length), 0);
-            return Math.max(36, longest * 6.5 + 10);
+            return Math.max(36, longest * 6.5 * textScale + 10);
           },
           gap: 6,
           grid: { stroke: grid, width: 1 },
           ticks: { show: false },
           space: 36,
-          ...(yUnit
-            ? {
-                splits: (_u: uPlot, _i: number, min: number, max: number) => {
-                  const { step } = binaryTicks(max, maxTicks);
-                  const out: number[] = [];
-                  for (let v = Math.ceil(min / step) * step; v <= max + step / 1e6; v += step) out.push(v);
-                  return out;
-                },
-              }
-            : {}),
+          splits: (_u: uPlot, _i: number, min: number, max: number) => {
+            if (!yUnit) return niceTicks(min, max, maxTicks).ticks;
+            const { step } = binaryTicks(max, maxTicks);
+            const out: number[] = [];
+            for (let v = Math.ceil(min / step) * step; v <= max + step / 1e6; v += step) out.push(v);
+            return out;
+          },
           values: (_u, splits) => splits.map((s) => tickLabel(s)),
         },
       ],
@@ -140,11 +169,14 @@ export default function TimeChartImpl({
           };
           if (s.fill) out.fill = `color-mix(in srgb, ${color} 14%, transparent)`;
           if (s.dash) out.dash = [6, 4];
+          // A constant limit is a reference line, not a measurement: thin, neutral, dashed.
+          if (s.limit) Object.assign(out, { stroke: axis, width: 1, dash: [4, 4] });
           return out;
         }),
       ],
       hooks: {
         setCursor: [(u) => setIdx(u.cursor.idx ?? null)],
+        draw: [drawTimes],
       },
     };
 
@@ -206,7 +238,7 @@ export default function TimeChartImpl({
   const stats = useMemo(
     () =>
       series.map((s, i) => {
-        if (s.dash) return null;
+        if (s.dash || s.limit) return null;
         const col = y[i];
         if (!col) return null;
         let sum = 0;
@@ -220,9 +252,9 @@ export default function TimeChartImpl({
             if (v > peak) peak = v;
           }
         }
-        return count > 0 ? { avg: sum / count, peak } : null;
+        return count > 0 ? { avg: sum / count, peak: peaks?.[i] ?? peak } : null;
       }),
-    [series, y],
+    [series, y, peaks],
   );
 
   const lastIdx = x.length - 1;
@@ -236,23 +268,32 @@ export default function TimeChartImpl({
   const at = idx !== null && idx >= 0 && idx <= lastIdx ? idx : latestIdx;
   const ts = x[at];
 
-  const measuredCount = series.filter((s) => !s.dash).length;
+  const measuredCount = series.filter((s) => !s.dash && !s.limit).length;
   const primaryIdx = stats.findIndex(Boolean);
   const primaryStat = primaryIdx >= 0 ? stats[primaryIdx] : null;
   const primarySeries = primaryIdx >= 0 ? series[primaryIdx] : undefined;
 
+  const scrubbed = idx === null || ts === undefined ? null : fullFmt.format(ts * 1000);
+  const summary = showSummary && primaryStat && (
+    <>
+      {measuredCount > 1 && primarySeries ? `${primarySeries.label} ` : ""}
+      avg {format(primaryStat.avg)} · peak {format(primaryStat.peak)}
+    </>
+  );
+  // While scrubbing, the time under the finger takes the place of the summary.
+  const aside = (
+    <span className={cx("num min-w-0 truncate text-2xs", title && "ml-auto text-right", scrubbed ? "font-medium text-fg-2" : "text-fg-3")}>{scrubbed ?? summary}</span>
+  );
+
   const seriesItems = series.map((s, i) => {
     const v = y[i]?.[at];
+    const color = s.limit ? "var(--fg-3)" : `var(--chart-${s.color ?? ((i % 4) + 1)})`;
     return (
       <span key={s.label} className="flex items-center gap-1.5">
-        {s.dash ? (
-          <span aria-hidden className="w-3 border-t-2 border-dashed" style={{ borderColor: `var(--chart-${s.color ?? ((i % 4) + 1)})` }} />
+        {s.dash || s.limit ? (
+          <span aria-hidden className={cx("w-3 border-dashed", s.limit ? "border-t" : "border-t-2")} style={{ borderColor: color }} />
         ) : (
-          <span
-            aria-hidden
-            className="h-0.5 w-3 rounded-full"
-            style={{ background: `var(--chart-${s.color ?? ((i % 4) + 1)})` }}
-          />
+          <span aria-hidden className="h-0.5 w-3 rounded-full" style={{ background: color }} />
         )}
         <span className="text-fg-2">{s.label}</span>
         <span className="num font-medium text-fg">
@@ -264,35 +305,21 @@ export default function TimeChartImpl({
 
   return (
     <figure aria-label={label} className="m-0">
-      {showSummary ? (
-        <figcaption className="mb-1.5 flex flex-col gap-0.5 text-xs">
-          <div className="flex min-h-5 flex-wrap items-center gap-x-3.5 gap-y-0.5">{seriesItems}</div>
-          <div className="flex min-h-4 items-center gap-x-2 text-2xs">
-            {idx === null ? (
-              <>
-                {primaryStat && (
-                  <span className="num truncate text-fg-3">
-                    {measuredCount > 1 && primarySeries ? `${primarySeries.label} ` : ""}
-                    avg {format(primaryStat.avg)} · peak {format(primaryStat.peak)}
-                  </span>
-                )}
-                <span className="num ml-auto shrink-0 text-fg-3">{ts === undefined ? "" : "latest"}</span>
-              </>
-            ) : (
-              <span className="num ml-auto shrink-0 font-medium text-fg-2">
-                {ts === undefined ? "" : fullFmt.format(ts * 1000)}
-              </span>
-            )}
+      <figcaption className="mb-1.5 flex flex-col gap-0.5 text-xs">
+        {title && (
+          <div className="flex min-h-5 flex-wrap items-baseline gap-x-2">
+            <Title className="text-sm font-semibold text-fg">{title}</Title>
+            {note && <span className="text-2xs text-fg-3">{note}</span>}
+            {aside}
           </div>
-        </figcaption>
-      ) : (
-        <figcaption className="mb-1 flex min-h-6 flex-wrap items-center gap-x-4 gap-y-0.5 text-xs">
+        )}
+        <div className="flex min-h-5 flex-wrap items-center gap-x-3 gap-y-0.5">
+          {/* Kept while scrubbing (hidden), so the legend does not move under the finger. */}
+          <span className={cx("text-fg-3", scrubbed && "invisible")}>Latest</span>
           {seriesItems}
-          <span className="num ml-auto text-fg-3">
-            {ts === undefined ? "" : idx === null ? "latest" : fullFmt.format(ts * 1000)}
-          </span>
-        </figcaption>
-      )}
+        </div>
+        {!title && <div className="flex min-h-4">{aside}</div>}
+      </figcaption>
       <div ref={host} style={{ height }} />
     </figure>
   );

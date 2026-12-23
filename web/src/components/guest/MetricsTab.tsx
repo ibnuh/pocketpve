@@ -36,9 +36,9 @@ const FIELDS = [
 
 interface ChartDef {
   title: string;
-  /** Unit note next to the title. */
-  unit: string;
-  fields: { key: (typeof FIELDS)[number]; label: string }[];
+  /** Said next to the title when the values alone do not. */
+  note?: string;
+  fields: { key: (typeof FIELDS)[number]; label: string; limit?: boolean }[];
   format: (v: number) => string;
   yUnit?: "bytes" | "bytes/s";
   yMax?: number;
@@ -47,13 +47,12 @@ interface ChartDef {
 }
 
 const CHARTS: ChartDef[] = [
-  { title: "CPU", unit: "of allocated cores", fields: [{ key: "cpu", label: "CPU" }], format: (v) => formatPercent(v, v > 0 && v < 0.01 ? 2 : undefined), fill: true },
+  { title: "CPU", note: "of allocated cores", fields: [{ key: "cpu", label: "CPU" }], format: (v) => formatPercent(v, v > 0 && v < 0.01 ? 2 : undefined), fill: true },
   {
     title: "Memory",
-    unit: "bytes",
     fields: [
       { key: "mem", label: "Used" },
-      { key: "maxmem", label: "Max" },
+      { key: "maxmem", label: "Max", limit: true },
       { key: "memhost", label: "On host" },
     ],
     format: (v) => formatBytes(v),
@@ -61,7 +60,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Network",
-    unit: "per second",
     fields: [
       { key: "netin", label: "In" },
       { key: "netout", label: "Out" },
@@ -71,7 +69,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Disk IO",
-    unit: "per second",
     fields: [
       { key: "diskread", label: "Read" },
       { key: "diskwrite", label: "Write" },
@@ -81,7 +78,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "CPU pressure",
-    unit: "% of time stalled",
     fields: [
       { key: "pressurecpusome", label: "Some" },
       { key: "pressurecpufull", label: "Full" },
@@ -91,7 +87,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "IO pressure",
-    unit: "% of time stalled",
     fields: [
       { key: "pressureiosome", label: "Some" },
       { key: "pressureiofull", label: "Full" },
@@ -101,7 +96,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Memory pressure",
-    unit: "% of time stalled",
     fields: [
       { key: "pressurememorysome", label: "Some" },
       { key: "pressurememoryfull", label: "Full" },
@@ -130,6 +124,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         label: f.label,
         color: ((i % 4) + 1) as 1 | 2 | 3 | 4,
         ...(def.fill && present.length === 1 ? { fill: true } : {}),
+        ...(f.limit ? { limit: true } : {}),
       }));
       return [{ def, x: s.x, y: present.map((f) => s.y[f.key] ?? []), series }];
     });
@@ -169,11 +164,9 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         <div className={cx("space-y-3 transition-opacity desk:grid desk:grid-cols-2 desk:gap-4 desk:space-y-0", q.isPlaceholderData && "opacity-60")}>
           {charts.map(({ def, x, y, series }) => (
             <Card key={def.title} pad="sm" className="pb-2">
-              <div className="mb-1.5 flex items-baseline justify-between gap-3 px-1">
-                <h2 className="text-sm font-semibold text-fg">{def.title}</h2>
-                <span className="text-xs text-fg-3">{def.unit}</span>
-              </div>
               <TimeChart
+                title={def.title}
+                note={def.note}
                 syncKey={syncKey}
                 label={`${def.title}, ${long}`}
                 x={x}

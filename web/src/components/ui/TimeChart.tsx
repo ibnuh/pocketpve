@@ -11,6 +11,9 @@ export interface TimeChartSeries {
   /** Dashed line, for a projection beyond the measured data (null over the measured part,
    *  its first value at the newest measured point). The idle legend shows that point. */
   dash?: boolean;
+  /** A constant limit (a total, a maximum): a thin neutral dashed line, left out of the
+   *  average and peak. */
+  limit?: boolean;
 }
 
 export interface TimeChartProps {
@@ -34,6 +37,13 @@ export interface TimeChartProps {
   syncKey?: string;
   /** Show compact avg/peak summary stats when idle (default true). */
   showSummary?: boolean;
+  /** Heading shown in the chart's own header, with the average and peak beside it. */
+  title?: string;
+  titleAs?: "h2" | "h3";
+  /** What the title leaves out, e.g. "1 min". */
+  note?: string | undefined;
+  /** True peaks per series, where the plotted rows are averages that hide them. */
+  peaks?: (number | null)[];
   className?: string;
 }
 
@@ -55,7 +65,7 @@ export const preloadTimeChart = (): Promise<unknown> => load().catch(() => undef
  *  latest sample and summary stats when idle. */
 export function TimeChart(props: TimeChartProps) {
   const showSummary = props.showSummary ?? true;
-  const h = (props.height ?? 180) + (showSummary ? 46 : 28);
+  const h = (props.height ?? 180) + (props.title || showSummary ? 48 : 28);
   return (
     <div style={{ minHeight: h }} className={props.className}>
       {Loaded ? (

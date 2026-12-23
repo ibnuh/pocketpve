@@ -40,7 +40,7 @@ export function TempCharts({ node, tf, long }: { node: string; tf: RrdTimeframe;
           const v = r[`${s.key}:max`];
           if (typeof v === "number" && (peak === null || v > peak)) peak = v;
         }
-        return { label: s.label, peak };
+        return peak;
       });
       // Start the axis just below the coolest reading: from 0 °C every line looks flat.
       let lo = Infinity;
@@ -89,11 +89,25 @@ export function TempCharts({ node, tf, long }: { node: string; tf: RrdTimeframe;
       <div className="space-y-3 wide:grid wide:grid-cols-2 wide:gap-5 wide:space-y-0">
         {d.groups.map((g) => (
           <Card key={g.title}>
-            <div className="mb-1 text-13 font-medium">{g.title}</div>
-            <TimeChart label={`${g.title} temperature, ${long}`} x={d.x} y={g.y} series={g.series} format={deg} yMin={g.yMin} height={130} />
-            <p className="num mt-2 text-xs text-fg-3">
-              Peak {g.peaks.map((p) => (p.peak === null ? null : g.peaks.length > 1 ? `${p.label} ${deg(p.peak)}` : deg(p.peak))).filter(Boolean).join(" · ")}
-            </p>
+            {/* One sensor: its peak fits the header. Several: one line lists them all. */}
+            <TimeChart
+              title={g.title}
+              titleAs="h3"
+              showSummary={g.series.length === 1}
+              peaks={g.peaks}
+              label={`${g.title} temperature, ${long}`}
+              x={d.x}
+              y={g.y}
+              series={g.series}
+              format={deg}
+              yMin={g.yMin}
+              height={130}
+            />
+            {g.series.length > 1 && (
+              <p className="num mt-2 text-xs text-fg-3">
+                Peak {g.series.flatMap((s, i) => (g.peaks[i] == null ? [] : [`${s.label} ${deg(g.peaks[i])}`])).join(" · ")}
+              </p>
+            )}
           </Card>
         ))}
       </div>
