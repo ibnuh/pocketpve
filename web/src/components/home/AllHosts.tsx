@@ -1,13 +1,14 @@
 import { ChevronRight, CircleAlert, CircleCheck, HardDrive, RotateCw, TrendingUp, TriangleAlert } from "lucide-react";
-import { memo } from "react";
+import { memo, useId } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
 import { cx } from "../../lib/cx.ts";
-import { formatPercent, ratio } from "../../lib/format.ts";
-import { hostCardViews, needsAttention, setHomeView, useOverview, type HostCardView, type Overview, type Usage } from "../../lib/overview.ts";
+import { formatPercent, formatRelative, ratio } from "../../lib/format.ts";
+import { alertTitle, hostCardViews, needsAttention, setHomeView, useOverview, type HostCardView, type Usage } from "../../lib/overview.ts";
+import { useNow } from "../../lib/hooks.ts";
 import { switchHost } from "../../lib/switch-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
-import { Card, EmptyState, ErrorState, ListRow, Meter, Section, Skeleton, StatusBadge, StatusDot, type CardTone } from "../ui/index.ts";
+import { Card, EmptyState, ErrorState, ListRow, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
 
 function Gauge({ label, value, detail }: { label: string; value: number | undefined; detail?: string }) {
   return (
@@ -32,34 +33,39 @@ function openHost(id: string, navigate: ReturnType<typeof useNavigate>): void {
   window.scrollTo({ top: 0 });
 }
 
-/** "local-lvm full in ~9 d": the host's storage that fills up first, under 60 days away. */
-function SoonestFull({ f }: { f: Extract<HostCardView, { ok: true }>["soonestFull"] }) {
-  if (!f) return null;
+type UpView = Extract<HostCardView, { ok: true }>;
+
+/** One line per storage to look at: nearly full now, or "local-lvm full in ~9 d" (the one that
+ *  fills up first, under 60 days away). One storage that is both gets one line. */
+function StorageLines({ h }: { h: UpView }) {
+  const f = h.soonestFull;
+  const full = h.storages.map((st) => ({ key: `${st.node}/${st.storage}`, name: st.storage, pct: formatPercent(st.used / st.total, 0) }));
   return (
-    <span className={`mt-1.5 flex min-w-0 items-center gap-1 text-13 ${f.level === "crit" ? "text-err" : f.level === "warn" ? "text-warn" : "text-fg-2"}`}>
-      <TrendingUp size={13} className="shrink-0" aria-hidden />
-      <span className="truncate">{f.storage}</span>
-      <span className="num shrink-0">{f.hint}</span>
-    </span>
+    <>
+      {full.map((st) => (
+        <span key={st.key} className="mt-1.5 flex min-w-0 items-center gap-1 text-13 text-warn">
+          <HardDrive size={13} className="shrink-0" aria-hidden />
+          <span className="truncate">{st.name}</span>
+          <span className="num shrink-0">
+            {st.pct}
+            {f?.storage === st.name ? ` · ${f.hint}` : ""}
+          </span>
+        </span>
+      ))}
+      {f && !full.some((st) => st.name === f.storage) && (
+        <span className={cx("mt-1.5 flex min-w-0 items-center gap-1 text-13", f.level === "crit" ? "text-err" : f.level === "warn" ? "text-warn" : "text-fg-2")}>
+          <TrendingUp size={13} className="shrink-0" aria-hidden />
+          <span className="truncate">{f.storage}</span>
+          <span className="num shrink-0">{f.hint}</span>
+        </span>
+      )}
+    </>
   );
 }
 
-const CARD_HOVER: Record<CardTone, string> = {
-  default: "hover:border-line-strong",
-  warn: "hover:border-warn/60",
-  err: "hover:border-err/60",
-  ok: "hover:border-ok/60",
-  accent: "hover:border-accent/60",
-};
-
-function hostCardTone(h: HostCardView): CardTone {
-  if (!h.ok) return "err";
-  if ((h.alerts?.critical ?? 0) > 0) return "err";
-  if ((h.alerts?.open ?? 0) > 0 || h.rebootRequired || h.storages.length > 0 || h.soonestFull?.level === "warn" || h.soonestFull?.level === "crit") {
-    return "warn";
-  }
-  return "default";
-}
+/** Red only for a host to act on now: down, or with a critical alert. A warning has its own
+ *  line on the card. */
+const needsTint = (h: HostCardView) => !h.ok || (h.alerts?.critical ?? 0) > 0;
 
 /** Splits raw backend connection errors into a plain headline and the technical detail below. */
 function describeHostError(error: string): { headline: string; detail?: string } {
@@ -80,26 +86,31 @@ function describeHostError(error: string): { headline: string; detail?: string }
  *  card draws changed, so a quiet host re-renders nothing on a poll. */
 const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
   const navigate = useNavigate();
-  const top = h.alerts?.items[0];
-  const open = h.alerts?.open ?? 0;
-  const tone = hostCardTone(h);
+  const bodyId = useId();
+  // A down host's card already says it does not answer: list only what else is open.
+  const items = h.alerts?.items.filter((a) => h.ok || a.rule !== "unreachable") ?? [];
+  const top = items[0];
+  const open = (h.alerts?.open ?? 0) - ((h.alerts?.items.length ?? 0) - items.length);
+  const showAlerts = h.ok || open > 0;
+  const tinted = needsTint(h);
   const errInfo = h.ok ? undefined : describeHostError(h.error);
   return (
     <Card
-      tone={tone}
+      tone={tinted ? "err" : "default"}
       pad="none"
-      className={cx("divide-y-0 transition-[transform,border-color] duration-150 pressable-tile", CARD_HOVER[tone])}
+      className={cx("divide-y-0 transition-[transform,border-color] duration-150 pressable-tile", tinted ? "hover:border-err/60" : "hover:border-line-strong")}
     >
       <button
         type="button"
         onClick={() => openHost(h.id, navigate)}
         aria-label={`${h.name}: ${h.ok ? "reachable" : "down"}. Open this host`}
+        aria-describedby={bodyId}
         className="group pressable block w-full px-4 py-3 text-left"
       >
         <span className="flex items-center gap-2">
           <StatusDot tone={h.ok ? "ok" : "err"} status={h.ok ? "reachable" : "down"} />
           <span className="min-w-0 flex-1 truncate text-15 font-semibold">{h.name}</span>
-          {h.ok ? (
+          {h.ok && (
             <span className="num shrink-0 text-xs text-fg-2">
               {h.nodes && h.nodes.total > 1
                 ? `${h.nodes.online < h.nodes.total ? `${h.nodes.online}/${h.nodes.total}` : h.nodes.total} nodes · `
@@ -108,12 +119,11 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
                   : ""}
               up {h.uptime}
             </span>
-          ) : (
-            <StatusBadge tone="err" label="down" />
           )}
           <ChevronRight size={16} className="-mr-1 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden />
         </span>
 
+        <span id={bodyId} className="block">
         {h.ok ? (
           <>
             <span className="mt-3 grid grid-cols-3 gap-3">
@@ -126,25 +136,14 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
                 <span className="font-semibold">{h.guests.running}</span>
                 <span className="text-fg-2"> / {h.guests.total} guests running</span>
               </span>
-              {h.rebootRequired && (
+              {h.rebootRequired && top?.rule !== "rebootRequired" && (
                 <span className="flex items-center gap-1 text-warn">
                   <RotateCw size={13} aria-hidden />
                   reboot required
                 </span>
               )}
             </span>
-            {h.storages.length > 0 && (
-              <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-warn">
-                {h.storages.map((st) => (
-                  <span key={`${st.node}/${st.storage}`} className="flex items-center gap-1">
-                    <HardDrive size={13} aria-hidden />
-                    <span className="truncate">{st.storage}</span>
-                    <span className="num">{formatPercent(st.used / st.total, 0)}</span>
-                  </span>
-                ))}
-              </span>
-            )}
-            <SoonestFull f={h.soonestFull} />
+            <StorageLines h={h} />
           </>
         ) : (
           <span className="mt-2 block">
@@ -155,6 +154,7 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
           </span>
         )}
 
+        {showAlerts && (
         <span className="mt-2.5 flex items-center gap-1.5 border-t border-line pt-2.5 text-13">
           {h.alerts === null ? (
             <span className="text-fg-3">Alerts are off</span>
@@ -171,9 +171,11 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
                 <TriangleAlert size={14} className="shrink-0 text-warn" aria-label="warning" />
               )}
               <span className="num shrink-0 font-semibold">{open}</span>
-              <span className="min-w-0 truncate text-fg-2">{top ? `· ${top.title}` : open === 1 ? "alert" : "alerts"}</span>
+              <span className="min-w-0 truncate text-fg-2">{top ? `· ${alertTitle(top, h.name)}` : open === 1 ? "alert" : "alerts"}</span>
             </>
           )}
+        </span>
+        )}
         </span>
       </button>
       {!h.ok && h.wol && (
@@ -190,14 +192,16 @@ export function HostCards() {
   // move keeps its props and skips the render (see hostCardView).
   const q = useOverview({ select: hostCardViews });
   if (!q.data && q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  // The page is already titled "All hosts": the heading is for screen readers only.
   return (
-    <Section title="Hosts">
+    <section className="mb-5">
+      <h2 className="sr-only">Hosts</h2>
       <div className="grid gap-2.5 sm:max-desk:grid-cols-2 desk:grid-cols-3">
         {q.data
           ? q.data.map((h) => <HostCard key={h.id} h={h} />)
           : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[168px] rounded-card" />)}
       </div>
-    </Section>
+    </section>
   );
 }
 
@@ -206,6 +210,7 @@ export function NeedsAttention() {
   // The rows themselves: a poll that only moves gauges or guest usage leaves them equal, and
   // React Query then keeps the previous array, so the section does not render.
   const items = useOverview({ select: needsAttention }).data;
+  const now = useNow(60_000);
   if (!items) return null;
   return (
     <Section title="Needs attention">
@@ -220,7 +225,7 @@ export function NeedsAttention() {
               key={i.key}
               leading={<StatusDot tone={i.severity === "critical" ? "err" : "warn"} status={i.severity} />}
               title={i.title}
-              subtitle={i.kind === "stopped" ? `${i.hostName} · start at boot is on` : i.hostName}
+              subtitle={<span className="num">{i.since ? `${i.hostName} · ${formatRelative(i.since, now)}` : i.hostName}</span>}
               chevron
               onClick={() => openAlertUrl(i.url, (path) => void navigate(path))}
             />
@@ -229,11 +234,4 @@ export function NeedsAttention() {
       )}
     </Section>
   );
-}
-
-/** "3 hosts · 1 down" for the page subtitle. */
-export function hostsLine(overview: Overview | undefined): string {
-  if (!overview) return "Checking hosts…";
-  const down = overview.hosts.filter((h) => !h.ok).length;
-  return `${overview.hosts.length} hosts · ${down ? `${down} down` : "all reachable"}`;
 }

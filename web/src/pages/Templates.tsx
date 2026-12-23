@@ -146,7 +146,9 @@ export default function Templates() {
         <>
           <Tabs label="Template sources" items={[...TABS]} value={tab} onChange={setTab} />
           {tab === "catalogue" && total > 0 && (
-            <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, OS, description" label="Search templates" />
+            <div className="px-gutter py-2 desk:px-4">
+              <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, OS, description" label="Search templates" />
+            </div>
           )}
         </>
       }
