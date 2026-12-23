@@ -45,7 +45,8 @@ its contents into issues or pull requests.
 | `pnpm dev:web` | Only Vite on port 5173 |
 | `pnpm build` | Builds the frontend into `dist/` |
 | `pnpm build:demo` | Builds the in-browser demo (simulated backend) into `site/demo/` |
-| `pnpm e2e:demo` | End-to-end check of the built demo at phone width (needs `pnpm build:demo` first and a Chromium Playwright can launch) |
+| `pnpm e2e:demo` | End-to-end check of the built demo at phone width (needs `pnpm build:demo` first and a Chromium Playwright can launch, or `CHROME_PATH`) |
+| `pnpm e2e:desktop` | The same build with a mouse at desktop widths: guest table, host switcher, console, no screen overflowing sideways |
 | `pnpm start` | Production server, serving `dist/` |
 | `pnpm typecheck` | `tsc` for `server/` and `web/` |
 | `pnpm test` | Unit tests (Vitest) |
@@ -54,6 +55,7 @@ Before you open a pull request, run what CI runs:
 
 ```sh
 pnpm typecheck && pnpm test && pnpm build && pnpm build:demo
+pnpm e2e:demo && pnpm e2e:desktop
 shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh   # if you changed a shell script
 ```
 
