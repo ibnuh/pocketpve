@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createSensors, createSensorsInstaller, parseSensors, SshError, sshEnv } from "./sensors.ts";
 
 const sample = {
@@ -78,6 +78,34 @@ describe("createSensors", () => {
       throw new SshError("ssh exited with 255: connect timed out", 255);
     });
     expect(await down()).toMatchObject({ available: false, reason: "unreachable" });
+  });
+  it("logs a lasting problem once, again when it changes, and when it is over", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      let out: () => string = () => {
+        throw new SshError("ssh exited with 127: sensors: command not found", 127);
+      };
+      const read = createSensors("root@host", async () => out());
+      const again = () => (read.invalidate(), read());
+      await again();
+      await again();
+      expect(warn.mock.calls).toEqual([["sensors (root@host): ssh exited with 127: sensors: command not found"]]);
+      out = () => {
+        throw new SshError("ssh exited with 255: timed out", 255);
+      };
+      await again();
+      await again();
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(log).not.toHaveBeenCalled();
+      out = () => "{}";
+      await again();
+      await again();
+      expect(log.mock.calls).toEqual([["sensors (root@host): working again"]]);
+    } finally {
+      warn.mockRestore();
+      log.mockRestore();
+    }
   });
 });
 

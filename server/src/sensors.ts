@@ -117,14 +117,27 @@ export function createSensors(
 ): SensorsReader {
   let cached: { at: number; value: SensorsResult } | null = null;
   let inflight: Promise<SensorsResult> | null = null;
+  // The alert check reads the sensors every minute: a lasting problem is logged when it starts
+  // or changes, and once more when it is over.
+  let problem: string | null = null;
+  const logChange = (next: string | null) => {
+    if (next === problem) return;
+    if (next) console.warn(`sensors (${target}): ${next}`);
+    else console.log(`sensors (${target}): working again`);
+    problem = next;
+  };
 
   const read = function read(): Promise<SensorsResult> {
     if (!target) return Promise.resolve({ available: false, readings: [], reason: "no-ssh" });
     if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.value);
     inflight ??= run(target, port)
-      .then((out): SensorsResult => ({ available: true, readings: parseSensors(JSON.parse(out)) }))
+      .then((out): SensorsResult => {
+        const readings = parseSensors(JSON.parse(out));
+        logChange(null);
+        return { available: true, readings };
+      })
       .catch((e: Error): SensorsResult => {
-        console.warn(`sensors: ${e.message}`);
+        logChange(e.message);
         return { available: false, readings: [], reason: failureReason(e) };
       })
       .then((value) => {
