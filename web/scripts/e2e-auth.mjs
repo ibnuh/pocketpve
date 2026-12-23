@@ -258,6 +258,7 @@ try {
   await page.getByRole("button", { name: "Set up authenticator app" }).waitFor();
   await page.getByRole("button", { name: "Edit Renamed key" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.locator("#security-password").fill(PASSWORD);
   await page.getByRole("button", { name: "Remove passkey" }).click();
   await page.locator("#root").getByText("Renamed key").waitFor({ state: "detached" });
   const after = await security();
