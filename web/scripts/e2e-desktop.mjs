@@ -1,0 +1,301 @@
+// The desktop layout of the in-browser demo with a mouse, against the static files of
+// site/demo: the guest table (sorting, "/" search, action dialog, row links), the sidebar's
+// host switcher, the icon rail below the breakpoint, the console without and with its key
+// bar (and a phone, which keeps it), and no page overflow or page error on any screen.
+//
+//   pnpm build:demo && pnpm e2e:desktop
+//
+// Options: --out=shots/e2e-desktop (screenshots), --site=<dir containing demo/>, --headed
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { arg, chromePath, serveDemoSite } from "./lib.mjs";
+
+const OUT = arg("out", "shots/e2e-desktop");
+mkdirSync(OUT, { recursive: true });
+
+const { origin: ORIGIN, close } = await serveDemoSite();
+const BASE = `${ORIGIN}/demo/`;
+
+// --- checks -------------------------------------------------------------------------------
+const problems = [];
+const check = (name, ok, detail = "") => {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
+  if (!ok) problems.push(name);
+};
+const step = async (page, name, fn) => {
+  try {
+    await fn();
+    check(name, true);
+  } catch (e) {
+    check(name, false, String(e?.message ?? e).split("\n")[0]);
+    await page.screenshot({ path: join(OUT, `fail-${name.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+  }
+};
+/** Retries `read` until it gives `want`; the failure names what it gave instead. */
+const expect = async (what, read, want, timeout = 8000) => {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const got = await read();
+    if (got === want) return;
+    if (Date.now() > end) throw new Error(`${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+
+// Headless hides scrollbars; a desktop with a mouse has them, and the layout has to cope.
+const browser = await chromium.launch({ executablePath: chromePath(), headless: !arg("headed", false), ignoreDefaultArgs: ["--hide-scrollbars"] });
+const errors = [];
+/** A fresh context is a fresh demo: its state lives in the browser's storage. */
+async function open(options = { viewport: { width: 1440, height: 900 } }) {
+  const context = await browser.newContext({ colorScheme: "dark", ...options });
+  context.setDefaultTimeout(10_000);
+  context.on("weberror", (e) => errors.push(`${e.page()?.url()}: ${e.error().message}`));
+  context.on("console", (m) => m.type() === "error" && errors.push(`${m.page()?.url()}: ${m.text()}`));
+  const page = await context.newPage();
+  return { context, page };
+}
+
+const hash = (page) => new URL(page.url()).hash;
+const dialog = (page) => page.getByRole("dialog");
+// By content, not by cell position: a column may be added in front of the name.
+const guestRows = (page) => page.locator("tbody tr").filter({ has: page.getByRole("link") });
+const guestRow = (page, name) => guestRows(page).filter({ has: page.getByRole("link", { name, exact: true }) });
+const hostSwitch = (page) => page.getByRole("button", { name: /Switch host$/ });
+const keyBarEsc = (page) => page.getByRole("button", { name: /^Esc/ });
+const terminalText = (page, pattern) =>
+  page.waitForFunction((source) => new RegExp(source).test(document.querySelector(".xterm-rows")?.textContent ?? ""), pattern.source);
+
+// --- guest table --------------------------------------------------------------------------
+async function table() {
+  const { context, page } = await open();
+  const search = page.locator('input[aria-label="Search guests"]');
+  const actions = page.getByRole("button", { name: "Actions for pihole", exact: true });
+  const searchFocused = () => search.evaluate((el) => el === document.activeElement);
+  await page.goto(`${BASE}#/guests`);
+
+  await step(page, "table: the CPU header sorts both ways, in the URL", async () => {
+    const header = page.getByRole("columnheader", { name: "CPU", exact: true });
+    await header.getByRole("button").click();
+    await expect("aria-sort", () => header.getAttribute("aria-sort"), "descending");
+    await expect("URL has sort=cpu", () => /[?&]sort=cpu\b/.test(hash(page)), true);
+    await header.getByRole("button").click();
+    await expect("aria-sort", () => header.getAttribute("aria-sort"), "ascending");
+    await expect("URL has dir=asc", () => /[?&]dir=asc\b/.test(hash(page)), true);
+  });
+
+  await step(page, 'table: "/" focuses the search, which filters', async () => {
+    await page.keyboard.press("/");
+    await expect("search focused", searchFocused, true);
+    await expect("value after the shortcut", () => search.inputValue(), "");
+    await page.keyboard.press("/");
+    await expect('value after a "/" inside', () => search.inputValue(), "/");
+    await search.fill("pihole");
+    await expect("rows", () => guestRows(page).count(), 1);
+  });
+
+  await step(page, "table: the actions dialog is centred, keeps the keyboard and gives focus back", async () => {
+    await actions.click();
+    await dialog(page).waitFor();
+    await expect(
+      "dialog centred",
+      async () => {
+        const box = await dialog(page).boundingBox();
+        const width = await page.evaluate(() => document.documentElement.clientWidth);
+        return Math.abs(box.x + box.width / 2 - width / 2) <= 10;
+      },
+      true,
+    );
+    await page.screenshot({ path: join(OUT, "table-actions.png") });
+    await page.keyboard.press("/");
+    await expect('search focused behind the dialog after "/"', searchFocused, false);
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+    await expect("focused", () => page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Actions for pihole");
+  });
+
+  await step(page, "table: Ctrl+click on a row opens a tab, a click navigates", async () => {
+    // click() aims at the middle of the row, far from the name.
+    const [tab] = await Promise.all([context.waitForEvent("page"), guestRow(page, "pihole").click({ modifiers: ["Control"] })]);
+    await tab.waitForURL((u) => u.hash === "#/guests/lxc/110");
+    await tab.close();
+    await expect("this tab stayed", () => hash(page).startsWith("#/guests?"), true);
+    await guestRow(page, "pihole").click();
+    await page.waitForURL((u) => u.hash === "#/guests/lxc/110");
+  });
+  await context.close();
+}
+
+// --- sidebar, host switcher, rail ---------------------------------------------------------
+async function hosts() {
+  const { context, page } = await open();
+  const sidebarHost = () => hostSwitch(page).getAttribute("aria-label");
+  const guestsLink = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guests" });
+  const activity = page.getByRole("link", { name: "Activity", exact: true });
+  await page.goto(`${BASE}#/guests`);
+
+  await step(page, "hosts: one switcher, which ticks the host the sidebar names", async () => {
+    await activity.waitFor();
+    await guestRows(page).first().waitFor();
+    await expect("switchers on Guests", () => hostSwitch(page).count(), 1);
+    await expect("sidebar", sidebarHost, "home. Switch host");
+    await hostSwitch(page).click();
+    const ticked = dialog(page).getByRole("button").filter({ has: page.getByLabel("selected", { exact: true }) });
+    await expect("ticked rows", () => ticked.count(), 1);
+    await expect("ticked host is home", async () => /^home/.test(await ticked.innerText()), true);
+  });
+
+  await step(page, "hosts: choosing lab goes Home and renames the switcher", async () => {
+    await dialog(page).getByRole("button", { name: /^lab/ }).click();
+    await page.waitForURL((u) => u.hash === "#/");
+    await expect("sidebar", sidebarHost, "lab. Switch host");
+    await dialog(page).waitFor({ state: "detached" });
+    await expect("switchers on Home", () => hostSwitch(page).count(), 1);
+  });
+
+  await step(page, "hosts: a cluster has a Node column and no guest name is cut off", async () => {
+    await guestsLink.click();
+    await page.getByRole("columnheader", { name: "Node", exact: true }).waitFor();
+    await guestRow(page, "pihole-2").waitFor();
+    for (const width of [1200, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      const { names, cut } = await page.evaluate(() => {
+        const links = [...document.querySelectorAll('tbody a[href*="/guests/"]')];
+        return { names: links.length, cut: links.filter((a) => a.scrollWidth > a.clientWidth).map((a) => a.textContent) };
+      });
+      if (!names) throw new Error(`no name links at ${width}`);
+      if (cut.length) throw new Error(`cut off at ${width}: ${cut.join(", ")}`);
+      await page.screenshot({ path: join(OUT, `cluster-${width}.png`) });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await step(page, 'hosts: "All hosts" goes Home', async () => {
+    await hostSwitch(page).click();
+    await dialog(page).getByRole("button", { name: /^All hosts/ }).click();
+    await page.waitForURL((u) => u.hash === "#/");
+    await expect("sidebar", sidebarHost, "All hosts. Switch host");
+  });
+
+  await step(page, "rail: back at 1000 px wide", async () => {
+    await guestsLink.click();
+    await activity.waitFor();
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await activity.waitFor({ state: "detached" });
+    await guestsLink.waitFor();
+  });
+  await context.close();
+}
+
+// --- console ------------------------------------------------------------------------------
+async function consoleWithMouse() {
+  const { context, page } = await open();
+  const frame = page.getByTestId("console-frame");
+  const toggle = async (label) => {
+    await page.getByRole("button", { name: "Terminal options" }).click();
+    await dialog(page).getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  };
+  await page.goto(`${BASE}#/guests/lxc/112`);
+
+  await step(page, "console: no key bar with a mouse, typing reaches the shell", async () => {
+    await page.getByRole("link", { name: "Console", exact: true }).click();
+    await terminalText(page, /Type help/);
+    await page.locator(".xterm-screen").click();
+    await page.keyboard.type("help");
+    await page.keyboard.press("Enter");
+    await terminalText(page, /this text/);
+    await expect("Esc keys", () => keyBarEsc(page).count(), 0);
+    await page.screenshot({ path: join(OUT, "console.png") });
+  });
+
+  await step(page, "console: the frame covers the scrollbar strip", async () => {
+    await expect(
+      "right edge short of the window by",
+      async () => {
+        const box = await frame.boundingBox();
+        return (await page.evaluate(() => document.documentElement.clientWidth)) - Math.round(box.x + box.width);
+      },
+      0,
+    );
+    // clientWidth leaves out a reserved gutter, so also compare with the whole window.
+    await expect("frame width", async () => Math.round((await frame.boundingBox()).width), page.viewportSize().width);
+  });
+
+  await step(page, "console: the key bar can be shown, survives a reload, and hidden", async () => {
+    await toggle("Show key bar");
+    await keyBarEsc(page).first().waitFor();
+    await page.reload();
+    await keyBarEsc(page).first().waitFor();
+    await toggle("Hide key bar");
+    await keyBarEsc(page).first().waitFor({ state: "detached" });
+  });
+
+  await step(page, "console: Back restores the scrollbar gutter", async () => {
+    // A reload forgot the history, so Back goes to the guest.
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.waitForURL((u) => u.hash === "#/guests/lxc/112");
+    await expect("scrollbar-gutter", () => page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), "stable");
+  });
+  await context.close();
+}
+
+async function consoleOnPhone() {
+  const { context, page } = await open({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+  await page.goto(`${BASE}#/console/node`);
+  await step(page, "console: a phone keeps the key bar, without a way to hide it", async () => {
+    await keyBarEsc(page).first().waitFor();
+    await page.getByRole("button", { name: "Terminal options" }).click();
+    await dialog(page).getByRole("button", { name: /^Terminal settings/ }).waitFor();
+    await expect("key bar entries", () => dialog(page).getByRole("button", { name: /^(Show|Hide) key bar/ }).count(), 0);
+  });
+  await context.close();
+}
+
+// --- every screen -------------------------------------------------------------------------
+const ROUTES = [
+  "/",
+  "/guests",
+  "/guests/lxc/112",
+  ...["metrics", "config", "snapshots"].map((t) => `/guests/lxc/112?tab=${t}`),
+  "/storage",
+  "/storage/local",
+  "/tasks",
+  "/node",
+  ...["metrics", "disks", "network", "updates", "logs"].map((t) => `/node?tab=${t}`),
+  "/backups",
+  "/alerts",
+  "/activity",
+  "/settings",
+];
+
+async function screens(width) {
+  const { context, page } = await open({ viewport: { width, height: 900 } });
+  await step(page, `screens: none overflows sideways at ${width}`, async () => {
+    const wide = [];
+    for (const [i, route] of ROUTES.entries()) {
+      // A new query string forces a full load: a hash change alone would leave the previous
+      // screen up while the next one's chunk arrives, and it would be measured instead.
+      await page.goto(`${BASE}?n=${i}#${route}`);
+      await page.getByRole("heading", { level: 1 }).first().waitFor();
+      await page.waitForFunction(() => !document.querySelector(".animate-shimmer"));
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (over > 0) {
+        wide.push(`${route} by ${over}px`);
+        await page.screenshot({ path: join(OUT, `overflow-${width}-${route.replace(/\W+/g, "-")}.png`) });
+      }
+    }
+    if (wide.length) throw new Error(wide.join(", "));
+  });
+  await context.close();
+}
+
+await Promise.all([table(), hosts(), consoleWithMouse(), consoleOnPhone(), screens(1200), screens(1440)]);
+check("no page or console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+
+await browser.close();
+close();
+if (problems.length) {
+  console.log(`\n${problems.length} failed`);
+  process.exit(1);
+}
+console.log("\nall passed");

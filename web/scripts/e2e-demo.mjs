@@ -5,37 +5,19 @@
 //
 //   pnpm build:demo && node web/scripts/e2e-demo.mjs
 //
-// Options: --out=shots/e2e-demo (screenshots), --headed
+// Options: --out=shots/e2e-demo (screenshots), --site=<dir containing demo/>, --headed
 //
-// It serves site/ itself on a free localhost port with a plain static server (no SPA
-// fallback, like GitHub Pages), under / and under /pocketpve/ to prove the demo works at
-// any sub-path. Nothing here talks to a PocketPVE server or a Proxmox host.
-import { createReadStream, existsSync, mkdirSync, statSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+// It serves the static files itself (serveDemoSite in lib.mjs). Nothing here talks to a
+// PocketPVE server or a Proxmox host.
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, serveDemoSite } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-demo");
 mkdirSync(OUT, { recursive: true });
 
-// --- static server ------------------------------------------------------------------------
-const SITE = resolve(fileURLToPath(new URL("../../site", import.meta.url)));
-if (!existsSync(join(SITE, "demo", "index.html"))) throw new Error("site/demo is missing: run pnpm build:demo first");
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
-const server = createServer((req, res) => {
-  let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  if (path.startsWith("/pocketpve/")) path = path.slice("/pocketpve".length);
-  let file = normalize(join(SITE, path));
-  if (!file.startsWith(SITE)) return void res.writeHead(403).end();
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
-  if (!existsSync(file)) return void res.writeHead(404, { "Content-Type": "text/plain" }).end("not found");
-  res.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-cache" });
-  createReadStream(file).pipe(res);
-});
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+const { origin: ORIGIN, close } = await serveDemoSite();
 
 // --- checks -------------------------------------------------------------------------------
 const problems = [];
@@ -179,7 +161,7 @@ check("no websocket", sockets.length === 0, sockets.join(", "));
 check("no page or console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 
 await browser.close();
-server.close();
+close();
 if (problems.length) {
   console.log(`\n${problems.length} failed`);
   process.exit(1);

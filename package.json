@@ -27,6 +27,7 @@
     "build": "vite build",
     "build:demo": "vite build --mode demo",
     "e2e:demo": "node web/scripts/e2e-demo.mjs",
+    "e2e:desktop": "node web/scripts/e2e-desktop.mjs",
     "start": "NODE_ENV=production node --env-file=.env server/src/index.ts",
     "typecheck": "tsc -p server && tsc -p web",
     "test": "vitest run"

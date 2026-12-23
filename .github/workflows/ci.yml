@@ -39,6 +39,38 @@ jobs:
       - run: pnpm build
       - run: pnpm build:demo
 
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:demo
+      # The runner's own Chrome: playwright-core downloads no browser.
+      - name: Find Chrome
+        run: |
+          chrome="$(command -v google-chrome)"
+          echo "CHROME_PATH=$chrome" >> "$GITHUB_ENV"
+      - run: pnpm e2e:demo
+      # Also after a phone failure, to see both results in one run.
+      - run: pnpm e2e:desktop
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: screenshots
+          path: shots/
+          if-no-files-found: ignore
+
   scripts:
     name: Shell scripts
     runs-on: ubuntu-latest
