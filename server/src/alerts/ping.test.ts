@@ -216,14 +216,14 @@ describe("outage ping", () => {
     expect(again.data.ping).toMatchObject({ enabled: true, secrets: { url: URL_WITH_TOKEN }, last: { ok: true } });
   });
 
-  it("is out of reach of agent tokens, as are the alert settings", async () => {
+  it("is out of reach of agent tokens, as are quiet hours", async () => {
     const t = await setup();
     const made = await t.agentStore.create({ name: "bot", scope: "admin", hosts: null, guests: null, ratePerMin: 600, approval: { ...DEFAULT_APPROVAL }, approvalTimeoutMin: 15, expiresAt: null });
     if ("error" in made) throw new Error(made.error);
     const auth = { authorization: `Bearer ${made.secret}` };
     for (const [method, path, body] of [
       ["GET", "/api/alerts/settings"],
-      ["PUT", "/api/alerts/settings", { notifyResolved: true }],
+      ["PUT", "/api/alerts/settings", { quietHours: { enabled: true } }],
       ["GET", "/api/alerts/channels"],
       ["PUT", "/api/alerts/ping", { url: URL_WITH_TOKEN, enabled: true }],
       ["POST", "/api/alerts/ping/test"],

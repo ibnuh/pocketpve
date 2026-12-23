@@ -402,6 +402,7 @@ export const defaultAlertSettings = (): AlertSettings => ({
   backupDegraded: { enabled: true },
   notifyResolved: false,
   muted: [],
+  quietHours: { enabled: false, start: "22:00", end: "07:00" },
 });
 
 function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" | "host">, names: Record<string, string>, now: number): Alert {

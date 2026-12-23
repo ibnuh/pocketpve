@@ -500,7 +500,7 @@ alerts that can be dismissed (failed tasks, rising SMART errors); `mutable` and
 `guestStopped`, `taskFailed`, `storage`, `smart`, `temperature`, `rebootRequired`,
 `unreachable`, `storageForecast`, `backupAge`, `backupDegraded`. Settings, push subscriptions and [notification channels](#notification-channels) are global, not per host. There is at most one open alert per subject; a push goes out
 when it opens, when it escalates to critical and, with `notifyResolved`, when it resolves
-(recovery from `unreachable` always, unless it was acknowledged or snoozed). Conditions resolve after 2 clear checks; a failed task
+(recovery from `unreachable` always, unless it was acknowledged or snoozed); [quiet hours](#quiet-hours) can delay delivery. Conditions resolve after 2 clear checks; a failed task
 resolves when the same job later succeeds, or after 24 h.
 
 **What counts.** An alert *counts* (nav badge, app icon, `open`, `hosts[].open`) when it is
@@ -532,8 +532,8 @@ When `DATA_DIR` is not usable every route below answers `503 { message }`.
 | `POST /api/alerts/snooze` | Body `{ id, duration: "1h" \| "8h" \| "1d" \| "1w" }`; replaces an acknowledgement (and an acknowledgement replaces a snooze). `POST /api/alerts/unsnooze` `{ id }` ends it now |
 | `POST /api/alerts/dismiss` | Body `{ id }`; events only (`409` for a condition, which clears by itself) |
 | `POST /api/alerts/mute` | Body `{ id }`: mutes the alert's subject on its host (the server derives it). `{ mute: { host, rule, subject, label, createdAt }, settings }`; `409` when the alert cannot be muted. Unmute by `PUT /api/alerts/settings` with `muted` minus the entry |
-| `GET /api/alerts/settings` | `{ guestStopped: { enabled }, taskFailed: { enabled, backupsOnly }, storage: { enabled, warnPct, critPct }, smart: { enabled }, temperature: { enabled, threshold: "crit" \| "high" }, rebootRequired: { enabled }, unreachable: { enabled, checks }, storageForecast: { enabled, warnDays, critDays }, backupAge: { enabled, days }, backupDegraded: { enabled }, notifyResolved, muted: { host, rule, subject, label, createdAt }[] }` |
-| `PUT /api/alerts/settings` | Partial object of the same shape, merged; `muted`, when given, replaces the whole list (at most 500). `400 { message, errors }` with keys like `storage.critPct` or `muted.0` (warnPct 50-99, critPct 51-100 and above warnPct, checks 1-60, warnDays 2-90, critDays 1-60 and fewer than warnDays, backupAge.days 1-60) |
+| `GET /api/alerts/settings` | `{ guestStopped: { enabled }, taskFailed: { enabled, backupsOnly }, storage: { enabled, warnPct, critPct }, smart: { enabled }, temperature: { enabled, threshold: "crit" \| "high" }, rebootRequired: { enabled }, unreachable: { enabled, checks }, storageForecast: { enabled, warnDays, critDays }, backupAge: { enabled, days }, backupDegraded: { enabled }, notifyResolved, muted: { host, rule, subject, label, createdAt }[], quietHours: { enabled, start: "HH:MM", end: "HH:MM" } }` |
+| `PUT /api/alerts/settings` | Partial object of the same shape, merged; `muted`, when given, replaces the whole list (at most 500). `400 { message, errors }` with keys like `storage.critPct` or `muted.0` (warnPct 50-99, critPct 51-100 and above warnPct, checks 1-60, warnDays 2-90, critDays 1-60 and fewer than warnDays, backupAge.days 1-60, quietHours.start and end different) |
 | `GET /api/alerts/push/key` | `{ publicKey }`: the VAPID key (base64url) for `pushManager.subscribe` |
 | `POST /api/alerts/push/subscription` | Body: `PushSubscription.toJSON()`. Only `https` endpoints of FCM, Mozilla, Apple and WNS push services are accepted (`400` otherwise); at most 20 devices, the oldest is dropped |
 | `DELETE /api/alerts/push/subscription` | Body `{ endpoint }`. `{ removed: boolean }` |
@@ -574,6 +574,23 @@ command (`DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recomme
 nothing from the request reaches the command). Concurrent requests share one run. Answers the fresh
 `GET /api/host/sensors` result, `400` without `SSH_TARGET`, `403` in read-only mode and `502` with
 the last line ssh printed when the install fails.
+
+### Quiet hours
+
+`settings.quietHours` (default off, `22:00` to `07:00`), in the server's local time; the
+start is included, the end is not, and an end before the start crosses midnight. During them
+only notifications that are critical go out, by push and on every channel, plus recovery from
+`unreachable`; warnings and all other resolves are held. Alerts are created and listed as
+usual. A held warning that turns critical goes out at once and is not repeated later.
+
+The first check after quiet hours sends one message (channel `event: "quiet"`, a push to
+`/alerts`): held alerts still open, how many opened and closed unsent, and which already
+announced alerts resolved. Alerts acknowledged, snoozed, muted or dismissed meanwhile (or
+whose rule was turned off) are left out, and nothing is sent when nothing is left. Each
+channel's `minSeverity` applies, and resolves of announced alerts are listed only with
+`sendResolved` (push: `notifyResolved`). Held alerts are kept in `alerts.json` (at most 500),
+so a restart neither loses nor repeats the message. Test sends, the daily summary and agent
+approval and token notices are never held.
 
 ### Notification channels
 
@@ -670,8 +687,8 @@ independently and the checker never waits for them.
   }
   ```
 
-  `event` is `open`, `escalate`, `resolve`, `remind` (a snooze ran out), `batch`, `summary`
-  or `test` (`alert` is null for the last three). `url` is null without `appUrl`.
+  `event` is `open`, `escalate`, `resolve`, `remind` (a snooze ran out), `batch`, `summary`,
+  `quiet` (after quiet hours) or `test` (`alert` is null for the last four). `url` is null without `appUrl`.
 
 **Daily summary.** At `summary.time` in the server's time zone (checked every 30 s), once
 per day, to the chosen channels that are on. The date of the last one is saved, so a

@@ -83,6 +83,8 @@ export interface AlertSettings {
   notifyResolved: boolean;
   /** Per-host subjects that never alert. Replaced as a whole by a PUT. */
   muted: Mute[];
+  /** Only critical notifications go out in this window (`HH:MM`, server time). */
+  quietHours: { enabled: boolean; start: string; end: string };
 }
 
 export type SettingsPatch = {

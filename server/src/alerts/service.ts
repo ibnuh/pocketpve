@@ -15,6 +15,7 @@ import type { SensorsResult } from "../sensors.ts";
 import { applyAction, closeMuted, evaluate, muteLabel, muteSubject, needsAttention, publicAlert, type AlertAction } from "./engine.ts";
 import type { Notifier } from "./channels/notifier.ts";
 import type { Message } from "./channels/send.ts";
+import { announced, breaksThrough, hold, inQuietHours, morningItems, morningMessage, type MorningItem } from "./quiet.ts";
 import { summarizeHost } from "./channels/summary.ts";
 import { createPusher, parseSubscription, type Pusher, type Send } from "./push.ts";
 import { addMute, applySettingsPatch } from "./settings.ts";
@@ -263,6 +264,59 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
     return m;
   }
 
+  /**
+   * During quiet hours, keeps all but the critical notifications back. After them, hands out
+   * what was held, once: the list is emptied and saved before anything is sent.
+   */
+  function quietHours(all: Tagged[]): { out: Tagged[]; morning: MorningItem[]; dropped: number; changed: boolean } {
+    const { settings, held } = store.data;
+    let changed = false;
+    for (const t of all) if (t.note.kind !== "resolve" && breaksThrough(t.note, t.alert)) changed = announced(held, t.host.id, t.note.alertId) || changed;
+    if (inQuietHours(settings.quietHours, now())) {
+      const out = all.filter((t) => {
+        if (breaksThrough(t.note, t.alert)) return true;
+        hold(held, t.host.id, t.note, !!t.quiet);
+        changed = true;
+        return false;
+      });
+      return { out, morning: [], dropped: 0, changed };
+    }
+    if (!held.items.length && !held.dropped) return { out: all, morning: [], dropped: 0, changed };
+    const morning = morningItems(
+      held,
+      (hostId, alertId) => {
+        const host = hosts.find((h) => h.id === hostId);
+        return host ? { name: multi ? host.name : null, alert: engine(hostId).alerts.find((a) => a.id === alertId) } : null;
+      },
+      settings,
+      now(),
+    );
+    // What the morning message covers is not also sent on its own.
+    const covered = new Set(held.items.map((i) => `${i.host}/${i.alertId}`));
+    store.data.held = { items: [], dropped: 0 };
+    return { out: all.filter((t) => !covered.has(`${t.host.id}/${t.note.alertId}`)), morning, dropped: held.dropped, changed: true };
+  }
+
+  function push(note: { title: string; body: string; url: string }, critical: boolean) {
+    void pusher.sendAll(note, { urgency: critical ? "high" : "normal" }).catch((e: Error) => console.warn(`alerts: push failed: ${e.message}`));
+  }
+
+  function deliverMorning(items: MorningItem[], dropped: number) {
+    if (!items.length) return;
+    try {
+      notifier?.dispatchEach((ch) =>
+        morningMessage(
+          items.filter((i) => (ch.minSeverity !== "critical" || i.severity === "critical") && (ch.sendResolved || i.state !== "resolved")),
+          dropped,
+        ),
+      );
+    } catch (e) {
+      console.warn(`alerts: channels: ${(e as Error).name}`);
+    }
+    const m = morningMessage(items.filter((i) => i.push), dropped);
+    if (m && pusher.count() > 0) push({ title: m.title, body: m.body, url: m.path }, m.severity === "critical");
+  }
+
   function deliver(all: Tagged[]) {
     if (!all.length) return;
     // Channels first and apart: a push failure (or no device at all) changes nothing for them.
@@ -283,10 +337,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       shaped.length > MAX_PUSHES_PER_CHECK
         ? [{ title: `${shaped.length} new alerts`, body: shaped.slice(0, 3).map((n) => n.title).join(" · "), url: "/alerts", severity: shaped.some((n) => n.severity === "critical") ? "critical" : "warning" }]
         : shaped;
-    for (const n of batch)
-      void pusher
-        .sendAll({ title: n.title, body: n.body, url: n.url }, { urgency: n.severity === "critical" ? "high" : "normal" })
-        .catch((e: Error) => console.warn(`alerts: push failed: ${e.message}`));
+    for (const n of batch) push({ title: n.title, body: n.body, url: n.url }, n.severity === "critical");
   }
 
   async function checkOnce(): Promise<void> {
@@ -312,8 +363,10 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
         }
       }),
     );
-    if (changed) await store.save().catch((e: Error) => console.warn(`alerts: cannot save: ${e.message}`));
-    deliver(notes.flat());
+    const quiet = quietHours(notes.flat());
+    if (changed || quiet.changed) await store.save().catch((e: Error) => console.warn(`alerts: cannot save: ${e.message}`));
+    deliverMorning(quiet.morning, quiet.dropped);
+    deliver(quiet.out);
     // The outage ping: only once a whole pass is through, so a hung or failing checker stops it.
     // An unreachable Proxmox host is a result like any other, not a failure.
     if (complete && !stopped) void notifier?.ping();

@@ -1017,6 +1017,10 @@ Changing a channel, sending a test and removing one are written to the activity 
 field names that changed, never a value). The server needs outbound HTTPS to the services
 you use (and SMTP to your mail server).
 
+**Quiet hours** (optional, Settings > Notifications): between a start and an end time, in the
+server's time zone, only critical alerts are sent. The others arrive as one message when the
+window ends. Agent approval and token notices and the daily summary are not held.
+
 ### Outage ping
 
 PocketPVE often runs on the host it watches, so when that host dies nothing is left to tell

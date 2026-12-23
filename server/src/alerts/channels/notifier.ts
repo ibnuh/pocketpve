@@ -277,7 +277,18 @@ export class Notifier {
    * filters (severity, resolves), batches and sends on its own, in order.
    */
   dispatch(messages: readonly Message[]): void {
-    if (!messages.length) return;
+    if (messages.length) this.fanOut((ch) => batchFor(messages.filter((m) => wants(ch, m))));
+  }
+
+  /** One message written for each channel (the morning message filters by its settings). */
+  dispatchEach(build: (ch: StoredChannel) => Message | null): void {
+    this.fanOut((ch) => {
+      const m = build(ch);
+      return m ? [m] : [];
+    });
+  }
+
+  private fanOut(listFor: (ch: StoredChannel) => Message[]): void {
     for (const kind of CHANNEL_KINDS) {
       let run: Promise<void>;
       try {
@@ -285,7 +296,7 @@ export class Notifier {
         if (!live) continue;
         // A copy: a settings change while retrying does not mix two configurations.
         const ch = structuredClone(live);
-        const list = batchFor(messages.filter((m) => wants(ch, m)));
+        const list = listFor(ch);
         if (!list.length) continue;
         run = (async () => {
           for (const m of list) {

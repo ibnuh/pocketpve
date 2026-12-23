@@ -31,6 +31,8 @@ export function addMute(list: readonly Mute[], mute: Mute): Mute[] {
   return list.some((m) => muteKey(m) === muteKey(mute)) ? [...list] : [...list, mute].slice(-MAX_MUTES);
 }
 
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 const int = (v: unknown, min: number, max: number) => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 /**
@@ -114,6 +116,19 @@ export function applySettingsPatch(
 
   bool("notifyResolved", patch.notifyResolved, (b) => (next.notifyResolved = b));
 
+  const q = section("quietHours");
+  if (q) {
+    bool("quietHours.enabled", q.enabled, (b) => (next.quietHours.enabled = b));
+    for (const key of ["start", "end"] as const) {
+      const v = q[key];
+      if (v === undefined) continue;
+      if (typeof v === "string" && TIME.test(v)) next.quietHours[key] = v;
+      else errors[`quietHours.${key}`] = "must be a time like 07:00";
+    }
+    if (!errors["quietHours.start"] && !errors["quietHours.end"] && next.quietHours.start === next.quietHours.end)
+      errors["quietHours.end"] = "must differ from the start";
+  }
+
   // The whole list: unmuting is a PUT of the list without that entry.
   if (patch.muted !== undefined) {
     if (!Array.isArray(patch.muted)) errors.muted = "must be a list";
@@ -131,6 +146,7 @@ export function applySettingsPatch(
 
   if (Object.keys(errors).length && !lenient) return { errors };
   if (lenient && next.storage.critPct <= next.storage.warnPct) next.storage = { ...DEFAULT_SETTINGS.storage, enabled: next.storage.enabled };
+  if (lenient && next.quietHours.start === next.quietHours.end) next.quietHours = { ...DEFAULT_SETTINGS.quietHours };
   if (lenient && next.storageForecast.critDays >= next.storageForecast.warnDays)
     next.storageForecast = { ...DEFAULT_SETTINGS.storageForecast, enabled: next.storageForecast.enabled };
   return { settings: next };

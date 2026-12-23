@@ -10,7 +10,7 @@ import type { ChannelKind, EmailFields, FieldsOf, StoredChannel } from "./config
 import { emailList } from "./config.ts";
 import { BlockedAddressError, checkHostEgress, guardedConnect, SMTP_ALLOWED, type AddressClass, type EgressPolicy, guardedFetch } from "./egress.ts";
 
-export type MessageKind = "open" | "escalate" | "resolve" | "remind" | "test" | "summary" | "batch";
+export type MessageKind = "open" | "escalate" | "resolve" | "remind" | "test" | "summary" | "batch" | "quiet";
 
 /** One thing to tell. `path` is in the app (`/guests/qemu/106?host=home`); `link` is it made absolute with the app address. */
 export interface Message {
@@ -49,14 +49,14 @@ export interface HttpRequest {
 /** What the channels send. */
 export type PostRequest = HttpRequest & { method: "POST"; body: string };
 
-const NTFY_PRIORITY: Record<MessageKind, number> = { open: 4, escalate: 5, remind: 4, resolve: 2, test: 3, summary: 3, batch: 4 };
+const NTFY_PRIORITY: Record<MessageKind, number> = { open: 4, escalate: 5, remind: 4, resolve: 2, test: 3, summary: 3, batch: 4, quiet: 3 };
 const priorityOf = (m: Message, table: Record<MessageKind, number>) =>
   m.kind === "open" || m.kind === "remind" || m.kind === "batch" ? (m.severity === "critical" ? table.escalate : table.open) : table[m.kind];
 
 function emojiTag(m: Message): string {
   if (m.kind === "resolve") return "white_check_mark";
   if (m.kind === "test") return "bell";
-  if (m.kind === "summary") return m.severity === "critical" ? "rotating_light" : "clipboard";
+  if (m.kind === "summary" || m.kind === "quiet") return m.severity === "critical" ? "rotating_light" : "clipboard";
   return m.severity === "critical" ? "rotating_light" : "warning";
 }
 
@@ -81,7 +81,7 @@ const TELEGRAM_ICON: Record<string, string> = { critical: "\u{1F6A8}", warning: 
 
 /** Telegram: plain text (no parse_mode), so nothing in a title needs escaping. */
 export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: string | null, api = "https://api.telegram.org"): PostRequest {
-  const icon = m.kind === "resolve" || m.kind === "test" ? TELEGRAM_ICON[m.kind] : m.kind === "summary" ? TELEGRAM_ICON.summary : TELEGRAM_ICON[m.severity];
+  const icon = m.kind === "resolve" || m.kind === "test" ? TELEGRAM_ICON[m.kind] : m.kind === "summary" || m.kind === "quiet" ? TELEGRAM_ICON.summary : TELEGRAM_ICON[m.severity];
   const text = [`${icon} ${m.title}`, m.body, link].filter(Boolean).join("\n\n").slice(0, 4000);
   return {
     url: `${api}/bot${cfg.secrets.botToken ?? ""}/sendMessage`,
@@ -91,7 +91,7 @@ export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: 
   };
 }
 
-const GOTIFY_PRIORITY: Record<MessageKind, number> = { open: 5, escalate: 8, remind: 5, resolve: 2, test: 4, summary: 4, batch: 5 };
+const GOTIFY_PRIORITY: Record<MessageKind, number> = { open: 5, escalate: 8, remind: 5, resolve: 2, test: 4, summary: 4, batch: 5, quiet: 4 };
 
 /** Gotify: the app token in `X-Gotify-Key` (never `?token=`, which ends up in logs). */
 export function buildGotify(cfg: StoredChannel<"gotify">, m: Message, link: string | null): PostRequest {
@@ -168,7 +168,7 @@ export function buildEmail(cfg: StoredChannel<"email"> & EmailFields, m: Message
   };
   if (cfg.username) transport.auth = { user: cfg.username, pass: cfg.secrets.password ?? "" };
   const text = [m.body, link ? `Open in PocketPVE: ${link}` : "", "-- \nSent by PocketPVE. Change this in Settings > Notifications."].filter(Boolean).join("\n\n");
-  const prefix = m.kind === "resolve" || m.kind === "test" || m.kind === "summary" ? "" : m.severity === "critical" ? "[critical] " : "[warning] ";
+  const prefix = m.kind === "resolve" || m.kind === "test" || m.kind === "summary" || m.kind === "quiet" ? "" : m.severity === "critical" ? "[critical] " : "[warning] ";
   return {
     transport,
     mail: {

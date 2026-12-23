@@ -194,6 +194,12 @@ function rebootStatus(h: DemoHost, now: number): RebootStatus {
   };
 }
 
+/** A world saved before quiet hours existed gets the default. */
+function alertSettingsOf(state: DemoState): AlertSettings {
+  state.alertSettings.quietHours ??= { enabled: false, start: "22:00", end: "07:00" };
+  return state.alertSettings;
+}
+
 function channelsView(state: DemoState, now: number): Channels {
   const p = state.ping;
   // An enabled ping has "just been sent": nothing really leaves the browser.
@@ -237,6 +243,7 @@ function mergeSettings(cur: AlertSettings, patch: Record<string, unknown>): Aler
   if (s.storage.warnPct < 50 || s.storage.warnPct > 99) errors["storage.warnPct"] = "between 50 and 99";
   if (s.storage.critPct <= s.storage.warnPct || s.storage.critPct > 100) errors["storage.critPct"] = "above warnPct, at most 100";
   if (s.storageForecast.critDays >= s.storageForecast.warnDays) errors["storageForecast.critDays"] = "fewer than warnDays";
+  if (s.quietHours.start === s.quietHours.end) errors["quietHours.end"] = "must differ from the start";
   if (Object.keys(errors).length) throw new HttpError(400, "Invalid alert settings", errors);
   return s;
 }
@@ -289,9 +296,9 @@ export function registerCore(r: Router): void {
       return res;
     });
   }
-  r.get("alerts/settings", (c) => c.state.alertSettings);
+  r.get("alerts/settings", (c) => alertSettingsOf(c.state));
   r.put("alerts/settings", (c) => {
-    c.state.alertSettings = mergeSettings(c.state.alertSettings, c.body);
+    c.state.alertSettings = mergeSettings(alertSettingsOf(c.state), c.body);
     record(c.server, { kind: "settings", action: "alerts.settings", ok: true, fields: { keys: Object.keys(c.body).join(", ") }, summary: `Changed alert settings (${Object.keys(c.body).join(", ")})` });
     return c.state.alertSettings;
   });
