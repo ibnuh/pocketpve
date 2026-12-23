@@ -31,6 +31,8 @@ on your network holds the API token and serves an installable app.
 ### Guests
 
 - Guest list with filters, sorting and search by name, VMID, tag or IP tag.
+- A stopped guest starts from its row in the list, and a guest's main address is at the top
+  of its page: tap to copy.
 - Start, shut down, reboot and stop, with a confirmation that names the guest and node for
   anything that can lose data, and a task pill that follows each action.
 - Guest detail: summary with addresses, graphs, configuration, snapshots, backups,
@@ -162,6 +164,9 @@ on your network holds the API token and serves an installable app.
 - Installs to the home screen on iOS and Android; light and dark, nine colour themes,
   accent colours and a text size.
 - Pull to refresh.
+- Colour marks what needs action and nothing else; every state also has a word or a shape.
+  Text on tinted backgrounds meets WCAG AA in every theme's own colours, and small controls
+  take a 44 px tap.
 - A desktop layout from 1200 px: a labelled sidebar with the host menu, a sortable guest
   table, two-column detail screens, dialogs instead of sheets, "/" to search, and a console
   that uses the whole window. Phones and tablets keep their layout.
