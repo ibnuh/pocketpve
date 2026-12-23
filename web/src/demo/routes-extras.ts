@@ -6,10 +6,12 @@ import { registerCluster } from "./routes-cluster.ts";
 import { registerFirewall } from "./routes-firewall.ts";
 import { registerLibrary } from "./routes-library.ts";
 import { registerNode } from "./routes-node.ts";
+import { registerTests } from "./routes-tests.ts";
 
 export function registerExtras(r: Router): void {
   registerAgents(r);
   registerBackups(r);
+  registerTests(r);
   registerNode(r);
   registerFirewall(r);
   registerCluster(r);
