@@ -4,6 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { app, request } from "./api.ts";
+import { formatTimeLeft } from "./format.ts";
 
 export type Scope = "read" | "operate" | "admin";
 export const SCOPES: Scope[] = ["read", "operate", "admin"];
@@ -164,6 +165,13 @@ export function useDecideApproval() {
     mutationFn: ({ id, decision }: { id: string; decision: "approve" | "deny" }) => app.post<Approval>(`approvals/${encodeURIComponent(id)}/${decision}`),
     onSuccess: invalidate,
   });
+}
+
+/** How long an approval still waits: "40 s left", "42 min left", "12 h left". */
+export function approvalTimeLeft(ms: number): string {
+  if (ms <= 0) return "timing out";
+  if (ms < 60_000) return `${Math.ceil(ms / 1000)} s left`;
+  return `${formatTimeLeft(ms, 0)} left`;
 }
 
 /** Actions whose approval goes through a confirm step (they take something down or undo work). */

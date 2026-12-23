@@ -15,7 +15,7 @@ export const OUTCOME_TEXT: Record<TaskOutcome, string> = {
 export function TaskStatusIcon({ status, size = 18, className }: { status: string | null | undefined; size?: number; className?: string }) {
   const outcome = taskOutcome(status);
   const cls = cx("shrink-0", OUTCOME_TEXT[outcome], className);
-  const label = outcome === "error" ? "failed" : outcome;
+  const label = outcome === "error" ? "failed" : outcome === "ok" ? "OK" : outcome;
   switch (outcome) {
     case "running":
       return <LoaderCircle size={size} className={cx(cls, "animate-spin")} role="img" aria-label={label} />;

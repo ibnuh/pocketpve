@@ -46,7 +46,7 @@ function TaskPill({ task }: { task: TrackedTask }) {
       {!running && (
         <button
           type="button"
-          aria-label="Dismiss"
+          aria-label={`Dismiss ${task.label}`}
           onClick={() => dismissTask(task.upid)}
           className="flex w-11 shrink-0 items-center justify-center border-l border-line text-fg-3 active:bg-surface-3"
         >
@@ -84,7 +84,7 @@ function MorePill({ hidden }: { hidden: TrackedTask[] }) {
   return (
     <Link
       to="/tasks"
-      className="pointer-events-auto flex min-h-9 w-full max-w-[420px] items-center justify-center rounded-card border border-line-strong bg-surface-2 px-3 text-13 font-medium text-fg-2 shadow-pop"
+      className="pointer-events-auto relative flex min-h-9 w-full max-w-[420px] items-center justify-center rounded-card border border-line-strong bg-surface-2 px-3 text-13 font-medium text-fg-2 shadow-pop before:absolute before:inset-x-0 before:-inset-y-1"
     >
       <span className="num">
         {hidden.length} more {hidden.length === 1 ? "task" : "tasks"}
@@ -126,7 +126,7 @@ function ConnectionPill() {
         type="button"
         onClick={() => void res.refetch()}
         disabled={res.isFetching}
-        className="h-9 shrink-0 rounded-control px-3 text-13 font-medium text-accent active:bg-surface-3 disabled:opacity-50"
+        className="relative h-9 shrink-0 rounded-control px-3 before:absolute before:inset-x-0 before:-inset-y-1 text-13 font-medium text-accent active:bg-surface-3 disabled:opacity-50"
       >
         {res.isFetching ? "Retrying…" : "Retry"}
       </button>

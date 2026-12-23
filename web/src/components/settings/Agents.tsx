@@ -42,7 +42,6 @@ import {
   Segmented,
   Select,
   SkeletonRows,
-  StatusBadge,
   Switch,
   TextField,
 } from "../ui/index.ts";
@@ -56,15 +55,15 @@ const Note = ({ tone = "plain", children }: { tone?: "warn" | "plain"; children:
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-function scopeTone(s: Scope) {
-  return s === "admin" ? "warn" : s === "operate" ? "accent" : "ok";
-}
+/** An end date is worth a place on the row only when it is near. */
+const EXPIRES_SOON = 14 * DAY;
 
+/** The row says how it stands and when it was last used; the rest is in the edit sheet. */
 function tokenSubtitle(t: AgentToken): string {
-  const used = t.lastUsedAt ? `used ${formatRelative(t.lastUsedAt)}${t.lastIp ? ` from ${t.lastIp}` : ""}` : "never used";
-  const limits = [t.hosts ? `${t.hosts.length} host${t.hosts.length === 1 ? "" : "s"}` : null, t.guests ? "some guests" : null].filter(Boolean).join(", ");
-  const exp = t.status === "active" && t.expiresAt ? `expires ${dateFormat.format(t.expiresAt)}` : null;
-  return [t.prefix + "…", used, limits || null, exp].filter(Boolean).join(" · ");
+  const state = t.status === "active" ? SCOPE_TEXT[t.scope].label : t.status === "revoked" ? "Revoked" : "Expired";
+  const used = t.lastUsedAt ? `used ${formatRelative(t.lastUsedAt)}` : "never used";
+  const exp = t.status === "active" && t.expiresAt && t.expiresAt - Date.now() < EXPIRES_SOON ? `expires ${dateFormat.format(t.expiresAt)}` : null;
+  return [state, used, exp].filter(Boolean).join(" · ");
 }
 
 /** The create / edit form. */
@@ -170,7 +169,11 @@ function TokenSheet({
       open={open}
       onClose={onClose}
       title={token ? `Edit ${token.name}` : "New agent token"}
-      subtitle={token ? undefined : "For an AI agent or bot (MCP or REST)"}
+      subtitle={
+        token
+          ? `${token.prefix}… · ${token.lastUsedAt ? `used ${formatRelative(token.lastUsedAt)}${token.lastIp ? ` from ${token.lastIp}` : ""}` : "never used"}`
+          : "For an AI agent or bot (MCP or REST)"
+      }
       footer={
         <Button variant="primary" full loading={busy} disabled={!name.trim()} onClick={() => void save()}>
           {token ? "Save" : "Make token"}
@@ -291,14 +294,8 @@ function TokenRow({ t, onEdit, onRevoke, onDelete }: { t: AgentToken; onEdit: ()
   return (
     <ListRow
       leading={<Bot size={20} className={live ? "text-fg-2" : "text-fg-3"} aria-hidden />}
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="truncate">{t.name}</span>
-          <StatusBadge tone={scopeTone(t.scope)} label={SCOPE_TEXT[t.scope].label.toLowerCase()} />
-          {!live && <StatusBadge tone="off" label={t.status} />}
-        </span>
-      }
-      subtitle={<span className="font-mono">{tokenSubtitle(t)}</span>}
+      title={t.name}
+      subtitle={tokenSubtitle(t)}
       {...(live ? { onClick: onEdit } : {})}
       action={
         live ? (
@@ -332,7 +329,6 @@ export function AgentSettings() {
           leading={<Hand size={20} className={pending ? "text-warn" : "text-fg-2"} aria-hidden />}
           title="Approvals"
           subtitle={pending ? `${pending} waiting for you` : "Requests from agents that wait for you"}
-          trailing={pending ? <StatusBadge tone="warn" label={String(pending)} /> : undefined}
           chevron
           to="/approvals"
         />

@@ -1,4 +1,4 @@
-import { CircleCheck, Download, Ellipsis, History, LogOut, RefreshCw, Share, SquarePlus } from "lucide-react";
+import { Download, Ellipsis, History, LogOut, RefreshCw, Share, SquarePlus } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { app } from "../lib/api.ts";
@@ -66,68 +66,64 @@ function InstallApp() {
     }
   };
 
+  // Running as the installed app: nothing left to say.
+  if (state === "installed") return null;
+
   return (
     <Section title="Install app">
       <Card>
-        {state === "installed" ? (
-          <p className="flex items-center gap-2 text-sm">
-            <CircleCheck size={18} className="shrink-0 text-ok" aria-hidden />
-            Installed on this device. It opens full screen from your home screen.
+        <div className="space-y-3">
+          <p className="text-sm leading-relaxed text-fg-2">
+            Add PocketPVE to your home screen. It opens full screen like a native app, with its own icon.
           </p>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-sm leading-relaxed text-fg-2">
-              Add PocketPVE to your home screen. It opens full screen like a native app, with its own icon.
+          {state === "available" && (
+            <Button variant="primary" full loading={busy} onClick={() => void install()} icon={<Download size={18} aria-hidden />}>
+              Install app
+            </Button>
+          )}
+          {state === "ios" && (
+            <ol className="space-y-2.5">
+              <Step n={1}>
+                In Safari, tap{" "}
+                <Inline>
+                  <Share size={15} aria-hidden /> Share
+                </Inline>{" "}
+                in the toolbar.
+              </Step>
+              <Step n={2}>
+                Scroll down and choose{" "}
+                <Inline>
+                  <SquarePlus size={15} aria-hidden /> Add to Home Screen
+                </Inline>
+                .
+              </Step>
+              <Step n={3}>
+                Tap <Inline>Add</Inline>.
+              </Step>
+            </ol>
+          )}
+          {state === "manual" && (
+            <ol className="space-y-2.5">
+              <Step n={1}>
+                Open the browser menu{" "}
+                <Inline>
+                  <Ellipsis size={15} aria-hidden />
+                </Inline>
+                .
+              </Step>
+              <Step n={2}>
+                Choose <Inline>Install app</Inline> or <Inline>Add to Home screen</Inline>.
+              </Step>
+            </ol>
+          )}
+          {state === "insecure" && (
+            <p className="rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed">
+              Browsers only install apps from an <strong className="font-semibold">https://</strong> address. Open PocketPVE
+              over HTTPS (for example through <span tabIndex={-1} className="select-text font-mono text-13">tailscale serve</span> or a reverse
+              proxy with a certificate) to install it.
             </p>
-            {state === "available" && (
-              <Button variant="primary" full loading={busy} onClick={() => void install()} icon={<Download size={18} aria-hidden />}>
-                Install app
-              </Button>
-            )}
-            {state === "ios" && (
-              <ol className="space-y-2.5">
-                <Step n={1}>
-                  In Safari, tap{" "}
-                  <Inline>
-                    <Share size={15} aria-hidden /> Share
-                  </Inline>{" "}
-                  in the toolbar.
-                </Step>
-                <Step n={2}>
-                  Scroll down and choose{" "}
-                  <Inline>
-                    <SquarePlus size={15} aria-hidden /> Add to Home Screen
-                  </Inline>
-                  .
-                </Step>
-                <Step n={3}>
-                  Tap <Inline>Add</Inline>.
-                </Step>
-              </ol>
-            )}
-            {state === "manual" && (
-              <ol className="space-y-2.5">
-                <Step n={1}>
-                  Open the browser menu{" "}
-                  <Inline>
-                    <Ellipsis size={15} aria-hidden />
-                  </Inline>
-                  .
-                </Step>
-                <Step n={2}>
-                  Choose <Inline>Install app</Inline> or <Inline>Add to Home screen</Inline>.
-                </Step>
-              </ol>
-            )}
-            {state === "insecure" && (
-              <p className="rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed">
-                Browsers only install apps from an <strong className="font-semibold">https://</strong> address. Open PocketPVE
-                over HTTPS (for example through <span tabIndex={-1} className="select-text font-mono text-13">tailscale serve</span> or a reverse
-                proxy with a certificate) to install it.
-              </p>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </Card>
     </Section>
   );

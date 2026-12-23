@@ -18,12 +18,16 @@ export interface TaskRowProps {
   info: TaskInfo;
   /** Epoch seconds; only passed to running rows so finished ones never re-render. */
   now?: number | undefined;
+  /** PocketPVE's own API token: its tasks do not name a user. */
+  ownUser?: string | undefined;
 }
 
-/** One task: status glyph, human title, status in words + guest + user, start and duration. */
+/** One task: status glyph, human title, guest and another user, start and duration. A word
+ *  for the outcome only when it failed or warned. */
 export const TaskRow = memo(TaskRowImpl, (a, b) =>
   // `info` is rebuilt on every poll; compare what is rendered.
   a.now === b.now &&
+  a.ownUser === b.ownUser &&
   a.task.upid === b.task.upid &&
   a.task.status === b.task.status &&
   a.task.endtime === b.task.endtime &&
@@ -31,7 +35,7 @@ export const TaskRow = memo(TaskRowImpl, (a, b) =>
   a.info.guestLabel === b.info.guestLabel,
 );
 
-function TaskRowImpl({ task, info, now }: TaskRowProps) {
+function TaskRowImpl({ task, info, now, ownUser }: TaskRowProps) {
   const outcome = taskOutcome(task.status);
   const running = outcome === "running";
   const start = task.starttime;
@@ -39,7 +43,7 @@ function TaskRowImpl({ task, info, now }: TaskRowProps) {
   const user = taskUser(task);
   // Name in the title -> "CT 104" here; no name -> the title already says it.
   const guestLabel = info.guest?.name?.trim() ? info.guestLabel : undefined;
-  const meta = [guestLabel, user].filter(Boolean).join(" · ");
+  const meta = [guestLabel, user !== ownUser && user].filter(Boolean).join(" · ");
 
   return (
     <ListRow
@@ -51,14 +55,16 @@ function TaskRowImpl({ task, info, now }: TaskRowProps) {
         outcome === "error" ? (
           <>
             <span className="block truncate text-err">{task.status}</span>
-            <span className="num block truncate text-xs text-fg-2">{meta}</span>
+            {meta && <span className="num block truncate text-xs text-fg-2">{meta}</span>}
           </>
-        ) : (
+        ) : outcome === "warning" ? (
           <span className="num">
             <span className={cx("font-medium", OUTCOME_TEXT[outcome])}>{outcomeLabel(task.status)}</span>
-            {meta && <span>{` · ${meta}`}</span>}
+            {meta && ` · ${meta}`}
           </span>
-        )
+        ) : meta ? (
+          <span className="num">{meta}</span>
+        ) : undefined
       }
       trailing={
         <span className="num block leading-snug">

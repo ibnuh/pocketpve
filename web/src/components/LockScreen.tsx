@@ -176,7 +176,16 @@ export function LockScreen({ me }: { me: LockedMe }) {
               {step === "password" ? "Unlock with password" : "Verify"}
             </Button>
             {step === "code" && (
-              <Button variant="ghost" full onClick={() => setStep("password")} icon={<ArrowLeft size={18} aria-hidden />}>
+              <Button
+                variant="ghost"
+                full
+                onClick={() => {
+                  setStep("password");
+                  setCode("");
+                  setError(undefined);
+                }}
+                icon={<ArrowLeft size={18} aria-hidden />}
+              >
                 Back
               </Button>
             )}

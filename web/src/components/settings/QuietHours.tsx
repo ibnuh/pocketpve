@@ -38,7 +38,7 @@ export function QuietHours() {
   return (
     <Card>
       <Switch
-        label="Quiet hours"
+        label="Hold back warnings"
         description="Critical alerts still come through. The others wait and arrive as one message when quiet hours end."
         checked={draft.enabled}
         onChange={(enabled) => change({ enabled })}

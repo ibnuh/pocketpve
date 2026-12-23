@@ -7,7 +7,7 @@ import { errorMessage } from "../lib/api.ts";
 import { dayLabel } from "../lib/activity.ts";
 import { useNow } from "../lib/hooks.ts";
 import type { PveTask } from "../lib/pve-types.ts";
-import { isConsoleTask, isRunningTask, useGuests, useNodeName } from "../lib/queries.ts";
+import { isConsoleTask, isRunningTask, useGuests, useNodeName, useSession } from "../lib/queries.ts";
 import { taskInfo } from "../lib/task-names.ts";
 import { useTaskHistory } from "../lib/task-queries.ts";
 import type { TaskFilter } from "../lib/task-queries.ts";
@@ -47,6 +47,7 @@ const LIST_CARD = "rounded-none border-x-0 sm:mx-gutter sm:rounded-card sm:borde
 
 export default function TaskList() {
   const node = useNodeName();
+  const ownUser = useSession()?.pve.tokenId;
   const guests = useGuests().data;
   const [params, setParams] = useSearchParams();
 
@@ -152,7 +153,8 @@ export default function TaskList() {
             icon={<SquareTerminal size={14} aria-hidden />}
             onClick={() => setParam("consoles", showConsoles ? undefined : "1")}
           >
-            Console sessions
+            {/* Short enough to fit at 360 px; the full name stays for screen readers. */}
+            Console<span className="sr-only"> sessions</span>
           </Chip>
           {vmid !== undefined && (
             <Chip selected icon={<X size={14} aria-hidden />} onClick={() => setParam("vmid", undefined)}>
@@ -203,7 +205,7 @@ export default function TaskList() {
               </GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {running.map((t) => (
-                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} now={now} />
+                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} now={now} ownUser={ownUser} />
                 ))}
               </Card>
             </section>
@@ -213,7 +215,7 @@ export default function TaskList() {
               <GroupHeader>{(day.first ? dayLabel(day.first * 1000, nowMs) : "Unknown date")}</GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {day.tasks.map((t) => (
-                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} />
+                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} ownUser={ownUser} />
                 ))}
               </Card>
             </section>

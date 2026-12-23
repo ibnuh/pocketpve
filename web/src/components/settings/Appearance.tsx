@@ -1,12 +1,13 @@
 /** Settings > Appearance: mode, colour theme (palette), accent override and text size.
  *  Everything is per device (lib/theme.ts); web/public/theme.js re-applies it before paint. */
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { Check, ChevronDown, Monitor, Moon, Sun } from "lucide-react";
+import { useState } from "react";
 import { cx } from "../../lib/cx.ts";
 import { ACCENTS, PALETTES, paletteById, paletteMode, paletteModes } from "../../lib/palettes.ts";
 import type { Palette } from "../../lib/palettes.ts";
 import { setAccent, setPalette, setTextSize, setTheme, useAppearance, useResolvedTheme } from "../../lib/theme.ts";
 import type { TextSize, ThemeChoice } from "../../lib/theme.ts";
-import { Card, Section, Segmented, StatusDot } from "../ui/index.ts";
+import { Button, Card, Section, Segmented, StatusDot } from "../ui/index.ts";
 
 const MODES: { value: ThemeChoice; label: React.ReactNode }[] = [
   { value: "system", label: <span className="inline-flex items-center gap-1.5"><Monitor size={15} aria-hidden /> System</span> },
@@ -27,6 +28,14 @@ const Label = ({ children, id }: { children: React.ReactNode; id?: string }) => 
   </h3>
 );
 
+/** Themes a narrow screen shows before "All themes": the first four, with the current one
+ *  taking the last place when it is further down, so picking one of them moves nothing. */
+function shortList(current: string): Set<string> {
+  const ids = PALETTES.slice(0, 4).map((p) => p.id);
+  if (!ids.includes(current)) ids[3] = current;
+  return new Set(ids);
+}
+
 const onlyMode = (p: Palette): string | null => {
   const m = paletteModes(p);
   return m.length === 1 ? (m[0] === "dark" ? "Dark only" : "Light only") : null;
@@ -34,7 +43,7 @@ const onlyMode = (p: Palette): string | null => {
 
 /** One palette: a miniature of the app (page, card, accent button, status dot) rendered with
  *  that palette's own tokens via data-palette/data-theme, then its name. */
-function PaletteCard({ p, mode, selected }: { p: Palette; mode: "dark" | "light"; selected: boolean }) {
+function PaletteCard({ p, mode, selected, extra }: { p: Palette; mode: "dark" | "light"; selected: boolean; extra: boolean }) {
   const only = onlyMode(p);
   return (
     <button
@@ -45,6 +54,7 @@ function PaletteCard({ p, mode, selected }: { p: Palette; mode: "dark" | "light"
       className={cx(
         "pressable relative flex min-h-touch flex-col gap-2 rounded-card border p-2 text-left",
         selected ? "border-accent ring-1 ring-accent" : "border-line",
+        extra && "max-desk:hidden",
       )}
     >
       <span
@@ -103,6 +113,8 @@ export function AppearanceSettings() {
   const only = palette ? onlyMode(palette) : null;
   // Previews follow the chosen mode (a single-mode palette shows its own mode).
   const wanted = a.mode === "system" ? resolved : a.mode;
+  const [allThemes, setAllThemes] = useState(false);
+  const short = shortList(palette?.id ?? PALETTES[0]!.id);
 
   return (
     <Section title="Appearance">
@@ -119,11 +131,25 @@ export function AppearanceSettings() {
 
         <div>
           <Label id="pp-theme-label">Theme</Label>
-          <div role="radiogroup" aria-labelledby="pp-theme-label" className="grid grid-cols-2 gap-2 min-[520px]:grid-cols-3">
+          <div
+            role="radiogroup"
+            aria-labelledby="pp-theme-label"
+            className={cx("grid grid-cols-2 gap-2", allThemes ? "min-[520px]:grid-cols-3" : "min-[520px]:grid-cols-4 desk:grid-cols-3")}
+          >
             {PALETTES.map((p) => (
-              <PaletteCard key={p.id} p={p} mode={wanted} selected={p.id === a.palette} />
+              <PaletteCard key={p.id} p={p} mode={wanted} selected={p.id === a.palette} extra={!allThemes && !short.has(p.id)} />
             ))}
           </div>
+          <Button
+            variant="ghost"
+            full
+            className="mt-1 desk:hidden"
+            aria-expanded={allThemes}
+            icon={<ChevronDown size={18} className={cx(allThemes && "rotate-180")} aria-hidden />}
+            onClick={() => setAllThemes((v) => !v)}
+          >
+            {allThemes ? "Fewer themes" : "All themes"}
+          </Button>
         </div>
 
         <div>

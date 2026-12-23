@@ -105,7 +105,8 @@ function GroupHeader({ children }: { children: string }) {
 
 const LIST_CARD = "rounded-none border-x-0 sm:mx-gutter sm:rounded-card sm:border-x";
 
-const who = (e: ActivityEvent) => (e.agent ? `Agent “${e.agent}”` : [e.device, e.session && `#${e.session}`].filter(Boolean).join(" "));
+/** The session id is left to the detail sheet. */
+const who = (e: ActivityEvent) => (e.agent ? `Agent “${e.agent}”` : e.device);
 
 function ActivityRow({ event, onOpen }: { event: ActivityEvent; onOpen: (e: ActivityEvent) => void }) {
   return (
@@ -115,10 +116,14 @@ function ActivityRow({ event, onOpen }: { event: ActivityEvent; onOpen: (e: Acti
       leading={<KindIcon event={event} />}
       title={<span className="whitespace-normal [overflow-wrap:anywhere] line-clamp-2">{event.summary}</span>}
       subtitle={
-        <span className="num">
-          <span className={cx("font-medium", event.ok ? "text-ok" : "text-err")}>{event.ok ? "OK" : "Failed"}</span>
-          {who(event) && <span>{` · ${who(event)}`}</span>}
-        </span>
+        event.ok ? (
+          who(event)
+        ) : (
+          <>
+            <span className="font-medium text-err">Failed</span>
+            {who(event) && ` · ${who(event)}`}
+          </>
+        )
       }
       trailing={<span className="num text-13 text-fg-2">{formatClock(event.ts / 1000)}</span>}
       align="start"
@@ -162,7 +167,7 @@ function ActivitySheet({ event, open, onClose }: { event: ActivityEvent | null; 
           items={[
             {
               label: "Result",
-              value: <StatusBadge tone={e.ok ? "ok" : "err"} label={e.ok ? "ok" : e.status ? `failed (${e.status})` : "failed"} />,
+              value: <StatusBadge tone={e.ok ? "ok" : "err"} label={e.ok ? "OK" : e.status ? `failed (${e.status})` : "failed"} />,
             },
             e.error ? { label: "Error", value: e.error, wrap: true } : null,
             { label: "Kind", value: KIND_LABEL[e.kind] ?? e.kind },
