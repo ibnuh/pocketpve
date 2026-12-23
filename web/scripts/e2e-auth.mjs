@@ -100,8 +100,8 @@ async function waitSignedIn(timeout = 15_000) {
   throw new Error("not signed in");
 }
 async function settingsSecurity() {
-  await page.goto(`${BASE}/settings`);
-  await page.getByRole("heading", { name: "Security" }).waitFor();
+  await page.goto(`${BASE}/settings?section=security`);
+  await page.getByRole("heading", { name: "Passkeys" }).waitFor();
 }
 /** Waits for the next 30 s step, so a code is never refused as a replay of the last one. */
 async function freshTotp(secret, lastStep) {

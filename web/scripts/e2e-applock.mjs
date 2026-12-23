@@ -81,7 +81,7 @@ async function viaProvider() {
 }
 const lockScreen = () => page.getByRole("heading", { name: "PocketPVE is locked" });
 async function settingsSecurity() {
-  await page.goto(`${BASE}/settings`);
+  await page.goto(`${BASE}/settings?section=security`);
   await page.getByRole("heading", { name: "App lock" }).waitFor();
 }
 async function signOut() {
@@ -141,7 +141,7 @@ try {
   ok("unlocked with the passkey (user verification)");
 
   // 5. Lock again; unlock with the password (a wrong one first).
-  await page.goto(`${BASE}/settings`);
+  await page.goto(`${BASE}/settings?section=security`);
   await page.getByRole("button", { name: "Lock now" }).click();
   await page.locator("#unlock-password").fill("not the password at all");
   await page.getByRole("button", { name: "Unlock with password" }).click();
@@ -152,7 +152,7 @@ try {
   ok("unlocked with the password, after a wrong one was refused");
 
   // 6. Lock again; unlock through the provider (fresh login asked for).
-  await page.goto(`${BASE}/settings`);
+  await page.goto(`${BASE}/settings?section=security`);
   await page.getByRole("button", { name: "Lock now" }).click();
   await page.getByRole("button", { name: "Unlock with MockID" }).click();
   await viaProvider();
@@ -160,7 +160,7 @@ try {
   ok("unlocked through OIDC");
 
   // 7. Hidden: the screen is covered at once.
-  await page.goto(`${BASE}/settings`);
+  await page.goto(`${BASE}/settings?section=security`);
   await page.getByRole("button", { name: "Lock now" }).waitFor();
   const covered = await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
