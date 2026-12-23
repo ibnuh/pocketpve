@@ -97,6 +97,10 @@ on your network holds the API token and serves an installable app.
   mode 600); addresses must be `https` (or `http` to an allowed private address), loopback
   and link-local are refused after DNS, and redirects are not followed. An optional daily
   summary per host.
+- Quiet hours: only critical notifications go out, on push and every channel; the rest are
+  summed up in one message when quiet hours end.
+- Outage ping: an outside monitor's URL is requested after each alert check, so you hear
+  when PocketPVE or its host stops.
 - Tasks with their live log.
 - An activity log of everything done through PocketPVE (power actions, changes, consoles,
   sign-ins, security and alert changes, Wake-on-LAN) in `DATA_DIR/activity.jsonl`, with

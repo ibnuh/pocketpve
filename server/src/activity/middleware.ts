@@ -129,6 +129,12 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
       const action = !channel[1] ? "settings.notify" : channel[2] ? "channel.test" : c.req.method === "DELETE" ? "channel.remove" : "channel.update";
       return { kind: "settings", action, ...base, ...who, ...(Object.keys(fields).length ? { fields } : {}) };
     }
+    // Names of the changed fields only: the ping URL is a secret.
+    if (path === "/api/alerts/ping") {
+      const changed = capValue(note?.fields?.changed, 100);
+      return { kind: "settings", action: "settings.ping", ...base, ...who, ...(changed !== undefined ? { fields: { changed } } : {}) };
+    }
+    if (path === "/api/alerts/ping/test") return { kind: "settings", action: "ping.test", ...base, ...who };
     if (path === "/api/alerts/summary/test") return { kind: "settings", action: "summary.test", ...base, ...who };
 
     const alert = /^\/api\/alerts\/([a-z]+)$/.exec(path);

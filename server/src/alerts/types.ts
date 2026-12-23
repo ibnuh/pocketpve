@@ -88,6 +88,33 @@ export interface AlertSettings {
   notifyResolved: boolean;
   /** Subjects that never raise an alert (Settings > Notifications > Muted). */
   muted: Mute[];
+  /** Only critical notifications go out between `start` and `end` (`HH:MM`, server-local). */
+  quietHours: QuietHours;
+}
+
+export interface QuietHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+
+/** An alert whose notification waits for the end of quiet hours. */
+export interface HeldItem {
+  host: string;
+  alertId: string;
+  /** As first held, for an alert no longer in the history by then. */
+  title: string;
+  severity: Severity;
+  /** Its opening was never sent. */
+  unsent: boolean;
+  /** A "Resolved" note waits; `channels`: push does not get it. */
+  resolve: "all" | "channels" | null;
+}
+
+export interface HeldState {
+  items: HeldItem[];
+  /** Alerts that did not fit (see MAX_HELD). */
+  dropped: number;
 }
 
 export const DEFAULT_SETTINGS: AlertSettings = {
@@ -103,6 +130,7 @@ export const DEFAULT_SETTINGS: AlertSettings = {
   backupDegraded: { enabled: true },
   notifyResolved: false,
   muted: [],
+  quietHours: { enabled: false, start: "22:00", end: "07:00" },
 };
 
 export interface SmartCounters {

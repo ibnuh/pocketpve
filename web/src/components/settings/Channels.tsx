@@ -56,7 +56,7 @@ function statusOf(c: Channel, now: number): { tone: "ok" | "err" | "off" | "warn
 
 /* ------------------------------------------------------------------ secret field */
 
-function SecretField({
+export function SecretField({
   label,
   isSet,
   edit,

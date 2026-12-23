@@ -40,8 +40,8 @@ This page describes how PocketPVE protects that access and what it expects from 
   for the owner's approval, then run exactly as asked, once. Making a token, or widening
   one, needs a passkey or the password verified in the last 5 minutes; the owner is
   notified when one is made, raised or revoked ([details](agents.md#security-model)).
-- **Outbound connections.** Notification channels (including SMTP email) keep their tokens
-  on the server, speak `https` (plain `http` only to a private address you allow), never
+- **Outbound connections.** Notification channels (including SMTP email) and the outage ping
+  keep their tokens and URL on the server, speak `https` (plain `http` only to a private address you allow), never
   connect to loopback or link-local addresses and never follow redirects. Downloads onto a
   storage are fetched by the Proxmox node itself, from its own network.
 - **TLS pinning.** The Proxmox certificate is checked against `PVE_FINGERPRINT` or

@@ -1021,6 +1021,23 @@ Changing a channel, sending a test and removing one are written to the activity 
 field names that changed, never a value). The server needs outbound HTTPS to the services
 you use (and SMTP to your mail server).
 
+**Quiet hours** (optional, Settings > Notifications): between a start and an end time, in the
+server's time zone, only critical alerts are sent. The others arrive as one message when the
+window ends. Agent approval and token notices and the daily summary are not held.
+
+### Outage ping
+
+PocketPVE often runs on the host it watches, so when that host dies nothing is left to tell
+you. Turn on **Outage ping** (Settings > Notifications) with the URL of a monitor that runs
+**somewhere else**: a check on [healthchecks.io](https://healthchecks.io), or a push monitor in
+an Uptime Kuma on another machine. PocketPVE requests it after each alert check, about once a
+minute, and the monitor alerts you when the requests stop. Allow a few minutes of grace there,
+so a restart or an update does not page you. **Send test** sends one ping. A Proxmox host that
+stops answering does not stop the pings (PocketPVE alerts you about that itself).
+
+The URL holds a secret, so it is kept like the channel tokens and never shown again. It must
+be `https://`, or `http://` to a private address with **On my LAN**.
+
 ## Passkeys and two-factor sign-in
 
 Both are optional and set up in Settings > Security; adding either asks for the password
@@ -1146,7 +1163,7 @@ last check is older than five minutes.
 | File | Holds | Without it |
 |---|---|---|
 | `alerts.json` | Alert state and settings, mutes, push subscriptions, the VAPID key pair | New keys on the next start: every phone has to turn notifications on again |
-| `channels.json` | Notification channels with their tokens and passwords, the daily summary | Set the channels up again |
+| `channels.json` | Notification channels with their tokens and passwords, the daily summary, the outage ping URL | Set them up again |
 | `auth.json` | Passkeys, the TOTP secret, hashed recovery codes | Every passkey and TOTP is gone; the password alone signs in |
 | `activity.jsonl`, `.1` to `.3` | The activity log | The history is gone |
 | `temps.json` | Temperature history | The temperature charts start over |

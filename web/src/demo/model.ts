@@ -1,6 +1,7 @@
 /** The demo's simulated world: plain JSON, so it can be stored in IndexedDB as a whole.
  *  All names, addresses and numbers are invented (most come from web/scripts/fixtures*.mjs). */
 import type { Alert, AlertSettings } from "../lib/alerts.ts";
+import type { LastResult } from "../lib/channels.ts";
 import type { ActivityEvent } from "../lib/activity.ts";
 import type { GuestType } from "../lib/pve-types.ts";
 import type { HostExtras } from "./extras-model.ts";
@@ -147,6 +148,8 @@ export interface DemoState {
   hosts: DemoHost[];
   alerts: Alert[];
   alertSettings: AlertSettings;
+  /** The outage ping (added later: older stored states have none). */
+  ping?: { enabled: boolean; lan: boolean; target: string | null; last: LastResult | null };
   activity: ActivityEvent[];
   nextActivityId: number;
   /** Signed out from Settings: the login screen shows (any password signs in again). */

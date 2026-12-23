@@ -13,6 +13,7 @@ import type { Severity } from "../types.ts";
 import {
   applyChannelPatch,
   applyGlobalPatch,
+  applyPingPatch,
   CHANNEL_KINDS,
   defaultChannel,
   defaultChannelsData,
@@ -24,7 +25,7 @@ import {
   type PublicChannels,
   type StoredChannel,
 } from "./config.ts";
-import { DeliveryError, MAX_RETRIES, realSendDeps, scrub, sendOnce, withRetry, type Message, type SendDeps } from "./send.ts";
+import { DeliveryError, MAX_RETRIES, realSendDeps, scrub, sendHttp, sendOnce, USER_AGENT, withRetry, type Message, type SendDeps } from "./send.ts";
 import { buildSummary, localParts, summaryDue, type SummaryHost } from "./summary.ts";
 
 export const CHANNELS_FILE = "channels.json";
@@ -35,6 +36,7 @@ export const SUMMARY_TICK_MS = 30_000;
 export const TEST_GAP_MS = 5_000;
 export const TEST_BURST = 10;
 export const TEST_WINDOW_MS = 10 * 60_000;
+export const PING_TIMEOUT_MS = 10_000;
 
 const rank = (s: Severity) => (s === "critical" ? 2 : 1);
 
@@ -69,6 +71,7 @@ export interface NotifierOptions {
   /** What the daily summary reports, per host. */
   summarySource?: () => { hosts: SummaryHost[]; multi: boolean };
   warn?: (message: string) => void;
+  log?: (message: string) => void;
 }
 
 export class Notifier {
@@ -82,6 +85,9 @@ export class Notifier {
   private chain: Promise<void> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
   private summaryRunning = false;
+  private readonly log: (m: string) => void;
+  private pinging = false;
+  private pingFailing = false;
   private tests: { key: string; at: number }[] = [];
   /** In-flight deliveries (tests wait for them). */
   readonly inflight = new Set<Promise<void>>();
@@ -92,6 +98,7 @@ export class Notifier {
     this.writable = writable;
     this.deps = { ...realSendDeps(), ...opts.send };
     this.warn = opts.warn ?? ((m) => console.warn(m));
+    this.log = opts.log ?? ((m) => console.log(m));
     this.summarySource = opts.summarySource;
   }
 
@@ -125,8 +132,9 @@ export class Notifier {
     return next;
   }
 
-  private saveQuietly() {
-    if (this.writable) void this.save().catch((e: Error) => this.warn(`alerts: cannot save ${CHANNELS_FILE}: ${e.message}`));
+  private saveQuietly(): Promise<void> {
+    if (!this.writable) return Promise.resolve();
+    return this.save().catch((e: Error) => this.warn(`alerts: cannot save ${CHANNELS_FILE}: ${e.message}`));
   }
 
   view(): PublicChannels {
@@ -203,12 +211,84 @@ export class Notifier {
     return ch;
   }
 
+  /* -------------------------------------------------------------- outage ping */
+
+  async updatePing(patch: unknown) {
+    const result = applyPingPatch(this.data.ping, patch);
+    if ("errors" in result) return result;
+    if (result.changed.length) {
+      this.data.ping = result.ping;
+      this.pingFailing = false;
+      await this.save();
+    }
+    return { view: this.view(), changed: result.changed };
+  }
+
+  /** One GET. The detail is fixed-form (`HTTP 404`, `timeout`): it never holds the URL. */
+  private async requestPing(url: string, lan: boolean): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await sendHttp({ url, lan, method: "GET", headers: { "User-Agent": USER_AGENT } }, this.deps.fetch, PING_TIMEOUT_MS);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, detail: e instanceof DeliveryError ? e.message : "internal error" };
+    }
+  }
+
+  private recordPing({ ok, detail }: { ok: boolean; detail?: string }, test = false): Promise<void> {
+    const before = this.data.ping.last;
+    this.data.ping.last = { at: this.deps.now(), ok, ...(detail ? { detail } : {}), ...(test ? { test } : {}) };
+    // Every minute: written only when the outcome changes, not to wear the disk for a time stamp.
+    return test || before?.ok !== ok || before.detail !== detail || before.test ? this.saveQuietly() : Promise.resolve();
+  }
+
+  /** Tells the outside monitor that an alert check has finished. Skipped while one is still out. */
+  ping(): Promise<void> {
+    const { enabled, lan, secrets } = this.data.ping;
+    const url = secrets.url;
+    if (!enabled || !url || this.pinging) return Promise.resolve();
+    this.pinging = true;
+    const run = this.requestPing(url, lan)
+      .then((r) => {
+        // Changed while it was out: this answer is about the old address.
+        if (this.data.ping.secrets.url !== url || !this.data.ping.enabled) return;
+        if (r.ok === this.pingFailing) {
+          this.pingFailing = !r.ok;
+          if (r.ok) this.log("alerts: outage ping: working again");
+          else this.warn(`alerts: outage ping failing: ${r.detail}`);
+        }
+        return this.recordPing(r);
+      })
+      .finally(() => (this.pinging = false));
+    this.track(run);
+    return run;
+  }
+
+  /** "Send test": one request, on or off. */
+  async testPing(): Promise<{ ok: boolean; detail?: string }> {
+    const { lan, secrets } = this.data.ping;
+    if (!secrets.url) return { ok: false, detail: "no URL" };
+    const r = await this.requestPing(secrets.url, lan);
+    if (this.data.ping.secrets.url === secrets.url) await this.recordPing(r, true);
+    return r;
+  }
+
   /**
    * Hands the checker's notifications to every enabled channel. Returns at once; each channel
    * filters (severity, resolves), batches and sends on its own, in order.
    */
   dispatch(messages: readonly Message[]): void {
-    if (!messages.length) return;
+    if (messages.length) this.fanOut((ch) => batchFor(messages.filter((m) => wants(ch, m))));
+  }
+
+  /** One message written for each channel (the morning message filters by its settings). */
+  dispatchEach(build: (ch: StoredChannel) => Message | null): void {
+    this.fanOut((ch) => {
+      const m = build(ch);
+      return m ? [m] : [];
+    });
+  }
+
+  private fanOut(listFor: (ch: StoredChannel) => Message[]): void {
     for (const kind of CHANNEL_KINDS) {
       let run: Promise<void>;
       try {
@@ -216,7 +296,7 @@ export class Notifier {
         if (!live) continue;
         // A copy: a settings change while retrying does not mix two configurations.
         const ch = structuredClone(live);
-        const list = batchFor(messages.filter((m) => wants(ch, m)));
+        const list = listFor(ch);
         if (!list.length) continue;
         run = (async () => {
           for (const m of list) {
@@ -234,7 +314,7 @@ export class Notifier {
   }
 
   /** Counts a test send; false (and nothing counted) when it comes too soon. */
-  allowTest(key: ChannelKind | "summary", now = this.deps.now()): boolean {
+  allowTest(key: ChannelKind | "summary" | "ping", now = this.deps.now()): boolean {
     this.tests = this.tests.filter((t) => now - t.at < TEST_WINDOW_MS);
     if (this.tests.length >= TEST_BURST || this.tests.some((t) => t.key === key && now - t.at < TEST_GAP_MS)) return false;
     this.tests.push({ key, at: now });

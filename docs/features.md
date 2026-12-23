@@ -172,6 +172,11 @@ containers never create it).
   leave the server. An optional **daily summary** per host: open alerts, failed backups,
   storage filling up and SMART warnings, or "All good"
   ([setup per channel](install.md#notification-channels)).
+- **Quiet hours**: between two times (server time) only critical notifications go out; the
+  rest arrive as one message afterwards. Alerts still show in the app at once.
+- **Outage ping**: PocketPVE requests a URL of an outside monitor after each check, so you
+  hear when the host it runs on dies ([setup](install.md#outage-ping)). Needs no Proxmox
+  privilege.
 
 ## Tasks and activity
 

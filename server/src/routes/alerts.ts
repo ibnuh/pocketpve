@@ -135,6 +135,22 @@ export function alertRoutes(dep: AlertsDep) {
       if (!r.ok) return fail(c, 502, `failed: ${r.detail ?? "error"}`);
       return c.json({ ok: true, view: channels.view() });
     });
+    // The outage ping's URL is a secret: it is written here and only ever read back as set or not.
+    app.put("/ping", async (c) => {
+      if (damaged()) return fail(c, 503, DAMAGED);
+      const result = await channels.updatePing(await body(c));
+      if ("errors" in result) return fail(c, 400, "Invalid ping settings", result.errors);
+      if (result.changed.length) addAudit(c, { fields: { changed: result.changed.sort().join(", ") } });
+      return c.json(result.view);
+    });
+    app.post("/ping/test", async (c) => {
+      if (damaged()) return fail(c, 503, DAMAGED);
+      if (!channels.data.ping.secrets.url) return fail(c, 409, "Set the URL first");
+      if (!channels.allowTest("ping")) return fail(c, 429, "Too many tests; wait a few seconds");
+      const r = await channels.testPing();
+      if (!r.ok) return fail(c, 502, `failed: ${r.detail ?? "error"}`);
+      return c.json({ ok: true, view: channels.view() });
+    });
     app.post("/summary/test", async (c) => {
       if (!channels.data.summary.channels.length) return fail(c, 409, "Choose at least one channel for the summary first");
       if (!channels.allowTest("summary")) return fail(c, 429, "Too many tests; wait a few seconds");
@@ -146,6 +162,8 @@ export function alertRoutes(dep: AlertsDep) {
   } else {
     app.all("/channels/*", (c) => fail(c, 503, "Notification channels are off"));
     app.all("/channels", (c) => fail(c, 503, "Notification channels are off"));
+    app.all("/ping/*", (c) => fail(c, 503, "Notification channels are off"));
+    app.all("/ping", (c) => fail(c, 503, "Notification channels are off"));
   }
 
   app.post("/test", async (c) => {

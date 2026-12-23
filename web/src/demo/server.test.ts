@@ -261,3 +261,19 @@ describe("demo container updates", () => {
     expect((await call("GET", "host/updates/120")).status).toBe(404);
   });
 });
+
+describe("demo server: outage ping and quiet hours", () => {
+  it("keeps only the ping URL's host and checks the quiet times", async () => {
+    const { call } = setup();
+    expect((await call("GET", "alerts/channels")).data.ping).toEqual({ enabled: false, lan: false, urlSet: false, target: null, last: null });
+    expect((await call("POST", "alerts/ping/test")).status).toBe(409);
+    expect((await call("PUT", "alerts/ping", { enabled: true })).status).toBe(400);
+    const saved = await call("PUT", "alerts/ping", { url: "https://hc.example.com/ping/token-123", enabled: true });
+    expect(saved.data.ping).toMatchObject({ enabled: true, urlSet: true, target: "https://hc.example.com" });
+    expect(JSON.stringify((await call("GET", "alerts/channels")).data)).not.toContain("token-123");
+    expect((await call("POST", "alerts/ping/test")).data.view.ping.urlSet).toBe(true);
+
+    expect((await call("PUT", "alerts/settings", { quietHours: { enabled: true } })).data.quietHours).toEqual({ enabled: true, start: "22:00", end: "07:00" });
+    expect((await call("PUT", "alerts/settings", { quietHours: { end: "22:00" } })).status).toBe(400);
+  });
+});

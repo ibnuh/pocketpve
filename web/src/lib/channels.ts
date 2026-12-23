@@ -32,6 +32,8 @@ export interface Channels {
   appUrl: string;
   channels: Channel[];
   summary: { enabled: boolean; time: string; channels: ChannelKind[]; lastDate: string | null; last: LastResult | null };
+  /** The outage ping. The URL is never sent back: only whether it is set, and its host. */
+  ping: { enabled: boolean; lan: boolean; urlSet: boolean; target: string | null; last: LastResult | null };
 }
 
 /** A secret edit: a string replaces it, null clears it, absent keeps it. */
@@ -82,6 +84,23 @@ export function useTestSummary() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => request<{ sent: ChannelKind[]; failed: { kind: ChannelKind; detail: string }[]; view: Channels }>("POST", "/api/alerts/summary/test"),
+    onSuccess: (r) => qc.setQueryData(channelKeys.all, r.view),
+    onError: () => void qc.invalidateQueries({ queryKey: channelKeys.all }),
+  });
+}
+
+export function useUpdatePing() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: { enabled?: boolean; lan?: boolean; url?: string | null }) => request<Channels>("PUT", "/api/alerts/ping", { body: patch }),
+    onSuccess: (d) => qc.setQueryData(channelKeys.all, d),
+  });
+}
+
+export function useTestPing() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<{ ok: true; view: Channels }>("POST", "/api/alerts/ping/test"),
     onSuccess: (r) => qc.setQueryData(channelKeys.all, r.view),
     onError: () => void qc.invalidateQueries({ queryKey: channelKeys.all }),
   });
