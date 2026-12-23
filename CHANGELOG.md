@@ -33,6 +33,12 @@ on your network holds the API token and serves an installable app.
   firewall and tasks; notes rendered as Markdown.
 - New container and New VM wizards, cloning, and deleting guests.
 - Editing start at boot, tags, notes, CPU, memory and disk size.
+- Moving a disk or container volume to another storage, with progress for VM disks, and
+  deleting unused disks.
+- Editing the startup order and the up and down delays.
+- Editing network interfaces: bridge, VLAN tag, firewall, container and cloud-init
+  addresses, VM model and link state; adding and removing interfaces, with old and new
+  values shown before saving.
 - Snapshots (take, roll back, delete), backups (run now, delete), and restoring a backup
   over its guest or as a new guest with its own VMID, storage, name and fresh MAC
   addresses.

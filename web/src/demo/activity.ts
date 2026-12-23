@@ -80,10 +80,16 @@ export function recordWrite(server: DemoServer, host: DemoHost, method: string, 
       fields = { snapname: p[5] ?? "" };
       what = `Deleted snapshot ${p[5]} of ${gl}`;
     } else if (rest === "config") {
-      action = "guest.config";
-      const keys = Object.keys(body).filter((k) => k !== "digest");
+      const keys = [...Object.keys(body).filter((k) => k !== "digest" && k !== "delete"), ...String(body.delete ?? "").split(",").filter(Boolean)];
+      const net = keys.some((k) => /^(net|ipconfig)\d+$/.test(k));
+      const gone = keys.filter((k) => /^unused\d+$/.test(k));
+      action = gone.length ? "guest.delete-disk" : net ? "guest.network" : "guest.config";
       fields = { keys: keys.join(", ") };
-      what = `Changed ${keys.join(", ")} of ${gl}`;
+      what = gone.length ? `Deleted a disk of ${gl} (${gone.join(", ")})` : net ? `Changed the network of ${gl} (${keys.join(", ")})` : keys.join() === "startup" ? `Changed the startup order of ${gl}` : `Changed ${keys.join(", ")} of ${gl}`;
+    } else if (rest === "move_disk" || rest === "move_volume") {
+      action = "guest.move-disk";
+      fields = pick(body, ["disk", "volume", "storage", "delete"]);
+      what = `Moved a disk of ${gl} (${String(body.disk ?? body.volume)} to ${String(body.storage)}${body.delete ? ", old copy deleted" : ""})`;
     } else if (rest === "resize") {
       action = "disk.resize";
       fields = pick(body, ["disk", "size"]);

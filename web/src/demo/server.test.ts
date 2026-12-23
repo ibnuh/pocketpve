@@ -277,3 +277,58 @@ describe("demo server: outage ping and quiet hours", () => {
     expect((await call("PUT", "alerts/settings", { quietHours: { end: "22:00" } })).status).toBe(400);
   });
 });
+
+describe("demo server: guest editing", () => {
+  it("moves a disk, keeps the old one as unused, and deletes it", async () => {
+    const { call, tick } = setup();
+    const path = "pve/nodes/proxmox/qemu/105";
+    const before = (await call("GET", `${path}/config`)).data;
+    expect((await call("POST", `${path}/move_disk`, { disk: "scsi0", storage: "sata-data", digest: "0" })).status).toBe(500);
+    const res = await call("POST", `${path}/move_disk`, { disk: "scsi0", storage: "sata-data", digest: before.digest });
+    expect(res.status).toBe(200);
+    tick(10_000);
+    const after = (await call("GET", `${path}/config`)).data;
+    expect(after.scsi0).toBe("sata-data:vm-105-disk-0,iothread=1,size=32G");
+    expect(after.unused1).toBe("local-lvm:vm-105-disk-0");
+    expect((await call("PUT", `${path}/config`, { delete: "unused1", digest: after.digest })).status).toBe(200);
+    expect((await call("GET", `${path}/config`)).data.unused1).toBeUndefined();
+    expect((await call("GET", "activity?limit=1")).data.events[0].summary).toBe("Deleted a disk of VM 105 truenas (unused1) on home");
+  });
+
+  it("moves only a stopped container's volume and keeps what a snapshot uses", async () => {
+    const { call, tick } = setup();
+    const path = "pve/nodes/proxmox/lxc/112";
+    const move = { volume: "rootfs", storage: "sata-data" };
+    expect((await call("POST", `${path}/move_volume`, move)).data.message).toMatch(/running/);
+    await call("POST", `${path}/status/stop`);
+    tick(10_000);
+    expect((await call("POST", `${path}/move_volume`, { ...move, delete: 1 })).data.message).toMatch(/snapshots/);
+    expect((await call("POST", `${path}/move_volume`, move)).status).toBe(200);
+    tick(10_000);
+    const snap = (await call("GET", `${path}/snapshot/pre-upgrade/config`)).data;
+    expect(snap.rootfs).toMatch(/^local-lvm:/);
+    expect((await call("PUT", `${path}/config`, { delete: "unused0" })).data.message).toMatch(/in use/);
+  });
+
+
+  it("saves a network change once, then refuses the old digest", async () => {
+    const { call, store } = setup();
+    const path = "pve/nodes/proxmox/lxc/112/config";
+    const before = (await call("GET", path)).data;
+    const body = { net1: "name=eth1,bridge=vmbr1,ip=dhcp", digest: before.digest };
+    expect((await call("PUT", path, body)).status).toBe(200);
+    const stale = await call("PUT", path, { delete: "net1", digest: before.digest });
+    expect(stale.status).toBe(500);
+    expect(stale.data.message).toMatch(/modified configuration/);
+
+    const current = (await call("GET", path)).data;
+    expect((await call("PUT", path, { startup: "order=2,up=30", digest: current.digest })).status).toBe(200);
+    expect((await call("GET", "activity?limit=1")).data.events[0].summary).toBe("Changed the startup order of CT 112 jellyfin on home");
+    await call("PUT", path, { delete: "net1", digest: "0" });
+
+    const fresh = setup(store);
+    const after = (await fresh.call("GET", path)).data;
+    expect(after.net1).toMatch(/^name=eth1,bridge=vmbr1,ip=dhcp,hwaddr=BC:24:11:[0-9A-F:]{8},type=veth$/);
+    expect((await fresh.call("GET", "activity?limit=1")).data.events[0]).toMatchObject({ ok: false });
+  });
+});

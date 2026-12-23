@@ -22,7 +22,8 @@ This page describes how PocketPVE protects that access and what it expects from 
   believed only from loopback and `TRUSTED_PROXIES`.
 - **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
   the app asks: protected guests also cannot be put into HA rules, replication or a
-  pruning backup, and read-only mode also refuses reads that make the node connect to an
+  pruning backup, their disks are not deleted through another guest they are attached to,
+  and read-only mode also refuses reads that make the node connect to an
   address from the request. Network changes that would cut a host off its management
   address are refused.
 - **Updates inside containers** (`SSH_TARGET`). Fixed `pct exec` commands as root on the

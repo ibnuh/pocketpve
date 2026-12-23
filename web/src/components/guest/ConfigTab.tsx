@@ -1,5 +1,5 @@
 import { ChevronDown, Disc, HardDrive, Network, Pencil } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { useGuestConfig, useGuestPending } from "../../lib/guest-queries.ts";
@@ -7,13 +7,18 @@ import { GUEST_KIND, guestName, parseTags } from "../../lib/guests.ts";
 import { Card, ErrorState, KeyValue, ListRow, Section, SkeletonRows, Switch, TagList } from "../ui/index.ts";
 import { useTagStyle } from "../../lib/tag-colors.ts";
 import { EditNotesSheet, EditTagsSheet, putConfig } from "./EditSheets.tsx";
-import { buildConfigView, pendingChanges } from "./parse.ts";
+import { buildConfigView, describeStartup, pendingChanges } from "./parse.ts";
 import type { ParsedDisk, ParsedNet } from "./parse.ts";
 import { PendingCard } from "./PendingCard.tsx";
 import { EditResourcesSheet, ResizeDiskSheet } from "./ResourceSheets.tsx";
+import { movableVolume, unusedVolume } from "./movedisk.ts";
 import { resizableDisks } from "./resources.ts";
 import { Notice, SectionButton } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
+
+const DiskSheet = lazy(() => import("./DiskSheets.tsx"));
+const NetworkSheet = lazy(() => import("./NetworkSheet.tsx"));
+const StartupSheet = lazy(() => import("./StartupSheet.tsx"));
 
 const DISK_KIND: Record<ParsedDisk["kind"], string> = {
   disk: "disk",
@@ -39,6 +44,7 @@ function DeviceRow({
   detail,
   note,
   pills,
+  onClick,
 }: {
   icon: ReactNode;
   name: string;
@@ -47,9 +53,12 @@ function DeviceRow({
   detail?: ReactNode;
   note?: ReactNode;
   pills: string[];
+  /** Makes the row a button that opens its editor. */
+  onClick?: () => void;
 }) {
+  const Box = onClick ? "button" : "div";
   return (
-    <div className="flex gap-3 px-gutter py-3">
+    <Box {...(onClick ? { type: "button" as const, onClick } : {})} className={cx("flex gap-3 px-gutter py-3", onClick && "pressable w-full text-left")}>
       <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-control bg-surface-2 text-fg-2">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
@@ -57,8 +66,8 @@ function DeviceRow({
           {kind && <span className="min-w-0 truncate text-xs text-fg-2">{kind}</span>}
           {right !== undefined && <span className="num ml-auto shrink-0 text-sm font-medium">{right}</span>}
         </div>
-        {detail && <div tabIndex={-1} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug text-fg-2">{detail}</div>}
-        {note && <div tabIndex={-1} className="num mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{note}</div>}
+        {detail && <div {...(onClick ? {} : { tabIndex: -1 })} className={cx("num mt-0.5 break-all font-mono text-13 leading-snug text-fg-2", !onClick && "select-text")}>{detail}</div>}
+        {note && <div {...(onClick ? {} : { tabIndex: -1 })} className={cx("num mt-0.5 break-words text-13 leading-snug text-fg-2", !onClick && "select-text")}>{note}</div>}
         {pills.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {pills.map((p) => (
@@ -67,11 +76,12 @@ function DeviceRow({
           </div>
         )}
       </div>
-    </div>
+      {onClick && <Pencil size={16} className="mt-2 shrink-0 text-fg-3" aria-hidden />}
+    </Box>
   );
 }
 
-function DiskRow({ d }: { d: ParsedDisk }) {
+function DiskRow({ d, onClick }: { d: ParsedDisk; onClick?: (() => void) | undefined }) {
   const empty = d.volume === "none";
   return (
     <DeviceRow
@@ -80,13 +90,14 @@ function DiskRow({ d }: { d: ParsedDisk }) {
       kind={d.bind ? "bind mount" : DISK_KIND[d.kind]}
       right={d.size}
       detail={empty ? "no media" : d.storage ? `${d.storage}:${d.volume}` : d.volume}
-      note={d.mountpoint && d.kind !== "rootfs" ? `mounted at ${d.mountpoint}` : undefined}
+      note={d.kind === "unused" ? "Not attached. It still takes up space." : d.mountpoint && d.kind !== "rootfs" ? `mounted at ${d.mountpoint}` : undefined}
       pills={d.flags}
+      {...(onClick ? { onClick } : {})}
     />
   );
 }
 
-function NetRow({ n }: { n: ParsedNet }) {
+function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
   const pills = [
     n.vlan && `VLAN ${n.vlan}`,
     n.firewall !== undefined && (n.firewall ? "firewall on" : "firewall off"),
@@ -105,6 +116,7 @@ function NetRow({ n }: { n: ParsedNet }) {
       detail={n.mac}
       note={ip || undefined}
       pills={pills}
+      onClick={onClick}
     />
   );
 }
@@ -118,7 +130,12 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
   const pending = useMemo(() => pendingChanges(pendingQ.data), [pendingQ.data]);
   const [sheet, setSheet] = useState<"notes" | "tags" | "resources" | "resize" | undefined>();
   const [rawOpen, setRawOpen] = useState(false);
+  /** undefined until first opened (the sheet is loaded then). */
+  const [startup, setStartup] = useState<boolean>();
   const [saving, setSaving] = useState(false);
+  const [disk, setDisk] = useState<{ key: string; open: boolean }>();
+  /** `key` undefined adds an interface. */
+  const [net, setNet] = useState<{ key: string | undefined; open: boolean }>();
   const kind = GUEST_KIND[g.type];
   const name = guestName(g);
   const idLabel = `${kind.short} ${g.vmid}`;
@@ -162,6 +179,12 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
                 onChange={(v) => void toggleBoot(v)}
               />
               <ListRow
+                title="Startup order"
+                subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : " · no effect at boot while start at boot is off"}`}
+                trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+                onClick={() => setStartup(true)}
+              />
+              <ListRow
                 title="Tags"
                 subtitle={
                   tags.length ? (
@@ -203,19 +226,20 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
               action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
             >
               <Card pad="none">
-                {view.disks.map((d) => (
-                  <DiskRow key={d.key} d={d} />
-                ))}
+                {view.disks.map((d) => {
+                  const actionable = movableVolume(g.type, d.key, cfg[d.key]) ?? unusedVolume(d.key, cfg[d.key]);
+                  return <DiskRow key={d.key} d={d} onClick={actionable ? () => setDisk({ key: d.key, open: true }) : undefined} />;
+                })}
               </Card>
             </Section>
           )}
 
-          <Section title="Network">
+          <Section title="Network" action={<SectionButton onClick={() => setNet({ key: undefined, open: true })}>Add</SectionButton>}>
             <Card pad="none">
               {view.nets.length === 0 ? (
                 <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
               ) : (
-                view.nets.map((n) => <NetRow key={n.key} n={n} />)
+                view.nets.map((n) => <NetRow key={n.key} n={n} onClick={() => setNet({ key: n.key, open: true })} />)
               )}
             </Card>
           </Section>
@@ -263,9 +287,46 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
         </div>
       </div>
       <p className="px-1 text-xs leading-relaxed text-fg-3">
-        CPU, memory and disk size can be changed here. Other hardware changes are made in the Proxmox desktop UI.
+        CPU, memory, disks (size and storage) and network can be changed here. Other hardware changes are made in the Proxmox desktop UI.
       </p>
 
+      {startup !== undefined && (
+        <Suspense fallback={null}>
+          <StartupSheet open={startup} onClose={() => setStartup(false)} gref={gref} cfg={cfg} name={name} subtitle={`${name} · ${idLabel}`} block={block} />
+        </Suspense>
+      )}
+      {disk && (
+        <Suspense fallback={null}>
+          <DiskSheet
+            key={disk.key}
+            open={disk.open}
+            onClose={() => setDisk((x) => x && { ...x, open: false })}
+            g={g}
+            gref={gref}
+            cfg={cfg}
+            diskKey={disk.key}
+            name={name}
+            idLabel={idLabel}
+            block={block}
+          />
+        </Suspense>
+      )}
+      {net && (
+        <Suspense fallback={null}>
+          <NetworkSheet
+            open={net.open}
+            onClose={() => setNet((n) => n && { ...n, open: false })}
+            g={g}
+            gref={gref}
+            cfg={cfg}
+            netKey={net.key}
+            pendingKeys={pending.map((p) => p.key)}
+            name={name}
+            subtitle={`${name} · ${idLabel}`}
+            block={block}
+          />
+        </Suspense>
+      )}
       <EditNotesSheet open={sheet === "notes"} onClose={() => setSheet(undefined)} gref={gref} name={name} idLabel={idLabel} block={block} value={notes} />
       <EditResourcesSheet
         open={sheet === "resources"}

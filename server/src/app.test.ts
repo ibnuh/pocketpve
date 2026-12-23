@@ -61,6 +61,18 @@ function setup(extra: Record<string, string> = {}, respond: () => unknown = () =
   return { app, calls, send };
 }
 
+describe("a protected guest's disk attached to another guest", () => {
+  it("is not deleted by a move or as an unused disk", async () => {
+    const { send, calls } = setup({ PROTECTED_VMIDS: "103" }, () => ({ scsi1: "local-lvm:vm-103-disk-0", unused0: "local-lvm:vm-103-disk-1" }));
+    const guest = "/api/pve/nodes/proxmox/qemu/105";
+    expect((await send("POST", `${guest}/move_disk`, { disk: "scsi1", storage: "sata", delete: 1 })).status).toBe(403);
+    expect((await send("PUT", `${guest}/config`, { delete: "unused0" })).status).toBe(403);
+    expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+    // The old copy stays: nothing of the protected guest is lost.
+    expect((await send("POST", `${guest}/move_disk`, { disk: "scsi1", storage: "sata" })).status).toBe(200);
+  });
+});
+
 describe("config", () => {
   it("lists every problem at once", () => {
     expect(() => loadConfig({ PVE_URL: "http://x", SESSION_SECRET: "short", PORT: "0" })).toThrow(

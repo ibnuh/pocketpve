@@ -10,6 +10,7 @@ import { addAudit } from "../activity/middleware.ts";
 import { asUpid } from "../activity/redact.ts";
 import { createNetGuard, isNetIfaceWrite, type NetGuard } from "../netguard.ts";
 import type { Agents } from "../agents/service.ts";
+import { diskRefusal } from "../diskguard.ts";
 
 const PREFIX = "/api/pve/";
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
@@ -160,6 +161,8 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
         const netRefusal = await netGuard(host).check(method, segments, params);
         if (netRefusal) return fail(c, 403, netRefusal);
       }
+      const disk = await diskRefusal(pve, host.config.protectedVmids, method, segments, params);
+      if (disk) return fail(c, 403, disk);
       // Every guard passed: a risky agent request now waits for the owner (202), and an approved
       // one must be exactly the stored request, run once.
       if (agent && agents) {
