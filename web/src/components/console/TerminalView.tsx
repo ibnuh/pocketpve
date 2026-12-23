@@ -579,7 +579,7 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
               <div className="absolute inset-x-0 top-2 z-10 flex justify-center px-3">
                 <div role="status" className="w-full max-w-sm animate-pop-in rounded-card border border-line-strong bg-surface p-3 shadow-pop">
                   <h2 className="text-15 font-semibold">{closed.wasConnected ? oneShot.endedTitle : "Could not start"}</h2>
-                  <p className="mt-0.5 break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
+                  <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
                   <div className="mt-3 grid grid-cols-2 gap-2">
                     <Button size="sm" variant="secondary" onClick={() => setHideEnded(true)}>
                       Read output
@@ -599,7 +599,7 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
                   </span>
                   <div className="min-w-0 flex-1">
                     <h2 className="text-15 font-semibold">{closed.wasConnected ? "Disconnected" : "Could not connect"}</h2>
-                    <p className="mt-0.5 break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
+                    <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
                   </div>
                 </div>
                 <Button variant="primary" full className="mt-3" icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>

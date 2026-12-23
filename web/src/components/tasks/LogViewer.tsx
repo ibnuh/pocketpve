@@ -238,6 +238,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
         <p className="px-gutter py-6 text-center text-13 text-fg-3">{running ? "No output yet…" : "This task produced no output."}</p>
       ) : (
         <div
+          tabIndex={wrap ? -1 : 0} // sideways scrolling: keep it reachable with Tab
           className={cx("select-text bg-surface py-1.5 font-mono text-xs leading-[18px] text-fg", !wrap && "overflow-x-auto")}
           data-testid="task-log"
           data-wrap={wrap}

@@ -341,11 +341,11 @@ export function JobSheet({
           )}
 
           <Switch label="Enabled" description="A disabled job keeps its settings but does not run." checked={f.enabled} onChange={(v) => set("enabled", v)} />
-          {errors.form && <p className="text-13 text-err">{errors.form}</p>}
+          {errors.form && <p tabIndex={-1} className="select-text text-13 text-err">{errors.form}</p>}
           {Object.entries(errors)
             .filter(([k]) => !["form", "vmids", "pool", "storage", "schedule", "keepLast", "keepDaily", "keepWeekly", "keepMonthly", "mailto"].includes(k))
             .map(([k, v]) => (
-              <p key={k} className="text-13 text-err">
+              <p key={k} tabIndex={-1} className="select-text text-13 text-err">
                 {k}: {v}
               </p>
             ))}

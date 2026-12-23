@@ -248,7 +248,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
           />
         )}
         {message && (
-          <p role="alert" className="text-13 text-err">
+          <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
             {message}
           </p>
         )}
@@ -395,7 +395,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
               />
             )}
             {amount !== "custom" && fieldError && (
-              <p role="alert" className="text-13 text-err">
+              <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
                 {fieldError}
               </p>
             )}
@@ -434,7 +434,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
                 : " The container's filesystem is grown automatically."}
             </Notice>
             {message && (
-              <p role="alert" className="text-13 text-err">
+              <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
                 {message}
               </p>
             )}

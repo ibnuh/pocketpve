@@ -261,7 +261,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
           )}
 
           {block && <Notice tone="blocked">{block}</Notice>}
-          {error && <Notice tone="warn">{error}</Notice>}
+          {error && <Notice tone="warn" copyable>{error}</Notice>}
 
           {effMode === "replace" && existing && (
             <>
@@ -368,7 +368,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
               <Skeleton className="h-4 w-52" />
             </div>
           ) : config.isError ? (
-            <Notice tone="warn">Could not read the configuration in the backup: {errorMessage(config.error)}</Notice>
+            <Notice tone="warn" copyable>Could not read the configuration in the backup: {errorMessage(config.error)}</Notice>
           ) : summary ? (
             <div className="overflow-hidden rounded-control border border-line" data-testid="backup-summary">
               <KeyValue

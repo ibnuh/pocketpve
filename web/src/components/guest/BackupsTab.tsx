@@ -156,7 +156,7 @@ function BackupSheet({
       >
         <div className="space-y-4">
           {block && <Notice tone="blocked">{block}</Notice>}
-          {error && <Notice tone="warn">{error}</Notice>}
+          {error && <Notice tone="warn" copyable>{error}</Notice>}
           {guestProtected && !block && (
             <Notice>
               {idLabel} is protected on the server (PROTECTED_VMIDS), so it is backed up in snapshot mode only,
@@ -296,7 +296,7 @@ export function BackupsTab({ g }: GuestTabProps) {
       </Section>
 
       {backups.failed.length > 0 && list.length > 0 && (
-        <Notice tone="warn" className="mb-5">
+        <Notice tone="warn" className="mb-5" copyable>
           Could not list {backups.failed.map((f) => f.storage).join(", ")}: {errorMessage(backups.failed[0]?.error)}
         </Notice>
       )}

@@ -82,7 +82,7 @@ export function Stepper({ label, value, onChange, min, max, step = 1, format, qu
         </div>
       )}
       {error ? (
-        <p role="alert" className="mt-1.5 text-13 text-err">
+        <p role="alert" tabIndex={-1} className="mt-1.5 select-text text-13 text-err">
           {error}
         </p>
       ) : hint ? (

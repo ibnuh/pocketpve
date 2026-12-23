@@ -48,7 +48,7 @@ export function PendingCard({
               <li key={p.key} className="flex items-center gap-3 py-2.5 pr-2 pl-gutter">
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-sm font-medium">{p.key}</div>
-                  <div className="num mt-0.5 text-13 leading-snug break-all text-fg-2">
+                  <div tabIndex={-1} className="num mt-0.5 select-text text-13 leading-snug break-all text-fg-2">
                     <span className={from === undefined ? "italic" : "line-through decoration-fg-3"}>{from ?? "unset"}</span>
                     <span aria-label="becomes"> {"→"} </span>
                     <span className={to === undefined ? "text-warn italic" : "font-medium text-fg"}>{to ?? "removed"}</span>

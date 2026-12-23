@@ -306,8 +306,9 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
           ) : (
             <div
               role="log"
+              tabIndex={wrap ? -1 : 0} // sideways scrolling: keep it reachable with Tab
               aria-label={service ? `${service} log` : "System journal"}
-              className="-mx-gutter overflow-x-auto border-y border-line bg-surface py-1.5 font-mono text-11 leading-[17px] sm:mx-0 sm:rounded-card sm:border-x"
+              className="-mx-gutter select-text overflow-x-auto border-y border-line bg-surface py-1.5 font-mono text-11 leading-[17px] sm:mx-0 sm:rounded-card sm:border-x"
             >
               <div className={wrap ? undefined : "w-max min-w-full"}>
                 {state.blocks.map((b, i) => (

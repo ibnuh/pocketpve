@@ -90,7 +90,7 @@ export function WakeHostButton({ hostId, label = "Wake host", progress = true, v
           className={`mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed ${state?.phase === "error" || state?.phase === "timeout" ? "text-err" : state?.phase === "online" ? "text-ok" : "text-fg-2"}`}
         >
           {waiting && <LoaderCircle size={14} className="mt-px shrink-0 animate-spin" aria-hidden />}
-          <span className="num">{line ?? blocked}</span>
+          <span tabIndex={-1} className="num select-text">{line ?? blocked}</span>
         </p>
       )}
     </div>

@@ -48,7 +48,7 @@ export function ErrorState({ error, onRetry, title, retrying, className }: Error
         {unreachable ? <CloudOff size={22} aria-hidden /> : <TriangleAlert size={22} aria-hidden />}
       </div>
       <div className="text-15 font-semibold">{title ?? (unreachable ? "Server unreachable" : "Could not load")}</div>
-      <p className="mt-1 max-w-xs break-words text-13 leading-relaxed text-fg-2">
+      <p tabIndex={-1} className="mt-1 max-w-xs select-text break-words text-13 leading-relaxed text-fg-2">
         {errorMessage(error)}
         {error instanceof ApiError && error.status > 0 && <span className="num text-fg-3"> ({error.status})</span>}
       </p>

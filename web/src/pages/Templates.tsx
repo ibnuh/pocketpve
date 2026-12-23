@@ -187,7 +187,7 @@ export default function Templates() {
         <EmptyState
           icon={<PackageOpen size={22} aria-hidden />}
           title="The template list is empty"
-          description={`${node} has not downloaded the appliance index yet. Proxmox refreshes it once a day (pve-daily-update), or right away with "pveam update" in the node shell; the API has no way to start it.`}
+          description={<>{node} has not downloaded the appliance index yet. Proxmox refreshes it once a day (pve-daily-update), or right away with <span tabIndex={-1} className="select-text font-mono">pveam update</span> in the node shell; the API has no way to start it.</>}
           action={
             me?.features.nodeShell ? (
               <Button to="/console/node" icon={<SquareTerminal size={18} aria-hidden />}>

@@ -243,7 +243,7 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
     >
       <div className="space-y-4">
         {block && <Notice tone="blocked">{block}</Notice>}
-        {message && <Notice tone="warn">{message}</Notice>}
+        {message && <Notice tone="warn" copyable>{message}</Notice>}
         <div className="space-y-2">
           <div className="text-13 font-medium text-fg-2">Direction</div>
           <Segmented<RuleDirection>

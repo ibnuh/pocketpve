@@ -326,7 +326,7 @@ export default function Activity() {
             ) : (
               <p className="text-xs text-fg-3">End of the activity log</p>
             )}
-            {query.isFetchNextPageError ? <p className="text-xs text-err">{errorMessage(query.error)}</p> : null}
+            {query.isFetchNextPageError ? <p tabIndex={-1} className="select-text text-xs text-err">{errorMessage(query.error)}</p> : null}
           </div>
         </>
       )}

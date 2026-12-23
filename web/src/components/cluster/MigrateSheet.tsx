@@ -194,7 +194,7 @@ export function MigrateSheet({ guest, onClose }: { guest: GuestResource | undefi
               {check.blockers.map((b) => (
                 <li key={b} className="flex gap-2 rounded-control bg-err-soft p-3 text-13 leading-snug text-err">
                   <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-                  <span>{b}</span>
+                  <span tabIndex={-1} className="select-text">{b}</span>
                 </li>
               ))}
               {check.notes.map((n) => (

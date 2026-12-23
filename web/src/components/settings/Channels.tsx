@@ -509,7 +509,7 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
                 <Button size="sm" variant="secondary" loading={testSummary.isPending} disabled={!summary.channels.length} onClick={sendNow}>
                   Send one now
                 </Button>
-                {summaryLine && <span className="min-w-0 flex-1 text-13 text-fg-2">{summaryLine}</span>}
+                {summaryLine && <span tabIndex={-1} className="min-w-0 flex-1 select-text text-13 text-fg-2">{summaryLine}</span>}
               </div>
             </div>
           )}

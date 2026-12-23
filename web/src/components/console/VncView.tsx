@@ -465,7 +465,7 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath 
                   </span>
                   <div className="min-w-0 flex-1">
                     <h2 className="text-15 font-semibold">{conn.wasConnected ? "Disconnected" : "Could not connect"}</h2>
-                    <p className="mt-0.5 break-words text-13 leading-snug text-fg-2">{conn.reason}</p>
+                    <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{conn.reason}</p>
                   </div>
                 </div>
                 <div className="mt-3 flex gap-2">

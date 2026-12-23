@@ -59,6 +59,7 @@ export default function MarkdownImpl({ text, className, collapsedHeight }: { tex
     <>
       <div
         ref={ref}
+        tabIndex={-1}
         className={cx("md", clipped && "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]", className)}
         style={clipped ? { maxHeight: collapsedHeight } : undefined}
         dangerouslySetInnerHTML={{ __html: html }}

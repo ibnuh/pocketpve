@@ -57,8 +57,8 @@ function DeviceRow({
           {kind && <span className="min-w-0 truncate text-xs text-fg-2">{kind}</span>}
           {right !== undefined && <span className="num ml-auto shrink-0 text-sm font-medium">{right}</span>}
         </div>
-        {detail && <div className="num mt-0.5 break-all font-mono text-13 leading-snug text-fg-2">{detail}</div>}
-        {note && <div className="num mt-0.5 break-words text-13 leading-snug text-fg-2">{note}</div>}
+        {detail && <div tabIndex={-1} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug text-fg-2">{detail}</div>}
+        {note && <div tabIndex={-1} className="num mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{note}</div>}
         {pills.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {pills.map((p) => (
@@ -249,7 +249,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
                 {view.raw.map((r, i) => (
                   <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
                     <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
-                    <dd className="num mt-0.5 break-all font-mono text-13 leading-snug">{r.value}</dd>
+                    <dd tabIndex={-1} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug">{r.value}</dd>
                   </div>
                 ))}
               </dl>

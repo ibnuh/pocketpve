@@ -157,7 +157,7 @@ function RecoveryCodesSheet({ codes, onClose }: { codes: string[] | null; onClos
           Keep them somewhere safe, away from this phone (a password manager, or on paper). They are shown only now: the
           server keeps only a hash of each.
         </Note>
-        <ol className="grid grid-cols-2 gap-2 rounded-card bg-surface-2 p-3 font-mono text-15" data-testid="recovery-codes">
+        <ol tabIndex={-1} className="grid select-text grid-cols-2 gap-2 rounded-card bg-surface-2 p-3 font-mono text-15" data-testid="recovery-codes">
           {codes?.map((c) => (
             <li key={c} className="num text-center">
               {c}
@@ -231,7 +231,7 @@ function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: (
         </Note>
         <TextField label="Name" id="passkey-name" value={name} onChange={setName} maxLength={64} hint="So you can tell your passkeys apart." />
         <PasswordField value={password} onChange={setPassword} error={error.password} />
-        {error.other && <p className="rounded-control bg-err-soft px-3 py-2.5 text-sm leading-relaxed">{error.other}</p>}
+        {error.other && <p tabIndex={-1} className="select-text rounded-control bg-err-soft px-3 py-2.5 text-sm leading-relaxed">{error.other}</p>}
       </form>
     </BottomSheet>
   );
@@ -404,7 +404,7 @@ function Passkeys({ state, refresh }: { state: SecurityState; refresh: () => voi
             title={p.name}
             subtitle={
               <span className="flex flex-col items-start">
-                <span className="max-w-full truncate font-mono text-xs">{p.origin}</span>
+                <span tabIndex={-1} className="max-w-full select-text truncate font-mono text-xs">{p.origin}</span>
                 <span className="whitespace-normal">
                   Added {formatDate(p.createdAt)} · {p.lastUsedAt ? `used ${formatRelative(p.lastUsedAt)}` : "never used"}
                 </span>

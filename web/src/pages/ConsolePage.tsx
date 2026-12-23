@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { SquareTerminal } from "lucide-react";
 import { useParams, useSearchParams } from "react-router";
 import { ConsoleFrame } from "../components/console/ConsoleFrame.tsx";
@@ -25,7 +26,7 @@ function afterUpgrade() {
   void queryClient.invalidateQueries({ queryKey: qk.rebootRequired });
 }
 
-function Problem({ title, description, back }: { title: string; description: string; back: string }) {
+function Problem({ title, description, back }: { title: string; description: ReactNode; back: string }) {
   return (
     <Page back={back} title="Console" fill>
       <div className="flex h-full items-center justify-center">
@@ -75,7 +76,7 @@ export default function ConsolePage() {
     return (
       <Problem
         title="Upgrading needs SSH"
-        description="PocketPVE runs the upgrade over SSH (SSH_TARGET). Without it, open the node shell, log in and run apt dist-upgrade."
+        description={<>PocketPVE runs the upgrade over SSH (SSH_TARGET). Without it, open the node shell, log in and run <span tabIndex={-1} className="select-text font-mono">apt dist-upgrade</span>.</>}
         back={backTo}
       />
     );

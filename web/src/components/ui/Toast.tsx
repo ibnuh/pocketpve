@@ -26,7 +26,7 @@ export function Toaster() {
           <span className="mt-0.5 shrink-0">{ICON[t.tone]}</span>
           <div className="min-w-0 flex-1 py-px">
             <div className="text-sm font-medium leading-snug">{t.title}</div>
-            {t.detail && <div className="mt-0.5 line-clamp-3 text-13 leading-snug text-fg-2">{t.detail}</div>}
+            {t.detail && <div tabIndex={-1} className="mt-0.5 line-clamp-3 select-text text-13 leading-snug text-fg-2">{t.detail}</div>}
           </div>
           <button
             type="button"

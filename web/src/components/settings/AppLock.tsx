@@ -132,7 +132,7 @@ export function VerifySheet({
             Lock the app now and unlock it with {state.oidc?.name ?? "your identity provider"}; then change this within five minutes.
           </p>
         )}
-        {!canPassword && error && <p className="text-sm text-err">{error}</p>}
+        {!canPassword && error && <p tabIndex={-1} className="select-text text-sm text-err">{error}</p>}
       </form>
     </BottomSheet>
   );

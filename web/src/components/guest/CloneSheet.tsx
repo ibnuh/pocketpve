@@ -149,7 +149,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
       <div className="space-y-4 pb-2">
         {block && <Notice tone="blocked">{block}</Notice>}
         {sourceProtected && !block && <Notice>{guestName(g)} is protected. Cloning only reads it; the clone is a new guest you can change freely.</Notice>}
-        {error && <Notice tone="warn">{error}</Notice>}
+        {error && <Notice tone="warn" copyable>{error}</Notice>}
 
         <TextField
           label="New VMID"

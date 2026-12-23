@@ -248,7 +248,7 @@ function CopyBlock({ label, value, what }: { label: string; value: string; what:
         <p className="text-13 font-medium text-fg-2">{label}</p>
         <IconButton label={`Copy ${what}`} icon={<Copy size={18} />} onClick={() => void copyText(value, what)} />
       </div>
-      <pre className="overflow-x-auto rounded-control bg-surface-2 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all select-all">{value}</pre>
+      <pre tabIndex={-1} className="overflow-x-auto rounded-control bg-surface-2 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all select-all">{value}</pre>
     </div>
   );
 }
@@ -277,7 +277,7 @@ function RevealSheet({ secret, name, onClose }: { secret: string | null; name: s
           <CopyBlock label="Claude Code .mcp.json, other MCP clients" value={s.json} what="MCP config" />
           <CopyBlock label="Claude Desktop (claude_desktop_config.json)" value={s.desktop} what="Claude Desktop config" />
           <Note>
-            MCP endpoint <span className="font-mono text-13 break-all">{s.url}</span>. REST works too: send{" "}
+            MCP endpoint <span tabIndex={-1} className="select-text font-mono text-13 break-all">{s.url}</span>. REST works too: send{" "}
             <span className="font-mono text-13">Authorization: Bearer …</span> to any allowed <span className="font-mono text-13">/api</span> route. Setup guide: docs/agents.md.
           </Note>
         </div>

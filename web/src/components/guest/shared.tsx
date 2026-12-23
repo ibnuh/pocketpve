@@ -20,10 +20,13 @@ export function Notice({
   tone = "info",
   children,
   className,
+  copyable,
 }: {
   tone?: "info" | "warn" | "blocked";
   children: ReactNode;
   className?: string;
+  /** The text can be selected on touch (server errors). */
+  copyable?: boolean;
 }) {
   const Icon = tone === "info" ? Info : tone === "warn" ? TriangleAlert : ShieldAlert;
   return (
@@ -35,7 +38,7 @@ export function Notice({
       )}
     >
       <Icon size={16} className="mt-0.5 shrink-0" aria-hidden />
-      <div className="min-w-0 flex-1">{children}</div>
+      <div tabIndex={copyable ? -1 : undefined} className={cx("min-w-0 flex-1", copyable && "select-text")}>{children}</div>
     </div>
   );
 }

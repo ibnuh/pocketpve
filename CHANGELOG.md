@@ -142,6 +142,9 @@ on your network holds the API token and serves an installable app.
 - Installs to the home screen on iOS and Android; light and dark, nine colour themes,
   accent colours and a text size.
 - Pull to refresh.
+- On touch screens labels are not selectable, so a tap or long-press on Android does not
+  select a word and open Chrome's Touch to Search bar; addresses, ids, commands, errors,
+  notes and logs still are.
 - Fast start on a phone: the first screen's code is preloaded and everything else loads
   when needed; screens poll only for what they show. On the server, hosts are read in
   parallel through a shared cache, and static files are revalidated with ETags and served

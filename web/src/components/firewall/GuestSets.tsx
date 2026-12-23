@@ -103,7 +103,7 @@ function CreateSheet({
     >
       <div className="space-y-4">
         {block && <Notice tone="blocked">{block}</Notice>}
-        {message && <Notice tone="warn">{message}</Notice>}
+        {message && <Notice tone="warn" copyable>{message}</Notice>}
         {fields.map((f, i) => {
           const v = values[f.key] ?? "";
           return (
@@ -184,9 +184,9 @@ function SetEntries({
             return (
               <li key={e.cidr} className="flex min-h-touch min-w-0 items-center gap-2 pl-3">
                 <span className="min-w-0 flex-1 py-1.5">
-                  <span className={cx("block font-mono text-14", nomatch && "line-through")}>{e.cidr}</span>
+                  <span tabIndex={-1} className={cx("block select-text font-mono text-14", nomatch && "line-through")}>{e.cidr}</span>
                   {(nomatch || e.comment) && (
-                    <span className="block truncate text-13 text-fg-2">{[nomatch && "excluded", e.comment].filter(Boolean).join(" · ")}</span>
+                    <span tabIndex={-1} className="block select-text truncate text-13 text-fg-2">{[nomatch && "excluded", e.comment].filter(Boolean).join(" · ")}</span>
                   )}
                 </span>
                 <IconButton label={`Remove ${e.cidr}`} icon={<X size={18} aria-hidden />} disabled={!!block} onClick={() => onRemove(e.cidr)} />
@@ -256,8 +256,8 @@ export function GuestSets({
               <ListRow
                 key={a.name}
                 title={<span className="font-mono">{a.name}</span>}
-                subtitle={<span className="font-mono">{a.cidr}</span>}
-                trailing={a.comment ? <span className="max-w-32 truncate text-13 text-fg-2">{a.comment}</span> : undefined}
+                subtitle={<span tabIndex={-1} className="select-text font-mono">{a.cidr}</span>}
+                trailing={a.comment ? <span tabIndex={-1} className="max-w-32 select-text truncate text-13 text-fg-2">{a.comment}</span> : undefined}
                 action={<IconButton label={`Delete alias ${a.name}`} icon={<Trash2 size={18} aria-hidden />} disabled={!!block} onClick={() => setPending({ kind: "alias", alias: a })} />}
               />
             ))}

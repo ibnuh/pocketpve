@@ -255,7 +255,7 @@ export function CephCard() {
         {c.checks.map((ch) => (
           <div key={ch.name} className={`flex gap-2 px-gutter py-2.5 text-13 leading-snug ${ch.severity === "HEALTH_ERR" ? "text-err" : "text-warn"}`}>
             <TriangleAlert size={15} className="mt-0.5 shrink-0" aria-hidden />
-            <span className="min-w-0 break-words">{ch.message}</span>
+            <span tabIndex={-1} className="min-w-0 select-text break-words">{ch.message}</span>
           </div>
         ))}
         <KeyValue

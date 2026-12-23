@@ -1,3 +1,4 @@
+import { cx } from "../../lib/cx.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import {
@@ -55,7 +56,7 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
         </span>
       </div>
       {detail ? (
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pl-5 text-13">
+        <dl tabIndex={onEdit ? undefined : -1} className={cx("mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pl-5 text-13", !onEdit && "select-text")}>
           <Line label="Address" value={v4} />
           <Line label="Gateway" value={i.gateway} />
           <Line label="IPv6" value={v6} />
@@ -101,7 +102,7 @@ function Certificates({ node }: { node: string }) {
                   label={days === undefined ? "unknown" : days < 0 ? "expired" : days < 60 ? `${days} days left` : days < 730 ? `${Math.round(days / 30)} months left` : `${Math.round(days / 365)} years left`}
                 />
               </div>
-              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-13">
+              <dl tabIndex={-1} className="mt-2 grid select-text grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-13">
                 <Line label="Subject" value={certCommonName(c.subject) ?? c.subject} mono={false} />
                 <Line label="Expires" value={c.notafter ? formatDateTime(c.notafter) : undefined} mono={false} />
                 <Line label="Names" value={san.length ? san.join(", ") : undefined} />

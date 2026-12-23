@@ -26,8 +26,9 @@ export function KeyValue({ items, className }: KeyValueProps) {
           <div key={it.label} className="flex min-h-11 items-baseline justify-between gap-4 px-gutter py-2.5">
             <dt className="shrink-0 text-sm text-fg-2">{it.label}</dt>
             <dd
+              tabIndex={-1}
               className={cx(
-                "num min-w-0 text-right text-sm",
+                "num min-w-0 select-text text-right text-sm",
                 it.mono && "font-mono text-13",
                 it.wrap ? "break-words" : "truncate",
               )}

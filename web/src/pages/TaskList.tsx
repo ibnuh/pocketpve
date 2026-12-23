@@ -225,7 +225,7 @@ export default function TaskList() {
             ) : (
               visible > 0 && <p className="text-xs text-fg-3">End of the task history</p>
             )}
-            {loadMoreError ? <p className="text-xs text-err">{errorMessage(loadMoreError)}</p> : null}
+            {loadMoreError ? <p tabIndex={-1} className="select-text text-xs text-err">{errorMessage(loadMoreError)}</p> : null}
             {hiddenConsoles > 0 && (
               <p className="num text-xs text-fg-3">
                 {hiddenConsoles} console {hiddenConsoles === 1 ? "session" : "sessions"} hidden

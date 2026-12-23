@@ -34,7 +34,7 @@ export function DiffView({ diff, label, inline }: { diff: string; label: string;
       role="region"
       aria-label={label}
       tabIndex={0}
-      className="block max-h-80 overflow-auto rounded-card border border-line bg-surface py-2 font-mono text-12 leading-[18px]"
+      className="block max-h-80 select-text overflow-auto rounded-card border border-line bg-surface py-2 font-mono text-12 leading-[18px]"
     >
       <Row className="block w-max min-w-full">
         {lines.map((l, i) => (
@@ -93,7 +93,7 @@ export function PendingActions({ node, changes, locks }: { node: string; changes
           <>
             <span className="block font-semibold text-err">
               A wrong network configuration can cut this host off. PocketPVE and the Proxmox web
-              interface reach it at <span className="font-mono [overflow-wrap:anywhere]">{url}</span>; if that stops answering, the
+              interface reach it at <span tabIndex={-1} className="select-text font-mono [overflow-wrap:anywhere]">{url}</span>; if that stops answering, the
               only way back is a console on the machine itself.
             </span>
             {mgmtTouched.length > 0 && (
@@ -185,7 +185,7 @@ export function ApplyStatus({ node }: { node: string }) {
           <TriangleAlert size={20} className="mt-0.5 shrink-0 text-err" aria-hidden />
           <div className="min-w-0 flex-1">
             <div className="text-15 font-semibold">Apply failed</div>
-            <div className="text-13 text-fg-2 [overflow-wrap:anywhere]">{s.message}</div>
+            <div tabIndex={-1} className="select-text text-13 text-fg-2 [overflow-wrap:anywhere]">{s.message}</div>
           </div>
           <Button size="sm" variant="ghost" onClick={dismissApply}>
             Dismiss
@@ -201,7 +201,7 @@ export function ApplyStatus({ node }: { node: string }) {
         <div className="min-w-0 flex-1 space-y-2 text-13 text-fg-2">
           <div className="text-15 font-semibold text-fg">{node} has not come back</div>
           <p>
-            No answer from <span className="font-mono [overflow-wrap:anywhere]">{url ?? "the host"}</span> for {APPLY_WAIT_MS / 1000} s
+            No answer from <span tabIndex={-1} className="select-text font-mono [overflow-wrap:anywhere]">{url ?? "the host"}</span> for {APPLY_WAIT_MS / 1000} s
             after applying. It may still be reloading (give it another minute, and longer if it is reached over Tailscale or a VPN),
             or the new configuration cut it off.
           </p>
@@ -209,12 +209,12 @@ export function ApplyStatus({ node }: { node: string }) {
           <ol className="list-decimal space-y-1 pl-5">
             <li>Open a console on the machine itself: a monitor and keyboard, IPMI/iKVM, or someone on site.</li>
             <li>
-              Log in as root. If <span className="font-mono">/etc/network/interfaces.new</span> still exists the changes were never
-              applied: remove it (<span className="font-mono">rm /etc/network/interfaces.new</span>).
+              Log in as root. If <span tabIndex={-1} className="select-text font-mono">/etc/network/interfaces.new</span> still exists the changes were never
+              applied: remove it (<span tabIndex={-1} className="select-text font-mono">rm /etc/network/interfaces.new</span>).
             </li>
             <li>
-              Otherwise the change is in <span className="font-mono">/etc/network/interfaces</span>: undo the lines below (lines
-              with + were added, - were removed), then run <span className="font-mono">ifreload -a</span>.
+              Otherwise the change is in <span tabIndex={-1} className="select-text font-mono">/etc/network/interfaces</span>: undo the lines below (lines
+              with + were added, - were removed), then run <span tabIndex={-1} className="select-text font-mono">ifreload -a</span>.
             </li>
           </ol>
           <DiffView diff={s.diff} label="The changes that were applied" />
@@ -359,7 +359,7 @@ export function IfaceSheet({
               />
             </>
           )}
-          {error && <p className="rounded-control bg-err-soft p-3 text-13 text-err [overflow-wrap:anywhere]">{error}</p>}
+          {error && <p tabIndex={-1} className="select-text rounded-control bg-err-soft p-3 text-13 text-err [overflow-wrap:anywhere]">{error}</p>}
           <p className="text-xs text-fg-3">{STAGED} Addresses and gateways are not edited in PocketPVE.</p>
         </div>
       </BottomSheet>
@@ -462,7 +462,7 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
         <Switch label="Autostart" description="Bring the bridge up at boot" checked={autostart} onChange={setAutostart} />
         <PortPicker options={freePorts(ifaces, locks)} value={ports} onChange={setPorts} />
         <TextField label="Comment" value={comments} onChange={setComments} maxLength={200} hint="Optional, e.g. isolated lab network" />
-        {error && <p className="rounded-control bg-err-soft p-3 text-13 text-err [overflow-wrap:anywhere]">{error}</p>}
+        {error && <p tabIndex={-1} className="select-text rounded-control bg-err-soft p-3 text-13 text-err [overflow-wrap:anywhere]">{error}</p>}
         <p className="text-xs text-fg-3">{STAGED}</p>
       </div>
     </BottomSheet>

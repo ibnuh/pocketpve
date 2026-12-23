@@ -64,7 +64,7 @@ function Changelog({ node, p, onClose }: { node: string; p: AptPackage | undefin
             </div>
           )
         ) : view.error ? (
-          <p className="py-2 text-sm text-fg-2">No changelog is available for this package ({view.error}).</p>
+          <p tabIndex={-1} className="select-text py-2 text-sm text-fg-2">No changelog is available for this package ({view.error}).</p>
         ) : (
           <>
             {p?.OldVersion && view.hidden > 0 && (
@@ -115,11 +115,11 @@ function Versions({ node }: { node: string }) {
             <dl className="divide-y divide-line">
               {versions.data.map((p, i) => (
                 <div key={`${p.Package}-${i}`} className="row-cv flex items-baseline justify-between gap-4 px-gutter py-2">
-                  <dt className="min-w-0 font-mono text-13 [overflow-wrap:anywhere]">
+                  <dt tabIndex={-1} className="min-w-0 select-text font-mono text-13 [overflow-wrap:anywhere]">
                     {p.Package}
                     {p.RunningKernel && <span className="block font-sans text-xs text-fg-3">running kernel {p.RunningKernel}</span>}
                   </dt>
-                  <dd className="num max-w-[50%] shrink-0 text-right font-mono text-13 [overflow-wrap:anywhere] text-fg-2">
+                  <dd tabIndex={-1} className="num max-w-[50%] shrink-0 select-text text-right font-mono text-13 [overflow-wrap:anywhere] text-fg-2">
                     {p.CurrentState === "Installed" ? (p.OldVersion ?? p.Version) : "not installed"}
                   </dd>
                 </div>
@@ -228,12 +228,12 @@ export function UpdatesTab({ node }: { node: string }) {
               <>
                 The upgrade terminal works over SSH, which only reaches <span className="font-mono">{local}</span>. On{" "}
                 <span className="font-mono">{node}</span>, open the shell, log in and run{" "}
-                <span className="whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
+                <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
               </>
             ) : (
               <>
                 Upgrading asks questions, so it is not a button here: open the shell and run{" "}
-                <span className="whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
+                <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
               </>
             )}
           </p>

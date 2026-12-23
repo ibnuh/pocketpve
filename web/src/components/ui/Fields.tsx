@@ -25,7 +25,7 @@ function FieldShell({ id, label, hint, error, className, children }: FieldShellP
       )}
       {children}
       {error ? (
-        <p id={`${id}-msg`} role="alert" className="mt-1.5 text-13 text-err">
+        <p id={`${id}-msg`} role="alert" tabIndex={-1} className="mt-1.5 select-text text-13 text-err">
           {error}
         </p>
       ) : hint ? (

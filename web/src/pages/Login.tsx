@@ -273,7 +273,7 @@ export default function Login() {
             )}
           </div>
           {!canPassword && error && (
-            <p role="alert" className="mt-3 text-center text-sm text-err">
+            <p role="alert" tabIndex={-1} className="mt-3 select-text text-center text-sm text-err">
               {error.text}
             </p>
           )}

@@ -48,7 +48,7 @@ function Result({ a }: { a: Approval }) {
     ) : (
       <p className="text-sm text-fg-2">Done.</p>
     );
-  if (a.status === "failed") return <p className="text-sm text-err">{a.result?.message ?? `Failed (HTTP ${a.result?.status ?? "?"})`}</p>;
+  if (a.status === "failed") return <p tabIndex={-1} className="select-text text-sm text-err">{a.result?.message ?? `Failed (HTTP ${a.result?.status ?? "?"})`}</p>;
   return null;
 }
 
@@ -87,7 +87,7 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
           </div>
           <StatusBadge tone={st.tone} label={st.label} className="shrink-0" />
         </div>
-        <p className="font-mono text-xs break-all text-fg-2">
+        <p tabIndex={-1} className="select-text font-mono text-xs break-all text-fg-2">
           {a.method} {a.path}
           {a.paramKeys.length > 0 && <span className="text-fg-3"> ({a.paramKeys.join(", ")})</span>}
         </p>

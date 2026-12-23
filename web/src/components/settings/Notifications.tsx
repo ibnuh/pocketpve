@@ -102,7 +102,7 @@ function ThisDevice() {
     return (
       <Note>
         Push notifications need an <strong className="font-semibold">https://</strong> address. Open PocketPVE over HTTPS (for
-        example through <span className="font-mono text-13">tailscale serve</span>) to enable them.
+        example through <span tabIndex={-1} className="select-text font-mono text-13">tailscale serve</span>) to enable them.
       </Note>
     );
   if (d.support === "unsupported") return <Note>This browser does not support push notifications.</Note>;

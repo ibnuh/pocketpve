@@ -101,7 +101,7 @@ function InstallApp() {
             {state === "insecure" && (
               <p className="rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed">
                 Browsers only install apps from an <strong className="font-semibold">https://</strong> address. Open PocketPVE
-                over HTTPS (for example through <span className="font-mono text-13">tailscale serve</span> or a reverse
+                over HTTPS (for example through <span tabIndex={-1} className="select-text font-mono text-13">tailscale serve</span> or a reverse
                 proxy with a certificate) to install it.
               </p>
             )}

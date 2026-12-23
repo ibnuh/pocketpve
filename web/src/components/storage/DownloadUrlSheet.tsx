@@ -208,7 +208,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
     >
       <div className="space-y-4 pb-2">
         {block && <Notice tone="blocked">{block}</Notice>}
-        {error && <Notice tone="warn">{error}</Notice>}
+        {error && <Notice tone="warn" copyable>{error}</Notice>}
 
         {content === "iso" && (
           <div>
@@ -243,7 +243,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
                 <LoaderCircle size={13} className="animate-spin" aria-hidden /> Asking the server…
               </span>
             ) : meta.isError ? (
-              <span className="text-warn">
+              <span tabIndex={-1} className="select-text text-warn">
                 {errorMessage(meta.error)}.{" "}
                 {preset ? (
                   <>

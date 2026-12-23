@@ -229,7 +229,7 @@ export function ReviewSheet({
       {(block || error) && (
         <div className="space-y-3 px-gutter pb-3">
           {block && <Notice tone="blocked">{block}</Notice>}
-          {error && <Notice tone="warn">{error}</Notice>}
+          {error && <Notice tone="warn" copyable>{error}</Notice>}
         </div>
       )}
       <KeyValue className="border-y border-line" items={items} />

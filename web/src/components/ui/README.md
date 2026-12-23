@@ -100,6 +100,15 @@ guest's `g.node`, or `useSelectedNode(param)` / `useNodes()` / `useIsCluster()` 
 (picker, Migrate, HA, Ceph) renders only when `useIsCluster()`, so a standalone node never
 asks for `cluster/ha` or Ceph.
 
+**Selectable text.** On touch screens nothing is selectable by default (`styles.css`), so a
+tap or long-press on a label does not select a word and open Chrome's Touch to Search bar.
+Text people copy (addresses, ids, volume ids, versions, commands, server error messages,
+notes, logs) opts back in with both `select-text` and `tabIndex={-1}` on the element that
+holds it; Chrome ignores taps on focusable text. `KeyValue` values, `ErrorState`, field
+errors, toast details, `Markdown`, `LogViewer` and `<Notice copyable>` already do. A box that
+scrolls sideways takes `tabIndex={0}` instead, so the keyboard can still reach it. Never add them inside a button, link, label
+or other tappable row, or to titles, labels, hints and plain metrics.
+
 **Render states.** `!data && isError` -> `ErrorState` with retry; `!data` -> `Skeleton`;
 empty list -> `EmptyState`; otherwise render the data even when the last poll failed (the
 shell shows the "Server unreachable" pill with the data age). Every number goes through

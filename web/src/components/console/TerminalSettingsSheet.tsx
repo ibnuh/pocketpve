@@ -629,7 +629,7 @@ function SnippetsTab({ prefs }: { prefs: TermPrefs }) {
               <div key={s.id} className="flex min-h-14 items-center gap-1 py-1.5 pl-3 pr-1">
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-15 font-medium">{s.name}</div>
-                  <div className="truncate font-mono text-12 text-fg-2">
+                  <div tabIndex={-1} className="select-text truncate font-mono text-12 text-fg-2">
                     {s.text}
                     {s.enter ? " ⏎" : ""}
                   </div>

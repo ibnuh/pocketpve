@@ -114,7 +114,7 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
         <div className="px-gutter pb-3">
           <div className="rounded-control border border-line bg-surface-2 p-3">
             <div className="mb-1 text-2xs font-medium uppercase tracking-[0.08em] text-fg-3">Volume ID</div>
-            <div className="select-all break-all font-mono text-13 leading-snug">{v.volid}</div>
+            <div tabIndex={-1} className="select-all break-all font-mono text-13 leading-snug">{v.volid}</div>
           </div>
           {(locked || v.verification?.state) && (
             <div className="mt-2.5 flex flex-wrap gap-2">
@@ -232,7 +232,7 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
           subjectDetail={`${formatBytes(toNum(c.size))} on ${storage}`}
           message={
             <>
-              <span className="break-all font-mono text-13 text-fg">{c.volid}</span>
+              <span tabIndex={-1} className="select-text break-all font-mono text-13 text-fg">{c.volid}</span>
               <span className="mt-1.5 block">
                 {c.content === "backup"
                   ? "The backup file is removed from the storage. It cannot be restored afterwards."

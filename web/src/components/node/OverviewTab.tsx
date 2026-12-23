@@ -488,7 +488,7 @@ function BackupJobs() {
                 </div>
                 <dl className="num mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-13">
                   <dt className="text-fg-2">Schedule</dt>
-                  <dd className="min-w-0 break-words text-right font-mono">{j.schedule ?? DASH}</dd>
+                  <dd tabIndex={-1} className="min-w-0 select-text break-words text-right font-mono">{j.schedule ?? DASH}</dd>
                   <dt className="text-fg-2">Next run</dt>
                   <dd className="text-right">{on ? formatDateTime(j["next-run"]) : "never (disabled)"}</dd>
                   <dt className="text-fg-2">Storage</dt>
@@ -510,7 +510,7 @@ function BackupJobs() {
                     </>
                   )}
                 </dl>
-                {j.comment && <p className="mt-2 break-words text-xs text-fg-3">{j.comment}</p>}
+                {j.comment && <p tabIndex={-1} className="mt-2 select-text break-words text-xs text-fg-3">{j.comment}</p>}
               </div>
             );
           })

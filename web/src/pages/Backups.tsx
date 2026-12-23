@@ -182,7 +182,7 @@ function GuestSheet({ g, onClose, c }: { g: GuestCoverage | null; onClose: () =>
           <ul className="space-y-1.5 text-13 leading-snug">
             {g.excludedVolumes.map((v) => (
               <li key={v.id}>
-                <span className="font-mono">{v.id.split(":")[1] ?? v.id}</span> <span className="font-mono text-fg-2">{v.name}</span>
+                <span className="font-mono">{v.id.split(":")[1] ?? v.id}</span> <span tabIndex={-1} className="select-text font-mono text-fg-2">{v.name}</span>
                 <span className="text-warn"> · {excludedReason(v.reason)}</span>
               </li>
             ))}
@@ -410,7 +410,7 @@ function Storages({ c }: { c: Coverage }) {
                 {disk ? ` · disk ${disk}` : s.shared ? " · shared" : " · disk unknown"}
                 {s.sameDeviceAs.length ? ` · same disk as ${s.sameDeviceAs.join(", ")}` : ""}
               </p>
-              {bad.length > 0 && <p className="mt-1 text-13 leading-snug text-err">{bad.map((d) => `${d.devpath.replace(/^\/dev\//, "")}: ${d.problems.join(", ")}`).join("; ")}</p>}
+              {bad.length > 0 && <p tabIndex={-1} className="mt-1 select-text text-13 leading-snug text-err">{bad.map((d) => `${d.devpath.replace(/^\/dev\//, "")}: ${d.problems.join(", ")}`).join("; ")}</p>}
               {!s.allowsBackup && (
                 <>
                   <p className="mt-1 text-13 leading-snug text-fg-2">

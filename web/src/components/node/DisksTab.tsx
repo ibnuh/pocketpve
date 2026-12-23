@@ -327,7 +327,7 @@ function Pools({ node }: { node: string }) {
                     detailRight={`${formatBytes(vg.free)} unallocated`}
                   />
                   {vg.pvs.length > 0 && (
-                    <div className="mt-2 truncate font-mono text-xs text-fg-3">on {vg.pvs.map((pv) => pv.name).join(", ")}</div>
+                    <div tabIndex={-1} className="mt-2 select-text truncate font-mono text-xs text-fg-3">on {vg.pvs.map((pv) => pv.name).join(", ")}</div>
                   )}
                 </div>
               );
