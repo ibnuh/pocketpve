@@ -236,7 +236,9 @@ export default function Activity() {
       title="Activity"
       subtitle="What was done through PocketPVE"
       back="/settings"
+      inSidebar
       flush
+      desk
       actions={
         enabled ? (
           <IconButton

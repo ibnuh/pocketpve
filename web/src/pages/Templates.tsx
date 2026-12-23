@@ -138,6 +138,7 @@ export default function Templates() {
 
   return (
     <Page
+      desk
       back="/storage"
       title="CT templates"
       subtitle={tab === "oci" ? `Docker/OCI images on ${node}` : apl.data ? <span className="num">{total} available on {node}</span> : undefined}

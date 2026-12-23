@@ -1,5 +1,6 @@
 import { ChartLine } from "lucide-react";
 import { useMemo } from "react";
+import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatPercent, formatRate } from "../../lib/format.ts";
 import { useGuestRrd } from "../../lib/guest-queries.ts";
 import type { RrdTimeframe } from "../../lib/queries.ts";
@@ -137,7 +138,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
     <>
       <Segmented
         label="Timeframe"
-        className="mb-4 flex w-full"
+        className="mb-4 flex w-full desk:max-w-md"
         items={TIMEFRAMES.map((t) => ({ value: t.value, label: t.label }))}
         value={timeframe}
         onChange={onTimeframe}
@@ -146,7 +147,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         q.isError ? (
           <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-2.5 desk:grid desk:grid-cols-2 desk:gap-3 desk:space-y-0">
             <Skeleton className="h-[250px] w-full rounded-card" />
             <Skeleton className="h-[250px] w-full rounded-card" />
           </div>
@@ -158,7 +159,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
           description={`Nothing was recorded over the ${long}: the guest was probably not running. Try a longer period.`}
         />
       ) : (
-        <div className={q.isPlaceholderData ? "space-y-2.5 opacity-60 transition-opacity" : "space-y-2.5 transition-opacity"}>
+        <div className={cx("space-y-2.5 transition-opacity desk:grid desk:grid-cols-2 desk:gap-3 desk:space-y-0", q.isPlaceholderData && "opacity-60")}>
           {charts.map(({ def, x, y, series }) => (
             <Card key={def.title} pad="sm" className="pb-2">
               <div className="mb-1 flex items-baseline justify-between gap-3 px-1">

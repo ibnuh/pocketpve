@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { app, errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
+import { useDesk } from "../../lib/media.ts";
 import { DASH, formatBytes, formatBytesPair, formatDateTime, formatPercent, formatUptime, ratio, shortPveVersion } from "../../lib/format.ts";
 import { GUEST_KIND, isRunning } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
@@ -682,12 +683,38 @@ export function OverviewTab({ node }: { node: string }) {
   const local = useLocalNode();
   // Before /me and cluster/status say which node is local, assume the one being shown is.
   const isLocal = !local || node === local;
-  return (
+  const desk = useDesk();
+  const top = (
     <>
       {!isLocal && <RemoteNodeNote node={node} local={local} />}
       <Attention node={node} isLocal={isLocal} />
+    </>
+  );
+  const temperatures = me?.features.sensors && isLocal && <Temperatures node={node} />;
+  if (desk)
+    return (
+      <>
+        {top}
+        <div className="grid grid-cols-2 items-start gap-x-6">
+          <div>
+            <Live node={node} />
+            {temperatures}
+          </div>
+          <div>
+            <System node={node} />
+            <PowerSection node={node} isLocal={isLocal} />
+            <NodeNotes node={node} />
+            <BackupJobs />
+            <SubscriptionCard node={node} />
+          </div>
+        </div>
+      </>
+    );
+  return (
+    <>
+      {top}
       <Live node={node} />
-      {me?.features.sensors && isLocal && <Temperatures node={node} />}
+      {temperatures}
       <System node={node} />
       <NodeNotes node={node} />
       <BackupJobs />

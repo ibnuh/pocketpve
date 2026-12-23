@@ -22,6 +22,7 @@ export { EmptyState, ErrorState } from "./States.tsx";
 export { KeyValue } from "./KeyValue.tsx";
 export type { KeyValueItem } from "./KeyValue.tsx";
 export { SearchInput } from "./SearchInput.tsx";
+export { TapWord } from "./TapWord.tsx";
 export { Freshness } from "./Freshness.tsx";
 export { Sparkline } from "./Sparkline.tsx";
 export { TimeChart } from "./TimeChart.tsx";

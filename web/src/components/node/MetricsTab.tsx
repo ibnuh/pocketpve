@@ -98,7 +98,7 @@ export function MetricsTab({ node }: { node: string }) {
 
   const picker = (
     <div className="mb-4">
-      <Segmented label="Timeframe" items={TIMEFRAMES} value={tf} onChange={setTf} className="flex w-full" />
+      <Segmented label="Timeframe" items={TIMEFRAMES} value={tf} onChange={setTf} className="flex w-full desk:max-w-md" />
       <div className="mt-1.5 flex justify-between px-1 text-xs text-fg-3">
         <span>Averages over the {long}</span>
         <Freshness updatedAt={rrd.dataUpdatedAt} stale={rrd.isError} />

@@ -121,7 +121,7 @@ function dockBottom(nav: boolean, bar: number, area: VisibleArea): string {
 }
 
 /** Clears the side rail (BottomNav), which grows by the left safe area. */
-const RAIL = "wide:left-[calc(5rem+var(--sal))]";
+const RAIL = "wide:left-[calc(var(--rail)+var(--sal))]";
 
 /** Floating stack above the bottom nav: connection state, tracked tasks, toasts.
  *  Non-blocking: only the pills themselves take pointer events. The toasts sit in their

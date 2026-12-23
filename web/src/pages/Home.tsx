@@ -417,11 +417,11 @@ const TaskSection = memo(function TaskSection() {
 });
 
 const PageActions = () => (
-  <>
+  <div className="flex items-center desk:hidden">
     <ApprovalsButton />
     <AlertsButton />
     <IconButton label="Settings" icon={<SettingsIcon size={21} />} to="/settings" />
-  </>
+  </div>
 );
 
 /** Every host at once: a card per host, the favourites and what needs attention. */

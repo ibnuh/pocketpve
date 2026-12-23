@@ -43,7 +43,7 @@ export function FirewallTab({ node }: { node: string }) {
     <div>
       <Segmented<View>
         label="Firewall sections"
-        className="mb-1 w-full"
+        className="mb-1 w-full desk:max-w-md"
         items={[
           { value: "rules", label: "Rules" },
           { value: "log", label: "Log" },

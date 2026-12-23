@@ -60,7 +60,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, classNam
             onClick={() => onChange(it.value)}
             className={cx(
               "relative h-touch shrink-0 px-3 text-sm font-medium transition-colors",
-              active ? "text-fg" : "text-fg-2",
+              active ? "text-fg" : "text-fg-2 hover:text-fg",
             )}
           >
             {it.label}
@@ -96,7 +96,7 @@ export function Segmented<T extends string>({ items, value, onChange, label, cla
             onClick={() => onChange(it.value)}
             className={cx(
               "relative h-8 min-w-14 flex-1 rounded-[8px] px-3 text-13 font-medium transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0 disabled:opacity-40",
-              active ? "bg-surface text-fg shadow-sm ring-1 ring-line" : "text-fg-2",
+              active ? "bg-surface text-fg shadow-sm ring-1 ring-line" : "text-fg-2 hover:text-fg",
             )}
           >
             {it.label}

@@ -7,11 +7,11 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "dang
 export type ButtonSize = "sm" | "md" | "lg";
 
 const VARIANT: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-accent-fg active:brightness-90",
-  secondary: "bg-surface-2 text-fg border border-line active:bg-surface-3",
-  ghost: "text-fg active:bg-surface-2",
-  danger: "bg-err-solid text-white active:brightness-90",
-  "danger-soft": "bg-err-soft text-err active:brightness-90",
+  primary: "bg-accent text-accent-fg hover:brightness-110 active:brightness-90",
+  secondary: "bg-surface-2 text-fg border border-line hover:bg-surface-3 active:bg-surface-3",
+  ghost: "text-fg hover:bg-surface-2 active:bg-surface-2",
+  danger: "bg-err-solid text-white hover:brightness-110 active:brightness-90",
+  "danger-soft": "bg-err-soft text-err hover:brightness-125 active:brightness-90",
 };
 const SIZE: Record<ButtonSize, string> = {
   // 36 px to look at, 44 px to touch (the ::before reaches 4 px above and below).
@@ -101,7 +101,7 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
 /** 44 px square icon-only button. */
 export function IconButton({ label, icon, variant = "ghost", to, className, type, ...rest }: IconButtonProps) {
   const cls = cx(
-    "inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors duration-100 active:bg-surface-2 active:text-fg disabled:opacity-40",
+    "inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors duration-100 hover:bg-surface-2 hover:text-fg active:bg-surface-2 active:text-fg disabled:opacity-40",
     variant === "surface" && "border border-line bg-surface-2",
     className,
   );

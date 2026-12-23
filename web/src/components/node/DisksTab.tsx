@@ -32,6 +32,7 @@ import {
   Skeleton,
   SkeletonRows,
   StatusBadge,
+  TapWord,
 } from "../ui/index.ts";
 
 const healthWord = (h: string | undefined) => (h ? h.toLowerCase() : "unknown");
@@ -384,7 +385,7 @@ export function DisksTab({ node }: { node: string }) {
                 <DiskRow key={d.devpath} d={d} warnings={warnings.get(d.devpath)} onOpen={setOpen} />
               ))}
             </Card>
-            <p className="mt-2 px-1 text-xs text-fg-3">Tap a disk for its SMART values. Nothing here can be changed.</p>
+            <p className="mt-2 px-1 text-xs text-fg-3"><TapWord /> a disk for its SMART values. Nothing here can be changed.</p>
           </>
         )}
       </Section>

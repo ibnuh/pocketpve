@@ -1,10 +1,12 @@
 import { ArrowDown, ArrowUp, Copy, Cpu, HardDrive, MemoryStick, Repeat } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatRate, formatUptime, rate, ratio } from "../../lib/format.ts";
 import { useGuestConfig, useGuestInterfaces, useGuestStatus } from "../../lib/guest-queries.ts";
 import type { GuestStatus } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
-import { Card, ErrorState, KeyValue, Markdown, Meter, Section, Skeleton, Sparkline, Stat, usageLevel } from "../ui/index.ts";
+import { Card, ErrorState, KeyValue, Markdown, Meter, Section, Skeleton, Sparkline, Stat, TapWord, usageLevel } from "../ui/index.ts";
+import { useDesk } from "../../lib/media.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
@@ -123,6 +125,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const visibleCount = interfaces.reduce((n, i) => n + i.addresses.filter((a) => showAll || !a.minor).length, 0);
 
   const [editNotes, setEditNotes] = useState(false);
+  const desk = useDesk();
   const notes = typeof cfg?.description === "string" ? cfg.description.replace(/\s+$/, "") : "";
 
   const cpus = s?.cpus ?? g.maxcpu;
@@ -131,7 +134,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const disk = ratio(s?.disk, s?.maxdisk);
   const swap = ratio(s?.swap, s?.maxswap);
 
-  return (
+  const controls = (
     <>
       {!template && (
         <Section>
@@ -139,7 +142,10 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
         </Section>
       )}
       <GuestHa g={g} />
-
+    </>
+  );
+  const live = (
+    <>
       {!s && statusQ.isError ? (
         <ErrorState error={statusQ.error} onRetry={() => void statusQ.refetch()} retrying={statusQ.isFetching} />
       ) : !s ? (
@@ -151,7 +157,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
         </Section>
       ) : running ? (
         <Section title="Now">
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className={cx("grid grid-cols-2 gap-2.5", g.type === "lxc" && "desk:grid-cols-4")}>
             <Stat
               label="CPU"
               icon={<Cpu size={14} aria-hidden />}
@@ -262,8 +268,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           </Card>
         </Section>
       )}
-
-      {running && (
+    </>
+  );
+  const addresses = running && (
         <Section
           title="IP addresses"
           action={
@@ -291,25 +298,48 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
               </div>
             )}
           </Card>
-          {wantIps && visibleCount > 0 && <p className="mt-1.5 px-1 text-xs text-fg-3">Tap an address to copy it.</p>}
+          {wantIps && visibleCount > 0 && <p className="mt-1.5 px-1 text-xs text-fg-3"><TapWord /> an address to copy it.</p>}
         </Section>
-      )}
-
-      <Section title="Notes" action={cfg ? <SectionButton onClick={() => setEditNotes(true)}>{notes ? "Edit" : "Add"}</SectionButton> : undefined}>
-        {!cfg ? (
-          configQ.isError ? (
-            <ErrorState error={configQ.error} onRetry={() => void configQ.refetch()} retrying={configQ.isFetching} />
-          ) : (
-            <Skeleton className="h-16 w-full rounded-card" />
-          )
-        ) : notes ? (
-          <Notes text={notes} />
+      );
+  const notesSection = (
+    <Section title="Notes" action={cfg ? <SectionButton onClick={() => setEditNotes(true)}>{notes ? "Edit" : "Add"}</SectionButton> : undefined}>
+      {!cfg ? (
+        configQ.isError ? (
+          <ErrorState error={configQ.error} onRetry={() => void configQ.refetch()} retrying={configQ.isFetching} />
         ) : (
-          <Card>
-            <p className="text-sm text-fg-2">No notes for this {kind.long.toLowerCase()}.</p>
-          </Card>
-        )}
-      </Section>
+          <Skeleton className="h-16 w-full rounded-card" />
+        )
+      ) : notes ? (
+        <Notes text={notes} />
+      ) : (
+        <Card>
+          <p className="text-sm text-fg-2">No notes for this {kind.long.toLowerCase()}.</p>
+        </Card>
+      )}
+    </Section>
+  );
+
+  return (
+    <>
+      {desk ? (
+        <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-x-6">
+          <div>
+            {live}
+            {notesSection}
+          </div>
+          <div>
+            {controls}
+            {addresses}
+          </div>
+        </div>
+      ) : (
+        <>
+          {controls}
+          {live}
+          {addresses}
+          {notesSection}
+        </>
+      )}
 
       <EditNotesSheet
         open={editNotes}

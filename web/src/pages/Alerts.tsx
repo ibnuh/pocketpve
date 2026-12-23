@@ -236,9 +236,11 @@ export default function Alerts() {
 
   return (
     <Page
+      desk
       title="Alerts"
       subtitle={data ? <Freshness updatedAt={data.checkedAt ?? q.dataUpdatedAt} stale={q.isError} /> : undefined}
       back="/"
+      inSidebar
       actions={<IconButton label="Notification settings" icon={<SettingsIcon size={21} />} to="/settings#notifications" />}
     >
       {!data && q.isError ? (

@@ -18,9 +18,9 @@ palette and fails when the CSS is stale. Never hardcode a colour that a palette 
 | Accent | `text-accent`, `bg-accent` + `text-accent-fg`, `bg-accent-soft` |
 | Status | `ok` running/success, `warn` warning, `err` error (`bg-err-solid` + white for danger buttons), `paused`, `off` stopped; each has `text-*`, `bg-*`, `bg-*-soft` |
 | Radii | `rounded-chip` 6, `rounded-control` 10, `rounded-card` 14, `rounded-sheet` 20 |
-| Spacing | `px-gutter` 16 (page side padding), `h-touch`/`size-touch` 44 (min touch target), `h-header` 52, `h-nav` 56, `pt-sat`/`pb-sab` safe areas |
-| Widths | `max-w-page` 720 (default column), `max-w-wide` 1120 (dashboards) |
-| Breakpoint | `wide:` >= 900 px (nav becomes a left rail, Home goes two columns) |
+| Spacing | `px-gutter` 16 (page side padding), `h-touch`/`size-touch` 44 (min touch target), `h-header` 52 (64 at `desk:`), `h-nav` 56, `pt-sat`/`pb-sab` safe areas |
+| Widths | `max-w-page` 720 (default column), `max-w-wide` 1120 (dashboards), `max-w-desk` 1400 (`desk:` only) |
+| Breakpoints | `wide:` >= 900 px (nav becomes a left rail, Home goes two columns); `desk:` >= 1200 px (see Desktop below). Both are in px and Tailwind's `sm:`/`md:` in rem, which it sorts apart: `sm:` beats `wide:`/`desk:` on the same property, so write `sm:max-desk:` |
 | Type | body `text-15` rows, `text-13` secondary, `text-2xs` 11 px labels. Use the named sizes (`text-10`..`text-26`, `text-xs`..`text-2xl`), never `text-[Npx]`: they follow the user's text size (`--text-scale`); **every number gets `num`** (tabular figures); ids/IPs/versions use `font-mono` |
 | Motion | `animate-sheet-in`, `animate-pop-in`, `animate-fade-in`, `animate-shimmer`, `pressable` (press feedback). Reduced motion is handled globally. |
 | Chart | `--chart-1..4` CSS variables (blue, orange, aqua, yellow), assigned in fixed order; never use status colours for a series |
@@ -32,7 +32,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 
 | Component | Usage |
 |---|---|
-| `Page` | `<Page title="Guests" subtitle="18 guests" back="/guests" actions={<IconButton .../>} toolbar={<Tabs .../>}>…</Page>`; props `wide`, `flush` (edge-to-edge list), `fill` (full-height, console) |
+| `Page` | `<Page title="Guests" subtitle="18 guests" back="/guests" actions={<IconButton .../>} toolbar={<Tabs .../>}>…</Page>`; props `wide`, `desk` (full desktop width; leave it off for forms), `inSidebar` (no back button at `desk:`), `flush` (edge-to-edge list), `fill` (full-height, console) |
 | `Section` | `<Section title="Storage" to="/storage" toLabel="All storage">…</Section>` or `action={<Segmented .../>}` |
 | `Card` | `<Card>…</Card>`; for lists `<Card pad="none">` (adds dividers between children) |
 | `ListRow` | `<ListRow leading={<StatusDot status={g.status}/>} title={name} subtitle="CT 104" trailing={<span className="num">3%</span>} chevron to="/guests/lxc/104" />`; `action={<IconButton/>}` renders a sibling control, `pressProps={useLongPress(fn)}` |
@@ -55,8 +55,9 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `EmptyState` | `<EmptyState icon={<Camera size={22}/>} title="No snapshots" description="…" action={<Button>Create</Button>} />` |
 | `ErrorState` | `<ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />` (only when there is no data at all) |
 | `KeyValue` | `<Card pad="none"><KeyValue items={[{ label: "Kernel", value: k, mono: true, wrap: true }, cond && {...}]} /></Card>` |
-| `SearchInput` | `<SearchInput value={q} onChange={setQ} placeholder="Name, ID or tag" />`; a filter kept in `?q=` uses `const [q, setQ, flushQ] = useDebouncedUrlParam("q")` (`components/node/url.ts`) with `onBlur={flushQ}` and filters on `useDeferredValue(q)`: never write the URL per keystroke |
+| `SearchInput` | `<SearchInput value={q} onChange={setQ} placeholder="Name, ID or tag" />`; "/" focuses it from anywhere on the page; a filter kept in `?q=` uses `const [q, setQ, flushQ] = useDebouncedUrlParam("q")` (`components/node/url.ts`) with `onBlur={flushQ}` and filters on `useDeferredValue(q)`: never write the URL per keystroke |
 | `Freshness` | `<Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />` renders "updated just now" / "updated 20 s ago" / "updated 3 min ago" (10 s steps; all instances share one 10 s clock that pauses while the app is hidden) |
+| `TapWord` | `<TapWord /> an address to copy it.` reads "Tap" on touch and "Click" with a mouse |
 | `Sparkline` | `<Sparkline data={samples} max={1} label="CPU last hour" />` (inline SVG, no axes; pair with the value as text) |
 | `TimeChart` | `<TimeChart label="CPU, last hour" x={epochSeconds} y={[cpu, iowait]} series={[{label:"CPU",color:1,fill:true},{label:"IO wait",color:2}]} format={(v)=>formatPercent(v,0)} />` (uPlot, lazy; ONE unit per chart, max 4 series); `dash: true` on a series draws a projection (null over the measured part, starting at the newest measured point, where the idle legend stays) |
 | `TextField` | `<TextField label="Name" value={v} onChange={setV} error={err?.errors?.name} hint="…" mono trailing={…} />` |
@@ -71,6 +72,22 @@ guest; reuse it on the guest screen), `components/WakeHostButton.tsx`
 sent / waiting / online, renders nothing without `features.wol`; props `label`, `size`,
 `variant`, `full`, `progress={false}`; progress is shared per host in `lib/wake.ts`, and
 `useHostOnline(id)` says whether PVE answers; `<HostDownCard hostId>` is the Home card), `lib/hooks.ts` (`useNow`, `useOnline`, `useLongPress`).
+
+## Desktop (`desk:`, >= 1200 px)
+
+Below 1200 px nothing may change: put every desktop difference behind `desk:` (or a container
+query inside `desk:@container`), and use `useDesk()` from `lib/media.ts` only when the two
+layouts need different elements. Load desktop-only parts lazily when they are not tiny; a
+phone should not download them.
+
+- `components/Sidebar.tsx` replaces the tab bar and holds the host menu. The space it takes is
+  `var(--rail)`; anything fixed to the left edge uses that.
+- `components/guest/GuestTable.tsx` replaces the guest cards. Its columns follow the width of
+  the table, not of the window.
+- `ListRow` goes on one line in a wide container; `BottomSheet` is a centred dialog.
+- Detail screens use two columns. Page-level `full` buttons get `desk:w-auto desk:px-6`.
+- Hover goes through `hover:` or `pressable`, which only answer to a real pointer. For "mouse
+  and keyboard" (the console's key bar) use `useFinePointer()`, not the width.
 
 ## Conventions
 

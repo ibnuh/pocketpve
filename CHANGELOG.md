@@ -142,6 +142,9 @@ on your network holds the API token and serves an installable app.
 - Installs to the home screen on iOS and Android; light and dark, nine colour themes,
   accent colours and a text size.
 - Pull to refresh.
+- A desktop layout from 1200 px: a labelled sidebar with the host menu, a sortable guest
+  table, two-column detail screens, dialogs instead of sheets, "/" to search, and a console
+  that uses the whole window. Phones and tablets keep their layout.
 - On touch screens labels are not selectable, so a tap or long-press on Android does not
   select a word and open Chrome's Touch to Search bar; addresses, ids, commands, errors,
   notes and logs still are.

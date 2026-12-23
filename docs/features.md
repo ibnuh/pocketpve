@@ -193,5 +193,7 @@ Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
 - Installs to the home screen on iOS and Android (Settings has an Install app section).
 - Light and dark, nine colour themes, accent colours and a text size, per device.
 - Pull to refresh on every screen except the console.
-- Built for a phone at 360 px and up, with 44 px touch targets; it also works on a tablet or
-  desktop browser.
+- Built for a phone at 360 px and up, with 44 px touch targets.
+- On a desktop (1200 px and wider): a labelled sidebar, a sortable guest table, two-column
+  detail screens and dialogs instead of sheets. "/" jumps to the search field, and the
+  console uses the whole window without the on-screen keys (Terminal options brings them back).

@@ -43,8 +43,8 @@ export function ListRow({
 }: ListRowProps) {
   const interactive = !disabled && (to !== undefined || onClick !== undefined);
   const inner = cx(
-    "flex min-h-14 min-w-0 flex-1 gap-3 py-2.5 pl-gutter text-left",
-    align === "center" ? "items-center" : "items-start",
+    "flex min-h-14 min-w-0 flex-1 gap-3 py-2.5 pl-gutter text-left desk:@3xl:min-h-12 desk:@3xl:py-2",
+    align === "center" ? "items-center" : "items-start desk:@3xl:items-center",
     action ? "pr-1" : "pr-gutter",
     interactive && "pressable",
     pressProps && "no-callout",
@@ -53,10 +53,10 @@ export function ListRow({
   const body = (
     <>
       {leading !== undefined && <div className="flex shrink-0 items-center justify-center">{leading}</div>}
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-15 font-medium leading-snug">{title}</div>
+      <div className="min-w-0 flex-1 desk:@3xl:flex desk:@3xl:items-center desk:@3xl:gap-6">
+        <div className="truncate text-15 font-medium leading-snug desk:@3xl:w-2/5 desk:@3xl:shrink-0">{title}</div>
         {subtitle !== undefined && subtitle !== null && (
-          <div className="mt-0.5 truncate text-13 leading-snug text-fg-2">{subtitle}</div>
+          <div className="mt-0.5 truncate desk:@3xl:mt-0 desk:@3xl:min-w-0 desk:@3xl:flex-1 text-13 leading-snug text-fg-2">{subtitle}</div>
         )}
       </div>
       {trailing !== undefined && <div className="shrink-0 text-right text-13 text-fg-2">{trailing}</div>}
@@ -64,7 +64,7 @@ export function ListRow({
     </>
   );
   return (
-    <div className={cx("flex items-stretch", className)}>
+    <div className={cx("flex items-stretch desk:@container", className)}>
       {to !== undefined && !disabled ? (
         <Link to={to} className={inner} {...(pressProps as HTMLAttributes<HTMLAnchorElement>)}>
           {body}

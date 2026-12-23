@@ -74,9 +74,9 @@ export function MeterRow({ label, leading, hint, detail, detailRight, value, cla
         {leading}
         <span className="min-w-0 truncate text-15 font-medium">{label}</span>
         {hint && <span className="shrink-0 text-xs text-fg-3">{hint}</span>}
-        <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-15 font-semibold", TEXT[level])}>
+        <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-15 font-semibold desk:items-baseline", TEXT[level])}>
           {level !== "normal" && (
-            <TriangleAlert size={14} aria-label={level === "crit" ? "critical" : "warning"} />
+            <TriangleAlert size={14} className="desk:self-center" aria-label={level === "crit" ? "critical" : "warning"} />
           )}
           {formatPercent(value, 0)}
         </span>

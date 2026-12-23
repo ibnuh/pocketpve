@@ -8,7 +8,7 @@ import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
 import { useLongPress } from "../lib/hooks.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
-import { useGuests, useSession } from "../lib/queries.ts";
+import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
 import { useIsCluster } from "../lib/cluster-queries.ts";
 import {
   Button,
@@ -27,10 +27,12 @@ import {
   StatusDot,
   TagList,
 } from "../components/ui/index.ts";
+import { DEFAULT_DIR, GuestTable, type GuestSort, type SortDir } from "../components/guest/GuestTable.tsx";
+import { useDesk } from "../lib/media.ts";
 import { useTagStyle, type TagStyle } from "../lib/tag-colors.ts";
 
 type Filter = "all" | "running" | "stopped" | "qemu" | "lxc";
-type Sort = "name" | "vmid" | "cpu" | "mem";
+type Sort = GuestSort;
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "running", label: "Running" },
@@ -152,6 +154,7 @@ const GuestRow = memo(
 export default function GuestList() {
   const guests = useGuests();
   const cluster = useIsCluster();
+  const desk = useDesk();
   const me = useSession();
   const tagStyle = useTagStyle();
   const [params, setParams] = useSearchParams();
@@ -164,6 +167,8 @@ export default function GuestList() {
   const f: Filter = isFilter(fParam) ? fParam : "all";
   const sParam = params.get("sort");
   const sort: Sort = isSort(sParam) ? sParam : "name";
+  const dirParam = params.get("dir");
+  const dir: SortDir = dirParam === "asc" || dirParam === "desc" ? dirParam : DEFAULT_DIR[sort];
   const tag = params.get("tag") ?? "";
   const dq = useDeferredValue(q);
 
@@ -182,6 +187,25 @@ export default function GuestList() {
       );
     },
     [setParams],
+  );
+
+  // A new column starts in its own direction; the current one flips.
+  const setSort = useCallback(
+    (next: Sort, flip: boolean) => {
+      setParams(
+        () => {
+          const p = latestParams();
+          const to: SortDir = flip && next === sort ? (dir === "asc" ? "desc" : "asc") : DEFAULT_DIR[next];
+          if (next === "name") p.delete("sort");
+          else p.set("sort", next);
+          if (to === DEFAULT_DIR[next]) p.delete("dir");
+          else p.set("dir", to);
+          return p;
+        },
+        { replace: true, preventScrollReset: true },
+      );
+    },
+    [setParams, sort, dir],
   );
 
   const all = guests.data;
@@ -216,17 +240,15 @@ export default function GuestList() {
     });
     const byName = (a: GuestResource, b: GuestResource) =>
       guestName(a).localeCompare(guestName(b), undefined, { numeric: true }) || a.vmid - b.vmid;
-    switch (sort) {
-      case "vmid":
-        return list.sort((a, b) => a.vmid - b.vmid);
-      case "cpu":
-        return list.sort((a, b) => (b.cpu ?? 0) - (a.cpu ?? 0) || byName(a, b));
-      case "mem":
-        return list.sort((a, b) => (b.mem ?? 0) - (a.mem ?? 0) || byName(a, b));
-      default:
-        return list.sort(byName);
-    }
-  }, [all, dq, f, tag, sort, cluster]);
+    const by: Record<Sort, (a: GuestResource, b: GuestResource) => number> = {
+      name: byName,
+      vmid: (a, b) => a.vmid - b.vmid,
+      cpu: (a, b) => (b.cpu ?? 0) - (a.cpu ?? 0) || byName(a, b),
+      mem: (a, b) => (b.mem ?? 0) - (a.mem ?? 0) || byName(a, b),
+    };
+    list.sort(by[sort]);
+    return dir === DEFAULT_DIR[sort] ? list : list.reverse();
+  }, [all, dq, f, tag, sort, dir, cluster]);
 
   const onMore = useCallback((id: string) => setSheetId(id), []);
   const sheetGuest = useMemo(() => all?.find((g) => g.id === sheetId), [all, sheetId]);
@@ -254,10 +276,19 @@ export default function GuestList() {
         ) : undefined
       }
       flush
-      actions={<IconButton label="New guest" icon={<Plus size={22} />} onClick={() => setCreating(true)} />}
+      desk
+      actions={
+        desk ? (
+          <Button size="sm" variant="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreating(true)}>
+            New guest
+          </Button>
+        ) : (
+          <IconButton label="New guest" icon={<Plus size={22} />} onClick={() => setCreating(true)} />
+        )
+      }
       toolbar={
-        <div className="space-y-2 pb-2">
-          <div className="flex items-center gap-2 px-gutter">
+        <div className="space-y-2 pb-2 desk:flex desk:items-center desk:space-y-0 desk:pb-3">
+          <div className="flex items-center gap-2 px-gutter desk:w-80 desk:shrink-0 desk:pr-0">
             <SearchInput
               value={q}
               onChange={setQ}
@@ -266,13 +297,14 @@ export default function GuestList() {
               label="Search guests"
               className="min-w-0 flex-1"
             />
+            {/* The desktop table sorts by its headers. */}
             <Select
               compact
               label="Sort by"
               value={sort}
-              onChange={(v) => setParam("sort", v, "name")}
+              onChange={(v) => setSort(v, false)}
               options={SORTS.map((s) => ({ value: s.value, label: `By ${s.value === "name" || s.value === "mem" ? s.label.toLowerCase() : s.label}` }))}
-              className="w-[116px] shrink-0"
+              className="w-[116px] shrink-0 desk:hidden"
             />
           </div>
           <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter py-0.5">
@@ -310,6 +342,18 @@ export default function GuestList() {
           title={all.length === 0 ? "No guests on this host" : "No guest matches"}
           description={all.length === 0 ? undefined : "Try another search or clear the filters."}
           action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined}
+        />
+      ) : desk ? (
+        <GuestTable
+          guests={shown}
+          protectedIds={protectedSet}
+          showNode={cluster}
+          noConsole={!!mutationBlock(me, undefined, "console")}
+          sort={sort}
+          dir={dir}
+          onSort={(s) => setSort(s, true)}
+          onMore={onMore}
+          tagStyle={tagStyle}
         />
       ) : (
         <Card pad="none" className="rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t">

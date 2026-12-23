@@ -64,6 +64,7 @@ export default function StorageList() {
 
   return (
     <Page
+      desk
       title="Storage"
       subtitle={
         list ? (
@@ -124,12 +125,13 @@ export default function StorageList() {
             </Section>
           )}
           <Section>
-            <div className="space-y-3">
+            <div className="space-y-3 desk:grid desk:grid-cols-3 desk:gap-3 desk:space-y-0">
               {list.map((st) => (
                 <StorageCard key={st.storage} st={st} forecast={findForecast(forecasts, node, st.storage)} />
               ))}
             </div>
           </Section>
+          <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
           <Section title="Backups">
             <Card pad="none">
               <ListRow
@@ -166,6 +168,7 @@ export default function StorageList() {
               />
             </Card>
           </Section>
+          </div>
         </>
       )}
       <DockSpacer />

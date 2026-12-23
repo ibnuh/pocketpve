@@ -145,7 +145,7 @@ export function HostCards() {
   if (!q.data && q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   return (
     <Section title="Hosts">
-      <div className="grid gap-2.5 sm:grid-cols-2 wide:grid-cols-3">
+      <div className="grid gap-2.5 sm:max-desk:grid-cols-2 desk:grid-cols-3">
         {q.data
           ? q.data.map((h) => <HostCard key={h.id} h={h} />)
           : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[168px] rounded-card" />)}

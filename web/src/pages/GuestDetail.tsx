@@ -109,6 +109,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
 
   return (
     <Page
+      desk
       back="/guests"
       title={
         <span className="flex items-center gap-2">

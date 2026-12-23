@@ -148,115 +148,120 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
     <>
       <PendingCard g={g} gref={gref} pending={pending} block={block} />
 
-      <Section title="Quick settings">
-        {block && <Notice tone="blocked" className="mb-2.5">{block}</Notice>}
-        <Card pad="none">
-          <Switch
-            className="px-gutter"
-            label="Start at boot"
-            description={`Start this ${kind.long.toLowerCase()} when the host boots.`}
-            checked={onboot}
-            disabled={!!block || saving}
-            onChange={(v) => void toggleBoot(v)}
-          />
-          <ListRow
-            title="Tags"
-            subtitle={
-              tags.length ? (
-                <TagList tags={tags} tagStyle={tagStyle} className="whitespace-normal py-0.5" />
-              ) : (
-                "None"
-              )
-            }
-            trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
-            onClick={() => setSheet("tags")}
-          />
-          <ListRow
-            title="Notes"
-            subtitle={notes ? notes.split("\n").find((l) => l.trim()) : "None"}
-            trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
-            onClick={() => setSheet("notes")}
-          />
-        </Card>
-      </Section>
-
-      {view.groups
-        .filter((gr) => gr.title === "CPU" || gr.title === "Memory")
-        .map((gr) => (
-          <Section
-            key={gr.title}
-            title={gr.title}
-            action={<SectionButton onClick={() => setSheet("resources")}>Edit</SectionButton>}
-          >
+      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
+        <div>
+          <Section title="Quick settings">
+            {block && <Notice tone="blocked" className="mb-2.5">{block}</Notice>}
             <Card pad="none">
-              <KeyValue items={gr.rows} />
+              <Switch
+                className="px-gutter"
+                label="Start at boot"
+                description={`Start this ${kind.long.toLowerCase()} when the host boots.`}
+                checked={onboot}
+                disabled={!!block || saving}
+                onChange={(v) => void toggleBoot(v)}
+              />
+              <ListRow
+                title="Tags"
+                subtitle={
+                  tags.length ? (
+                    <TagList tags={tags} tagStyle={tagStyle} className="whitespace-normal py-0.5" />
+                  ) : (
+                    "None"
+                  )
+                }
+                trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+                onClick={() => setSheet("tags")}
+              />
+              <ListRow
+                title="Notes"
+                subtitle={notes ? notes.split("\n").find((l) => l.trim()) : "None"}
+                trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+                onClick={() => setSheet("notes")}
+              />
             </Card>
           </Section>
-        ))}
 
-      {view.disks.length > 0 && (
-        <Section
-          title={g.type === "lxc" ? "Storage" : "Disks"}
-          action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
-        >
-          <Card pad="none">
-            {view.disks.map((d) => (
-              <DiskRow key={d.key} d={d} />
+          {view.groups
+            .filter((gr) => gr.title === "CPU" || gr.title === "Memory")
+            .map((gr) => (
+              <Section
+                key={gr.title}
+                title={gr.title}
+                action={<SectionButton onClick={() => setSheet("resources")}>Edit</SectionButton>}
+              >
+                <Card pad="none">
+                  <KeyValue items={gr.rows} />
+                </Card>
+              </Section>
             ))}
-          </Card>
-        </Section>
-      )}
-
-      <Section title="Network">
-        <Card pad="none">
-          {view.nets.length === 0 ? (
-            <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
-          ) : (
-            view.nets.map((n) => <NetRow key={n.key} n={n} />)
+        </div>
+        <div>
+          {view.disks.length > 0 && (
+            <Section
+              title={g.type === "lxc" ? "Storage" : "Disks"}
+              action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
+            >
+              <Card pad="none">
+                {view.disks.map((d) => (
+                  <DiskRow key={d.key} d={d} />
+                ))}
+              </Card>
+            </Section>
           )}
-        </Card>
-      </Section>
 
-      {view.groups
-        .filter((gr) => gr.title !== "CPU" && gr.title !== "Memory")
-        .map((gr) => (
-          <Section key={gr.title} title={gr.title}>
+          <Section title="Network">
             <Card pad="none">
-              <KeyValue items={gr.rows} />
+              {view.nets.length === 0 ? (
+                <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
+              ) : (
+                view.nets.map((n) => <NetRow key={n.key} n={n} />)
+              )}
             </Card>
           </Section>
-        ))}
 
-      {view.raw.length > 0 && (
-        <Section>
-          <Card pad="none">
-            <button
-              type="button"
-              aria-expanded={rawOpen}
-              onClick={() => setRawOpen(!rawOpen)}
-              className="pressable flex min-h-13 w-full items-center gap-3 px-gutter text-left"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-15 font-medium">Raw config</span>
-                <span className="num block text-13 text-fg-2">
-                  {view.raw.length} other {view.raw.length === 1 ? "setting" : "settings"}
-                </span>
-              </span>
-              <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform", rawOpen && "rotate-180")} aria-hidden />
-            </button>
-            {rawOpen && (
-              <dl className="divide-y divide-line">
-                {view.raw.map((r, i) => (
-                  <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
-                    <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
-                    <dd tabIndex={-1} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug">{r.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </Card>
-        </Section>
-      )}
+          {view.groups
+            .filter((gr) => gr.title !== "CPU" && gr.title !== "Memory")
+            .map((gr) => (
+              <Section key={gr.title} title={gr.title}>
+                <Card pad="none">
+                  <KeyValue items={gr.rows} />
+                </Card>
+              </Section>
+            ))}
+
+          {view.raw.length > 0 && (
+            <Section>
+              <Card pad="none">
+                <button
+                  type="button"
+                  aria-expanded={rawOpen}
+                  onClick={() => setRawOpen(!rawOpen)}
+                  className="pressable flex min-h-13 w-full items-center gap-3 px-gutter text-left"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-15 font-medium">Raw config</span>
+                    <span className="num block text-13 text-fg-2">
+                      {view.raw.length} other {view.raw.length === 1 ? "setting" : "settings"}
+                    </span>
+                  </span>
+                  <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform", rawOpen && "rotate-180")} aria-hidden />
+                </button>
+                {rawOpen && (
+                  <dl className="divide-y divide-line">
+                    {view.raw.map((r, i) => (
+                      <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
+                        <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
+                        <dd tabIndex={-1} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug">{r.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </Card>
+            </Section>
+          )}
+        </div>
+      </div>
       <p className="px-1 text-xs leading-relaxed text-fg-3">
         CPU, memory and disk size can be changed here. Other hardware changes are made in the Proxmox desktop UI.
       </p>

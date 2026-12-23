@@ -283,6 +283,7 @@ export function BackupsTab({ g }: GuestTabProps) {
         <Button
           variant="primary"
           full
+          className="desk:w-auto desk:px-6"
           icon={<DatabaseBackup size={18} aria-hidden />}
           disabled={!!block || storages.length === 0 || !!g.template}
           onClick={() => setSheet(true)}

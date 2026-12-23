@@ -4,7 +4,8 @@ import { cx } from "../lib/cx.ts";
 import { useHostId } from "../lib/host.ts";
 import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
-import { BottomNav } from "./BottomNav.tsx";
+import { useDesk } from "../lib/media.ts";
+import { BottomNav, SidebarFrame } from "./BottomNav.tsx";
 import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
 import { ErrorState } from "./ui/index.ts";
@@ -20,6 +21,8 @@ export function Splash() {
 // Signed out and locked are rare screens: keep them out of the startup bundle.
 const Login = lazy(() => import("../pages/Login.tsx"));
 const loadLockScreen = () => import("./LockScreen.tsx");
+// Desktop only: phones and tablets keep the tab bar / rail and never load it.
+const Sidebar = lazy(() => import("./Sidebar.tsx"));
 const LockScreen = lazy(() => loadLockScreen().then((m) => ({ default: m.LockScreen })));
 // The demo build's "Demo" strip; null (and gone) in the normal build.
 const DemoStrip = import.meta.env.VITE_DEMO ? lazy(() => import("../demo/ui.tsx").then((m) => ({ default: m.DemoStrip }))) : null;
@@ -51,6 +54,7 @@ export function AppShell() {
   const hostId = useHostId();
   const { pathname } = useLocation();
   const fullscreen = pathname.startsWith("/console");
+  const desk = useDesk();
 
   if (me.isPending) return <Splash />;
   if (!me.data) {
@@ -87,13 +91,20 @@ export function AppShell() {
       <div
         className={cx(
           // Beside the rail the shell already clears the left safe area, so pages skip it (--page-sal).
-          !fullscreen && "pb-[calc(var(--spacing-nav)+var(--sab)+16px)] wide:pb-4 wide:pl-[calc(5rem+var(--sal))] wide:[--page-sal:0px]",
+          !fullscreen && "pb-[calc(var(--spacing-nav)+var(--sab)+16px)] wide:pb-4 wide:pl-[calc(var(--rail)+var(--sal))] wide:[--page-sal:0px]",
         )}
       >
         <Outlet />
       </div>
       {!fullscreen && <PullToRefresh />}
-      {!fullscreen && <BottomNav />}
+      {!fullscreen &&
+        (desk ? (
+          <Suspense fallback={<SidebarFrame />}>
+            <Sidebar />
+          </Suspense>
+        ) : (
+          <BottomNav />
+        ))}
       <Dock nav={!fullscreen} />
       <ScrollRestoration />
     </Fragment>

@@ -163,94 +163,97 @@ export function UpdatesTab({ node }: { node: string }) {
 
   return (
     <>
-      <Section>
-        <Card>
-          {!list ? (
-            updates.isError ? (
-              <ErrorState error={updates.error} onRetry={() => void updates.refetch()} retrying={updates.isFetching} className="py-4" />
-            ) : (
-              <SkeletonRows count={1} />
-            )
-          ) : (
-            <div className="flex items-center gap-3">
-              <span
-                className={
-                  list.length > 0
-                    ? "flex size-11 shrink-0 items-center justify-center rounded-control bg-accent-soft text-accent"
-                    : "flex size-11 shrink-0 items-center justify-center rounded-control bg-ok-soft text-ok"
-                }
-              >
-                <PackageCheck size={22} aria-hidden />
-              </span>
-              <div className="min-w-0">
-                <div className="text-17 font-semibold leading-snug">
-                  {list.length === 0 ? "Up to date" : <><span className="num">{list.length}</span> {list.length === 1 ? "update" : "updates"} available</>}
+      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
+        <div>
+          <Section>
+            <Card>
+              {!list ? (
+                updates.isError ? (
+                  <ErrorState error={updates.error} onRetry={() => void updates.refetch()} retrying={updates.isFetching} className="py-4" />
+                ) : (
+                  <SkeletonRows count={1} />
+                )
+              ) : (
+                <div className="flex items-center gap-3">
+                  <span
+                    className={
+                      list.length > 0
+                        ? "flex size-11 shrink-0 items-center justify-center rounded-control bg-accent-soft text-accent"
+                        : "flex size-11 shrink-0 items-center justify-center rounded-control bg-ok-soft text-ok"
+                    }
+                  >
+                    <PackageCheck size={22} aria-hidden />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-17 font-semibold leading-snug">
+                      {list.length === 0 ? "Up to date" : <><span className="num">{list.length}</span> {list.length === 1 ? "update" : "updates"} available</>}
+                    </div>
+                    <div className="text-13 text-fg-2">As of the last package list refresh on the node.</div>
+                  </div>
                 </div>
-                <div className="text-13 text-fg-2">As of the last package list refresh on the node.</div>
+              )}
+              {isLocal && reboot.data?.required && <RebootBanner status={reboot.data} className="mt-3" />}
+              {kernel && (
+                <p className="mt-3 flex gap-2 rounded-control bg-warn-soft p-3 text-13 leading-snug text-warn">
+                  <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
+                  <span>Includes a new kernel: the node has to reboot after upgrading to run it.</span>
+                </p>
+              )}
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <Button full icon={<RefreshCw size={17} aria-hidden />} loading={busy} disabled={!!block} onClick={() => void refresh()}>
+                  Refresh package lists
+                </Button>
+                {canUpgrade ? (
+                  <Button
+                    full
+                    variant="primary"
+                    icon={<SquareTerminal size={18} aria-hidden />}
+                    disabled={!!block || !list || list.length === 0}
+                    onClick={() => setConfirm(true)}
+                  >
+                    Upgrade…
+                  </Button>
+                ) : (
+                  <Button full to={`/console/node${nodeQuery(node, local)}`} icon={<SquareTerminal size={18} aria-hidden />}>
+                    Upgrade in the shell
+                  </Button>
+                )}
               </div>
-            </div>
-          )}
-          {isLocal && reboot.data?.required && <RebootBanner status={reboot.data} className="mt-3" />}
-          {kernel && (
-            <p className="mt-3 flex gap-2 rounded-control bg-warn-soft p-3 text-13 leading-snug text-warn">
-              <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-              <span>Includes a new kernel: the node has to reboot after upgrading to run it.</span>
-            </p>
-          )}
-          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <Button full icon={<RefreshCw size={17} aria-hidden />} loading={busy} disabled={!!block} onClick={() => void refresh()}>
-              Refresh package lists
-            </Button>
-            {canUpgrade ? (
-              <Button
-                full
-                variant="primary"
-                icon={<SquareTerminal size={18} aria-hidden />}
-                disabled={!!block || !list || list.length === 0}
-                onClick={() => setConfirm(true)}
-              >
-                Upgrade…
-              </Button>
-            ) : (
-              <Button full to={`/console/node${nodeQuery(node, local)}`} icon={<SquareTerminal size={18} aria-hidden />}>
-                Upgrade in the shell
-              </Button>
-            )}
-          </div>
-          <p className="mt-3 text-13 leading-snug text-fg-3">
-            {block ? <span className="text-warn">{block} </span> : null}
-            {canUpgrade ? (
-              <>
-                Upgrading runs <span className="whitespace-nowrap font-mono text-fg-2">apt-get dist-upgrade</span> in a terminal on the host, where
-                you answer its questions.
-              </>
-            ) : !isLocal && me?.features.upgrade ? (
-              <>
-                The upgrade terminal works over SSH, which only reaches <span className="font-mono">{local}</span>. On{" "}
-                <span className="font-mono">{node}</span>, open the shell, log in and run{" "}
-                <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
-              </>
-            ) : (
-              <>
-                Upgrading asks questions, so it is not a button here: open the shell and run{" "}
-                <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
-              </>
-            )}
-          </p>
-        </Card>
-      </Section>
+              <p className="mt-3 text-13 leading-snug text-fg-3">
+                {block ? <span className="text-warn">{block} </span> : null}
+                {canUpgrade ? (
+                  <>
+                    Upgrading runs <span className="whitespace-nowrap font-mono text-fg-2">apt-get dist-upgrade</span> in a terminal on the host, where
+                    you answer its questions.
+                  </>
+                ) : !isLocal && me?.features.upgrade ? (
+                  <>
+                    The upgrade terminal works over SSH, which only reaches <span className="font-mono">{local}</span>. On{" "}
+                    <span className="font-mono">{node}</span>, open the shell, log in and run{" "}
+                    <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
+                  </>
+                ) : (
+                  <>
+                    Upgrading asks questions, so it is not a button here: open the shell and run{" "}
+                    <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
+                  </>
+                )}
+              </p>
+            </Card>
+          </Section>
 
-      {list && list.length > 0 && (
-        <Section title="Pending updates" action={<Freshness className="text-xs" updatedAt={updates.dataUpdatedAt} stale={updates.isError} />}>
-          <Card pad="none">
-            {list.map((p) => (
-              <PackageRow key={`${p.Package}-${p.Arch ?? ""}`} p={p} onOpen={() => setChangelog(p)} />
-            ))}
-          </Card>
-        </Section>
-      )}
-
-      <Versions node={node} />
+          {list && list.length > 0 && (
+            <Section title="Pending updates" action={<Freshness className="text-xs" updatedAt={updates.dataUpdatedAt} stale={updates.isError} />}>
+              <Card pad="none">
+                {list.map((p) => (
+                  <PackageRow key={`${p.Package}-${p.Arch ?? ""}`} p={p} onOpen={() => setChangelog(p)} />
+                ))}
+              </Card>
+            </Section>
+          )}
+        </div>
+        <Versions node={node} />
+      </div>
 
       <Changelog node={node} p={changelog} onClose={() => setChangelog(undefined)} />
 

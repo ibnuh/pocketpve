@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "../../lib/cx.ts";
+import { useDesk } from "../../lib/media.ts";
 import { IconButton } from "./Button.tsx";
 
 let openSheets = 0;
@@ -83,7 +84,7 @@ function useVisibleArea(active: boolean): { top: number; height: number } | unde
   return area;
 }
 
-/** Modal sheet anchored to the bottom (centred column on wide screens).
+/** Modal sheet anchored to the bottom (centred column on wide screens, a centred dialog on desktop).
  *  Drag the header down to dismiss; Escape and scrim tap close it; focus is trapped inside
  *  and restored to the opener; the page behind does not scroll. */
 export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pad = "gutter", children }: BottomSheetProps) {
@@ -98,6 +99,7 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const visible = useVisibleArea(mounted);
+  const desk = useDesk();
 
   useEffect(() => {
     if (open) {
@@ -181,7 +183,7 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
   if (!mounted) return null;
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (locked) return;
+    if (locked || desk) return;
     if ((e.target as HTMLElement).closest("button,a,input")) return;
     drag.current = { y: e.clientY, t: performance.now(), dy: 0 };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -203,7 +205,7 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
 
   return createPortal(
     <div
-      className="fixed inset-x-0 top-0 z-50 flex h-full items-end justify-center overscroll-contain"
+      className="fixed inset-x-0 top-0 z-50 flex h-full items-end justify-center overscroll-contain desk:items-center"
       style={visible ? { top: visible.top, height: visible.height } : undefined}
     >
       <div
@@ -223,20 +225,21 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
         tabIndex={-1}
         className={cx(
           "relative flex max-h-[88%] w-full max-w-[560px] flex-col rounded-t-sheet border border-b-0 border-line bg-surface shadow-sheet outline-none",
-          "wide:mb-6 wide:rounded-sheet wide:border-b",
-          !closing && dragY === 0 && "animate-sheet-in",
-          (closing || dragY === 0) && "transition-transform duration-200 ease-out",
+          "wide:mb-6 wide:rounded-sheet wide:border-b desk:mb-0 desk:max-h-[80%]",
+          !closing && dragY === 0 && "animate-sheet-in desk:animate-pop-in",
+          (closing || dragY === 0) && "transition-transform duration-200 ease-out desk:transition-opacity desk:duration-150",
+          closing && "desk:opacity-0",
         )}
-        style={{ transform: closing ? "translateY(110%)" : dragY ? `translateY(${dragY}px)` : undefined }}
+        style={{ transform: closing ? (desk ? undefined : "translateY(110%)") : dragY ? `translateY(${dragY}px)` : undefined }}
       >
         <div
-          className="shrink-0 cursor-grab touch-none select-none"
+          className="shrink-0 cursor-grab touch-none select-none desk:cursor-auto desk:pt-1"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerEnd}
           onPointerCancel={onPointerEnd}
         >
-          <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-surface-3" aria-hidden />
+          <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-surface-3 desk:hidden" aria-hidden />
           <div className="flex min-h-12 items-start gap-2 pl-gutter pr-1 pt-2">
             <div className="min-w-0 flex-1 py-1.5">
               {title && (

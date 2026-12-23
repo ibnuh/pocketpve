@@ -65,6 +65,13 @@ describe("key bar config", () => {
     const p = parsePrefs(stored({ v: 1, keyLayout: "split" }));
     expect(parsePrefs(serializePrefs(p)).keyLayout).toBe("split");
   });
+  it("hides the bar with a mouse unless asked for, also for older stored prefs", () => {
+    expect(parsePrefs(null).keyBarWithMouse).toBe(false);
+    expect(parsePrefs(stored({ v: 1, keyLayout: "pad" })).keyBarWithMouse).toBe(false);
+    expect(parsePrefs(stored({ v: 1, keyBarWithMouse: "yes" })).keyBarWithMouse).toBe(false);
+    const p = parsePrefs(stored({ v: 1, keyBarWithMouse: true }));
+    expect(parsePrefs(serializePrefs(p)).keyBarWithMouse).toBe(true);
+  });
   it("defaults when missing, keeps an explicitly empty bar", () => {
     expect(parsePrefs(stored({ v: 1 })).keys).toEqual(DEFAULT_KEYS);
     expect(parsePrefs(stored({ v: 1, keys: [] })).keys).toEqual([]);

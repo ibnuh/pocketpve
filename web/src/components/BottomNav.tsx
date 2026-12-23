@@ -20,11 +20,26 @@ const DESTS: Dest[] = [
   { to: "/node", label: "Node", icon: <Server size={22} aria-hidden /> },
 ];
 
-/** Bottom tab bar on phones, left rail at >= 900 px. */
-export function BottomNav() {
-  // The badge alone polls slowly; screens that show tasks poll them every POLL_MS anyway.
+/** Running tasks for the nav badge. The badge alone polls slowly; screens that show tasks
+ *  poll them every POLL_MS anyway. */
+export function useRunningTaskCount(): number {
   const running = useClusterTasks({ interval: false }).data?.filter((t) => isRunningTask(t) && !isConsoleTask(t)).length ?? 0;
   useShellPoll(qk.clusterTasks, running > 0 ? POLL_MS : SLOW_POLL_MS);
+  return running;
+}
+
+/** The empty side panel of Sidebar.tsx, also shown while that chunk loads. */
+export function SidebarFrame({ children }: { children?: ReactNode }) {
+  return (
+    <div className="fixed inset-y-0 left-0 z-40 flex w-[calc(var(--rail)+var(--sal))] flex-col border-r border-line bg-surface pb-sab pl-[var(--sal)] pt-sat">
+      {children}
+    </div>
+  );
+}
+
+/** Bottom tab bar on phones, left rail at >= 900 px. At >= 1200 px the shell shows Sidebar instead. */
+export function BottomNav() {
+  const running = useRunningTaskCount();
   const alerts = useOpenAlertCount();
   return (
     <nav
@@ -32,7 +47,7 @@ export function BottomNav() {
       className={cx(
         "fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/90 pb-sab backdrop-blur-md",
         // Landscape phones: the rail grows by the left safe area (notch) and keeps its icons clear of it.
-        "wide:inset-y-0 wide:right-auto wide:w-[calc(5rem+var(--sal))] wide:border-t-0 wide:border-r wide:pb-0 wide:pl-[var(--sal)] wide:pt-[max(12px,var(--sat))]",
+        "wide:inset-y-0 wide:right-auto wide:w-[calc(var(--rail)+var(--sal))] wide:border-t-0 wide:border-r wide:pb-0 wide:pl-[var(--sal)] wide:pt-[max(12px,var(--sat))]",
       )}
     >
       <ul className="mx-auto flex h-nav max-w-page items-stretch wide:h-auto wide:flex-col wide:gap-1">

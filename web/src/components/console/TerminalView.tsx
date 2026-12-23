@@ -1,9 +1,10 @@
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
-import { AArrowDown, AArrowUp, Copy, Ellipsis, Monitor, RotateCw, ScrollText, Settings2, SquareTerminal, TextSelect, Unplug } from "lucide-react";
+import { AArrowDown, AArrowUp, Copy, Ellipsis, Keyboard, KeyboardOff, Monitor, RotateCw, ScrollText, Settings2, SquareTerminal, TextSelect, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
+import { FINE_POINTER_QUERY, useFinePointer } from "../../lib/media.ts";
 import { qk, queryClient } from "../../lib/queries.ts";
 import { TermSocket, termSocketPath, wsUrl } from "../../lib/term-socket.ts";
 import type { SocketLike, TermState, TermTarget } from "../../lib/term-socket.ts";
@@ -72,6 +73,8 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
   const fontSize = prefs.fontSize;
   // Bumped once the terminal exists, so the prefs effect runs against it.
   const [ready, setReady] = useState(0);
+  const mouse = useFinePointer();
+  const keyBar = !mouse || prefs.keyBarWithMouse;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<TermSettingsTab>("look");
   const [snippetsOpen, setSnippetsOpen] = useState(false);
@@ -378,7 +381,7 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
   }, [connected]);
 
   useEffect(() => {
-    if (connected && window.matchMedia("(hover: hover) and (pointer: fine)").matches) term.current?.focus();
+    if (connected && window.matchMedia(FINE_POINTER_QUERY).matches) term.current?.focus();
   }, [connected]);
 
   // --- input from the key bar -------------------------------------------------------------
@@ -489,7 +492,7 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
   }, [closed]);
   const afterSheet = () => {
     // Give the keyboard back to the terminal on desktop; on phones the user taps.
-    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) term.current?.focus();
+    if (window.matchMedia(FINE_POINTER_QUERY).matches) term.current?.focus();
   };
 
   return (
@@ -511,7 +514,7 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
             <IconButton label="Terminal options" icon={<Ellipsis size={20} />} onClick={() => setMenu(true)} />
           </>
         }
-        bar={(area) => (
+        bar={!keyBar ? undefined : (area) => (
           <KeyBar
             keys={barKeys}
             layout={prefs.keyLayout}
@@ -660,6 +663,18 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
           description="Screen and scrollback"
           onClick={() => void copy(screenText(true), "Scrollback")}
         />
+        {mouse && (
+          <SheetAction
+            icon={keyBar ? <KeyboardOff size={18} /> : <Keyboard size={18} />}
+            label={keyBar ? "Hide key bar" : "Show key bar"}
+            description="On-screen Esc, Ctrl, arrows and your own keys"
+            onClick={() => {
+              setMenu(false);
+              setTermPrefs({ keyBarWithMouse: !keyBar });
+              afterSheet();
+            }}
+          />
+        )}
         {vncPath && (
           <SheetAction
             icon={<Monitor size={18} />}

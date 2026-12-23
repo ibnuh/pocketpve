@@ -153,77 +153,82 @@ export function NetworkTab({ node }: { node: string }) {
     <>
       <ApplyStatus node={node} />
       {changes && <PendingChanges node={node} changes={changes} locks={locks} />}
-      {!groups ? (
-        net.isError ? (
-          <ErrorState error={net.error} onRetry={() => void net.refetch()} retrying={net.isFetching} />
-        ) : (
-          <Section title="Interfaces">
-            <Card pad="none">
-              <SkeletonRows count={4} />
-            </Card>
-          </Section>
-        )
-      ) : groups.length === 0 ? (
-        <EmptyState title="No interfaces reported" />
-      ) : (
-        groups.map((g) => (
-          <Section key={g.key} title={g.label} action={<span className="num text-xs text-fg-3">{g.items.length}</span>}>
-            <Card pad="none">
-              {g.items.map((i) => (
-                <Iface
-                  key={i.iface}
-                  i={i}
-                  mgmt={!!locks?.mgmt.includes(i.iface)}
-                  onEdit={EDITABLE_TYPES.has(i.type ?? "") ? () => setEditing(i.iface) : undefined}
+      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
+        <div>
+          {!groups ? (
+            net.isError ? (
+              <ErrorState error={net.error} onRetry={() => void net.refetch()} retrying={net.isFetching} />
+            ) : (
+              <Section title="Interfaces">
+                <Card pad="none">
+                  <SkeletonRows count={4} />
+                </Card>
+              </Section>
+            )
+          ) : groups.length === 0 ? (
+            <EmptyState title="No interfaces reported" />
+          ) : (
+            groups.map((g) => (
+              <Section key={g.key} title={g.label} action={<span className="num text-xs text-fg-3">{g.items.length}</span>}>
+                <Card pad="none">
+                  {g.items.map((i) => (
+                    <Iface
+                      key={i.iface}
+                      i={i}
+                      mgmt={!!locks?.mgmt.includes(i.iface)}
+                      onEdit={EDITABLE_TYPES.has(i.type ?? "") ? () => setEditing(i.iface) : undefined}
+                    />
+                  ))}
+                </Card>
+              </Section>
+            ))
+          )}
+          {net.data && (
+            <>
+              <Button variant="secondary" full icon={<Plus size={18} />} onClick={() => setCreating(true)} className="mb-6">
+                New bridge
+              </Button>
+              <IfaceSheet node={node} iface={editIface} ifaces={net.data} locks={locks} onClose={() => setEditing(null)} />
+              <NewBridgeSheet node={node} open={creating} onClose={() => setCreating(false)} ifaces={net.data} locks={locks} />
+            </>
+          )}
+        </div>
+        <div>
+          {dns.data && (
+            <Section title="DNS">
+              <Card pad="none">
+                <KeyValue
+                  items={[
+                    { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
+                    { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
+                    !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
+                    !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
+                  ]}
                 />
-              ))}
-            </Card>
-          </Section>
-        ))
-      )}
-      {net.data && (
-        <>
-          <Button variant="secondary" full icon={<Plus size={18} />} onClick={() => setCreating(true)} className="mb-6">
-            New bridge
-          </Button>
-          <IfaceSheet node={node} iface={editIface} ifaces={net.data} locks={locks} onClose={() => setEditing(null)} />
-          <NewBridgeSheet node={node} open={creating} onClose={() => setCreating(false)} ifaces={net.data} locks={locks} />
-        </>
-      )}
+              </Card>
+            </Section>
+          )}
 
-      {dns.data && (
-        <Section title="DNS">
-          <Card pad="none">
-            <KeyValue
-              items={[
-                { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
-                { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
-                !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
-                !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
-              ]}
-            />
-          </Card>
-        </Section>
-      )}
+          {time.data && (
+            <Section title="Time">
+              <Card pad="none">
+                <KeyValue
+                  items={[
+                    { label: "Time zone", value: time.data.timezone },
+                    { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
+                    drift !== undefined && {
+                      label: "Against this device",
+                      value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
+                    },
+                  ]}
+                />
+              </Card>
+            </Section>
+          )}
 
-      {time.data && (
-        <Section title="Time">
-          <Card pad="none">
-            <KeyValue
-              items={[
-                { label: "Time zone", value: time.data.timezone },
-                { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
-                drift !== undefined && {
-                  label: "Against this device",
-                  value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
-                },
-              ]}
-            />
-          </Card>
-        </Section>
-      )}
-
-      <Certificates node={node} />
+          <Certificates node={node} />
+        </div>
+      </div>
     </>
   );
 }

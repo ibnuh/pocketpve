@@ -517,7 +517,9 @@ export default function Backups() {
 
   return (
     <Page
+      desk
       back="/storage"
+      inSidebar
       title="Backups"
       subtitle={c ? <span className="num">{c.summary.guests} guests · {c.runs.filter((r) => r.vmid === null).length ? `last job ${ago(c.runs.find((r) => r.vmid === null)?.starttime)}` : "no job runs"}</span> : "Reading backups…"}
       actions={<IconButton label="Read again" icon={<RotateCw size={20} className={refreshing ? "animate-spin" : undefined} aria-hidden />} onClick={() => void refresh()} />}
@@ -558,7 +560,7 @@ export default function Backups() {
           />
           <div className="mb-3 flex items-end justify-between gap-3">
             <Select compact label="Old after" value={days} onChange={setDays} options={DAYS.map((d) => ({ value: d, label: `Old after ${d} ${d === "1" ? "day" : "days"}` }))} />
-            <Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />
+            <Freshness className="text-xs" updatedAt={q.dataUpdatedAt} stale={q.isError} />
           </div>
           <div id="backup-guests" className="scroll-mt-28">
             <GuestRows c={c} filter={filter} setFilter={setFilter} />

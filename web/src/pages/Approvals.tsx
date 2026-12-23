@@ -133,7 +133,7 @@ export default function Approvals() {
   const done = list.filter((a) => a.status !== "pending" && a.status !== "approved").slice(0, 50);
 
   return (
-    <Page title="Approvals" subtitle={q.data ? (q.data.pending ? `${q.data.pending} waiting` : "Nothing waiting") : undefined} back="/settings">
+    <Page title="Approvals" subtitle={q.data ? (q.data.pending ? `${q.data.pending} waiting` : "Nothing waiting") : undefined} back="/settings" inSidebar>
       {!q.data && q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       ) : !q.data ? (

@@ -117,6 +117,7 @@ export default function NodePage() {
   return (
     <Page
       wide={shownTab === "metrics" || shownTab === "logs"}
+      desk
       title={
         <span className="flex items-center gap-2">
           <StatusDot tone={offline ? "err" : s ? "ok" : status.isError ? "err" : "off"} status={offline ? "offline" : s ? "online" : "unknown"} />

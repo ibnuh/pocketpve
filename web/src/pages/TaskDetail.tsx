@@ -50,6 +50,7 @@ export default function TaskDetail() {
 
   return (
     <Page
+      desk
       back="/tasks"
       title={info.title}
       subtitle={
@@ -75,7 +76,7 @@ export default function TaskDetail() {
           </Card>
         )
       ) : (
-        <>
+        <div className="desk:grid desk:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] desk:items-start">
           <div className="px-gutter pb-4 pt-3">
             <Card pad="none">
               <KeyValue
@@ -120,8 +121,10 @@ export default function TaskDetail() {
               </Button>
             )}
           </div>
-          <LogViewer log={log} running={running} />
-        </>
+          <div className="min-w-0 desk:pr-gutter">
+            <LogViewer log={log} running={running} />
+          </div>
+        </div>
       )}
       <ConfirmSheet
         open={confirmStop}

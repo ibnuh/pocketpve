@@ -22,7 +22,7 @@ export interface ConsoleFrameProps {
   /** Right side of the header. */
   actions?: ReactNode;
   /** Pinned to the bottom of the visible area, i.e. directly above the keyboard. */
-  bar?: (area: VisibleArea) => ReactNode;
+  bar?: ((area: VisibleArea) => ReactNode) | undefined;
   children: (area: VisibleArea) => ReactNode;
 }
 
@@ -33,10 +33,11 @@ export function ConsoleFrame({ title, detail, state, backTo, actions, bar, child
   const area = useVisualViewport();
   const navigate = useNavigate();
   const barRef = useRef<HTMLDivElement>(null);
+  const hasBar = bar !== undefined;
 
   // Tell the dock how tall the bar is, so its toasts float above the keys instead of
   // over them. A ResizeObserver: the height changes with the compact layout and when the
-  // keyboard replaces the safe-area padding. Back to 0 when the console goes away.
+  // keyboard replaces the safe-area padding. Back to 0 when the bar or the console goes away.
   useEffect(() => {
     const el = barRef.current;
     if (!el) return;
@@ -48,19 +49,22 @@ export function ConsoleFrame({ title, detail, state, backTo, actions, bar, child
       ro.disconnect();
       setConsoleBarHeight(0);
     };
-  }, []);
+  }, [hasBar]);
 
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
-    const prev = { ho: html.style.overflow, bo: body.style.overflow, hb: html.style.overscrollBehavior };
+    const prev = { ho: html.style.overflow, bo: body.style.overflow, hb: html.style.overscrollBehavior, sg: html.style.scrollbarGutter };
     html.style.overflow = "hidden";
     body.style.overflow = "hidden";
     html.style.overscrollBehavior = "none";
+    // Nothing scrolls here, and the reserved scrollbar strip would cover the right edge.
+    html.style.scrollbarGutter = "auto";
     return () => {
       html.style.overflow = prev.ho;
       body.style.overflow = prev.bo;
       html.style.overscrollBehavior = prev.hb;
+      html.style.scrollbarGutter = prev.sg;
     };
   }, []);
 

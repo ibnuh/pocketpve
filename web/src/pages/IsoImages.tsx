@@ -36,13 +36,14 @@ export default function IsoImages() {
 
   return (
     <Page
+      desk
       back="/storage"
       title="ISO images"
       subtitle={storages.data ? <span className="num">{count} on {node}</span> : undefined}
       actions={<IconButton label="Download from URL" icon={<Download size={20} aria-hidden />} disabled={!!block} onClick={() => download()} />}
     >
       <Section>
-        <Button full variant="primary" icon={<Download size={18} aria-hidden />} disabled={!!block || isoStorages.length === 0} onClick={() => download()}>
+        <Button full className="desk:w-auto desk:px-6" variant="primary" icon={<Download size={18} aria-hidden />} disabled={!!block || isoStorages.length === 0} onClick={() => download()}>
           Download from URL
         </Button>
         {block && <p className="mt-2 text-13 leading-snug text-fg-2">{block}</p>}

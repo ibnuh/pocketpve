@@ -104,7 +104,7 @@ export default function StorageDetail() {
   const forecast = findForecast(forecasts.data, node, storage);
 
   return (
-    <Page back="/storage" title={storage || "Storage"} subtitle={st ? `${st.type ?? "storage"} on ${node}` : undefined}>
+    <Page desk back="/storage" title={storage || "Storage"} subtitle={st ? `${st.type ?? "storage"} on ${node}` : undefined}>
       {!list.data ? (
         list.isError ? (
           <ErrorState error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
@@ -118,49 +118,57 @@ export default function StorageDetail() {
           description={`${node} has no storage called "${storage}".`}
         />
       ) : (
-        <Section>
-          <Card>
-            <MeterRow
-              label="Usage"
-              value={offline ? undefined : (st.used_fraction ?? ratio(st.used, st.total))}
-              detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
-              detailRight={offline ? undefined : `${formatBytes(st.avail)} free`}
-            />
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <StorageState st={st} />
-              <ContentTags content={st.content} />
-            </div>
-          </Card>
-          {downloadable.length > 0 && (
-            <div className="mt-3 flex flex-col gap-2">
-              <Button full icon={<Download size={18} aria-hidden />} disabled={!!block} onClick={() => setDownloading(true)}>
-                Download from URL
-              </Button>
-              {downloadable.includes("vztmpl") && (
-                <Button full icon={<PackageOpen size={18} aria-hidden />} to={`/storage/library/templates?storage=${encodeURIComponent(st.storage)}`}>
-                  CT templates
-                </Button>
+        <div className="desk:grid desk:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] desk:items-start desk:gap-x-6">
+          <div>
+            <Section>
+              <Card>
+                <MeterRow
+                  label="Usage"
+                  value={offline ? undefined : (st.used_fraction ?? ratio(st.used, st.total))}
+                  detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
+                  detailRight={offline ? undefined : `${formatBytes(st.avail)} free`}
+                />
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <StorageState st={st} />
+                  <ContentTags content={st.content} />
+                </div>
+              </Card>
+              {downloadable.length > 0 && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <Button full icon={<Download size={18} aria-hidden />} disabled={!!block} onClick={() => setDownloading(true)}>
+                    Download from URL
+                  </Button>
+                  {downloadable.includes("vztmpl") && (
+                    <Button full icon={<PackageOpen size={18} aria-hidden />} to={`/storage/library/templates?storage=${encodeURIComponent(st.storage)}`}>
+                      CT templates
+                    </Button>
+                  )}
+                  {block && <p className="text-13 leading-snug text-fg-2">{block}</p>}
+                </div>
               )}
-              {block && <p className="text-13 leading-snug text-fg-2">{block}</p>}
+            </Section>
+            {node && (
+              <>
+                <StorageBackups storage={storage} content={st.content} />
+                {!offline && (
+                  <Section title="Forecast">
+                    <ForecastCard f={forecast} loading={forecasts.isPending} />
+                  </Section>
+                )}
+                <UsageHistory node={node} storage={storage} forecast={offline ? undefined : forecast} />
+              </>
+            )}
+          </div>
+          {node && (
+            <div>
+              {offline ? (
+                <EmptyState title="Storage is not active" description="Its content cannot be listed while it is offline or disabled." />
+              ) : (
+                <ContentBrowser node={node} storage={storage} />
+              )}
             </div>
           )}
-        </Section>
-      )}
-      {node && st && (
-        <>
-          <StorageBackups storage={storage} content={st.content} />
-          {!offline && (
-            <Section title="Forecast">
-              <ForecastCard f={forecast} loading={forecasts.isPending} />
-            </Section>
-          )}
-          <UsageHistory node={node} storage={storage} forecast={offline ? undefined : forecast} />
-          {offline ? (
-            <EmptyState title="Storage is not active" description="Its content cannot be listed while it is offline or disabled." />
-          ) : (
-            <ContentBrowser node={node} storage={storage} />
-          )}
-        </>
+        </div>
       )}
       {node && st && downloadable.length > 0 && (
         <DownloadUrlSheet

@@ -156,7 +156,7 @@ export function PullToRefresh() {
       ref={wrap}
       hidden
       aria-hidden={phase !== "refreshing"}
-      className="pointer-events-none fixed inset-x-0 z-[25] h-32 overflow-hidden wide:left-[calc(5rem+var(--sal))]"
+      className="pointer-events-none fixed inset-x-0 z-[25] h-32 overflow-hidden wide:left-[calc(var(--rail)+var(--sal))]"
     >
       <div
         ref={pill}

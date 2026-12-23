@@ -163,7 +163,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
 
       <Segmented<View>
         label="Firewall sections"
-        className="mt-5 mb-4 w-full"
+        className="mt-5 mb-4 w-full desk:max-w-md"
         items={[
           { value: "rules", label: "Rules" },
           { value: "sets", label: "Sets & aliases" },

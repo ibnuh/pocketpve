@@ -136,7 +136,7 @@ export default function Settings() {
   };
 
   return (
-    <Page title="Settings" back="/">
+    <Page title="Settings" back="/" inSidebar>
       {DemoSettings && (
         <Suspense fallback={null}>
           <DemoSettings />

@@ -167,7 +167,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
   return (
     <>
       <Section>
-        <Button variant="primary" full icon={<Camera size={18} aria-hidden />} disabled={!!createBlock || !!g.template} onClick={() => setCreate(true)}>
+        <Button variant="primary" full className="desk:w-auto desk:px-6" icon={<Camera size={18} aria-hidden />} disabled={!!createBlock || !!g.template} onClick={() => setCreate(true)}>
           Take snapshot
         </Button>
         {createBlock && <Notice tone="blocked" className="mt-2.5">{createBlock}</Notice>}

@@ -6,6 +6,7 @@ import type { HostInfo } from "../lib/pve-types.ts";
 import { useSession } from "../lib/queries.ts";
 import { setHomeView, useHomeView } from "../lib/overview.ts";
 import { switchHost } from "../lib/switch-host.ts";
+import { useDesk } from "../lib/media.ts";
 import { useHostOnline, useWake } from "../lib/wake.ts";
 import { BottomSheet, Card, ListRow, SheetAction } from "./ui/index.ts";
 import { WakeHostButton } from "./WakeHostButton.tsx";
@@ -32,13 +33,19 @@ function useHosts(): { hosts: HostInfo[]; all: HostInfo[]; current: HostInfo | u
 const hostDetail = (h: HostInfo) => [h.node, new URL(h.pve.url).host].filter(Boolean).join(" · ");
 
 /** The page title as a host menu: the selected host (or "All hosts") with a chevron; tapping
- *  it opens a sheet with "All hosts" and every host. With a single host it is plain text. */
-export function HostSwitcher({ leading, allHosts }: { leading?: ReactNode; allHosts?: boolean }) {
+ *  it opens a sheet with "All hosts" and every host. With a single host it is plain text, and
+ *  at `desk:` too: there the `sidebar` one is the menu. */
+export function HostSwitcher({ leading, allHosts, sidebar }: { leading?: ReactNode; allHosts?: boolean; sidebar?: boolean }) {
   const { hosts, current, choose } = useHosts();
   const view = useHomeView();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
-  const label = allHosts ? "All hosts" : (current?.name ?? "PocketPVE");
-  if (!hosts.length || !current) {
+  const desk = useDesk();
+  // The sidebar is on every page: it says "All hosts" only while that is what is on screen.
+  const all = allHosts ?? (sidebar && hosts.length > 0 && view === "all" && pathname === "/");
+  const label = all ? "All hosts" : (current?.name ?? "PocketPVE");
+  if (!hosts.length || !current || (desk && !sidebar)) {
     return (
       <span className="flex min-w-0 items-center gap-2">
         {leading}
@@ -46,7 +53,6 @@ export function HostSwitcher({ leading, allHosts }: { leading?: ReactNode; allHo
       </span>
     );
   }
-  const showingAll = allHosts ?? view === "all";
   return (
     <>
       <button
@@ -65,17 +71,19 @@ export function HostSwitcher({ leading, allHosts }: { leading?: ReactNode; allHo
           icon={<LayoutGrid size={18} aria-hidden />}
           label="All hosts"
           description="Every host at a glance"
-          trailing={showingAll ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
+          trailing={all ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
           onClick={() => {
             setOpen(false);
             setHomeView("all");
+            // From the desktop sidebar this is reachable on every page.
+            if (pathname !== "/") void navigate("/");
           }}
         />
         {hosts.map((h) => (
           <HostOption
             key={h.id}
             host={h}
-            selected={!showingAll && h.id === current.id}
+            selected={!all && h.id === current.id}
             open={open}
             onChoose={() => {
               setOpen(false);

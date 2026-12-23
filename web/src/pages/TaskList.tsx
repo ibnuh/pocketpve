@@ -132,6 +132,7 @@ export default function TaskList() {
         ) : undefined
       }
       flush
+      desk
       actions={<IconButton label="Activity log" icon={<History size={20} aria-hidden />} to="/activity" />}
       toolbar={
         <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter pb-2 pt-0.5">

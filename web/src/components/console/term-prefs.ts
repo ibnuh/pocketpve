@@ -46,6 +46,8 @@ export interface TermPrefs {
   /** Arrangement of the key bar. Added without a version bump: a stored entry without it
    *  (or with an unknown value) reads as "classic", the bar it had before. */
   keyLayout: KeyLayout;
+  /** Show the key bar with a mouse and a real keyboard too; a touch screen always has it. */
+  keyBarWithMouse: boolean;
   /** Ordered key bar: built-in ids and "c:<custom id>". */
   keys: string[];
   customKeys: CustomKey[];
@@ -78,6 +80,7 @@ export const DEFAULT_PREFS: Readonly<TermPrefs> = Object.freeze({
   altIsMeta: true,
   wakeLock: true,
   keyLayout: DEFAULT_KEY_LAYOUT,
+  keyBarWithMouse: false,
   keys: [...DEFAULT_KEYS],
   customKeys: [],
   snippets: [],
@@ -199,6 +202,7 @@ export function parsePrefs(raw: string | null, legacyFont: string | null = null)
     altIsMeta: bool(obj.altIsMeta, d.altIsMeta),
     wakeLock: bool(obj.wakeLock, d.wakeLock),
     keyLayout: oneOf(obj.keyLayout, KEY_LAYOUTS, d.keyLayout),
+    keyBarWithMouse: bool(obj.keyBarWithMouse, d.keyBarWithMouse),
     keys: parseKeyList(obj.keys, customKeys),
     customKeys,
     snippets: parseSnippets(obj.snippets),
