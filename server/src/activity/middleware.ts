@@ -165,6 +165,10 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
       if (!target) return null;
       return { kind: "power", action: "wol.send", ...base, ...who, host: target.id, hostName: target.name };
     }
+    const test = /^\/api\/backup-tests(?:\/[^/]+\/(cancel|retry|forget))?$/.exec(path);
+    // A started test is recorded by the job itself (with its result and cleanup); only refusals here.
+    if (test && (test[1] || failed))
+      return { kind: "backup", action: `backup-test.${test[1] ?? "start"}`, ...base, ...who, ...at, ...(note?.fields ? { fields: note.fields } : {}) };
     if (path === "/api/host/sensors/install") return { kind: "config", action: "sensors.install", ...base, ...who, ...at };
     return null;
   }

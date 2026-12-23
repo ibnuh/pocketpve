@@ -178,6 +178,28 @@ export function formatDuration(seconds: number): string {
   return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
 }
 
+function backupTestSummary(e: ActivityEvent): string {
+  const of = e.guest ? `a backup of ${guestLabel(e.guest)}` : "a backup";
+  const temp = e.fields?.temp !== undefined ? ` ${String(e.fields.temp)}` : "";
+  switch (e.action) {
+    case "backup-test.start":
+      return done(e, ["start a test of", "Started a test of"], of);
+    case "backup-test.cancel":
+      return done(e, ["cancel a backup test", "Cancelled a backup test"], "");
+    case "backup-test.retry":
+      return done(e, ["retry a backup test's cleanup", "Retried a backup test's cleanup"], "");
+    case "backup-test.forget":
+      return done(e, ["dismiss a left-over test guest", "Dismissed a left-over test guest"], "");
+    case "backup-test.cleanup":
+      return withHost(e, e.ok ? `Removed the temporary guest${temp} of a backup test` : `A backup test left the temporary guest${temp} behind`);
+    default: {
+      const result = String(e.fields?.result ?? "");
+      const words = result === "passed" ? "passed" : result === "cancelled" ? "was cancelled" : result === "unsafe" ? "was not run safely" : "failed";
+      return withHost(e, `The test of ${of} ${words}`);
+    }
+  }
+}
+
 /** `text` plus " on <host>", unless the text already names it (a host named like its node). */
 function withHost(e: ActivityEvent, text: string): string {
   const host = e.hostName || e.host;
@@ -308,6 +330,13 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, ["change notification settings", "Changed notification settings"], "", f.changed ? ` (${String(f.changed)})` : "");
     case "summary.test":
       return done(e, ["send a test daily summary", "Sent a test daily summary"], "");
+    case "backup-test.start":
+    case "backup-test.cancel":
+    case "backup-test.retry":
+    case "backup-test.forget":
+    case "backup-test.result":
+    case "backup-test.cleanup":
+      return backupTestSummary(e);
     case "wol.send":
       return e.ok ? `Sent Wake-on-LAN to ${e.hostName || e.host}` : `Could not send Wake-on-LAN to ${e.hostName || e.host}`;
     case "sensors.install":
