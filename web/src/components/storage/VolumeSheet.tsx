@@ -5,7 +5,6 @@ import { pve } from "../../lib/api.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { isOciTemplate } from "../../lib/oci.ts";
 import { GUEST_KIND, guestName, guestPath } from "../../lib/guests.ts";
-import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import {
   contentLabel,
@@ -20,7 +19,7 @@ import {
   volumePathBlock,
   volumeVmid,
 } from "../../lib/storage-queries.ts";
-import type { StorageVolume } from "../../lib/storage-queries.ts";
+import type { GuestLabel, StorageVolume } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
 import { RestoreSheet } from "../guest/RestoreSheet.tsx";
@@ -59,7 +58,7 @@ export interface VolumeSheetProps {
   volume: StorageVolume | undefined;
   node: string;
   storage: string;
-  guests: GuestResource[] | undefined;
+  guests: readonly GuestLabel[] | undefined;
   onClose: () => void;
 }
 
