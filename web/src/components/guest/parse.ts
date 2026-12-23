@@ -671,6 +671,18 @@ export function normaliseInterfaces(raw: unknown): GuestInterface[] {
   return out;
 }
 
+/** The address people mean: a routable one, IPv4 first, and not a bridge the guest made for
+ *  its own containers or tunnels unless nothing else has one. */
+export function mainAddress(list: readonly GuestInterface[]): string | undefined {
+  const own = list.filter((i) => !/^(docker|veth|br-|virbr|cni|flannel|cali|tailscale|wg|tun)/.test(i.name));
+  for (const ifaces of [own, list]) {
+    const found = ifaces.flatMap((i) => i.addresses).filter((a) => !a.minor);
+    const best = found.find((a) => a.family === 4) ?? found[0];
+    if (best) return best.address;
+  }
+  return undefined;
+}
+
 // --- misc -----------------------------------------------------------------------------
 
 const TASK_VERBS: Record<string, string> = {

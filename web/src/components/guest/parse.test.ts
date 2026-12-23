@@ -18,7 +18,7 @@ import {
   pressureValue,
   snapshotNameError,
   taskVerb,
-  volidFile,
+  volidFile, mainAddress
 } from "./parse.ts";
 
 describe("parseProps", () => {
@@ -360,5 +360,18 @@ describe("misc", () => {
     expect(pressureValue("0.25")).toBe(0.25);
     expect(pressureValue(0)).toBe(0);
     expect(pressureValue(undefined)).toBeUndefined();
+  });
+});
+
+describe("mainAddress", () => {
+  const nic = (name: string, ...addresses: string[]) => ({ name, "ip-addresses": addresses.map((a) => ({ "ip-address": a })) });
+  const main = (...list: unknown[]) => mainAddress(normaliseInterfaces({ result: list }));
+  it("prefers a routable IPv4 on the guest's own interface", () => {
+    expect(main(nic("lo", "127.0.0.1"), nic("docker0", "172.17.0.1"), nic("eth0", "fd00::5", "10.0.0.5"))).toBe("10.0.0.5");
+  });
+  it("falls back to IPv6, then to any interface, then to nothing", () => {
+    expect(main(nic("eth0", "fe80::1", "fd00::5"))).toBe("fd00::5");
+    expect(main(nic("docker0", "172.17.0.1"))).toBe("172.17.0.1");
+    expect(main(nic("lo", "127.0.0.1", "::1"))).toBeUndefined();
   });
 });

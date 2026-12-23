@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
+  CreateBar,
   DiskFields,
   FormJumpStrip,
   FormSection,
@@ -29,6 +30,7 @@ import {
   roomiestStorage,
   sshKeyLines,
   storagesFor,
+  templateOptions,
   volumeFile,
 } from "../components/guest/create.ts";
 import type { Ip4Mode, Ip6Mode, NetForm } from "../components/guest/create.ts";
@@ -40,7 +42,7 @@ import { formatBytes } from "../lib/format.ts";
 import { useNetwork } from "../lib/node-queries.ts";
 import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
 import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
-import { Button, EmptyState, IconButton, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
+import { Button, EmptyState, ErrorState, IconButton, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
 
 interface CtPreset extends CreatePreset {
   cores: number;
@@ -196,6 +198,15 @@ export default function NewContainer() {
     [errors.template, errors.vmid, errors.hostname, errors.storage, errors.disk, hasCredErr, credTouched, hasNetErr, netTouched, attempted, hostname],
   );
 
+  // Without the storages there is nothing to pick a disk or a template from.
+  if (!storagesQ.data && storagesQ.isError) {
+    return (
+      <Page back="/guests" title="New container">
+        <ErrorState error={storagesQ.error} onRetry={() => void storagesQ.refetch()} retrying={storagesQ.isFetching} />
+      </Page>
+    );
+  }
+
   return (
     <Page back="/guests" title="New container" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
       {block && (
@@ -222,11 +233,11 @@ export default function NewContainer() {
             label="Template"
             value={ostemplate}
             onChange={setOstemplate}
-            options={templates.map((t) => ({ value: t, label: volumeFile(t) }))}
+            options={templateOptions(templates)}
             error={show("template", false)}
             hint={
               <>
-                On {ostemplate.split(":")[0]}.{" "}
+                <span className="font-mono [overflow-wrap:anywhere]">{volumeFile(ostemplate)}</span> on {ostemplate.split(":")[0]}.{" "}
                 <Link to="/storage/library/templates" className="font-medium text-accent">
                   More templates
                 </Link>
@@ -369,15 +380,12 @@ export default function NewContainer() {
         <Switch label="Start after creating" description="Boot the container as soon as it is created." checked={start} onChange={setStart} />
       </FormSection>
 
-      <Button variant="primary" size="lg" full disabled={!!block} onClick={openReview}>
-        Review
-      </Button>
-      {attempted && invalid && (
-        <p role="alert" className="mt-2 text-center text-13 text-err">
-          Fix the marked fields first.
-        </p>
-      )}
-      <div className="h-6" aria-hidden />
+      <CreateBar
+        summary={`${cores} ${cores === 1 ? "core" : "cores"} · ${formatMiB(memory)} · ${diskGiB} GiB`}
+        invalid={attempted && invalid}
+        disabled={!!block}
+        onReview={openReview}
+      />
       <DockSpacer />
 
       <ReviewSheet

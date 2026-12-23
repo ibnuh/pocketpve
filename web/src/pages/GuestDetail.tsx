@@ -1,5 +1,5 @@
 import { Copy, Ellipsis, Lock, SearchX, Server, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { FavouriteButton } from "../components/FavouriteStar.tsx";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
@@ -10,9 +10,12 @@ import { FirewallTab } from "../components/guest/FirewallTab.tsx";
 import { MetricsTab, TIMEFRAMES } from "../components/guest/MetricsTab.tsx";
 import { SnapshotsTab } from "../components/guest/SnapshotsTab.tsx";
 import { SummaryTab } from "../components/guest/SummaryTab.tsx";
+import { mainAddress, normaliseInterfaces } from "../components/guest/parse.ts";
+import { copyText, useGuestAddresses } from "../components/guest/shared.tsx";
 import { TasksTab } from "../components/guest/TasksTab.tsx";
 import { haTone, nodeQuery } from "../lib/cluster.ts";
-import { useLocalNode } from "../lib/cluster-queries.ts";
+import { useIsCluster, useLocalNode } from "../lib/cluster-queries.ts";
+import { cx } from "../lib/cx.ts";
 import { formatUptime } from "../lib/format.ts";
 import { useGuestSnapshots, useGuestStatus } from "../lib/guest-queries.ts";
 import type { GuestRef } from "../lib/guest-queries.ts";
@@ -37,22 +40,33 @@ const isTab = (v: string | null): v is Tab => TABS.some((t) => t.value === v);
 const isTimeframe = (v: string | null): v is RrdTimeframe => TIMEFRAMES.some((t) => t.value === v);
 const isGuestType = (v: string | undefined): v is GuestType => v === "qemu" || v === "lxc";
 
-/** Concise inline metadata bar: clickable node jump, template/lock/HA badges, and tags.
- *  Status and protection already live in the header so nothing is repeated here. */
-function MetadataBar({ g }: { g: GuestResource }) {
+const CHIP =
+  "pressable relative inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 font-mono text-xs text-fg-2 hover:border-line-strong hover:text-fg before:absolute before:-inset-y-2.5 before:inset-x-0";
+
+/** Concise inline metadata bar: main address (tap to copy), node jump in a cluster,
+ *  template/lock/HA badges, and tags. Status and protection already live in the header. */
+function MetadataBar({ g, gref }: { g: GuestResource; gref: GuestRef }) {
   const local = useLocalNode();
+  const cluster = useIsCluster();
   const tags = parseTags(g.tags);
   const tagStyle = useTagStyle();
-  const nodeHref = `/node${nodeQuery(g.node, local)}`;
+  const { wantIps, ifQ } = useGuestAddresses(g, gref);
+  const address = wantIps ? mainAddress(normaliseInterfaces(ifQ.data)) : undefined;
+  if (!address && !cluster && !g.template && !g.lock && !g.hastate && tags.length === 0) return null;
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-      <Link
-        to={nodeHref}
-        className="pressable relative inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 font-mono text-xs text-fg-2 hover:border-line-strong hover:text-fg before:absolute before:-inset-y-2 before:inset-x-0"
-      >
-        <Server size={12} className="shrink-0 text-fg-3" aria-hidden />
-        <span>{g.node}</span>
-      </Link>
+      {address && (
+        <button type="button" onClick={() => void copyText(address)} aria-label={`Copy IP address ${address}`} className={cx(CHIP, "num max-w-full")}>
+          <span className="truncate">{address}</span>
+          <Copy size={12} className="shrink-0 text-fg-3" aria-hidden />
+        </button>
+      )}
+      {cluster && (
+        <Link to={`/node${nodeQuery(g.node, local)}`} className={CHIP}>
+          <Server size={12} className="shrink-0 text-fg-3" aria-hidden />
+          <span>{g.node}</span>
+        </Link>
+      )}
       {!!g.template && <StatusBadge tone="accent" label="Template" />}
       {g.lock && (
         <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-warn-soft px-2 text-xs font-medium text-warn">
@@ -127,11 +141,6 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
     window.scrollTo({ top: 0 });
   };
 
-  // The tab strip scrolls sideways on a phone: keep the active tab in view.
-  useEffect(() => {
-    document.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [tab]);
-
   const status = useGuestStatus(gref).data;
   const snapshots = useGuestSnapshots(gref).data;
   const snapCount = snapshots?.filter((s) => s.name !== "current").length;
@@ -159,8 +168,10 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
       }
       subtitle={
         <span className="num">
-          {kind.long} {g.vmid} {"·"}{" "}
-          <span>{g.template ? "template" : shownStatus}</span>
+          {kind.short} {g.vmid}
+          {/* The dot says running; the word stays for screen readers. */}
+          {!g.template && shownStatus === "running" ? " " : " · "}
+          <span className={!g.template && shownStatus === "running" ? "sr-only" : undefined}>{g.template ? "template" : shownStatus}</span>
           {isRunning(g) && g.uptime ? ` · up ${formatUptime(g.uptime)}` : ""}
         </span>
       }
@@ -185,7 +196,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
         />
       }
     >
-      <MetadataBar g={g} />
+      <MetadataBar g={g} gref={gref} />
       <div role="tabpanel" aria-label={TABS.find((t) => t.value === tab)?.label}>
         {tab === "summary" && <SummaryTab {...tabProps} />}
         {tab === "metrics" && <MetricsTab {...tabProps} timeframe={timeframe} onTimeframe={(t) => setParam("tf", t, "hour")} />}

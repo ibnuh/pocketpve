@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
+  CreateBar,
   DiskFields,
   FormJumpStrip,
   FormSection,
@@ -26,7 +27,7 @@ import { formatBytes } from "../lib/format.ts";
 import { useNetwork } from "../lib/node-queries.ts";
 import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
 import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
-import { Button, Page, Segmented, Select, Switch, TextField } from "../components/ui/index.ts";
+import { ErrorState, Page, Segmented, Select, Switch, TextField } from "../components/ui/index.ts";
 
 const NO_ISO = "";
 
@@ -162,6 +163,15 @@ export default function NewVm() {
     else setReview(true);
   };
 
+  // Without the storages there is nothing to pick a disk from.
+  if (!storagesQ.data && storagesQ.isError) {
+    return (
+      <Page back="/guests" title="New virtual machine">
+        <ErrorState error={storagesQ.error} onRetry={() => void storagesQ.refetch()} retrying={storagesQ.isFetching} />
+      </Page>
+    );
+  }
+
   return (
     <Page back="/guests" title="New virtual machine" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
       {block && (
@@ -257,15 +267,12 @@ export default function NewVm() {
         <Switch label="Start after creating" description={iso ? "Boot from the install media right away." : "Boot the VM as soon as it is created."} checked={start} onChange={setStart} />
       </FormSection>
 
-      <Button variant="primary" size="lg" full disabled={!!block} onClick={openReview}>
-        Review
-      </Button>
-      {attempted && invalid && (
-        <p role="alert" className="mt-2 text-center text-13 text-err">
-          Fix the marked fields first.
-        </p>
-      )}
-      <div className="h-6" aria-hidden />
+      <CreateBar
+        summary={`${cores} ${cores === 1 ? "core" : "cores"} · ${formatMiB(memory)} · ${diskGiB} GiB`}
+        invalid={attempted && invalid}
+        disabled={!!block}
+        onReview={openReview}
+      />
       <DockSpacer />
 
       <ReviewSheet

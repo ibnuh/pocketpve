@@ -1,18 +1,18 @@
 import { ArrowDown, ArrowUp, Copy, Cpu, HardDrive, MemoryStick, Repeat } from "lucide-react";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { cx } from "../../lib/cx.ts";
-import { DASH, formatBytes, formatBytesPair, formatRate, formatUptime, rate, ratio } from "../../lib/format.ts";
-import { useGuestConfig, useGuestInterfaces, useGuestRrd, useGuestStatus } from "../../lib/guest-queries.ts";
+import { DASH, formatBytes, formatBytesPair, formatRate, rate, ratio } from "../../lib/format.ts";
+import { useGuestConfig, useGuestRrd, useGuestStatus } from "../../lib/guest-queries.ts";
 import type { GuestStatus } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
-import { Card, ErrorState, KeyValue, Markdown, Meter, Section, Skeleton, Sparkline, Stat, TapWord, usageLevel } from "../ui/index.ts";
+import { Card, ErrorState, KeyValue, Markdown, Meter, Section, Skeleton, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
 import { useDesk } from "../../lib/media.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
-import { agentEnabled, formatPressure, normaliseInterfaces, pressureValue } from "./parse.ts";
+import { formatPressure, normaliseInterfaces, pressureValue } from "./parse.ts";
 import type { GuestInterface } from "./parse.ts";
-import { SectionButton, copyText } from "./shared.tsx";
+import { SectionButton, copyText, useGuestAddresses } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
 
 const GuestUpdates = lazy(() => import("./CtUpdates.tsx").then((m) => ({ default: m.GuestUpdates })));
@@ -57,7 +57,8 @@ function Rates({ down, up, downLabel, upLabel }: { down: number | undefined; up:
 function pressureText(some: unknown, full: unknown): string | undefined {
   const s = pressureValue(some);
   const f = pressureValue(full);
-  if (s === undefined && f === undefined) return undefined;
+  // No stall at all is not worth a row.
+  if (!s && !f) return undefined;
   return `${formatPressure(s)} some · ${formatPressure(f)} full`;
 }
 
@@ -107,16 +108,19 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const s = statusQ.data;
   const cfg = configQ.data;
   const running = isRunning(g);
-  const paused = g.type === "qemu" && (s?.qmpstatus === "paused" || g.status === "paused");
+  const { paused, hasAgent, wantIps, ifQ } = useGuestAddresses(g, gref);
   const template = !!g.template;
   const kind = GUEST_KIND[g.type];
 
   const samples = useSamples(s, statusQ.dataUpdatedAt);
   const prev = samples[samples.length - 2];
   const cur = samples[samples.length - 1];
-  const r = (k: "netin" | "netout" | "diskread" | "diskwrite") =>
-    rate(prev && { t: prev.t, value: prev[k] }, cur && { t: cur.t, value: cur[k] });
   const rrdQ = useGuestRrd(running ? gref : undefined, "hour");
+  // A rate needs two polls; until then, the newest point of the hour history stands in.
+  const r = (k: "netin" | "netout" | "diskread" | "diskwrite") =>
+    prev
+      ? rate({ t: prev.t, value: prev[k] }, cur && { t: cur.t, value: cur[k] })
+      : rrdQ.data?.findLast((p) => p[k] !== undefined)?.[k];
   const rrdCpu = useMemo(() => {
     const pts = (rrdQ.data ?? []).map((p) => p.cpu);
     while (pts.length > 0 && pts[pts.length - 1] === undefined) pts.pop();
@@ -124,9 +128,6 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   }, [rrdQ.data]);
   const liveCpuSamples = samples.map((x) => x.cpu);
 
-  const hasAgent = g.type === "qemu" && (agentEnabled(cfg?.agent) || s?.agent === 1);
-  const wantIps = running && !paused && (g.type === "lxc" || hasAgent);
-  const ifQ = useGuestInterfaces(gref, wantIps);
   const interfaces = useMemo(() => normaliseInterfaces(ifQ.data), [ifQ.data]);
   const [showAll, setShowAll] = useState(false);
   const minorCount = interfaces.reduce((n, i) => n + i.addresses.filter((a) => a.minor).length, 0);
@@ -143,6 +144,40 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const disk = ratio(s?.disk, s?.maxdisk);
   const swap = ratio(s?.swap, s?.maxswap);
   const metricsHref = `${guestPath(g)}?tab=metrics`;
+
+  // Rows that only repeat the header or say "nothing here" are left out, and the section with them.
+  const lock = s?.lock;
+  const facts: (KeyValueItem | false | undefined)[] = s
+    ? [
+        !running && { label: "Cores", value: cpus },
+        !running && { label: "Memory", value: formatBytes(s.maxmem ?? g.maxmem) },
+        !running && { label: g.type === "lxc" ? "Root disk" : "Boot disk", value: formatBytes(s.maxdisk ?? g.maxdisk) },
+        g.type === "qemu" &&
+          !!s.qmpstatus &&
+          !["running", "stopped", "paused"].includes(s.qmpstatus) && { label: "QEMU state", value: s.qmpstatus },
+        g.type === "qemu" &&
+          s["running-qemu"] !== undefined && {
+            label: "QEMU version",
+            value: `${s["running-qemu"]}${s["running-machine"] ? ` · ${s["running-machine"]}` : ""}`,
+            wrap: true,
+          },
+        g.type === "qemu" && {
+          label: "Guest agent",
+          value: !hasAgent
+            ? "not enabled"
+            : !running
+              ? "enabled"
+              : ifQ.isSuccess
+                ? "enabled · responding"
+                : ifQ.isError
+                  ? "enabled · not responding"
+                  : "enabled",
+        },
+        !!s.ha?.managed && { label: "HA", value: s.ha.state ?? "managed" },
+        // The header chip already shows the lock the list knows about.
+        !!lock && !g.lock && { label: "Lock", value: lock },
+      ]
+    : [];
 
   const controls = (
     <>
@@ -231,7 +266,6 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <Card pad="none" className="mt-2.5">
             <KeyValue
               items={[
-                { label: "Uptime", value: formatUptime(s.uptime) },
                 { label: "Network", value: <Rates down={r("netin")} up={r("netout")} downLabel="in" upLabel="out" />, wrap: true },
                 { label: "Disk IO", value: <Rates down={r("diskread")} up={r("diskwrite")} downLabel="read" upLabel="write" />, wrap: true },
                 g.type === "qemu" && s.memhost !== undefined && { label: "Host memory", value: formatBytes(s.memhost) },
@@ -253,37 +287,10 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
         </Section>
       ) : null}
 
-      {s && (
+      {facts.some(Boolean) && (
         <Section title={running ? "State" : "Resources"}>
           <Card pad="none">
-            <KeyValue
-              items={[
-                !running && { label: "Cores", value: cpus },
-                !running && { label: "Memory", value: formatBytes(s.maxmem ?? g.maxmem) },
-                !running && { label: g.type === "lxc" ? "Root disk" : "Boot disk", value: formatBytes(s.maxdisk ?? g.maxdisk) },
-                g.type === "qemu" && { label: "QEMU state", value: s.qmpstatus ?? s.status },
-                g.type === "qemu" &&
-                  s["running-qemu"] !== undefined && {
-                    label: "QEMU version",
-                    value: `${s["running-qemu"]}${s["running-machine"] ? ` · ${s["running-machine"]}` : ""}`,
-                    wrap: true,
-                  },
-                g.type === "qemu" && {
-                  label: "Guest agent",
-                  value: !hasAgent
-                    ? "not enabled"
-                    : !running
-                      ? "enabled"
-                      : ifQ.isSuccess
-                        ? "enabled · responding"
-                        : ifQ.isError
-                          ? "enabled · not responding"
-                          : "enabled",
-                },
-                { label: "HA", value: s.ha?.managed ? (s.ha.state ?? "managed") : "not managed" },
-                (s.lock ?? g.lock) !== undefined && { label: "Lock", value: s.lock ?? g.lock },
-              ]}
-            />
+            <KeyValue items={facts} />
           </Card>
         </Section>
       )}
@@ -320,7 +327,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {wantIps && visibleCount > 0 && <p className="mt-1.5 px-1 text-xs text-fg-3"><TapWord /> an address to copy it.</p>}
         </Section>
       );
-  const updates = !template && (
+  // Only containers have updates to show, and only while running.
+  const updates = !template && g.type === "lxc" && running && (
     <Suspense fallback={null}>
       <GuestUpdates vmid={g.vmid} name={guestName(g)} node={g.node} running={running} type={g.type} />
     </Suspense>

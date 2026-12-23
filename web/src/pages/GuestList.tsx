@@ -3,11 +3,13 @@ import { Suspense, lazy, memo, useCallback, useDeferredValue, useMemo, useRef, u
 import { useSearchParams } from "react-router";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
 import { NewGuestSheet } from "../components/guest/NewGuestSheet.tsx";
+import { StartButton } from "../components/guest/StartButton.tsx";
 import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
 import { headerState, selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
 import { cx } from "../lib/cx.ts";
 import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
+import { DEFAULT_DIR, sortGuests, type GuestSort, type SortDir } from "../lib/guest-sort.ts";
 import { useLongPress } from "../lib/hooks.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
@@ -29,7 +31,7 @@ import {
   StatusDot,
   TagList,
 } from "../components/ui/index.ts";
-import { DEFAULT_DIR, GuestTable, type GuestSort, type SortDir } from "../components/guest/GuestTable.tsx";
+import { GuestTable } from "../components/guest/GuestTable.tsx";
 import { useDesk } from "../lib/media.ts";
 import { useTagStyle, type TagStyle } from "../lib/tag-colors.ts";
 
@@ -85,6 +87,8 @@ interface RowProps {
   g: GuestResource;
   isProtected: boolean;
   noConsole: boolean;
+  /** Power actions are refused (read-only server, protected guest). */
+  noStart: boolean;
   onMore: (id: string) => void;
   /** Show the node name (clusters). */
   showNode?: boolean;
@@ -96,17 +100,16 @@ interface RowProps {
 }
 
 const GuestRow = memo(
-  function GuestRow({ g, isProtected, noConsole, onMore, showNode, tagStyle, selecting, selected, onSelect }: RowProps) {
+  function GuestRow({ g, isProtected, noConsole, noStart, onMore, showNode, tagStyle, selecting, selected, onSelect }: RowProps) {
     const running = isRunning(g);
     const name = guestName(g);
     const tags = parseTags(g.tags);
-    const ipTags = tags.filter(isIpTag);
-    const labelTags = tags.filter((t) => !isIpTag(t));
     const canPick = selectable(g);
     const press = useLongPress(() => {
       if (!selecting) onMore(g.id);
     });
-    const showConsole = running && !g.template && !noConsole && !selecting;
+    const showConsole = running && !g.template && !noConsole;
+    const showStart = g.status === "stopped" && !g.template && !noStart;
     return (
       <ListRow
         className={cx("row-cv row-cv-guest", selecting && selected && "bg-accent-soft")}
@@ -144,16 +147,14 @@ const GuestRow = memo(
           </span>
         }
         subtitle={
-          <span className="block text-xs leading-[18px]">
-            <span className="flex items-center gap-1.5 overflow-hidden">
-              <span className="num shrink-0 text-fg-2">
-                {GUEST_KIND[g.type].short} {g.vmid}
-                {showNode && <span className="font-mono text-fg-3"> {"·"} {g.node}</span>}
-                {running && g.uptime ? <span className="text-fg-3"> {"·"} {formatUptime(g.uptime, true)}</span> : null}
-              </span>
-              <TagList tags={ipTags} inline />
+          // One line where they fit: tags follow the id and wrap rather than being cut off.
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-[18px]">
+            <span className="num text-fg-2">
+              {GUEST_KIND[g.type].short} {g.vmid}
+              {showNode && <span className="font-mono text-fg-3"> {"·"} {g.node}</span>}
+              {running && g.uptime ? <span className="text-fg-3"> {"·"} {formatUptime(g.uptime, true)}</span> : null}
             </span>
-            {labelTags.length > 0 && <TagList tags={labelTags} tagStyle={tagStyle} className="mt-0.5" />}
+            <TagList tags={tags} tagStyle={tagStyle} inline />
           </span>
         }
         trailing={
@@ -169,6 +170,7 @@ const GuestRow = memo(
         action={
           selecting ? undefined : (
             <div className="flex items-center">
+              {showStart && <StartButton g={g} name={name} />}
               {showConsole && (
                 <IconButton
                   label={`Console of ${name}`}
@@ -186,6 +188,7 @@ const GuestRow = memo(
   (a, b) =>
     a.isProtected === b.isProtected &&
     a.noConsole === b.noConsole &&
+    a.noStart === b.noStart &&
     a.onMore === b.onMore &&
     a.showNode === b.showNode &&
     a.tagStyle === b.tagStyle &&
@@ -293,16 +296,7 @@ export default function GuestList() {
         tags.some((t) => t.toLowerCase().includes(needle))
       );
     });
-    const byName = (a: GuestResource, b: GuestResource) =>
-      guestName(a).localeCompare(guestName(b), undefined, { numeric: true }) || a.vmid - b.vmid;
-    const by: Record<Sort, (a: GuestResource, b: GuestResource) => number> = {
-      name: byName,
-      vmid: (a, b) => a.vmid - b.vmid,
-      cpu: (a, b) => (b.cpu ?? 0) - (a.cpu ?? 0) || byName(a, b),
-      mem: (a, b) => (b.mem ?? 0) - (a.mem ?? 0) || byName(a, b),
-    };
-    list.sort(by[sort]);
-    return dir === DEFAULT_DIR[sort] ? list : list.reverse();
+    return sortGuests(list, sort, dir);
   }, [all, dq, f, tag, sort, dir, cluster]);
 
   // Multi-select (desktop table and mobile/tablet select mode). Whatever leaves the screen
@@ -455,7 +449,15 @@ export default function GuestList() {
           icon={<SearchX size={22} aria-hidden />}
           title={all.length === 0 ? "No guests on this host" : "No guest matches"}
           description={all.length === 0 ? undefined : "Try another search or clear the filters."}
-          action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined}
+          action={
+            filtered ? (
+              <Button onClick={clear}>Clear filters</Button>
+            ) : all.length === 0 ? (
+              <Button variant="primary" onClick={() => setCreating(true)}>
+                New guest
+              </Button>
+            ) : undefined
+          }
         />
       ) : desk ? (
         <GuestTable
@@ -463,6 +465,7 @@ export default function GuestList() {
           protectedIds={protectedSet}
           showNode={cluster}
           noConsole={noConsole}
+          me={me}
           sort={sort}
           dir={dir}
           onSort={(s) => setSort(s, true)}
@@ -480,6 +483,7 @@ export default function GuestList() {
               g={g}
               isProtected={protectedSet.has(g.vmid)}
               noConsole={noConsole}
+              noStart={!!mutationBlock(me, g.vmid)}
               onMore={onMore}
               showNode={cluster}
               tagStyle={tagStyle}

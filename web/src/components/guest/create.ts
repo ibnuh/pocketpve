@@ -129,6 +129,33 @@ export function bridgesOf(ifaces: readonly { iface: string; type?: string | unde
 /** `local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst` -> `debian-13-standard_13.1-2_amd64.tar.zst`. */
 export const volumeFile = (volid: string): string => volid.slice(volid.lastIndexOf("/") + 1) || volid;
 
+const DISTROS: Record<string, string> = {
+  almalinux: "AlmaLinux",
+  archlinux: "Arch Linux",
+  centos: "CentOS",
+  opensuse: "openSUSE",
+  rockylinux: "Rocky Linux",
+};
+
+/** `ubuntu-24.04-standard_24.04-2_amd64.tar.zst` -> "Ubuntu 24.04 (standard)". Names that
+ *  do not follow Proxmox's template scheme are shown as they are. */
+export function templateLabel(file: string): string {
+  const m = /^([a-z]+)(?:-(\d+(?:\.\d+)*))?-([a-z][a-z0-9-]*)_/.exec(file);
+  if (!m) return file;
+  const [, distro = "", version, flavour = ""] = m;
+  const name = DISTROS[distro] ?? distro.charAt(0).toUpperCase() + distro.slice(1);
+  return `${name}${version ? ` ${version}` : ""} (${flavour.replaceAll("-", " ")})`;
+}
+
+/** Picker labels for template volumes; two that read the same are told apart by volume id. */
+export function templateOptions(volids: readonly string[]): { value: string; label: string }[] {
+  const labels = volids.map((v) => templateLabel(volumeFile(v)));
+  return volids.map((value, i) => ({
+    value,
+    label: labels.indexOf(labels[i]!) === labels.lastIndexOf(labels[i]!) ? labels[i]! : value.replace(":vztmpl/", ": "),
+  }));
+}
+
 // --- network ----------------------------------------------------------------------------
 
 export type Ip4Mode = "dhcp" | "static" | "none";

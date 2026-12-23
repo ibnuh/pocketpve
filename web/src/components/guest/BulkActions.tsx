@@ -113,7 +113,8 @@ export default function BulkActions({ guests, selected, visible, me, showNode, o
     if (!bar) return;
     const report = () => {
       setHeight(bar.offsetHeight);
-      setBarInset(bar.offsetHeight);
+      // From the window's bottom: below desktop width the bar sits above the tab bar.
+      setBarInset(window.innerHeight - bar.getBoundingClientRect().top);
     };
     const ro = new ResizeObserver(report);
     ro.observe(bar);

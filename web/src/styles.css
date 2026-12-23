@@ -268,11 +268,11 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 65px;
   }
-  /* Guest rows are 60.625px of content (+1px divider, which the placeholder excludes) at
-     the default text size: a matching placeholder means revealing a row on scroll does not
-     resize it (no relayout of everything below). */
+  /* A running guest's row is 64px of content (the two meters set the height; +1px divider,
+     which the placeholder excludes) at the default text size: a matching placeholder means
+     revealing a row on scroll does not resize it (no relayout of everything below). */
   .row-cv-guest {
-    contain-intrinsic-size: auto 60.625px;
+    contain-intrinsic-size: auto 64px;
   }
   .no-scrollbar {
     scrollbar-width: none;

@@ -22,11 +22,11 @@ const SHOWN = 30;
 
 const VM_NOTE = "Virtual machines are not covered: update a VM from inside it, for example in its console.";
 
-function Tags({ r }: { r: CtResult }) {
+function Tags({ r, restart = true }: { r: CtResult; restart?: boolean }) {
   return (
     <>
       {r.security > 0 && <span className="num rounded-full bg-warn-soft px-2 py-0.5 text-2xs font-medium text-warn">{r.security} security</span>}
-      {r.rebootRequired && (
+      {restart && r.rebootRequired && (
         <span className="inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-2xs font-medium text-warn">
           <RotateCw size={11} aria-hidden />
           restart needed
@@ -205,6 +205,7 @@ function Detail({ ct, node, from, q }: CtProps & { q: ReturnType<typeof useCtRes
   const block = mutationBlock(me, ct.vmid);
   const canUpdate = !!me?.features.upgrade;
   const unsupported = r?.status === "unsupported";
+  const installable = r?.status === "ok" && r.packages.length > 0;
 
   if (!r) {
     return q.isError ? (
@@ -228,17 +229,11 @@ function Detail({ ct, node, from, q }: CtProps & { q: ReturnType<typeof useCtRes
       {r.status === "no-lists" && <p className="text-13 text-fg-2">This container has no package lists yet. Check for updates to fetch them.</p>}
       {!unsupported && (
         <>
-          <div className="flex flex-wrap gap-2.5 *:min-w-48 *:flex-1">
+          <div className="flex gap-2.5">
             <Button full icon={<RefreshCw size={17} aria-hidden />} loading={checking} disabled={!!block} onClick={() => void checkCt(ct.vmid)}>
               Check for updates
             </Button>
-            <Button
-              full
-              variant="primary"
-              icon={<SquareTerminal size={18} aria-hidden />}
-              disabled={!!block || !canUpdate || checking || r.status !== "ok" || r.packages.length === 0}
-              onClick={() => setSheet(true)}
-            >
+            <Button variant={installable ? "primary" : "secondary"} disabled={!!block || !canUpdate || checking || !installable} onClick={() => setSheet(true)}>
               Update…
             </Button>
           </div>
@@ -362,7 +357,8 @@ function Own({ ct, node }: { ct: CtContainer; node: string }) {
       {r && r.status !== "unsupported" && (
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <span className="num text-17 font-semibold">{ctSummary(r)}</span>
-          <Tags r={r} />
+          {/* The notice below says a restart is needed. */}
+          <Tags r={r} restart={false} />
         </div>
       )}
       <Detail ct={ct} node={node} from="guest" q={q} />

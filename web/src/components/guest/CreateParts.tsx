@@ -7,10 +7,12 @@ import { errorMessage } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatPercent } from "../../lib/format.ts";
 import { useNextVmid } from "../../lib/guest-queries.ts";
+import { useDesk } from "../../lib/media.ts";
 import { mutationBlock, useGuests, useNodeStatus, useSession } from "../../lib/queries.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
+import { setBarInset } from "../console/bar-inset.ts";
 import { BottomSheet, Button, Card, KeyValue, Section, Select, StatusDot, TextField } from "../ui/index.ts";
 import type { KeyValueItem, UsageLevel } from "../ui/index.ts";
 import { diskSizeError, fitsGiB } from "./create.ts";
@@ -58,7 +60,7 @@ export function PresetStrip({
   const three = presets.length === 3;
   return (
     <Section title={label}>
-      <div className={cx("grid grid-cols-2 gap-2", three ? "sm:grid-cols-3" : "sm:grid-cols-4")} role="group" aria-label={label}>
+      <div className={cx("grid gap-2", three ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4")} role="group" aria-label={label}>
         {presets.map((p) => {
           const active = p.id === activeId;
           return (
@@ -68,13 +70,22 @@ export function PresetStrip({
               aria-pressed={active}
               onClick={() => onSelect(p.id)}
               className={cx(
-                "pressable flex min-h-touch flex-col items-start justify-between gap-1 rounded-card border p-3 text-left transition-colors",
-                three && "last:col-span-2 sm:last:col-span-1",
+                "pressable flex min-h-touch min-w-0 flex-col items-start justify-start gap-1 rounded-card border p-2.5 text-left transition-colors sm:p-3",
                 active ? "border-accent bg-accent-soft" : "border-line bg-surface",
               )}
             >
               <span className={cx("text-14 font-semibold leading-snug", active ? "text-accent" : "text-fg")}>{p.title}</span>
-              <span className="num text-xs leading-snug text-fg-2">{p.spec}</span>
+              {/* Three across is narrow on a phone: one part of the spec per line. */}
+              <span className="num text-xs leading-snug text-fg-2">
+                {three
+                  ? p.spec.split(" · ").map((part, i) => (
+                      <span key={part} className="block sm:inline">
+                        {i > 0 && <span className="hidden sm:inline"> · </span>}
+                        {part}
+                      </span>
+                    ))
+                  : p.spec}
+              </span>
               {p.note && <span className="num text-2xs leading-tight text-fg-3">{p.note}</span>}
             </button>
           );
@@ -308,8 +319,6 @@ export function FormJumpStrip({ sections }: { sections: readonly JumpSection[] }
     >
       {sections.map((s) => {
         const active = s.id === activeId;
-        const tone = s.status === "error" ? "err" : s.status === "ok" ? "ok" : "off";
-        const statusWord = s.status === "error" ? "needs attention" : s.status === "ok" ? "ready" : "incomplete";
         return (
           <button
             key={s.id}
@@ -325,7 +334,14 @@ export function FormJumpStrip({ sections }: { sections: readonly JumpSection[] }
                   : "border-line bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg",
             )}
           >
-            <StatusDot tone={tone} size={8} status={statusWord} />
+            {/* A mark only where something is left to do: a ring to fill in, a triangle to fix. */}
+            {s.status !== "ok" && (
+              <StatusDot
+                tone={s.status === "error" ? "err" : "off"}
+                size={8}
+                status={s.status === "error" ? "needs attention" : "incomplete"}
+              />
+            )}
             {s.label}
           </button>
         );
@@ -542,6 +558,65 @@ export function ReviewSheet({
       )}
       <KeyValue className="border-y border-line" items={items} />
     </BottomSheet>
+  );
+}
+
+/**
+ * The way to the review step. Below the desktop width it is a bar above the tab bar with what
+ * is about to be made, so the end of a long form is never a scroll away.
+ */
+export function CreateBar({ summary, invalid, disabled, onReview }: { summary: string; invalid: boolean; disabled: boolean; onReview: () => void }) {
+  const desk = useDesk();
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (!bar) return;
+    // Toasts and the task pill float above the bar (and the tab bar under it).
+    const report = () => {
+      setHeight(bar.offsetHeight);
+      setBarInset(window.innerHeight - bar.getBoundingClientRect().top);
+    };
+    const ro = new ResizeObserver(report);
+    ro.observe(bar);
+    window.addEventListener("resize", report);
+    report();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", report);
+      setBarInset(0);
+    };
+  }, [bar]);
+
+  const problem = invalid && (
+    <span role="alert" className="text-err">
+      Fix the marked fields first.
+    </span>
+  );
+  if (desk) {
+    return (
+      <>
+        <Button variant="primary" size="lg" full disabled={disabled} onClick={onReview}>
+          Review
+        </Button>
+        {problem && <p className="mt-2 text-center text-13">{problem}</p>}
+      </>
+    );
+  }
+  return (
+    <>
+      <div style={{ height }} aria-hidden />
+      <div
+        ref={setBar}
+        className="fixed right-0 bottom-[calc(var(--spacing-nav-outer)+var(--sab))] left-0 z-30 border-t border-line bg-surface px-gutter py-2.5 wide:bottom-0 wide:left-[calc(var(--rail)+var(--sal))] wide:pb-[calc(var(--sab)+0.625rem)]"
+      >
+        <div className="mx-auto flex max-w-page items-center gap-3">
+          <p className="num min-w-0 flex-1 text-13 leading-snug text-fg-2">{problem || summary}</p>
+          <Button variant="primary" className="min-w-28" disabled={disabled} onClick={onReview}>
+            Review
+          </Button>
+        </div>
+      </div>
+    </>
   );
 }
 
