@@ -15,6 +15,7 @@ import { lockRoutes } from "./routes/lock.ts";
 import { oidcRoutes } from "./routes/oidc.ts";
 import { sameOrigin } from "./console.ts";
 import { consoleRoutes } from "./routes/console.ts";
+import { ctUpdateRoutes } from "./routes/ct-updates.ts";
 import { overviewRoutes } from "./routes/overview.ts";
 import { forecastRoutes } from "./routes/forecast.ts";
 import { backupRoutes } from "./routes/backups.ts";
@@ -165,6 +166,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
   app.route("/api/pve", pveRoutes(deps, agents));
   app.route("/api/console", consoleRoutes(deps));
   app.route("/api/host", sensorRoutes(deps));
+  app.route("/api/host/updates", ctUpdateRoutes(deps));
   app.route("/api/hosts", wolRoutes(deps));
   if (deps.alerts) app.route("/api/alerts", alertRoutes(deps.alerts));
   app.route("/api/overview", overviewRoutes(deps));

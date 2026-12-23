@@ -166,6 +166,8 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
       return { kind: "power", action: "wol.send", ...base, ...who, host: target.id, hostName: target.name };
     }
     if (path === "/api/host/sensors/install") return { kind: "config", action: "sensors.install", ...base, ...who, ...at };
+    // The route's note wins: it knows the guest's name, and whether apt itself failed.
+    if (/^\/api\/host\/updates\/\d+\/check$/.test(path)) return { kind: "config", action: "guest.apt-update", ...base, ...at, ...who, ...note };
     return null;
   }
 

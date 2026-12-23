@@ -227,7 +227,7 @@ describe("per-host requests", () => {
       locked: false,
       lock: { minutes: null, locked: false, unlockedUntil: null },
       session: { method: "password" },
-      features: { sensors: true, nodeShell: "pve", upgrade: false, wol: false },
+      features: { sensors: true, nodeShell: "pve", upgrade: false, ctUpdates: true, wol: false },
       hosts: [
         {
           id: "home",
@@ -235,7 +235,7 @@ describe("per-host requests", () => {
           pve: { url: "https://pve-a.test:8006", tokenId: "root@pam!a" },
           node: "node-home",
           protectedVmids: [101, 102],
-          features: { sensors: true, nodeShell: "pve", upgrade: false, wol: false },
+          features: { sensors: true, nodeShell: "pve", upgrade: false, ctUpdates: true, wol: false },
         },
         {
           id: "office",
@@ -243,7 +243,7 @@ describe("per-host requests", () => {
           pve: { url: "https://pve-b.test:8006", tokenId: "root@pam!b" },
           node: "node-office",
           protectedVmids: [],
-          features: { sensors: false, nodeShell: "pve", upgrade: false, wol: false },
+          features: { sensors: false, nodeShell: "pve", upgrade: false, ctUpdates: false, wol: false },
         },
       ],
     });

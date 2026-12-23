@@ -201,7 +201,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
       pve: { url: h.config.pveUrl.origin, tokenId: h.config.tokenId },
       node: nodes[i] ?? null,
       protectedVmids: h.config.protectedVmids,
-      features: { sensors: h.config.sshTarget !== null, nodeShell: h.nodeShell, upgrade: h.upgrades !== null, wol: h.wake !== null },
+      features: { sensors: h.config.sshTarget !== null, nodeShell: h.nodeShell, upgrade: h.upgrades !== null, ctUpdates: h.config.sshTarget !== null, wol: h.wake !== null },
     }));
     const first = list[0]!;
     return c.json({

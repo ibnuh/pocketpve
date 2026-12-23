@@ -305,7 +305,7 @@ describe("app guards", () => {
 
   it("reports how the node shell is opened", async () => {
     const me = (await (await setup().send("GET", "/api/auth/me")).json()) as { features: unknown };
-    expect(me.features).toEqual({ sensors: false, nodeShell: "pve", upgrade: false, wol: false });
+    expect(me.features).toEqual({ sensors: false, nodeShell: "pve", upgrade: false, ctUpdates: false, wol: false });
   });
 
   it("answers whether the host needs a reboot", async () => {

@@ -155,6 +155,7 @@ const VERBS: Record<string, [string, string]> = {
   "snapshot.rollback": ["roll back", "Rolled back"],
   "snapshot.edit": ["edit a snapshot of", "Edited a snapshot of"],
   "backup.create": ["back up", "Backed up"],
+  "guest.apt-update": ["check for updates in", "Checked for updates in"],
 };
 
 /** Notification channel names as they read in a sentence. */
@@ -192,7 +193,7 @@ function done(e: ActivityEvent, verb: [string, string], object: string, extra = 
 
 function consoleTarget(e: ActivityEvent): string {
   const term = e.fields?.term;
-  if (e.guest) return `the console of ${guestLabel(e.guest)}`;
+  if (e.guest) return `${term === "ct-upgrade" ? "the update terminal" : "the console"} of ${guestLabel(e.guest)}`;
   if (term === "upgrade") return `the upgrade terminal on ${e.node ?? "the node"}`;
   return `a shell on ${e.node ?? "the node"}`;
 }
