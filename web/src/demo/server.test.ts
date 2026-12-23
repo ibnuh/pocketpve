@@ -260,6 +260,11 @@ describe("demo server: guest editing", () => {
     expect(stale.status).toBe(500);
     expect(stale.data.message).toMatch(/modified configuration/);
 
+    const current = (await call("GET", path)).data;
+    expect((await call("PUT", path, { startup: "order=2,up=30", digest: current.digest })).status).toBe(200);
+    expect((await call("GET", "activity?limit=1")).data.events[0].summary).toBe("Changed the startup order of CT 112 jellyfin on home");
+    await call("PUT", path, { delete: "net1", digest: "0" });
+
     const fresh = setup(store);
     const after = (await fresh.call("GET", path)).data;
     expect(after.net1).toMatch(/^name=eth1,bridge=vmbr1,ip=dhcp,hwaddr=BC:24:11:[0-9A-F:]{8},type=veth$/);

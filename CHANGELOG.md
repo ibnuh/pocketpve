@@ -33,6 +33,7 @@ on your network holds the API token and serves an installable app.
   firewall and tasks; notes rendered as Markdown.
 - New container and New VM wizards, cloning, and deleting guests.
 - Editing start at boot, tags, notes, CPU, memory and disk size.
+- Editing the startup order and the up and down delays.
 - Editing network interfaces: bridge, VLAN tag, firewall, container and cloud-init
   addresses, VM model and link state; adding and removing interfaces, with old and new
   values shown before saving.

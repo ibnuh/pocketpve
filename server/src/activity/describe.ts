@@ -163,6 +163,8 @@ const VERBS: Record<string, [string, string]> = {
   "backup.create": ["back up", "Backed up"],
 };
 
+const STARTUP_VERB: [string, string] = ["change the startup order of", "Changed the startup order of"];
+
 /** Notification channel names as they read in a sentence. */
 const CHANNEL_TEXT: Record<string, string> = { ntfy: "ntfy", telegram: "Telegram", gotify: "Gotify", email: "email", webhook: "webhook" };
 
@@ -243,11 +245,11 @@ export function summarise(e: ActivityEvent): string {
 
 function summariseCore(e: ActivityEvent): string {
   const f = e.fields ?? {};
-  const verb = VERBS[e.action];
+  const verb = e.action === "guest.config" && f.keys === "startup" ? STARTUP_VERB : VERBS[e.action];
   if (verb && e.guest) {
     const extra =
       e.action.startsWith("snapshot.") && f.snapname ? quote(f.snapname)
-      : (e.action === "guest.config" || e.action === "guest.network") && f.keys ? ` (${String(f.keys)})`
+      : (e.action === "guest.config" || e.action === "guest.network") && f.keys && verb !== STARTUP_VERB ? ` (${String(f.keys)})`
       : e.action === "guest.migrate" && f.target ? ` to ${String(f.target)}`
       : "";
     return done(e, verb, guestLabel(e.guest), extra);

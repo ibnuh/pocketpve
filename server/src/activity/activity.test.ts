@@ -98,6 +98,13 @@ describe("summarise", () => {
     const d = describePve("PUT", ["nodes", "pve", "lxc", "112", "config"], { net0: "name=eth0", digest: "a" });
     expect(summarise(event({ ...d }))).toBe("Changed the network of CT 112 (net0)");
   });
+  it("names a startup order change", () => {
+    const writes: Record<string, string>[] = [{ startup: "order=1", digest: "a" }, { delete: "startup" }];
+    for (const params of writes) {
+      const d = describePve("PUT", ["nodes", "pve", "qemu", "101", "config"], params);
+      expect(summarise(event({ ...d }))).toBe("Changed the startup order of VM 101");
+    }
+  });
   it("does not repeat a host named like its node", () => {
     expect(summarise(event({ action: "node.reboot", node: "proxmox", host: "proxmox", hostName: "proxmox" }))).toBe("Rebooted node proxmox");
     expect(summarise(event({ action: "node.reboot", node: "pve1", hostName: "office" }))).toBe("Rebooted node pve1 on office");

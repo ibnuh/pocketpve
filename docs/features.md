@@ -52,7 +52,7 @@ were not all exercised with a least-privilege token.
 | New container wizard (template, resources, network, password or SSH key) and New VM wizard (ISO, resources, disks, network) from the Guests screen's + menu | `VM.Allocate`, `Datastore.AllocateSpace`, `SDN.Use` on the bridge, `VM.Config.*` |
 | Clone a guest into a new VMID (also allowed for protected guests) | `VM.Clone`, `VM.Allocate`, `Datastore.AllocateSpace` |
 | Delete a guest | `VM.Allocate` |
-| Options: start at boot, tags, notes | `VM.Config.Options` |
+| Options: start at boot, startup order and up and down delays, tags, notes | `VM.Config.Options`; Proxmox also wants `Sys.Modify` on `/` for the startup order |
 | CPU cores, memory and swap, disk size (grow only) from the Config tab | `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Disk`, `Datastore.AllocateSpace` |
 | Network interfaces: add, edit and remove (bridge, VLAN tag, firewall, MTU; containers: IPv4 and IPv6 addresses; VMs: model, link up or down, and cloud-init addresses where the VM has cloud-init). Only changed values are written, the MAC address stays, and a change made elsewhere meanwhile is refused | `VM.Config.Network`, `SDN.Use` on the bridge; cloud-init addresses also allow `VM.Config.Cloudinit` |
 

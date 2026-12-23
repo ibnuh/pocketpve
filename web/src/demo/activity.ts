@@ -84,7 +84,7 @@ export function recordWrite(server: DemoServer, host: DemoHost, method: string, 
       const net = keys.some((k) => /^(net|ipconfig)\d+$/.test(k));
       action = net ? "guest.network" : "guest.config";
       fields = { keys: keys.join(", ") };
-      what = net ? `Changed the network of ${gl} (${keys.join(", ")})` : `Changed ${keys.join(", ")} of ${gl}`;
+      what = net ? `Changed the network of ${gl} (${keys.join(", ")})` : keys.join() === "startup" ? `Changed the startup order of ${gl}` : `Changed ${keys.join(", ")} of ${gl}`;
     } else if (rest === "resize") {
       action = "disk.resize";
       fields = pick(body, ["disk", "size"]);

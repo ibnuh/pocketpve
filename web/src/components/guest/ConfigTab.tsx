@@ -7,7 +7,7 @@ import { GUEST_KIND, guestName, parseTags } from "../../lib/guests.ts";
 import { Card, ErrorState, KeyValue, ListRow, Section, SkeletonRows, Switch, TagList } from "../ui/index.ts";
 import { useTagStyle } from "../../lib/tag-colors.ts";
 import { EditNotesSheet, EditTagsSheet, putConfig } from "./EditSheets.tsx";
-import { buildConfigView, pendingChanges } from "./parse.ts";
+import { buildConfigView, describeStartup, pendingChanges } from "./parse.ts";
 import type { ParsedDisk, ParsedNet } from "./parse.ts";
 import { PendingCard } from "./PendingCard.tsx";
 import { EditResourcesSheet, ResizeDiskSheet } from "./ResourceSheets.tsx";
@@ -16,6 +16,7 @@ import { Notice, SectionButton } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
 
 const NetworkSheet = lazy(() => import("./NetworkSheet.tsx"));
+const StartupSheet = lazy(() => import("./StartupSheet.tsx"));
 
 const DISK_KIND: Record<ParsedDisk["kind"], string> = {
   disk: "disk",
@@ -126,6 +127,8 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
   const pending = useMemo(() => pendingChanges(pendingQ.data), [pendingQ.data]);
   const [sheet, setSheet] = useState<"notes" | "tags" | "resources" | "resize" | undefined>();
   const [rawOpen, setRawOpen] = useState(false);
+  /** undefined until first opened (the sheet is loaded then). */
+  const [startup, setStartup] = useState<boolean>();
   const [saving, setSaving] = useState(false);
   /** `key` undefined adds an interface. */
   const [net, setNet] = useState<{ key: string | undefined; open: boolean }>();
@@ -170,6 +173,12 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
                 checked={onboot}
                 disabled={!!block || saving}
                 onChange={(v) => void toggleBoot(v)}
+              />
+              <ListRow
+                title="Startup order"
+                subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : " · no effect at boot while start at boot is off"}`}
+                trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+                onClick={() => setStartup(true)}
               />
               <ListRow
                 title="Tags"
@@ -276,6 +285,11 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
         CPU, memory, disk size and network can be changed here. Other hardware changes are made in the Proxmox desktop UI.
       </p>
 
+      {startup !== undefined && (
+        <Suspense fallback={null}>
+          <StartupSheet open={startup} onClose={() => setStartup(false)} gref={gref} cfg={cfg} name={name} subtitle={`${name} · ${idLabel}`} block={block} />
+        </Suspense>
+      )}
       {net && (
         <Suspense fallback={null}>
           <NetworkSheet
