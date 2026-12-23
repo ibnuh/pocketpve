@@ -230,6 +230,7 @@ function homeHost(now: number): DemoHost {
     g("qemu", 9000, "debian-13-cloud", false, { template: true, memGiB: 2, tags: "template", description: "Cloud-init template. Clone it to make a new VM.", onboot: false, diskGiB: 8 }),
   ];
   const byId = (id: number) => guests.find((x) => x.vmid === id)!;
+  byId(100).config.net1 = `virtio=${macFor(100, 1)},bridge=vmbr1`;
   // Serial consoles: the terminal works for these VMs too.
   byId(100).config.serial0 = "socket";
   byId(103).config.serial0 = "socket";
@@ -309,6 +310,9 @@ function labHost(now: number): DemoHost {
     g("lxc", 213, "pve3", "old-wiki", false, { hastate: "stopped", onboot: false }),
     g("lxc", 214, "pve2", "k3s-agent", true, { memGiB: 4, cores: 4, cpu: 0.12, ip: "10.30.0.71", tags: "k8s" }),
   ];
+  // A VM set up with cloud-init, so its addresses can be edited.
+  const db = guests.find((x) => x.vmid === 202)!;
+  Object.assign(db.config, { ide2: "ceph-vm:vm-202-cloudinit,media=cdrom", ipconfig0: "ip=10.30.0.40/24,gw=10.30.0.1" });
   const nodes = [
     node("pve1", "10.30.0.11", { cpuModel: "AMD EPYC 4344P 8-Core Processor", memTotal: 64 * GiB, bootedAt: now - 1_900_000_000 }, now),
     node("pve2", "10.30.0.12", { cpuModel: "AMD EPYC 4344P 8-Core Processor", memTotal: 64 * GiB, bootedAt: now - 1_900_000_000 }, now),

@@ -197,6 +197,22 @@ function effectiveConfig(g: DemoGuest): Record<string, string | number> {
   return c;
 }
 
+/** The digest of a guest's config file, pending section included. */
+const configDigest = (g: DemoGuest) => digest([g.config, g.pending]);
+
+/** PVE's refusal of a write made from an outdated config. */
+function checkDigest(c: Ctx, g: DemoGuest): void {
+  const sent = str(c.body.digest);
+  if (sent && sent !== configDigest(g)) throw new HttpError(500, "detected modified configuration - file changed by other user? Try again.");
+}
+
+/** A new interface gets a MAC address (and a container's its type), as in PVE. */
+function completeNet(g: DemoGuest, key: string, value: string): string {
+  const n = Number(key.slice(3));
+  if (g.type === "qemu") return value.replace(/^(virtio|e1000e?|rtl8139|vmxnet3)(?=,|$)/, `$1=${macFor(g.vmid, n)}`);
+  return value.includes("hwaddr=") ? value : `${value},hwaddr=${macFor(g.vmid, n)},type=veth`;
+}
+
 const digest = (o: unknown) => {
   let h = 2166136261;
   for (const ch of JSON.stringify(o)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
@@ -225,11 +241,12 @@ function putConfig(c: Ctx) {
   const g = guestAt(c);
   guardProtected(c, g.vmid);
   if (g.lock && !c.body.skiplock) guardLock(g);
+  checkDigest(c, g);
   const errors: Record<string, string> = {};
   const set: Record<string, string> = {};
   for (const [k, v] of Object.entries(c.body)) {
     if (["digest", "delete", "revert", "skiplock"].includes(k) || v === undefined || v === null) continue;
-    const value = String(v);
+    const value = /^net\d+$/.test(k) ? completeNet(g, k, String(v)) : String(v);
     const err = validateConfig(g, k, value);
     if (err) errors[k] = err;
     else set[k] = value;
@@ -775,7 +792,7 @@ export function registerGuest(r: Router): void {
   r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/config", (c) => {
     const g = guestAt(c);
     const cfg = bool(c.q.get("current")) ? { ...g.config } : effectiveConfig(g);
-    return { ...cfg, ...(g.lock ? { lock: g.lock } : {}), digest: digest(g.config) };
+    return { ...cfg, ...(g.lock ? { lock: g.lock } : {}), digest: configDigest(g) };
   });
   r.put("pve/nodes/:node/:type(qemu|lxc)/:vmid/config", putConfig);
   r.post("pve/nodes/:node/:type(qemu|lxc)/:vmid/config", (c) => {

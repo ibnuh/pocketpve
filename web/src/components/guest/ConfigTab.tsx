@@ -1,5 +1,5 @@
 import { ChevronDown, Disc, HardDrive, Network, Pencil } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { useGuestConfig, useGuestPending } from "../../lib/guest-queries.ts";
@@ -14,6 +14,8 @@ import { EditResourcesSheet, ResizeDiskSheet } from "./ResourceSheets.tsx";
 import { resizableDisks } from "./resources.ts";
 import { Notice, SectionButton } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
+
+const NetworkSheet = lazy(() => import("./NetworkSheet.tsx"));
 
 const DISK_KIND: Record<ParsedDisk["kind"], string> = {
   disk: "disk",
@@ -39,6 +41,7 @@ function DeviceRow({
   detail,
   note,
   pills,
+  onClick,
 }: {
   icon: ReactNode;
   name: string;
@@ -47,9 +50,12 @@ function DeviceRow({
   detail?: ReactNode;
   note?: ReactNode;
   pills: string[];
+  /** Makes the row a button that opens its editor. */
+  onClick?: () => void;
 }) {
+  const Box = onClick ? "button" : "div";
   return (
-    <div className="flex gap-3 px-gutter py-3">
+    <Box {...(onClick ? { type: "button" as const, onClick } : {})} className={cx("flex gap-3 px-gutter py-3", onClick && "pressable w-full text-left")}>
       <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-control bg-surface-2 text-fg-2">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
@@ -57,8 +63,8 @@ function DeviceRow({
           {kind && <span className="min-w-0 truncate text-xs text-fg-2">{kind}</span>}
           {right !== undefined && <span className="num ml-auto shrink-0 text-sm font-medium">{right}</span>}
         </div>
-        {detail && <div tabIndex={-1} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug text-fg-2">{detail}</div>}
-        {note && <div tabIndex={-1} className="num mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{note}</div>}
+        {detail && <div {...(onClick ? {} : { tabIndex: -1 })} className={cx("num mt-0.5 break-all font-mono text-13 leading-snug text-fg-2", !onClick && "select-text")}>{detail}</div>}
+        {note && <div {...(onClick ? {} : { tabIndex: -1 })} className={cx("num mt-0.5 break-words text-13 leading-snug text-fg-2", !onClick && "select-text")}>{note}</div>}
         {pills.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {pills.map((p) => (
@@ -67,7 +73,8 @@ function DeviceRow({
           </div>
         )}
       </div>
-    </div>
+      {onClick && <Pencil size={16} className="mt-2 shrink-0 text-fg-3" aria-hidden />}
+    </Box>
   );
 }
 
@@ -86,7 +93,7 @@ function DiskRow({ d }: { d: ParsedDisk }) {
   );
 }
 
-function NetRow({ n }: { n: ParsedNet }) {
+function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
   const pills = [
     n.vlan && `VLAN ${n.vlan}`,
     n.firewall !== undefined && (n.firewall ? "firewall on" : "firewall off"),
@@ -105,6 +112,7 @@ function NetRow({ n }: { n: ParsedNet }) {
       detail={n.mac}
       note={ip || undefined}
       pills={pills}
+      onClick={onClick}
     />
   );
 }
@@ -119,6 +127,8 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
   const [sheet, setSheet] = useState<"notes" | "tags" | "resources" | "resize" | undefined>();
   const [rawOpen, setRawOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** `key` undefined adds an interface. */
+  const [net, setNet] = useState<{ key: string | undefined; open: boolean }>();
   const kind = GUEST_KIND[g.type];
   const name = guestName(g);
   const idLabel = `${kind.short} ${g.vmid}`;
@@ -210,12 +220,12 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
             </Section>
           )}
 
-          <Section title="Network">
+          <Section title="Network" action={<SectionButton onClick={() => setNet({ key: undefined, open: true })}>Add</SectionButton>}>
             <Card pad="none">
               {view.nets.length === 0 ? (
                 <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
               ) : (
-                view.nets.map((n) => <NetRow key={n.key} n={n} />)
+                view.nets.map((n) => <NetRow key={n.key} n={n} onClick={() => setNet({ key: n.key, open: true })} />)
               )}
             </Card>
           </Section>
@@ -263,9 +273,25 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
         </div>
       </div>
       <p className="px-1 text-xs leading-relaxed text-fg-3">
-        CPU, memory and disk size can be changed here. Other hardware changes are made in the Proxmox desktop UI.
+        CPU, memory, disk size and network can be changed here. Other hardware changes are made in the Proxmox desktop UI.
       </p>
 
+      {net && (
+        <Suspense fallback={null}>
+          <NetworkSheet
+            open={net.open}
+            onClose={() => setNet((n) => n && { ...n, open: false })}
+            g={g}
+            gref={gref}
+            cfg={cfg}
+            netKey={net.key}
+            pendingKeys={pending.map((p) => p.key)}
+            name={name}
+            subtitle={`${name} · ${idLabel}`}
+            block={block}
+          />
+        </Suspense>
+      )}
       <EditNotesSheet open={sheet === "notes"} onClose={() => setSheet(undefined)} gref={gref} name={name} idLabel={idLabel} block={block} value={notes} />
       <EditResourcesSheet
         open={sheet === "resources"}

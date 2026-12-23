@@ -187,6 +187,15 @@ describe("policy", () => {
     for (const a of ["guest.start", "snapshot.create", "backup.create", "alert.ack"]) expect(needsApproval(DEFAULT_APPROVAL, a), a).toBe(false);
   });
 
+  it("holds a guest network change while either network or config changes wait", () => {
+    expect(actionPolicy("guest.network").scope).toBe("admin");
+    const none = { ...DEFAULT_APPROVAL, network: false, config: false };
+    expect(needsApproval(DEFAULT_APPROVAL, "guest.network")).toBe(true);
+    expect(needsApproval({ ...none, network: true }, "guest.network")).toBe(true);
+    expect(needsApproval({ ...none, config: true }, "guest.network")).toBe(true);
+    expect(needsApproval(none, "guest.network")).toBe(false);
+  });
+
   it("never lets a token near consoles, shells, command execution or Proxmox users", () => {
     for (const p of [
       "nodes/pve/termproxy",

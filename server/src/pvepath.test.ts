@@ -525,3 +525,21 @@ describe("volumeOwners", () => {
     expect(volumeOwners("local:iso/debian.iso")).toEqual([]);
   });
 });
+
+describe("guest editing requests", () => {
+  const writes: [string, string, Record<string, unknown>][] = [
+    ["PUT", "qemu/103/config", { net0: "virtio=BC:24:11:00:00:01,bridge=vmbr1", ipconfig0: "ip=dhcp", digest: "a" }],
+    ["PUT", "lxc/103/config", { net1: "name=eth1,bridge=vmbr0,ip=dhcp", digest: "a" }],
+    ["PUT", "lxc/103/config", { delete: "net1", digest: "a" }],
+    ["PUT", "qemu/103/config", { delete: "net1,ipconfig1", digest: "a" }],
+  ];
+  const check = (method: string, path: string, body: unknown, opts: { readOnly?: boolean } = {}) =>
+    guardDecision({ method, segments: ["nodes", "pve", ...path.split("/")], body, readOnly: opts.readOnly ?? false, protectedVmids: [103] });
+
+  it.each(writes)("refuses %s %s %j on a protected guest and in read-only mode", (method, path, body) => {
+    expect(check(method, path, body)).toMatch(/protected/);
+    const other = path.replace("103", "104");
+    expect(check(method, other, body)).toBeNull();
+    expect(check(method, other, body, { readOnly: true })).toMatch(/read-only/);
+  });
+});

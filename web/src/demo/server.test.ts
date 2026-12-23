@@ -248,3 +248,21 @@ describe("demo server: agents and approvals", () => {
     expect(guestRow(rows, 120)?.status).toBe("running");
   });
 });
+
+describe("demo server: guest editing", () => {
+  it("saves a network change once, then refuses the old digest", async () => {
+    const { call, store } = setup();
+    const path = "pve/nodes/proxmox/lxc/112/config";
+    const before = (await call("GET", path)).data;
+    const body = { net1: "name=eth1,bridge=vmbr1,ip=dhcp", digest: before.digest };
+    expect((await call("PUT", path, body)).status).toBe(200);
+    const stale = await call("PUT", path, { delete: "net1", digest: before.digest });
+    expect(stale.status).toBe(500);
+    expect(stale.data.message).toMatch(/modified configuration/);
+
+    const fresh = setup(store);
+    const after = (await fresh.call("GET", path)).data;
+    expect(after.net1).toMatch(/^name=eth1,bridge=vmbr1,ip=dhcp,hwaddr=BC:24:11:[0-9A-F:]{8},type=veth$/);
+    expect((await fresh.call("GET", "activity?limit=1")).data.events[0]).toMatchObject({ ok: false });
+  });
+});

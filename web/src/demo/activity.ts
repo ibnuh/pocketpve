@@ -80,10 +80,11 @@ export function recordWrite(server: DemoServer, host: DemoHost, method: string, 
       fields = { snapname: p[5] ?? "" };
       what = `Deleted snapshot ${p[5]} of ${gl}`;
     } else if (rest === "config") {
-      action = "guest.config";
-      const keys = Object.keys(body).filter((k) => k !== "digest");
+      const keys = [...Object.keys(body).filter((k) => k !== "digest" && k !== "delete"), ...String(body.delete ?? "").split(",").filter(Boolean)];
+      const net = keys.some((k) => /^(net|ipconfig)\d+$/.test(k));
+      action = net ? "guest.network" : "guest.config";
       fields = { keys: keys.join(", ") };
-      what = `Changed ${keys.join(", ")} of ${gl}`;
+      what = net ? `Changed the network of ${gl} (${keys.join(", ")})` : `Changed ${keys.join(", ")} of ${gl}`;
     } else if (rest === "resize") {
       action = "disk.resize";
       fields = pick(body, ["disk", "size"]);

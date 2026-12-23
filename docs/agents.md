@@ -185,7 +185,7 @@ Each token has a policy of which kinds of action wait for the owner. The default
 
 | Waits for approval | Runs at once |
 |---|---|
-| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply, firewall changes, host power (reboot/shutdown, stop all, Wake-on-LAN), any other change | start, snapshot create, back up now, alert acknowledge/snooze, every read |
+| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, host power (reboot/shutdown, stop all, Wake-on-LAN), any other change | start, snapshot create, back up now, alert acknowledge/snooze, every read |
 
 You can change it per token in Settings > Agents. Then:
 
