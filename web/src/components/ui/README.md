@@ -84,6 +84,13 @@ phone should not download them.
   `var(--rail)`; anything fixed to the left edge uses that.
 - `components/guest/GuestTable.tsx` replaces the guest cards. Its columns follow the width of
   the table, not of the window.
+- `components/guest/BulkActions.tsx` is the bar and dialog for the table's selected rows. The
+  rules (who is acted on, who is skipped) are in `lib/bulk.ts`, pure and tested: a guest that
+  was not listed when the dialog opened is never added. A bar fixed to the bottom calls
+  `setBarInset()` so the task pill and toasts float above it. At
+  `desk:` the dock shows at most four task pills, failed ones first, and links to the rest.
+- `components/QuickSwitcher.tsx` is the Ctrl+K dialog (every width, loaded on first use). Add
+  a new page or node tab to its `pageEntries`; ranking is in `lib/quick-search.ts`.
 - `ListRow` goes on one line in a wide container; `BottomSheet` is a centred dialog.
 - Detail screens use two columns. Page-level `full` buttons get `desk:w-auto desk:px-6`.
 - Hover goes through `hover:` or `pressable`, which only answer to a real pointer. For "mouse

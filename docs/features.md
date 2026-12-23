@@ -197,3 +197,10 @@ Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
 - On a desktop (1200 px and wider): a labelled sidebar, a sortable guest table, two-column
   detail screens and dialogs instead of sheets. "/" jumps to the search field, and the
   console uses the whole window without the on-screen keys (Terminal options brings them back).
+- Ctrl+K (Cmd+K on a Mac) opens a quick switcher from any screen but the console: type part
+  of a guest's name, ID or tag, a storage, a page or a host, then Enter. Shift+Enter opens a
+  running guest's console.
+- Checkboxes in the desktop guest table (Shift+click selects a range) to start, shut down,
+  reboot, stop or back up several guests at once. The dialog lists every guest it acts on
+  and every one it skips, with the reason; protected guests are only ever backed up, in
+  snapshot mode. Backups run one after another per node and prune nothing.

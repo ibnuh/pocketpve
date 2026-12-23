@@ -4,10 +4,11 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { cx } from "../lib/cx.ts";
 import { useOnline } from "../lib/hooks.ts";
+import { useDesk } from "../lib/media.ts";
 import { SLOW_POLL_MS, qk, useResources, useShellPoll } from "../lib/queries.ts";
 import { dismissTask, useTrackedTasks } from "../lib/tasks.ts";
 import type { TrackedTask } from "../lib/tasks.ts";
-import { useConsoleBarHeight } from "./console/bar-inset.ts";
+import { useBarInset } from "./console/bar-inset.ts";
 import { useVisualViewport } from "./console/useVisualViewport.ts";
 import type { VisibleArea } from "./console/useVisualViewport.ts";
 import { Freshness, Toaster } from "./ui/index.ts";
@@ -65,6 +66,33 @@ function TaskPill({ task }: { task: TrackedTask }) {
   );
 }
 
+/** Pills shown at `desk:`, where a bulk action can start one per guest. */
+const MAX_PILLS = 4;
+
+/** The pills to draw: failures first claim a place, then the newest; order is kept. */
+function visiblePills(tasks: TrackedTask[], max: number): TrackedTask[] {
+  if (tasks.length <= max) return tasks;
+  const rank = (t: TrackedTask) => (t.state === "error" ? 1 : 0);
+  const keep = new Set([...tasks].reverse().sort((a, b) => rank(b) - rank(a)).slice(0, max));
+  return tasks.filter((t) => keep.has(t));
+}
+
+/** Stands for the pills that did not fit; the Tasks page has them all. */
+function MorePill({ hidden }: { hidden: TrackedTask[] }) {
+  const failed = hidden.filter((t) => t.state === "error").length;
+  return (
+    <Link
+      to="/tasks"
+      className="pointer-events-auto flex min-h-9 w-full max-w-[420px] items-center justify-center rounded-card border border-line-strong bg-surface-2 px-3 text-13 font-medium text-fg-2 shadow-pop"
+    >
+      <span className="num">
+        {hidden.length} more {hidden.length === 1 ? "task" : "tasks"}
+        {failed > 0 && <span className="text-err">, {failed} failed</span>}
+      </span>
+    </Link>
+  );
+}
+
 /** "Server unreachable / offline" pill. Data on screen stays; this says how old it is. */
 function ConnectionPill() {
   const online = useOnline();
@@ -107,10 +135,10 @@ function ConnectionPill() {
 
 /** The dock layers' bottom edge: 8px above whatever they float over — the nav's visual
  *  top edge (its height plus the 1px border, then the safe area) or, on a console screen,
- *  the frame's key bar, which carries its own safe area — and above the on-screen
- *  keyboard: it covers the nav and the safe area, but not the key bar, which sits on top
- *  of it already. Wide screens have a left rail instead of the bottom nav, so there only
- *  the safe area and 1rem matter. */
+ *  the frame's key bar, which carries its own safe area, or the guest table's bulk bar, and
+ *  above the on-screen keyboard: it covers the nav and the safe area, but not the key bar,
+ *  which sits on top of it already. Wide screens have a left rail instead of the bottom
+ *  nav, so there only the safe area and 1rem matter. */
 function dockBottom(nav: boolean, bar: number, area: VisibleArea): string {
   const kb = Math.max(0, window.innerHeight - area.top - area.height);
   if (bar > 0) return `calc(${(kb + bar).toFixed(2)}px + 8px)`;
@@ -129,7 +157,9 @@ const RAIL = "wide:left-[calc(var(--rail)+var(--sal))]";
  *  the pills stay under it, dimmed with the page behind. */
 export function Dock({ nav }: { nav: boolean }) {
   const tasks = useTrackedTasks();
-  const bar = useConsoleBarHeight();
+  const desk = useDesk();
+  const pills = desk ? visiblePills(tasks, MAX_PILLS) : tasks;
+  const bar = useBarInset();
   const area = useVisualViewport();
   const bottom = dockBottom(nav, bar, area);
   // How tall the toast stack is: the pill layer sits on top of it with the same 8px gap
@@ -150,7 +180,8 @@ export function Dock({ nav }: { nav: boolean }) {
         style={{ bottom: `calc(${bottom} + ${toastH}px + 8px)` }}
       >
         <ConnectionPill />
-        {tasks.map((t) => (
+        {pills.length < tasks.length && <MorePill hidden={tasks.filter((t) => !pills.includes(t))} />}
+        {pills.map((t) => (
           <TaskPill key={t.upid} task={t} />
         ))}
       </div>

@@ -1,6 +1,6 @@
 // The desktop layout of the in-browser demo with a mouse, against the static files of
 // site/demo: the guest table (sorting, "/" search, action dialog, row links), the sidebar's
-// host switcher, the icon rail below the breakpoint, the console without and with its key
+// host switcher, the icon rail below the breakpoint, Ctrl+K, actions on several guests, the console without and with its key
 // bar (and a phone, which keeps it), and no page overflow or page error on any screen.
 //
 //   pnpm build:demo && pnpm e2e:desktop
@@ -187,6 +187,104 @@ async function hosts() {
   await context.close();
 }
 
+// --- quick switcher -----------------------------------------------------------------------
+async function quickSwitcher() {
+  const { context, page } = await open();
+  const field = page.getByRole("combobox", { name: "Go to a guest or page" });
+  await page.goto(`${BASE}#/`);
+  await page.getByRole("link", { name: "Activity", exact: true }).waitFor();
+
+  await step(page, "quick switcher: Ctrl+K, a name and Enter open the guest", async () => {
+    await page.keyboard.press("Control+k");
+    await field.waitFor();
+    await page.keyboard.type("piho");
+    await expect("best match", () => page.getByRole("option", { selected: true }).innerText().then((t) => /pihole/.test(t)), true);
+    await page.screenshot({ path: join(OUT, "quick-switcher.png") });
+    await page.keyboard.press("Enter");
+    await page.waitForURL((u) => u.hash === "#/guests/lxc/110");
+    await field.waitFor({ state: "detached" });
+  });
+
+  await step(page, "quick switcher: Back returns to the screen it was opened on", async () => {
+    await page.goBack();
+    await page.waitForURL((u) => u.hash === "#/");
+    await expect("dialogs", () => dialog(page).count(), 0);
+  });
+
+  await step(page, "quick switcher: Escape closes it and nothing moves", async () => {
+    await page.keyboard.press("Control+k");
+    await field.waitFor();
+    await page.keyboard.press("Escape");
+    await field.waitFor({ state: "detached" });
+    await expect("hash", () => hash(page), "#/");
+  });
+
+  await step(page, "quick switcher: on a console Ctrl+K goes to the shell", async () => {
+    await page.goto(`${BASE}#/console/node`);
+    await terminalText(page, /Type help/);
+    await page.locator(".xterm-screen").click();
+    await page.keyboard.press("Control+k");
+    await page.waitForTimeout(500);
+    await expect("dialogs", () => dialog(page).count(), 0);
+  });
+  await context.close();
+}
+
+// --- several guests at once ---------------------------------------------------------------
+async function bulk() {
+  const { context, page } = await open();
+  const bar = page.getByRole("region", { name: "Bulk actions" });
+  const box = (name) => page.getByRole("checkbox", { name: `Select ${name}`, exact: true });
+  const all = page.getByRole("checkbox", { name: "Select all shown" });
+  const list = (title) => dialog(page).getByRole("list", { name: title });
+  await page.goto(`${BASE}#/guests`);
+  await guestRows(page).first().waitFor();
+
+  await step(page, "bulk: a checkbox selects without opening the guest, Escape clears", async () => {
+    await box("pihole").click();
+    await bar.getByText("1 selected").waitFor();
+    await expect("still on the list", () => hash(page).startsWith("#/guests/"), false);
+    await page.keyboard.press("Escape");
+    await bar.waitFor({ state: "detached" });
+  });
+
+  await step(page, "bulk: filtering a guest out drops it from the selection", async () => {
+    await box("pihole").click();
+    await box("devbox").click();
+    await bar.getByText("2 selected").waitFor();
+    await page.locator('input[aria-label="Search guests"]').fill("pihole");
+    await bar.getByText("1 selected").waitFor();
+    await page.locator('input[aria-label="Search guests"]').fill("");
+    await box("devbox").waitFor();
+    await expect("devbox selected again", () => box("devbox").isChecked(), false);
+  });
+
+  await step(page, "bulk: Shut down skips the protected guest and stops the other", async () => {
+    await box("devbox").click();
+    await bar.getByRole("button", { name: "Shut down" }).click();
+    await expect("acts on", () => list(/^Shut down \(1\)/).innerText().then((t) => /pihole/.test(t)), true);
+    await expect("skips", () => list(/^Skipped \(1\)/).innerText().then((t) => /devbox[\s\S]*protected/.test(t)), true);
+    await page.screenshot({ path: join(OUT, "bulk-shutdown.png") });
+    await dialog(page).getByRole("button", { name: "Shut down 1 guest" }).click();
+    await dialog(page).waitFor({ state: "detached" });
+    await guestRow(page, "pihole").getByText(/stopped/i).first().waitFor({ state: "attached", timeout: 20_000 });
+    await expect("devbox still running", () => guestRow(page, "devbox").getByText(/stopped/i).count(), 0);
+  });
+
+  await step(page, "bulk: Back up with a protected guest offers snapshot mode only", async () => {
+    if (await bar.count()) await page.keyboard.press("Escape");
+    await bar.waitFor({ state: "detached" });
+    await all.click();
+    await bar.getByRole("button", { name: "Back up" }).click();
+    const mode = (name) => dialog(page).getByRole("radio", { name: new RegExp(`^${name}`) });
+    await expect("snapshot", () => mode("Snapshot").isChecked(), true);
+    await expect("stop offered", () => mode("Stop").isEnabled(), false);
+    await expect("suspend offered", () => mode("Suspend").isEnabled(), false);
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  });
+  await context.close();
+}
+
 // --- console ------------------------------------------------------------------------------
 async function consoleWithMouse() {
   const { context, page } = await open();
@@ -289,7 +387,7 @@ async function screens(width) {
   await context.close();
 }
 
-await Promise.all([table(), hosts(), consoleWithMouse(), consoleOnPhone(), screens(1200), screens(1440)]);
+await Promise.all([table(), hosts(), quickSwitcher(), bulk(), consoleWithMouse(), consoleOnPhone(), screens(1200), screens(1440)]);
 check("no page or console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 
 await browser.close();

@@ -1,9 +1,10 @@
 import { Ellipsis, Lock, Plus, SearchX, ShieldCheck } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
 import { NewGuestSheet } from "../components/guest/NewGuestSheet.tsx";
 import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
+import { selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
 import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
 import { useLongPress } from "../lib/hooks.ts";
@@ -30,6 +31,10 @@ import {
 import { DEFAULT_DIR, GuestTable, type GuestSort, type SortDir } from "../components/guest/GuestTable.tsx";
 import { useDesk } from "../lib/media.ts";
 import { useTagStyle, type TagStyle } from "../lib/tag-colors.ts";
+
+// Desktop only, and only once something is selected.
+const BulkActions = lazy(() => import("../components/guest/BulkActions.tsx"));
+const NONE: ReadonlySet<string> = new Set();
 
 type Filter = "all" | "running" | "stopped" | "qemu" | "lxc";
 type Sort = GuestSort;
@@ -250,6 +255,29 @@ export default function GuestList() {
     return dir === DEFAULT_DIR[sort] ? list : list.reverse();
   }, [all, dq, f, tag, sort, dir, cluster]);
 
+  // Multi-select (desktop table). Whatever leaves the screen (filter, search, a guest that
+  // vanishes, a narrower window) leaves the selection too.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(NONE);
+  const order = useMemo(() => (desk ? shown.filter(selectable).map((g) => g.id) : []), [desk, shown]);
+  const selected = visibleSelection(picked, order);
+  if (selected !== picked) setPicked(selected);
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  const anchor = useRef<string | undefined>(undefined);
+  const onSelect = useCallback((id: string, checked: boolean, shift: boolean) => {
+    const from = anchor.current;
+    anchor.current = id;
+    setPicked((cur) => toggleSelection(cur, orderRef.current, id, checked, from, shift));
+  }, []);
+  const onSelectAll = useCallback((checked: boolean) => setPicked(new Set(checked ? orderRef.current : [])), []);
+  const clearSelection = useCallback(() => setPicked(NONE), []);
+  const keepSelected = useCallback((ids: string[]) => setPicked(new Set(ids)), []);
+  const selectedGuests = useMemo(() => shown.filter((g) => selected.has(g.id)), [shown, selected]);
+  const visibleIds = useMemo(() => new Set(order), [order]);
+  // Stays mounted after the first selection, so an open dialog survives the list changing.
+  const [bulk, setBulk] = useState(false);
+  if (!bulk && selected.size > 0) setBulk(true);
+
   const onMore = useCallback((id: string) => setSheetId(id), []);
   const sheetGuest = useMemo(() => all?.find((g) => g.id === sheetId), [all, sheetId]);
   const filtered = q !== "" || f !== "all" || tag !== "";
@@ -354,6 +382,9 @@ export default function GuestList() {
           onSort={(s) => setSort(s, true)}
           onMore={onMore}
           tagStyle={tagStyle}
+          selected={selected}
+          onSelect={onSelect}
+          onSelectAll={onSelectAll}
         />
       ) : (
         <Card pad="none" className="rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t">
@@ -361,6 +392,19 @@ export default function GuestList() {
             <GuestRow key={g.id} g={g} isProtected={protectedSet.has(g.vmid)} onMore={onMore} showNode={cluster} tagStyle={tagStyle} />
           ))}
         </Card>
+      )}
+      {desk && bulk && (
+        <Suspense fallback={null}>
+          <BulkActions
+            guests={all ?? []}
+            selected={selectedGuests}
+            visible={visibleIds}
+            me={me}
+            showNode={cluster}
+            onClear={clearSelection}
+            onDone={keepSelected}
+          />
+        </Suspense>
       )}
       <GuestActionSheet guest={sheetGuest} onClose={() => setSheetId(undefined)} />
       <NewGuestSheet open={creating} onClose={() => setCreating(false)} />

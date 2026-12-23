@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
-import { setConsoleBarHeight } from "./bar-inset.ts";
+import { setBarInset } from "./bar-inset.ts";
 import { StatusDot } from "../ui/index.ts";
 import { useVisualViewport } from "./useVisualViewport.ts";
 import type { VisibleArea } from "./useVisualViewport.ts";
@@ -41,13 +41,13 @@ export function ConsoleFrame({ title, detail, state, backTo, actions, bar, child
   useEffect(() => {
     const el = barRef.current;
     if (!el) return;
-    const report = () => setConsoleBarHeight(el.getBoundingClientRect().height);
+    const report = () => setBarInset(el.getBoundingClientRect().height);
     const ro = new ResizeObserver(report);
     ro.observe(el);
     report();
     return () => {
       ro.disconnect();
-      setConsoleBarHeight(0);
+      setBarInset(0);
     };
   }, [hasBar]);
 

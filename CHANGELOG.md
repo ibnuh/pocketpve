@@ -145,6 +145,9 @@ on your network holds the API token and serves an installable app.
 - A desktop layout from 1200 px: a labelled sidebar with the host menu, a sortable guest
   table, two-column detail screens, dialogs instead of sheets, "/" to search, and a console
   that uses the whole window. Phones and tablets keep their layout.
+- A quick switcher on Ctrl+K (Cmd+K on a Mac) for guests, storages, pages and hosts.
+- Several guests at once in the desktop table: start, shut down, reboot, stop or back up,
+  after a dialog that lists who is included and who is skipped and why.
 - On touch screens labels are not selectable, so a tap or long-press on Android does not
   select a word and open Chrome's Touch to Search bar; addresses, ids, commands, errors,
   notes and logs still are.
