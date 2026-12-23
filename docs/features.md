@@ -104,8 +104,33 @@ A job that includes a protected guest must use snapshot mode and keep its backup
 | Temperature history charts on the Metrics tab (sampled by PocketPVE every minute, kept a year) | `SSH_TARGET`, writable `DATA_DIR` to keep it across restarts |
 | Pending updates with changelogs | default token (`Sys.Modify`; not with `--strict`) |
 | Upgrade terminal (`apt-get dist-upgrade` in a terminal you watch) and the "reboot required" banner and alert (new kernel or updated libraries) | `SSH_TARGET` |
+| [Updates in containers](#updates-in-containers): pending packages per running Debian or Ubuntu container, check for updates, and update in a terminal with a snapshot first | `SSH_TARGET` as root; `VM.Snapshot` for the snapshot |
 | Network: interfaces, pending changes, stage safe edits and new bridges, apply or revert; the server refuses a change that would cut the host off its management address | default token (`Sys.Modify`; not with `--strict`) |
 | Reboot or shut down the host | `Sys.PowerMgmt` |
+
+### Updates in containers
+
+On the Node screen's Updates tab and on a container's own screen: for each running LXC
+container on the node behind `SSH_TARGET`, how many packages can be updated (security
+updates counted apart where apt says so), each with its old and new version, the packages
+held back, and "restart needed" when the container has `/run/reboot-required` (many
+containers never create it).
+
+- **Reading changes nothing in the container.** It is a simulated upgrade from the package
+  lists the container already has, shown with their age. **Check for updates** (per
+  container or all, three at a time) runs `apt-get update` first. Nothing is checked in the
+  background; results stay in memory until the server restarts.
+- **Update** offers a snapshot first (on by default) and waits for it; if it fails, the
+  update does not start. A container whose storage cannot snapshot needs you to confirm
+  going on without one (take a backup first). Then `apt-get dist-upgrade` runs in a terminal
+  you watch, one container at a time per host.
+- Keep the terminal open until it says it finished. Leaving it, the app lock or a lost
+  connection interrupts apt-get, which can leave packages half installed; repair with
+  `pct exec <id> -- dpkg --configure -a` in the host shell, or roll the snapshot back.
+- `PROTECTED_VMIDS` containers are only read. `READ_ONLY` refuses checking and updating.
+  Agent tokens reach none of this.
+- Only Debian and Ubuntu (apt); others show "Not supported". **Virtual machines are not
+  covered**: update them from inside.
 
 ## Clusters
 

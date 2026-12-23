@@ -65,6 +65,9 @@ on your network holds the API token and serves an installable app.
   pending updates with changelogs, the system journal, and host reboot and shutdown.
 - An upgrade terminal (`apt-get dist-upgrade` over SSH) and a reboot-required check after
   kernel or library updates.
+- Updates inside containers over SSH: pending and security updates per running Debian or
+  Ubuntu container, "Check for updates", and `apt-get dist-upgrade` in a terminal with a
+  snapshot first. Protected containers are only read.
 - Network changes: stage safe interface edits and new bridges, apply or revert pending
   changes; the server refuses changes that would cut a host off its management address.
 - Clusters: a node picker, node names on guests, a Cluster tab with quorum, HA and Ceph

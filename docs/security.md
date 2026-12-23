@@ -25,6 +25,15 @@ This page describes how PocketPVE protects that access and what it expects from 
   pruning backup, and read-only mode also refuses reads that make the node connect to an
   address from the request. Network changes that would cut a host off its management
   address are refused.
+- **Updates inside containers** (`SSH_TARGET`). Fixed `pct exec` commands as root on the
+  host; the only variable is a container id taken from the host's own list of running
+  containers, never text from the request. What a container prints is treated as untrusted:
+  capped, timed out, filtered and shown as text. It runs as root inside the container, so
+  apt's hooks there run as they would in its own shell. The update terminal is interactive:
+  whoever watches it answers apt, inside that container. Protected containers are only
+  read, read-only mode refuses checks and updates, and agent tokens reach none of it.
+  Leaving the terminal (or the app lock closing it) interrupts apt like the host upgrade
+  does; see [features](features.md#updates-in-containers).
 - **Agent tokens.** Shown once, stored as an HMAC (`DATA_DIR/agents.json`, mode 600), sent as
   `Authorization: Bearer` (exempt from the CSRF header). They go through every guard above,
   never reach consoles, shells, sign-in, security or token settings, and risky actions wait
