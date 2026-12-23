@@ -3,12 +3,15 @@ import { createBrowserRouter, createHashRouter } from "react-router";
 import type { RouteObject } from "react-router";
 import { AppShell, Splash } from "./components/AppShell.tsx";
 import { RouteError } from "./components/RouteError.tsx";
+import { loaderFor } from "./lib/early.ts";
+import type { PageLoader } from "./lib/early.ts";
 
 /** One lazily loaded page with its own error boundary.
  *  To add a screen: create web/src/pages/MyPage.tsx with a default export that renders
  *  <Page ...>, then add `page("my/path/:id", () => import("./pages/MyPage.tsx"))` below. */
-function page(path: string | undefined, load: () => Promise<{ default: ComponentType }>): RouteObject {
+function page(path: string | undefined, load: PageLoader): RouteObject {
   const common = {
+    handle: load, // for preloadPage
     lazy: async (): Promise<{ Component: ComponentType }> => {
       try {
         return { Component: (await load()).default };
@@ -32,7 +35,7 @@ function page(path: string | undefined, load: () => Promise<{ default: Component
 // The demo (a static site under any sub-path, no fallback route) keeps the route in the hash.
 const createRouter = import.meta.env.VITE_DEMO ? createHashRouter : createBrowserRouter;
 
-export const router = createRouter([
+const routes: RouteObject[] = [
   {
     // Auth gate + chrome (bottom nav, task pills, toasts). Hides the nav on /console.
     Component: AppShell,
@@ -61,4 +64,12 @@ export const router = createRouter([
       page("*", () => import("./pages/NotFound.tsx")),
     ],
   },
-]);
+];
+
+export const router = createRouter(routes);
+
+/** Fetches a screen's code ahead of the navigation. A failure is ignored: the navigation
+ *  itself loads again and handles it. */
+export function preloadPage(path: string): void {
+  void loaderFor(routes, path)?.().catch(() => {});
+}

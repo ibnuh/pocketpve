@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, app, decodePveChanges, hostScoped, pve } from "./api.ts";
+import { ApiError, GET_TIMEOUT_MS, app, decodePveChanges, hostScoped, pve, request, setLockedHandler, setUnauthorizedHandler } from "./api.ts";
 
 /** What the server does: base64 of the UTF-8 bytes. */
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -55,5 +55,90 @@ describe("ApiError.need", () => {
     const err = await app.post("security/passkeys/x/delete").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).need).toBe("verify");
+  });
+});
+
+/** A fetch that answers only as far as `send` says, and fails on abort as the real one does. */
+function stalledFetch(send: "nothing" | "headers") {
+  return vi.fn((_url: string, init?: RequestInit) => {
+    const aborted = () => new DOMException("aborted", "AbortError");
+    if (init?.signal?.aborted) return Promise.reject(aborted());
+    if (send === "nothing")
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(aborted())));
+    const body = new ReadableStream({
+      start: (c) => init?.signal?.addEventListener("abort", () => c.error(aborted())),
+    });
+    return Promise.resolve(new Response(body));
+  });
+}
+
+describe("GET time limit", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const settle = (p: Promise<unknown>) => p.then(() => "resolved", (e: unknown) => e);
+
+  it.each(["nothing", "headers"] as const)("turns a stall after %s into ApiError 0", async (send) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", stalledFetch(send));
+    const result = settle(app.get("alerts"));
+    await vi.advanceTimersByTimeAsync(GET_TIMEOUT_MS);
+    const err = (await result) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect([err.status, err.timedOut, err.message]).toEqual([0, true, "The PocketPVE server did not answer in time"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives the slow reads longer, and takes an override", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", stalledFetch("nothing"));
+    let backups = "waiting";
+    void settle(app.get("backups?days=2")).then(() => (backups = "done"));
+    const short = settle(app.get("alerts", undefined, { timeoutMs: 1000 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await short).toBeInstanceOf(ApiError);
+    await vi.advanceTimersByTimeAsync(GET_TIMEOUT_MS);
+    expect(backups).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(backups).toBe("done");
+  });
+
+  it("leaves a caller's abort an AbortError", async () => {
+    vi.stubGlobal("fetch", stalledFetch("headers"));
+    const controller = new AbortController();
+    const result = settle(app.get("alerts", controller.signal));
+    controller.abort();
+    expect((await result as Error).name).toBe("AbortError");
+    expect((await settle(app.get("alerts", controller.signal)) as Error).name).toBe("AbortError");
+  });
+
+  it.each(["POST", "PUT", "DELETE"])("never limits a %s", async (method) => {
+    vi.useFakeTimers();
+    const fetch = stalledFetch("nothing");
+    vi.stubGlobal("fetch", fetch);
+    void request(method, "/api/pve/nodes/n/qemu/1/status/stop", { timeoutMs: 1 });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetch.mock.calls[0]![1]!.signal).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("noAuthRedirect", () => {
+  const unauthorized = vi.fn();
+  const locked = vi.fn();
+  afterEach(() => {
+    setUnauthorizedHandler(() => {});
+    setLockedHandler(() => {});
+    vi.unstubAllGlobals();
+  });
+
+  it.each([401, 423])("keeps a %i from signing out or locking", async (status) => {
+    setUnauthorizedHandler(unauthorized);
+    setLockedHandler(locked);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+    await expect(app.get("overview", undefined, { noAuthRedirect: true })).rejects.toMatchObject({ status });
+    expect(unauthorized).not.toHaveBeenCalled();
+    expect(locked).not.toHaveBeenCalled();
   });
 });

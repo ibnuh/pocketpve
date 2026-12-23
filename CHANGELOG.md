@@ -157,6 +157,10 @@ on your network holds the API token and serves an installable app.
   when needed; screens poll only for what they show. On the server, hosts are read in
   parallel through a shared cache, and static files are revalidated with ETags and served
   compressed.
+- Opens on a bad link: when the server does not answer within 2.5 seconds the stored app is
+  shown, and a clear "did not answer" screen with Retry follows. The first screen's data is
+  asked for together with the session check, and the guest screens load ahead of the first
+  tap (not with the browser's data saver on).
 
 ### Install
 

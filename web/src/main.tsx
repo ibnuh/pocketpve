@@ -7,12 +7,14 @@ import "./lib/install.ts"; // captures the install prompt before anything else r
 import { registerServiceWorker } from "./lib/sw.ts";
 import { listenForNotificationClicks } from "./lib/alerts.ts";
 import "./lib/theme.ts";
-import { router } from "./router.tsx";
+import { preloadPage, router } from "./router.tsx";
+import { preloadOnPointerDown, startEarlyData } from "./lib/early.ts";
 import { preloadTimeChart } from "./components/ui/TimeChart.tsx";
 import "./styles.css";
 
-// The session check runs while the router loads the first screen's chunk.
+// The session check and the first screen's data load while the router loads its chunk.
 void prefetchMe();
+startEarlyData();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing");
@@ -33,4 +35,27 @@ const whenIdle = (fn: () => void) => ("requestIdleCallback" in window ? window.r
 // TimeChart.tsx itself is a small wrapper already in the main bundle (ui/index.ts); only
 // TimeChartImpl.tsx (uPlot) is a separate chunk.
 window.addEventListener("load", () => whenIdle(() => void preloadTimeChart()), { once: true });
+
+/** Runs `fn` once data is on screen and no request has moved for a moment. The `load` event is
+ *  too early for more code: over HTTP/1.1 it would take the connections the data needs. */
+function afterFirstData(fn: () => void): void {
+  const cache = queryClient.getQueryCache();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = cache.subscribe(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (queryClient.isFetching() || !cache.getAll().some((q) => q.queryKey[0] !== "me" && q.state.data !== undefined)) return;
+      stop();
+      whenIdle(fn);
+    }, 500);
+  });
+}
+
+// The two screens most often opened from Home, unless the user asked to save data.
+afterFirstData(() => {
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  preloadPage("/guests");
+  preloadPage("/guests/qemu/0");
+});
+preloadOnPointerDown(preloadPage);
 listenForNotificationClicks((url) => void router.navigate(url));

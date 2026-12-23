@@ -1,9 +1,10 @@
 /** Service worker registration (production builds only).
  *
- *  Update flow: navigations are network-first inside the worker, so a reload always gets
- *  the newest index.html. A changed sw.js is activated immediately (it only changes
- *  caching rules, never app code). A tab that is still running an old build and asks for
- *  a lazy chunk that no longer exists gets one automatic reload (see RouteError). */
+ *  Update flow: navigations are network-first inside the worker, so a reload gets the newest
+ *  index.html. When the server takes longer than the worker waits, the cached shell is shown
+ *  and the new one is stored for the next load. A changed sw.js is activated immediately (it
+ *  only changes caching rules, never app code). A tab that is still running an old build and
+ *  asks for a lazy chunk that no longer exists gets one automatic reload (see RouteError). */
 export function registerServiceWorker(): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   window.addEventListener("load", () => {
