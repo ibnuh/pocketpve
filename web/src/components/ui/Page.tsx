@@ -1,7 +1,9 @@
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Search } from "lucide-react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
+import { useDesk } from "../../lib/media.ts";
+import { openQuickSwitcher } from "../../lib/quick-open.ts";
 import { IconButton } from "./Button.tsx";
 
 export interface PageProps {
@@ -15,6 +17,9 @@ export interface PageProps {
   inSidebar?: boolean;
   /** Right side of the header: IconButtons. */
   actions?: ReactNode;
+  /** Show the quick-search / command palette button on mobile and tablet (< desk).
+   *  Defaults to true on top-level non-back, non-fill pages; pass false to opt out. */
+  quickSearch?: boolean;
   /** Sticky strip under the header (search, filter chips, tabs). */
   toolbar?: ReactNode;
   /** Wider content column for dashboards (two columns at >= 900 px). */
@@ -36,8 +41,11 @@ export interface PageProps {
  *  shell sets --page-sal to 0 where its side rail already clears the left inset. */
 const SAFE_X = "pl-[var(--page-sal,var(--sal))] pr-[var(--sar)]";
 
-export function Page({ title, subtitle, back, inSidebar, actions, toolbar, wide, desk, fill, flush, children }: PageProps) {
+export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, toolbar, wide, desk, fill, flush, children }: PageProps) {
   const navigate = useNavigate();
+  const isDesk = useDesk();
+  const showSearch = !isDesk && (quickSearch ?? (!back && !fill));
+  const hasRight = showSearch || !!actions;
   const column = cx(wide ? "max-w-wide" : "max-w-page", (wide || desk) && "desk:max-w-desk");
 
   const goBack = () => {
@@ -55,8 +63,18 @@ export function Page({ title, subtitle, back, inSidebar, actions, toolbar, wide,
             <h1 className="truncate text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
             {subtitle && <div className="truncate text-xs leading-tight text-fg-2">{subtitle}</div>}
           </div>
-          <div className="flex shrink-0 items-center">{actions}</div>
-          {!actions && <div className="w-3" />}
+          <div className="flex shrink-0 items-center">
+            {showSearch && (
+              <IconButton
+                label="Search or run command"
+                icon={<Search size={20} />}
+                onClick={openQuickSwitcher}
+                aria-haspopup="dialog"
+              />
+            )}
+            {actions}
+          </div>
+          {!hasRight && <div className="w-3" />}
         </div>
         {toolbar && <div className={cx("mx-auto desk:px-4", column)}>{toolbar}</div>}
       </header>

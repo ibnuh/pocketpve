@@ -4,14 +4,18 @@ import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
   DiskFields,
+  FormJumpStrip,
   FormSection,
+  HostHeadroom,
   MemoryStepper,
+  PresetStrip,
   ReviewSheet,
   VmidField,
   scrollToFirstError,
   useNewVmid,
   useNodeLimits,
 } from "../components/guest/CreateParts.tsx";
+import type { CreatePreset, JumpSection } from "../components/guest/CreateParts.tsx";
 import { OS_TYPES, VM_CPU, bridgesOf, diskSizeError, dnsNameError, needsTpm, roomiestStorage, storagesFor, vmBody, volumeFile } from "../components/guest/create.ts";
 import type { Bios, OsType } from "../components/guest/create.ts";
 import { formatMiB } from "../components/guest/resources.ts";
@@ -25,6 +29,21 @@ import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import { Button, Page, Segmented, Select, Switch, TextField } from "../components/ui/index.ts";
 
 const NO_ISO = "";
+
+interface VmPreset extends CreatePreset {
+  cores: number;
+  memory: number;
+  diskGiB: number;
+  ostype: OsType;
+  bios: Bios;
+}
+
+const VM_PRESETS: readonly VmPreset[] = [
+  { id: "minimal-linux", title: "Minimal Linux", spec: "1 core · 1 GiB · 16 GiB", note: "SeaBIOS", cores: 1, memory: 1024, diskGiB: 16, ostype: "l26", bios: "seabios" },
+  { id: "linux-server", title: "Linux Server", spec: "2 cores · 2 GiB · 32 GiB", note: "SeaBIOS", cores: 2, memory: 2048, diskGiB: 32, ostype: "l26", bios: "seabios" },
+  { id: "docker-app", title: "Docker / App", spec: "4 cores · 8 GiB · 64 GiB", note: "UEFI", cores: 4, memory: 8192, diskGiB: 64, ostype: "l26", bios: "ovmf" },
+  { id: "windows-11", title: "Windows 11", spec: "4 cores · 8 GiB · 64 GiB", note: "UEFI + TPM", cores: 4, memory: 8192, diskGiB: 64, ostype: "win11", bios: "ovmf" },
+];
 
 /**
  * New virtual machine: one scrolling form in sections with PVE's wizard defaults (q35,
@@ -93,6 +112,50 @@ export default function NewVm() {
   const tpm = needsTpm(form);
   const picked = diskStores.find((s) => s.storage === storage);
 
+  const clampCores = (c: number) => Math.max(1, Math.min(c, limits.cpus));
+  const clampMem = (m: number) => Math.max(128, Math.min(m, limits.memMiB));
+  const activePreset = VM_PRESETS.find(
+    (p) =>
+      cores === clampCores(p.cores) &&
+      memory === clampMem(p.memory) &&
+      diskGiB === p.diskGiB &&
+      ostype === p.ostype &&
+      bios === p.bios,
+  )?.id;
+  const applyPreset = (id: string) => {
+    const p = VM_PRESETS.find((x) => x.id === id);
+    if (!p) return;
+    setCores(clampCores(p.cores));
+    setMemory(clampMem(p.memory));
+    setDiskGiB(p.diskGiB);
+    setOstype(p.ostype);
+    setBios(p.bios);
+  };
+
+  const jumpSections: JumpSection[] = useMemo(
+    () => [
+      {
+        id: "vm-identity",
+        label: "Identity",
+        status: errors.vmid || errors.name ? (attempted || name || vmid.text ? "error" : "incomplete") : "ok",
+      },
+      { id: "vm-system", label: "System", status: "ok" },
+      { id: "vm-resources", label: "Resources", status: "ok" },
+      {
+        id: "vm-disk",
+        label: "Disk",
+        status: errors.storage || errors.disk ? (attempted ? "error" : "incomplete") : "ok",
+      },
+      {
+        id: "vm-network",
+        label: "Network",
+        status: errors.bridge ? (attempted ? "error" : "incomplete") : "ok",
+      },
+      { id: "vm-finish", label: "Finish", status: "ok" },
+    ],
+    [errors.vmid, errors.name, errors.storage, errors.disk, errors.bridge, attempted, name, vmid.text],
+  );
+
   const openReview = () => {
     setAttempted(true);
     if (invalid) scrollToFirstError();
@@ -100,14 +163,17 @@ export default function NewVm() {
   };
 
   return (
-    <Page back="/guests" title="New virtual machine" subtitle={node ? `on ${node}` : undefined}>
+    <Page back="/guests" title="New virtual machine" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
       {block && (
         <Notice tone="blocked" className="mb-4">
           {block}
         </Notice>
       )}
 
-      <FormSection title="Identity">
+      <PresetStrip presets={VM_PRESETS} activeId={activePreset} onSelect={applyPreset} />
+      <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} extraGiB={bios === "ovmf" ? 1 : 0} />
+
+      <FormSection id="vm-identity" title="Identity">
         <VmidField v={vmid} show={attempted} />
         <TextField
           label="Name (optional)"
@@ -121,7 +187,7 @@ export default function NewVm() {
         />
       </FormSection>
 
-      <FormSection title="System">
+      <FormSection id="vm-system" title="System">
         <Select
           label="Install media"
           value={iso}
@@ -163,12 +229,12 @@ export default function NewVm() {
         </p>
       </FormSection>
 
-      <FormSection title="Resources">
+      <FormSection id="vm-resources" title="Resources">
         <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
         <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} min={128} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
       </FormSection>
 
-      <FormSection title="Disk">
+      <FormSection id="vm-disk" title="Disk">
         <DiskFields
           storages={diskStores}
           storage={storage}
@@ -181,12 +247,12 @@ export default function NewVm() {
         />
       </FormSection>
 
-      <FormSection title="Network">
+      <FormSection id="vm-network" title="Network">
         <Select label="Bridge" value={bridge} onChange={setBridge} options={(bridges.length ? bridges : [bridge]).map((b) => ({ value: b, label: b }))} hint="VirtIO network card." />
         <Switch label="Firewall" description="Apply the VM's Proxmox firewall rules to this card." checked={firewall} onChange={setFirewall} />
       </FormSection>
 
-      <FormSection title="Finish">
+      <FormSection id="vm-finish" title="Finish">
         <Switch label="QEMU guest agent" description="Lets Proxmox see the VM's IP addresses and shut it down cleanly. Install qemu-guest-agent inside." checked={agent} onChange={setAgent} />
         <Switch label="Start after creating" description={iso ? "Boot from the install media right away." : "Boot the VM as soon as it is created."} checked={start} onChange={setStart} />
       </FormSection>

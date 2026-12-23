@@ -1,6 +1,6 @@
-import { Download, HardDrive, PackageOpen, TrendingUp, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, Download, HardDrive, PackageOpen, TrendingUp, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { TF_VALUES, TIMEFRAMES } from "../components/node/timeframes.ts";
 import { useUrlParam } from "../components/node/url.ts";
 import { ContentBrowser } from "../components/storage/ContentBrowser.tsx";
@@ -11,13 +11,27 @@ import { StorageBackups } from "../components/backup/StorageBackups.tsx";
 import { downloadContents } from "../lib/downloads.ts";
 import { findForecast, forecastLevel, forecastSentence, usageChart, useStorageForecasts } from "../lib/forecast.ts";
 import type { StorageForecast } from "../lib/forecast.ts";
-import { formatBytes, formatBytesPair, ratio } from "../lib/format.ts";
+import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
 import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
 import type { RrdTimeframe } from "../lib/queries.ts";
 import { downsample } from "../lib/node-queries.ts";
 import type { RrdRow } from "../lib/node-queries.ts";
 import { useNodeStorages, useStorageRrd } from "../lib/storage-queries.ts";
-import { Button, Card, EmptyState, ErrorState, Page, MeterRow, Section, Segmented, Skeleton, TimeChart } from "../components/ui/index.ts";
+import {
+  BottomSheet,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  MeterRow,
+  Page,
+  Section,
+  Segmented,
+  SheetAction,
+  Skeleton,
+  TimeChart,
+  type CardTone,
+} from "../components/ui/index.ts";
 
 const SERIES = [
   { label: "Used", color: 1 as const, fill: true },
@@ -32,6 +46,7 @@ const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "sho
 function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading: boolean }) {
   if (!f && loading) return <Skeleton className="h-[76px] rounded-card" />;
   const level = forecastLevel(f);
+  const cardTone: CardTone = level === "crit" ? "err" : level === "warn" ? "warn" : "default";
   const tone = level === "crit" ? "text-err" : level === "warn" ? "text-warn" : "text-fg";
   const when =
     f?.trend === "growing" && f.full100At !== null && (f.daysTo100 ?? 0) > 0
@@ -44,7 +59,7 @@ function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading:
       ? `trend of the last ${Math.max(1, Math.round(Math.min(f.spanDays, 30)))} days, updated hourly`
       : "The forecast needs about a week of usage history";
   return (
-    <Card>
+    <Card tone={cardTone}>
       <div className={`flex items-start gap-2 text-15 font-semibold leading-snug ${tone}`}>
         {level === "normal" ? (
           <TrendingUp size={18} className="mt-0.5 shrink-0 text-fg-2" aria-hidden />
@@ -92,19 +107,57 @@ function UsageHistory({ node, storage, forecast }: { node: string; storage: stri
 
 export default function StorageDetail() {
   const { storage = "" } = useParams();
+  const navigate = useNavigate();
   const node = useNodeName();
   const list = useNodeStorages(node);
-  const st = list.data?.find((s) => s.storage === storage);
+  const storages = list.data ?? [];
+  const canSwitch = storages.length > 1;
+  const st = storages.find((s) => s.storage === storage);
   const offline = !!st && (st.enabled === 0 || st.active === 0);
   const me = useSession();
   const [downloading, setDownloading] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const downloadable = st && !offline ? downloadContents(st) : [];
   const block = mutationBlock(me);
   const forecasts = useStorageForecasts();
   const forecast = findForecast(forecasts.data, node, storage);
+  const titleText = storage || "Storage";
 
   return (
-    <Page desk back="/storage" title={storage || "Storage"} subtitle={st ? `${st.type ?? "storage"} on ${node}` : undefined}>
+    <Page
+      desk
+      back="/storage"
+      title={
+        canSwitch ? (
+          <button
+            type="button"
+            onClick={() => setSwitching(true)}
+            aria-label={`${titleText}. Switch storage`}
+            aria-haspopup="dialog"
+            className="pressable relative -my-1 inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-control py-1 text-left before:absolute before:-inset-x-1 before:-inset-y-2"
+          >
+            <span className="truncate">{titleText}</span>
+            <ChevronDown size={18} strokeWidth={2.5} className="-ml-0.5 shrink-0 text-fg-2" aria-hidden />
+          </button>
+        ) : (
+          titleText
+        )
+      }
+      subtitle={
+        st ? (
+          <>
+            {st.type ?? "storage"} on{" "}
+            {node ? (
+              <Link to="/node" className="font-medium text-accent hover:underline">
+                {node}
+              </Link>
+            ) : (
+              "node"
+            )}
+          </>
+        ) : undefined
+      }
+    >
       {!list.data ? (
         list.isError ? (
           <ErrorState error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
@@ -178,6 +231,37 @@ export default function StorageDetail() {
           storage={st.storage}
           content={downloadable.includes("iso") ? "iso" : downloadable[0]}
         />
+      )}
+      {canSwitch && (
+        <BottomSheet
+          pad="none"
+          open={switching}
+          onClose={() => setSwitching(false)}
+          title="Switch storage"
+          subtitle={node ? `${storages.length} storages on ${node}` : `${storages.length} storages`}
+        >
+          {storages.map((item) => {
+            const itemOffline = item.enabled === 0 || item.active === 0;
+            const itemUsed = itemOffline ? undefined : (item.used_fraction ?? ratio(item.used, item.total));
+            const itemStatus = item.enabled === 0 ? "disabled" : item.active === 0 ? "offline" : `${formatPercent(itemUsed, 0)} used · ${formatBytes(item.avail)} free`;
+            const detail = [item.type ?? "storage", itemStatus].filter(Boolean).join(" · ");
+            return (
+              <SheetAction
+                key={item.storage}
+                icon={<HardDrive size={18} aria-hidden />}
+                label={item.storage}
+                description={<span className="num">{detail}</span>}
+                trailing={item.storage === storage ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
+                onClick={() => {
+                  setSwitching(false);
+                  if (item.storage !== storage) {
+                    void navigate(`/storage/${encodeURIComponent(item.storage)}`, { replace: true });
+                  }
+                }}
+              />
+            );
+          })}
+        </BottomSheet>
       )}
       <DockSpacer />
     </Page>

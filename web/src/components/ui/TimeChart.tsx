@@ -30,6 +30,10 @@ export interface TimeChartProps {
   height?: number;
   /** Accessible summary, e.g. "CPU usage, last hour". */
   label: string;
+  /** Shared key to synchronize crosshairs across multiple charts. */
+  syncKey?: string;
+  /** Show compact avg/peak summary stats when idle (default true). */
+  showSummary?: boolean;
   className?: string;
 }
 
@@ -48,9 +52,10 @@ export const preloadTimeChart = (): Promise<unknown> => load().catch(() => undef
 
 /** Time-series line chart (uPlot, loaded on demand). Responsive, theme-aware, with a
  *  touch crosshair; the legend above the plot shows the values under the finger, or the
- *  latest sample when idle. */
+ *  latest sample and summary stats when idle. */
 export function TimeChart(props: TimeChartProps) {
-  const h = (props.height ?? 180) + 28;
+  const showSummary = props.showSummary ?? true;
+  const h = (props.height ?? 180) + (showSummary ? 46 : 28);
   return (
     <div style={{ minHeight: h }} className={props.className}>
       {Loaded ? (

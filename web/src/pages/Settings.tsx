@@ -1,5 +1,6 @@
 import { CircleCheck, Download, Ellipsis, History, LogOut, RefreshCw, Share, SquarePlus } from "lucide-react";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { app } from "../lib/api.ts";
 import { clearSession, useSession } from "../lib/queries.ts";
 import { promptInstall, useInstallState } from "../lib/install.ts";
@@ -8,7 +9,8 @@ import { NotificationSettings } from "../components/settings/Notifications.tsx";
 import { AppearanceSettings } from "../components/settings/Appearance.tsx";
 import { toast } from "../lib/toast.ts";
 import { HostList } from "../components/HostSwitcher.tsx";
-import { Button, Card, KeyValue, ListRow, Page, Section, StatusBadge } from "../components/ui/index.ts";
+import { Button, Card, KeyValue, ListRow, Page, Section, StatusBadge, Tabs } from "../components/ui/index.ts";
+import type { TabItem } from "../components/ui/index.ts";
 import { TerminalSettings } from "../components/settings/TerminalSettings.tsx";
 import { SecuritySettings } from "../components/settings/Security.tsx";
 import { AgentSettings } from "../components/settings/Agents.tsx";
@@ -16,6 +18,25 @@ import { AgentSettings } from "../components/settings/Agents.tsx";
 // Demo build only: what the demo is, and its reset.
 const demoUi = import.meta.env.VITE_DEMO ? () => import("../demo/ui.tsx") : null;
 const DemoSettings = demoUi ? lazy(() => demoUi().then((m) => ({ default: m.DemoSettings }))) : null;
+
+const SECTIONS = ["general", "notifications", "security", "connection"] as const;
+type SettingsSection = (typeof SECTIONS)[number];
+
+const SECTION_TABS: TabItem<SettingsSection>[] = [
+  { value: "general", label: "General" },
+  { value: "notifications", label: "Notifications" },
+  { value: "security", label: "Security" },
+  { value: "connection", label: "Connection" },
+];
+
+const HASH_TO_SECTION: Record<string, SettingsSection> = {
+  notifications: "notifications",
+  appearance: "general",
+  security: "security",
+  agents: "security",
+  terminal: "connection",
+  connection: "connection",
+};
 
 function Step({ n, children }: { n: number; children: React.ReactNode }) {
   return (
@@ -114,8 +135,50 @@ function InstallApp() {
 
 export default function Settings() {
   const me = useSession();
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
   const [checking, setChecking] = useState(false);
+
+  const rawSection = params.get("section");
+  const validParam = rawSection && (SECTIONS as readonly string[]).includes(rawSection) ? (rawSection as SettingsSection) : undefined;
+  const rawHash = location.hash || (import.meta.env.VITE_DEMO ? "" : window.location.hash);
+  const hashTarget = rawHash.replace(/^#/, "");
+  const hashSection = hashTarget ? HASH_TO_SECTION[hashTarget] : undefined;
+  const section: SettingsSection = validParam ?? hashSection ?? "general";
+
+  const setSection = useCallback(
+    (next: SettingsSection) => {
+      if (next === section && !location.hash) return;
+      const p = new URLSearchParams(params);
+      if (next === "general") p.delete("section");
+      else p.set("section", next);
+      const search = p.toString();
+      void navigate({ pathname: location.pathname, search: search ? `?${search}` : "", hash: "" }, { replace: true, preventScrollReset: true });
+      window.scrollTo(0, 0);
+    },
+    [location.hash, location.pathname, navigate, params, section],
+  );
+
+  // Legacy hash links (e.g. /settings#notifications, #security, #appearance, #terminal, #agents):
+  // align ?section= if needed and scroll smoothly to the target anchor once mounted.
+  useEffect(() => {
+    if (!hashTarget) return;
+    const mapped = HASH_TO_SECTION[hashTarget];
+    if (mapped && validParam && validParam !== mapped) {
+      const p = new URLSearchParams(params);
+      if (mapped === "general") p.delete("section");
+      else p.set("section", mapped);
+      setParams(p, { replace: true, preventScrollReset: true });
+    }
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(hashTarget)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+    // Only react when the URL hash itself changes so manual tab switches are never overridden.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hashTarget]);
 
   const signOut = async () => {
     setSigningOut(true);
@@ -136,105 +199,132 @@ export default function Settings() {
   };
 
   return (
-    <Page title="Settings" back="/" inSidebar>
-      {DemoSettings && (
-        <Suspense fallback={null}>
-          <DemoSettings />
-        </Suspense>
-      )}
+    <Page
+      title="Settings"
+      back="/"
+      inSidebar
+      toolbar={<Tabs label="Settings sections" items={SECTION_TABS} value={section} onChange={setSection} />}
+    >
+      {section === "general" && (
+        <>
+          {DemoSettings && (
+            <Suspense fallback={null}>
+              <DemoSettings />
+            </Suspense>
+          )}
 
-      <InstallApp />
+          <InstallApp />
 
-      <NotificationSettings />
-
-      <AppearanceSettings />
-
-      {((me?.hosts?.length ?? 0) > 1 || me?.hosts?.some((h) => h.features.wol)) && (
-        <Section title={(me?.hosts?.length ?? 0) > 1 ? "Proxmox host" : "Wake-on-LAN"}>
-          <HostList />
-        </Section>
-      )}
-
-      <Section title="Connection">
-        <Card pad="none">
-          <KeyValue
-            items={[
-              { label: "Proxmox URL", value: me?.pve.url, mono: true, wrap: true },
-              { label: "API token", value: me?.pve.tokenId, mono: true, wrap: true },
-              { label: "Node", value: me?.node, mono: true },
-              {
-                label: "Mode",
-                value: me?.readOnly ? (
-                  <StatusBadge tone="warn" label="read-only" />
-                ) : (
-                  <StatusBadge tone="ok" label="read / write" />
-                ),
-              },
-              {
-                label: "Protected guests",
-                value: me?.protectedVmids.length ? me.protectedVmids.join(", ") : "none",
-                mono: true,
-                wrap: true,
-              },
-              { label: "Host sensors", value: me?.features.sensors ? "enabled" : "not configured" },
-            ]}
-          />
-        </Card>
-        <p className="mt-2 px-1 text-xs leading-relaxed text-fg-3">
-          Protected guests and read-only mode are enforced by the server (PROTECTED_VMIDS, READ_ONLY) and cannot be
-          changed from the app.
-        </p>
-      </Section>
-
-      <TerminalSettings />
-
-      {import.meta.env.VITE_DEMO ? (
-        <Section title="Security">
-          <Card>
-            <p className="text-sm leading-relaxed text-fg-2">
-              Passkeys, two-factor codes (TOTP), single sign-on (OIDC) and the app lock are not available in the demo: they
-              need a real PocketPVE server.
-            </p>
-          </Card>
-        </Section>
-      ) : (
-        <SecuritySettings />
-      )}
-
-      <AgentSettings />
-
-      <Section title="Activity">
-        <Card pad="none">
-          <ListRow
-            leading={<History size={20} className="text-fg-2" aria-hidden />}
-            title="Activity log"
-            subtitle="What was done through PocketPVE, and when"
-            chevron
-            to="/activity"
-          />
-        </Card>
-      </Section>
-
-      <Section title="App">
-        <Card pad="none">
-          <KeyValue items={[{ label: "Version", value: __APP_VERSION__, mono: true }]} />
-          <div className="p-3">
-            <Button full onClick={() => void update()} loading={checking} icon={<RefreshCw size={16} aria-hidden />}>
-              Check for update
-            </Button>
+          <div id="appearance" className="scroll-mt-28">
+            <AppearanceSettings />
           </div>
-        </Card>
-      </Section>
 
-      <Button
-        variant="danger-soft"
-        full
-        onClick={() => void signOut()}
-        loading={signingOut}
-        icon={<LogOut size={18} aria-hidden />}
-      >
-        Sign out
-      </Button>
+          {((me?.hosts?.length ?? 0) > 1 || me?.hosts?.some((h) => h.features.wol)) && (
+            <Section title={(me?.hosts?.length ?? 0) > 1 ? "Proxmox host" : "Wake-on-LAN"}>
+              <HostList />
+            </Section>
+          )}
+
+          <Section title="App">
+            <Card pad="none">
+              <KeyValue items={[{ label: "Version", value: __APP_VERSION__, mono: true }]} />
+              <div className="p-3">
+                <Button full onClick={() => void update()} loading={checking} icon={<RefreshCw size={16} aria-hidden />}>
+                  Check for update
+                </Button>
+              </div>
+            </Card>
+          </Section>
+
+          <Button
+            variant="danger-soft"
+            full
+            onClick={() => void signOut()}
+            loading={signingOut}
+            icon={<LogOut size={18} aria-hidden />}
+          >
+            Sign out
+          </Button>
+        </>
+      )}
+
+      {section === "notifications" && <NotificationSettings />}
+
+      {section === "security" && (
+        <>
+          <div id="security" className="scroll-mt-28">
+            {import.meta.env.VITE_DEMO ? (
+              <Section title="Security">
+                <Card>
+                  <p className="text-sm leading-relaxed text-fg-2">
+                    Passkeys, two-factor codes (TOTP), single sign-on (OIDC) and the app lock are not available in the demo: they
+                    need a real PocketPVE server.
+                  </p>
+                </Card>
+              </Section>
+            ) : (
+              <SecuritySettings />
+            )}
+          </div>
+
+          <div id="agents" className="scroll-mt-28">
+            <AgentSettings />
+          </div>
+
+          <Section title="Activity">
+            <Card pad="none">
+              <ListRow
+                leading={<History size={20} className="text-fg-2" aria-hidden />}
+                title="Activity log"
+                subtitle="What was done through PocketPVE, and when"
+                chevron
+                to="/activity"
+              />
+            </Card>
+          </Section>
+        </>
+      )}
+
+      {section === "connection" && (
+        <>
+          <div id="connection" className="scroll-mt-28">
+            <Section title="Connection">
+              <Card pad="none">
+                <KeyValue
+                  items={[
+                    { label: "Proxmox URL", value: me?.pve.url, mono: true, wrap: true },
+                    { label: "API token", value: me?.pve.tokenId, mono: true, wrap: true },
+                    { label: "Node", value: me?.node, mono: true },
+                    {
+                      label: "Mode",
+                      value: me?.readOnly ? (
+                        <StatusBadge tone="warn" label="read-only" />
+                      ) : (
+                        <StatusBadge tone="ok" label="read / write" />
+                      ),
+                    },
+                    {
+                      label: "Protected guests",
+                      value: me?.protectedVmids.length ? me.protectedVmids.join(", ") : "none",
+                      mono: true,
+                      wrap: true,
+                    },
+                    { label: "Host sensors", value: me?.features.sensors ? "enabled" : "not configured" },
+                  ]}
+                />
+              </Card>
+              <p className="mt-2 px-1 text-xs leading-relaxed text-fg-3">
+                Protected guests and read-only mode are enforced by the server (PROTECTED_VMIDS, READ_ONLY) and cannot be
+                changed from the app.
+              </p>
+            </Section>
+          </div>
+
+          <div id="terminal" className="scroll-mt-28">
+            <TerminalSettings />
+          </div>
+        </>
+      )}
     </Page>
   );
 }

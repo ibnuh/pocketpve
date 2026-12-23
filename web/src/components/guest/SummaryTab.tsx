@@ -2,9 +2,9 @@ import { ArrowDown, ArrowUp, Copy, Cpu, HardDrive, MemoryStick, Repeat } from "l
 import { useMemo, useRef, useState } from "react";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatRate, formatUptime, rate, ratio } from "../../lib/format.ts";
-import { useGuestConfig, useGuestInterfaces, useGuestStatus } from "../../lib/guest-queries.ts";
+import { useGuestConfig, useGuestInterfaces, useGuestRrd, useGuestStatus } from "../../lib/guest-queries.ts";
 import type { GuestStatus } from "../../lib/guest-queries.ts";
-import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
+import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
 import { Card, ErrorState, KeyValue, Markdown, Meter, Section, Skeleton, Sparkline, Stat, TapWord, usageLevel } from "../ui/index.ts";
 import { useDesk } from "../../lib/media.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
@@ -39,13 +39,13 @@ function useSamples(status: GuestStatus | undefined, updatedAt: number): Sample[
 
 function Rates({ down, up, downLabel, upLabel }: { down: number | undefined; up: number | undefined; downLabel: string; upLabel: string }) {
   return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-x-3">
-      <span className="inline-flex items-center gap-1">
-        <ArrowDown size={13} className="text-fg-3" aria-label={downLabel} />
+    <span className="inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-0.5">
+      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+        <ArrowDown size={13} className="shrink-0 text-fg-3" aria-label={downLabel} />
         {formatRate(down)}
       </span>
-      <span className="inline-flex items-center gap-1">
-        <ArrowUp size={13} className="text-fg-3" aria-label={upLabel} />
+      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+        <ArrowUp size={13} className="shrink-0 text-fg-3" aria-label={upLabel} />
         {formatRate(up)}
       </span>
     </span>
@@ -114,7 +114,13 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const cur = samples[samples.length - 1];
   const r = (k: "netin" | "netout" | "diskread" | "diskwrite") =>
     rate(prev && { t: prev.t, value: prev[k] }, cur && { t: cur.t, value: cur[k] });
-  const cpuTrend = samples.map((x) => x.cpu);
+  const rrdQ = useGuestRrd(running ? gref : undefined, "hour");
+  const rrdCpu = useMemo(() => {
+    const pts = (rrdQ.data ?? []).map((p) => p.cpu);
+    while (pts.length > 0 && pts[pts.length - 1] === undefined) pts.pop();
+    return pts;
+  }, [rrdQ.data]);
+  const liveCpuSamples = samples.map((x) => x.cpu);
 
   const hasAgent = g.type === "qemu" && (agentEnabled(cfg?.agent) || s?.agent === 1);
   const wantIps = running && !paused && (g.type === "lxc" || hasAgent);
@@ -130,9 +136,11 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
 
   const cpus = s?.cpus ?? g.maxcpu;
   const cpu = s?.cpu ?? g.cpu;
+  const cpuTrend = rrdCpu.length > 0 ? [...rrdCpu, cpu] : liveCpuSamples;
   const mem = ratio(s?.mem ?? g.mem, s?.maxmem ?? g.maxmem);
   const disk = ratio(s?.disk, s?.maxdisk);
   const swap = ratio(s?.swap, s?.maxswap);
+  const metricsHref = `${guestPath(g)}?tab=metrics`;
 
   const controls = (
     <>
@@ -165,8 +173,14 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
               unit="%"
               level={usageLevel(cpu, 0.8, 0.95)}
               sub={cpus ? `of ${cpus} ${cpus === 1 ? "core" : "cores"}` : undefined}
+              to={metricsHref}
             >
-              <Sparkline data={cpuTrend} floor={0.25} label="CPU usage since this screen opened" />
+              <Sparkline
+                data={cpuTrend}
+                floor={0.25}
+                level={usageLevel(cpu, 0.8, 0.95)}
+                label="CPU usage over the last hour"
+              />
             </Stat>
             <Stat
               label="Memory"
@@ -175,6 +189,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
               unit="%"
               level={usageLevel(mem, 0.85, 0.95)}
               sub={formatBytesPair(s.mem, s.maxmem)}
+              to={metricsHref}
             >
               <div className="flex h-7 items-end">
                 <Meter value={mem} label="Memory" warnAt={0.85} critAt={0.95} size="md" />
@@ -189,6 +204,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
                   unit="%"
                   level={usageLevel(disk, 0.8, 0.92)}
                   sub={formatBytesPair(s.disk, s.maxdisk)}
+                  to={metricsHref}
                 >
                   <div className="flex h-3 items-end">
                     <Meter value={disk} label="Root disk" warnAt={0.8} critAt={0.92} size="md" />
@@ -201,6 +217,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
                   unit={swap === undefined ? undefined : "%"}
                   level={usageLevel(swap, 0.5, 0.9)}
                   sub={s.maxswap ? formatBytesPair(s.swap, s.maxswap) : "no swap"}
+                  to={metricsHref}
                 >
                   <div className="flex h-3 items-end">
                     <Meter value={swap} label="Swap" warnAt={0.5} size="md" />
@@ -213,8 +230,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
             <KeyValue
               items={[
                 { label: "Uptime", value: formatUptime(s.uptime) },
-                { label: "Network", value: <Rates down={r("netin")} up={r("netout")} downLabel="in" upLabel="out" /> },
-                { label: "Disk IO", value: <Rates down={r("diskread")} up={r("diskwrite")} downLabel="read" upLabel="write" /> },
+                { label: "Network", value: <Rates down={r("netin")} up={r("netout")} downLabel="in" upLabel="out" />, wrap: true },
+                { label: "Disk IO", value: <Rates down={r("diskread")} up={r("diskwrite")} downLabel="read" upLabel="write" />, wrap: true },
                 g.type === "qemu" && s.memhost !== undefined && { label: "Host memory", value: formatBytes(s.memhost) },
                 pressureText(s.pressurecpusome, s.pressurecpufull) !== undefined && {
                   label: "CPU pressure",

@@ -14,7 +14,7 @@ import { useUrlParam } from "../components/node/url.ts";
 import { useAptUpdates } from "../lib/node-queries.ts";
 import { useSelectedNode } from "../lib/cluster-queries.ts";
 import { nodeHeadline, useNodeStatus, useResources } from "../lib/queries.ts";
-import { ErrorState, Page, Skeleton, StatusDot, Tabs } from "../components/ui/index.ts";
+import { Card, ErrorState, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
 import type { TabItem } from "../components/ui/index.ts";
 
 const TABS = ["overview", "metrics", "services", "disks", "network", "firewall", "updates", "logs", "cluster"] as const;
@@ -39,7 +39,38 @@ function NoNodeYet() {
   return resources.isError ? (
     <ErrorState error={resources.error} onRetry={() => void resources.refetch()} retrying={resources.isFetching} />
   ) : (
-    <Skeleton className="h-64 rounded-card" />
+    <div className="grid grid-cols-1 items-start gap-5 desk:grid-cols-2 desk:gap-6">
+      <div className="space-y-5">
+        <div>
+          <Skeleton className="mb-2 ml-1 h-3 w-12" />
+          <Card pad="none">
+            <div className="space-y-5 p-4">
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} className="h-10 w-full" />
+              ))}
+            </div>
+          </Card>
+        </div>
+      </div>
+      <div className="space-y-5">
+        <div>
+          <Skeleton className="mb-2 ml-1 h-3 w-16" />
+          <Card pad="none">
+            <SkeletonRows count={5} />
+          </Card>
+        </div>
+        <div>
+          <Skeleton className="mb-2 ml-1 h-3 w-14" />
+          <Card>
+            <Skeleton className="h-touch w-full rounded-control" />
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <Skeleton className="h-touch w-full rounded-control" />
+              <Skeleton className="h-touch w-full rounded-control" />
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
   );
 }
 

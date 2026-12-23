@@ -1,6 +1,6 @@
-import { Copy, Ellipsis, Lock, SearchX, ShieldCheck } from "lucide-react";
+import { Copy, Ellipsis, Lock, SearchX, Server, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { FavouriteButton } from "../components/FavouriteStar.tsx";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
 import { BackupsTab } from "../components/guest/BackupsTab.tsx";
@@ -11,7 +11,8 @@ import { MetricsTab, TIMEFRAMES } from "../components/guest/MetricsTab.tsx";
 import { SnapshotsTab } from "../components/guest/SnapshotsTab.tsx";
 import { SummaryTab } from "../components/guest/SummaryTab.tsx";
 import { TasksTab } from "../components/guest/TasksTab.tsx";
-import { haTone } from "../lib/cluster.ts";
+import { haTone, nodeQuery } from "../lib/cluster.ts";
+import { useLocalNode } from "../lib/cluster-queries.ts";
 import { formatUptime } from "../lib/format.ts";
 import { useGuestSnapshots, useGuestStatus } from "../lib/guest-queries.ts";
 import type { GuestRef } from "../lib/guest-queries.ts";
@@ -19,7 +20,7 @@ import { GUEST_KIND, guestName, isRunning, parseTags } from "../lib/guests.ts";
 import type { GuestResource, GuestType } from "../lib/pve-types.ts";
 import { mutationBlock, useGuest, useGuests, useSession } from "../lib/queries.ts";
 import type { RrdTimeframe } from "../lib/queries.ts";
-import { Button, Card, EmptyState, ErrorState, IconButton, Page, SkeletonRows, StatusBadge, StatusDot, Tabs, TagList } from "../components/ui/index.ts";
+import { Button, Card, EmptyState, ErrorState, IconButton, Page, Skeleton, SkeletonRows, StatusBadge, StatusDot, Tabs, TagList } from "../components/ui/index.ts";
 import { useTagStyle } from "../lib/tag-colors.ts";
 
 type Tab = "summary" | "metrics" | "config" | "firewall" | "snapshots" | "backups" | "tasks";
@@ -36,19 +37,23 @@ const isTab = (v: string | null): v is Tab => TABS.some((t) => t.value === v);
 const isTimeframe = (v: string | null): v is RrdTimeframe => TIMEFRAMES.some((t) => t.value === v);
 const isGuestType = (v: string | undefined): v is GuestType => v === "qemu" || v === "lxc";
 
-/** Status, protection, lock and tags: the identity strip shown above every tab. */
-function Badges({ g, status, isProtected }: { g: GuestResource; status: string; isProtected: boolean }) {
+/** Concise inline metadata bar: clickable node jump, template/lock/HA badges, and tags.
+ *  Status and protection already live in the header so nothing is repeated here. */
+function MetadataBar({ g }: { g: GuestResource }) {
+  const local = useLocalNode();
   const tags = parseTags(g.tags);
   const tagStyle = useTagStyle();
+  const nodeHref = `/node${nodeQuery(g.node, local)}`;
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-      {g.template ? <StatusBadge tone="accent" label="Template" /> : <StatusBadge status={status} />}
-      {isProtected && (
-        <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-accent-soft px-2 text-xs font-medium text-accent">
-          <ShieldCheck size={13} aria-hidden />
-          protected
-        </span>
-      )}
+      <Link
+        to={nodeHref}
+        className="pressable relative inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 font-mono text-xs text-fg-2 hover:border-line-strong hover:text-fg before:absolute before:-inset-y-2 before:inset-x-0"
+      >
+        <Server size={12} className="shrink-0 text-fg-3" aria-hidden />
+        <span>{g.node}</span>
+      </Link>
+      {!!g.template && <StatusBadge tone="accent" label="Template" />}
       {g.lock && (
         <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-warn-soft px-2 text-xs font-medium text-warn">
           <Lock size={12} aria-hidden />
@@ -56,7 +61,37 @@ function Badges({ g, status, isProtected }: { g: GuestResource; status: string; 
         </span>
       )}
       {g.hastate && <StatusBadge tone={haTone(g.hastate)} label={`HA ${g.hastate}`} />}
-      <TagList tags={tags} tagStyle={tagStyle} inline />
+      {tags.length > 0 && <TagList tags={tags} tagStyle={tagStyle} inline />}
+    </div>
+  );
+}
+
+/** Layout-matched loading placeholder: metadata pill, action bar, 2x2 stat grid, and details card. */
+function GuestDetailSkeleton() {
+  return (
+    <div>
+      <Skeleton className="mb-4 h-6 w-28 rounded-full" />
+      <div className="space-y-5 desk:grid desk:grid-cols-[minmax(0,1fr)_23rem] desk:items-start desk:gap-x-6 desk:space-y-0">
+        <div className="space-y-2.5 desk:order-2">
+          <Skeleton className="h-13 w-full rounded-control" />
+          <div className="grid grid-cols-3 gap-2">
+            <Skeleton className="h-14 rounded-control" />
+            <Skeleton className="h-14 rounded-control" />
+            <Skeleton className="h-14 rounded-control" />
+          </div>
+        </div>
+        <div className="space-y-5 desk:order-1">
+          <div className="grid grid-cols-2 gap-2.5">
+            <Skeleton className="h-[116px] rounded-card" />
+            <Skeleton className="h-[116px] rounded-card" />
+            <Skeleton className="h-[116px] rounded-card" />
+            <Skeleton className="h-[116px] rounded-card" />
+          </div>
+          <Card pad="none">
+            <SkeletonRows count={4} />
+          </Card>
+        </div>
+      </div>
     </div>
   );
 }
@@ -115,13 +150,17 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
         <span className="flex items-center gap-2">
           <StatusDot status={g.template ? "stopped" : shownStatus} />
           <span className="truncate">{guestName(g)}</span>
-          {isProtected && <ShieldCheck size={16} className="shrink-0 text-accent" aria-label="protected" />}
-          {g.lock && <Lock size={14} className="shrink-0 text-warn" aria-label={`locked: ${g.lock}`} />}
+          {isProtected && (
+            <span title="Protected guest" className="inline-flex shrink-0 text-accent">
+              <ShieldCheck size={16} aria-label="protected" />
+            </span>
+          )}
         </span>
       }
       subtitle={
         <span className="num">
-          {kind.long} {g.vmid} {"·"} {g.node}
+          {kind.long} {g.vmid} {"·"}{" "}
+          <span>{g.template ? "template" : shownStatus}</span>
           {isRunning(g) && g.uptime ? ` · up ${formatUptime(g.uptime)}` : ""}
         </span>
       }
@@ -146,7 +185,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
         />
       }
     >
-      <Badges g={g} status={shownStatus} isProtected={isProtected} />
+      <MetadataBar g={g} />
       <div role="tabpanel" aria-label={TABS.find((t) => t.value === tab)?.label}>
         {tab === "summary" && <SummaryTab {...tabProps} />}
         {tab === "metrics" && <MetricsTab {...tabProps} timeframe={timeframe} onTimeframe={(t) => setParam("tf", t, "hour")} />}
@@ -189,7 +228,7 @@ export default function GuestDetail() {
 
   const label = isGuestType(type) ? `${GUEST_KIND[type].short} ${vmid ?? ""}` : "Guest";
   return (
-    <Page back="/guests" title={label}>
+    <Page desk back="/guests" title={label}>
       {!valid ? (
         <EmptyState
           icon={<SearchX size={22} aria-hidden />}
@@ -201,9 +240,7 @@ export default function GuestDetail() {
         guests.isError ? (
           <ErrorState error={guests.error} onRetry={() => void guests.refetch()} retrying={guests.isFetching} />
         ) : (
-          <Card pad="none">
-            <SkeletonRows count={5} />
-          </Card>
+          <GuestDetailSkeleton />
         )
       ) : (
         <EmptyState

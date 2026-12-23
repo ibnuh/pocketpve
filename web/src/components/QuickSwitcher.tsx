@@ -1,25 +1,70 @@
-import { Activity, Archive, ArrowRightLeft, Bell, Boxes, Database, Disc3, Gauge, Hand, HardDrive, History, ListChecks, Network, Package, PackageOpen, PlusCircle, ScrollText, Search, Server, Settings, ShieldCheck, SquareTerminal, Wrench } from "lucide-react";
+import {
+  Activity,
+  Archive,
+  ArrowRightLeft,
+  Bell,
+  Boxes,
+  Database,
+  Disc3,
+  Gauge,
+  Hand,
+  HardDrive,
+  History,
+  Keyboard,
+  ListChecks,
+  Monitor,
+  Moon,
+  Network,
+  Package,
+  PackageOpen,
+  Play,
+  PlusCircle,
+  Power,
+  RefreshCw,
+  RotateCw,
+  ScrollText,
+  Search,
+  Server,
+  Settings,
+  ShieldCheck,
+  Square,
+  SquareTerminal,
+  Sun,
+  Wrench,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { useOpenAlertCount } from "../lib/alerts.ts";
+import { cx } from "../lib/cx.ts";
 import { useFavourites } from "../lib/favourites.ts";
-import { GUEST_KIND, guestName, guestPath, isRunning, parseTags } from "../lib/guests.ts";
+import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, parseTags, runPowerAction } from "../lib/guests.ts";
+import type { PowerAction, PowerActionDef } from "../lib/guests.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
 import { useFinePointer } from "../lib/media.ts";
 import { isGuest, isNode, isStorage } from "../lib/pve-types.ts";
-import type { AuthedMe, ClusterResource, StorageResource } from "../lib/pve-types.ts";
-import { mutationBlock, useResources, useSession } from "../lib/queries.ts";
+import type { AuthedMe, ClusterResource, GuestResource, StorageResource } from "../lib/pve-types.ts";
+import { mutationBlock, queryClient, useResources, useSession } from "../lib/queries.ts";
+import { openShortcuts } from "../lib/quick-open.ts";
 import { defaultEntries, groupEntries, searchEntries } from "../lib/quick-search.ts";
 import type { QuickGroup, Searchable } from "../lib/quick-search.ts";
-import { cx } from "../lib/cx.ts";
+import { setTheme, useAppearance } from "../lib/theme.ts";
+import { toast } from "../lib/toast.ts";
 import { useHosts } from "./HostSwitcher.tsx";
-import { BottomSheet, StatusDot } from "./ui/index.ts";
+import { BottomSheet, ConfirmSheet, StatusDot } from "./ui/index.ts";
+
+interface EntryBadge {
+  count: number;
+  tone: "warn" | "err";
+  label: string;
+}
 
 interface Entry extends Searchable {
   key: string;
   label: string;
   detail?: string;
+  badge?: EntryBadge;
   icon: ReactNode;
   /** Where it goes; entries without it run `run`. */
   to?: string;
@@ -32,8 +77,27 @@ interface Entry extends Searchable {
 
 const icon = (I: LucideIcon) => <I size={18} aria-hidden />;
 
-function pageEntries(me: AuthedMe, cluster: boolean): Entry[] {
-  const page = (to: string, label: string, I: LucideIcon, o: { also?: string[]; main?: boolean; detail?: string } = {}): Entry => ({
+const POWER_ICON: Record<PowerAction, LucideIcon> = {
+  start: Play,
+  shutdown: Power,
+  reboot: RotateCw,
+  stop: Square,
+};
+
+const POWER_ALIASES: Record<PowerAction, string[]> = {
+  start: ["start", "boot"],
+  shutdown: ["shutdown", "power off"],
+  reboot: ["reboot", "restart"],
+  stop: ["stop", "kill"],
+};
+
+function pageEntries(me: AuthedMe, cluster: boolean, alerts: { count: number; critical: boolean }): Entry[] {
+  const page = (
+    to: string,
+    label: string,
+    I: LucideIcon,
+    o: { also?: string[]; main?: boolean; detail?: string; badge?: EntryBadge } = {},
+  ): Entry => ({
     key: to,
     group: "page",
     label,
@@ -42,17 +106,34 @@ function pageEntries(me: AuthedMe, cluster: boolean): Entry[] {
     to,
     ...(o.main ? { main: true } : {}),
     ...(o.detail ? { detail: o.detail } : {}),
+    ...(o.badge ? { badge: o.badge } : {}),
   });
   const tab = (value: string, label: string, I: LucideIcon, also: string[] = []) =>
     page(`/node?tab=${value}`, label, I, { also: [`Node ${label}`, ...also], detail: "Node" });
+
+  const alertsEntry = page("/alerts", "Alerts", Bell, {
+    also: alerts.count > 0 ? ["Open alerts", "Notifications"] : ["Notifications"],
+    ...(alerts.count > 0
+      ? {
+          main: true,
+          badge: {
+            count: alerts.count,
+            tone: alerts.critical ? "err" : "warn",
+            label: `${alerts.count} open alert${alerts.count === 1 ? "" : "s"}`,
+          },
+        }
+      : {}),
+  });
+
   return [
+    ...(alerts.count > 0 ? [alertsEntry] : []),
     page("/", "Home", Gauge, { main: true, also: ["Dashboard", "Overview"] }),
     page("/guests", "Guests", Boxes, { main: true, also: ["Virtual machines", "Containers"] }),
     page("/storage", "Storage", Database, { main: true }),
     page("/backups", "Backups", Archive, { main: true }),
     page("/node", "Node", Server, { main: true }),
     page("/tasks", "Tasks", ListChecks, { main: true }),
-    page("/alerts", "Alerts", Bell),
+    ...(alerts.count === 0 ? [alertsEntry] : []),
     page("/activity", "Activity", History, { also: ["Activity log"] }),
     page("/settings", "Settings", Settings, { main: true }),
     page("/approvals", "Approvals", Hand),
@@ -78,12 +159,14 @@ function pageEntries(me: AuthedMe, cluster: boolean): Entry[] {
   ];
 }
 
-/** Everything that can be jumped to, from the latest answer of the shared resources poll. */
-function useEntries(): { entries: Entry[]; loading: boolean } {
+/** Everything that can be jumped to or run, from the latest answer of the shared resources poll. */
+function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void): { entries: Entry[]; loading: boolean } {
   const me = useSession();
   // No interval: the screens and the shell poll this query already.
   const resources = useResources<ClusterResource[]>(undefined, { interval: false });
   const favourites = useFavourites();
+  const alerts = useOpenAlertCount();
+  const appearance = useAppearance();
   const hostId = useHostId();
   const { hosts, current, choose } = useHosts();
   if (!me) return { entries: [], loading: true };
@@ -91,7 +174,8 @@ function useEntries(): { entries: Entry[]; loading: boolean } {
   const cluster = data.filter(isNode).length > 1;
   const host = currentHost(me, hostId)?.id;
 
-  const guests = data.filter(isGuest).map((g): Entry => {
+  const guestList = data.filter(isGuest);
+  const guests = guestList.map((g): Entry => {
     const kind = GUEST_KIND[g.type].short;
     const name = guestName(g);
     const running = isRunning(g);
@@ -109,9 +193,122 @@ function useEntries(): { entries: Entry[]; loading: boolean } {
       detail: [`${kind} ${g.vmid}`, cluster && g.node, g.template && "template"].filter(Boolean).join(" · "),
       icon: <StatusDot status={g.status ?? "unknown"} />,
       to: guestPath(g),
-      ...(running && !mutationBlock(me, g.vmid, "console") ? { console: console_ } : {}),
+      ...(running && !g.template && !mutationBlock(me, g.vmid, "console") ? { console: console_ } : {}),
     };
   });
+
+  // Global commands: theme, refresh, keyboard shortcuts.
+  const globalActions: Entry[] = [
+    {
+      key: "action:theme-dark",
+      group: "action",
+      label: "Switch to dark mode",
+      names: ["Switch to dark mode", "Dark mode", "Dark theme", "Theme dark"],
+      detail: appearance.mode === "dark" ? "Current" : "Theme",
+      icon: icon(Moon),
+      run: () => {
+        setTheme("dark");
+        toast("Switched to dark mode", { tone: "ok" });
+      },
+    },
+    {
+      key: "action:theme-light",
+      group: "action",
+      label: "Switch to light mode",
+      names: ["Switch to light mode", "Light mode", "Light theme", "Theme light"],
+      detail: appearance.mode === "light" ? "Current" : "Theme",
+      icon: icon(Sun),
+      run: () => {
+        setTheme("light");
+        toast("Switched to light mode", { tone: "ok" });
+      },
+    },
+    {
+      key: "action:theme-system",
+      group: "action",
+      label: "Use system theme",
+      names: ["Use system theme", "System theme", "Auto theme", "Theme system"],
+      detail: appearance.mode === "system" ? "Current" : "Theme",
+      icon: icon(Monitor),
+      run: () => {
+        setTheme("system");
+        toast("Using system theme", { tone: "ok" });
+      },
+    },
+    {
+      key: "action:refresh",
+      group: "action",
+      label: "Refresh data",
+      names: ["Refresh data", "Reload data", "Refetch", "Sync"],
+      detail: "Action",
+      icon: icon(RefreshCw),
+      run: () => {
+        toast("Refreshing data", { tone: "info" });
+        void queryClient.refetchQueries({ type: "active" });
+      },
+    },
+    {
+      key: "action:shortcuts",
+      group: "action",
+      label: "Keyboard shortcuts",
+      names: ["Keyboard shortcuts", "Shortcuts", "Hotkeys", "Help"],
+      detail: "?",
+      icon: icon(Keyboard),
+      run: openShortcuts,
+    },
+  ];
+
+  // Guest quick commands: console and applicable power actions (respecting mutationBlock).
+  const orderedGuests = [...guestList]
+    .filter((g) => !g.template)
+    .sort((a, b) => Number(isRunning(b)) - Number(isRunning(a)) || guestName(a).localeCompare(guestName(b), undefined, { numeric: true }));
+
+  const guestActions: Entry[] = [];
+  for (const g of orderedGuests) {
+    const kind = GUEST_KIND[g.type].short;
+    const name = guestName(g);
+    const running = isRunning(g);
+    const detail = [`${kind} ${g.vmid}`, cluster && g.node].filter(Boolean).join(" · ");
+    const consolePath = g.type === "qemu" ? `/console/qemu/${g.vmid}?mode=vnc` : `/console/lxc/${g.vmid}`;
+
+    if (running && !mutationBlock(me, g.vmid, "console")) {
+      guestActions.push({
+        key: `action:console:${g.type}/${g.vmid}`,
+        group: "action",
+        label: `Console: ${name}`,
+        names: [`Console: ${name}`, `console ${name}`, `terminal ${name}`, `shell ${name}`],
+        ids: [`console ${g.vmid}`, `console ${kind} ${g.vmid}`, `console ${kind}${g.vmid}`],
+        ...(cluster ? { node: g.node } : {}),
+        running: true,
+        detail,
+        icon: icon(SquareTerminal),
+        to: consolePath,
+      });
+    }
+
+    if (!mutationBlock(me, g.vmid)) {
+      for (const def of POWER_ACTIONS) {
+        if (!def.when(g)) continue;
+        const aliases = POWER_ALIASES[def.action];
+        guestActions.push({
+          key: `action:${def.action}:${g.type}/${g.vmid}`,
+          group: "action",
+          label: `${def.label}: ${name}`,
+          names: [`${def.label}: ${name}`, ...aliases.map((a) => `${a} ${name}`)],
+          ids: [`${def.action} ${g.vmid}`, `${def.action} ${kind} ${g.vmid}`, `${def.action} ${kind}${g.vmid}`],
+          ...(cluster ? { node: g.node } : {}),
+          running,
+          detail,
+          icon: icon(POWER_ICON[def.action]),
+          run: () => {
+            if (mutationBlock(me, g.vmid)) return;
+            if (def.confirm) onConfirmPower(g, def);
+            else void runPowerAction(g, def.action);
+          },
+        });
+      }
+    }
+  }
 
   // One row per storage name: a cluster lists it once per node.
   const byName = new Map<string, StorageResource[]>();
@@ -140,16 +337,24 @@ function useEntries(): { entries: Entry[]; loading: boolean } {
       run: () => choose(h.id),
     }));
 
-  return { entries: [...guests, ...storages, ...pageEntries(me, cluster), ...others], loading: resources.isPending };
+  return {
+    entries: [...guests, ...globalActions, ...guestActions, ...storages, ...pageEntries(me, cluster, alerts), ...others],
+    loading: resources.isPending,
+  };
 }
 
-const GROUP_LABEL: Record<QuickGroup, string> = { guest: "Guests", storage: "Storage", page: "Pages", host: "Hosts" };
+const GROUP_LABEL: Record<QuickGroup, string> = { guest: "Guests", action: "Actions", storage: "Storage", page: "Pages", host: "Hosts" };
 const KBD = "rounded-[4px] border border-line-strong px-1.5 font-mono text-11 leading-4";
 const modified = (e: MouseEvent) => e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0;
 
-/** The Ctrl+K dialog. AppShell loads it on first use and mounts it only while it is open. */
-export default function QuickSwitcher({ onClose }: { onClose: () => void }) {
-  const { entries, loading } = useEntries();
+function QuickSwitcherDialog({
+  onClose,
+  onConfirmPower,
+}: {
+  onClose: () => void;
+  onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void;
+}) {
+  const { entries, loading } = useEntries(onConfirmPower);
   const [query, setQuery] = useState("");
   // By key, not position: a poll that reorders the list must not move the selection.
   const [selected, setSelected] = useState<string>();
@@ -192,6 +397,7 @@ export default function QuickSwitcher({ onClose }: { onClose: () => void }) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      if (!rows.length) return;
       const next = rows[(index + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length];
       follow.current = true;
       setSelected(next?.key);
@@ -223,6 +429,17 @@ export default function QuickSwitcher({ onClose }: { onClose: () => void }) {
       <>
         <span className={cx("flex w-5 shrink-0 justify-center", on ? "text-accent" : "text-fg-2")}>{e.icon}</span>
         <span className="min-w-0 flex-1 truncate text-15 font-medium">{e.label}</span>
+        {e.badge && (
+          <span
+            className={cx(
+              "num flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-11 font-bold",
+              e.badge.tone === "err" ? "bg-err-solid text-white" : "bg-warn text-surface",
+            )}
+            aria-label={e.badge.label}
+          >
+            {e.badge.count}
+          </span>
+        )}
         {e.detail && <span className="num max-w-[45%] shrink-0 truncate text-13 text-fg-2">{e.detail}</span>}
       </>
     );
@@ -250,7 +467,7 @@ export default function QuickSwitcher({ onClose }: { onClose: () => void }) {
     <BottomSheet
       open
       onClose={onClose}
-      title="Go to"
+      title="Go to or run..."
       pad="none"
       footer={
         fine ? (
@@ -280,7 +497,7 @@ export default function QuickSwitcher({ onClose }: { onClose: () => void }) {
           data-autofocus
           type="text"
           role="combobox"
-          aria-label="Go to a guest or page"
+          aria-label="Go to a guest or page, or run a command"
           aria-expanded={!none}
           aria-controls={`${id}-list`}
           aria-activedescendant={active ? optionId(active.key) : undefined}
@@ -290,7 +507,7 @@ export default function QuickSwitcher({ onClose }: { onClose: () => void }) {
           autoComplete="off"
           spellCheck={false}
           enterKeyHint="go"
-          placeholder="Name, ID, tag or page"
+          placeholder="Guest, page, or command (reboot, theme, console)"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -313,11 +530,40 @@ export default function QuickSwitcher({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </div>
-        {none && <p className="px-2.5 py-6 text-center text-13 text-fg-2">{loading ? "Loading…" : "No match"}</p>}
+        {none && <p className="px-2.5 py-6 text-center text-13 text-fg-2">{loading ? "Loading..." : "No match"}</p>}
       </div>
       <p className="sr-only" role="status">
         {typed ? (none ? (loading ? "Loading" : "No match") : `${rows.length} ${rows.length === 1 ? "result" : "results"}`) : ""}
       </p>
     </BottomSheet>
+  );
+}
+
+/** The Ctrl+K command palette. AppShell loads it on first use; the outer shell stays mounted
+ *  afterward so a ConfirmSheet triggered by a destructive command completes cleanly. */
+export default function QuickSwitcher({ open = true, onClose }: { open?: boolean; onClose: () => void }) {
+  const me = useSession();
+  const [confirm, setConfirm] = useState<{ guest: GuestResource; def: PowerActionDef } | undefined>();
+  const lastConfirm = useRef(confirm);
+  if (confirm) lastConfirm.current = confirm;
+  const c = confirm ?? lastConfirm.current;
+
+  return (
+    <>
+      {open && <QuickSwitcherDialog onClose={onClose} onConfirmPower={(guest, def) => setConfirm({ guest, def })} />}
+      {c && (
+        <ConfirmSheet
+          open={!!confirm}
+          onClose={() => setConfirm(undefined)}
+          onConfirm={() => runPowerAction(c.guest, c.def.action)}
+          title={`${c.def.label} this guest?`}
+          subject={guestName(c.guest)}
+          subjectDetail={`${GUEST_KIND[c.guest.type].short} ${c.guest.vmid} on ${c.guest.node}`}
+          message={c.def.confirm}
+          confirmLabel={`${c.def.label} ${GUEST_KIND[c.guest.type].short} ${c.guest.vmid}`}
+          blocked={mutationBlock(me, c.guest.vmid)}
+        />
+      )}
+    </>
   );
 }

@@ -4,7 +4,7 @@ import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatPercent, formatRate } from "../../lib/format.ts";
 import { useGuestRrd } from "../../lib/guest-queries.ts";
 import type { RrdTimeframe } from "../../lib/queries.ts";
-import { Card, EmptyState, ErrorState, Segmented, Skeleton, TimeChart } from "../ui/index.ts";
+import { Card, EmptyState, ErrorState, Freshness, Segmented, Skeleton, TimeChart } from "../ui/index.ts";
 import type { TimeChartSeries } from "../ui/index.ts";
 import { downsample, formatPressure, hasField } from "./parse.ts";
 import type { GuestTabProps } from "./shared.tsx";
@@ -115,6 +115,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
   const q = useGuestRrd(gref, timeframe);
   const rows = q.data;
   const long = TIMEFRAMES.find((t) => t.value === timeframe)?.long ?? "";
+  const syncKey = `guest-metrics-${gref.type}-${gref.vmid}`;
 
   const charts = useMemo(() => {
     if (!rows) return [];
@@ -136,18 +137,24 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
 
   return (
     <>
-      <Segmented
-        label="Timeframe"
-        className="mb-4 flex w-full desk:max-w-md"
-        items={TIMEFRAMES.map((t) => ({ value: t.value, label: t.label }))}
-        value={timeframe}
-        onChange={onTimeframe}
-      />
+      <div className="mb-4">
+        <Segmented
+          label="Timeframe"
+          className="flex w-full desk:max-w-md"
+          items={TIMEFRAMES.map((t) => ({ value: t.value, label: t.label }))}
+          value={timeframe}
+          onChange={onTimeframe}
+        />
+        <div className="mt-1.5 flex justify-between px-1 text-xs text-fg-3">
+          <span>Averages over the {long}</span>
+          <Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />
+        </div>
+      </div>
       {!rows ? (
         q.isError ? (
           <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         ) : (
-          <div className="space-y-2.5 desk:grid desk:grid-cols-2 desk:gap-3 desk:space-y-0">
+          <div className="space-y-3 desk:grid desk:grid-cols-2 desk:gap-4 desk:space-y-0">
             <Skeleton className="h-[250px] w-full rounded-card" />
             <Skeleton className="h-[250px] w-full rounded-card" />
           </div>
@@ -159,14 +166,15 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
           description={`Nothing was recorded over the ${long}: the guest was probably not running. Try a longer period.`}
         />
       ) : (
-        <div className={cx("space-y-2.5 transition-opacity desk:grid desk:grid-cols-2 desk:gap-3 desk:space-y-0", q.isPlaceholderData && "opacity-60")}>
+        <div className={cx("space-y-3 transition-opacity desk:grid desk:grid-cols-2 desk:gap-4 desk:space-y-0", q.isPlaceholderData && "opacity-60")}>
           {charts.map(({ def, x, y, series }) => (
             <Card key={def.title} pad="sm" className="pb-2">
-              <div className="mb-1 flex items-baseline justify-between gap-3 px-1">
-                <h2 className="text-sm font-semibold">{def.title}</h2>
+              <div className="mb-1.5 flex items-baseline justify-between gap-3 px-1">
+                <h2 className="text-sm font-semibold text-fg">{def.title}</h2>
                 <span className="text-xs text-fg-3">{def.unit}</span>
               </div>
               <TimeChart
+                syncKey={syncKey}
                 label={`${def.title}, ${long}`}
                 x={x}
                 y={y}

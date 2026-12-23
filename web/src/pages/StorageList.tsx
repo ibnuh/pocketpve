@@ -1,38 +1,73 @@
-import { Archive, CalendarClock, Disc3, HardDrive, PackageOpen } from "lucide-react";
+import { Archive, CalendarClock, ChevronRight, Disc3, HardDrive, PackageOpen } from "lucide-react";
 import { Link } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { ContentTags, StorageState } from "../components/storage/StorageBits.tsx";
 import { FullHint } from "../components/storage/FullHint.tsx";
+import { cx } from "../lib/cx.ts";
 import { findForecast, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
 import { useNodeName, useStorages } from "../lib/queries.ts";
 import { storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
 import type { NodeStorage } from "../lib/storage-queries.ts";
-import { Card, EmptyState, ErrorState, Freshness, ListRow, Meter, MeterRow, Page, Section, Skeleton, usageLevel } from "../components/ui/index.ts";
+import { Card, EmptyState, ErrorState, Freshness, ListRow, Meter, MeterRow, Page, Section, Skeleton, usageLevel, type CardTone } from "../components/ui/index.ts";
+
+const CARD_HOVER: Record<CardTone, string> = {
+  default: "hover:border-line-strong",
+  warn: "hover:border-warn/60",
+  err: "hover:border-err/60",
+  ok: "hover:border-ok/60",
+  accent: "hover:border-accent/60",
+};
 
 function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForecast | undefined }) {
   const offline = st.enabled === 0 || st.active === 0;
+  const used = offline ? undefined : (st.used_fraction ?? ratio(st.used, st.total));
+  const level = usageLevel(used);
+  const tone: CardTone = offline
+    ? st.enabled === 0
+      ? "warn"
+      : "err"
+    : level === "crit"
+      ? "err"
+      : level === "warn"
+        ? "warn"
+        : "default";
   return (
-    <Link to={`/storage/${encodeURIComponent(st.storage)}`} className="pressable block rounded-card border border-line bg-surface p-4">
-      <MeterRow
-        label={st.storage}
-        hint={st.type}
-        value={offline ? undefined : (st.used_fraction ?? ratio(st.used, st.total))}
-        detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
-        detailRight={
-          offline ? undefined : (
-            <>
-              {formatBytes(st.avail)} free
-              <FullHint f={forecast} />
-            </>
-          )
-        }
-      />
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <StorageState st={st} />
-        <ContentTags content={st.content} />
-      </div>
-    </Link>
+    <Card
+      tone={tone}
+      pad="none"
+      className={cx("divide-y-0 transition-[transform,border-color] duration-150 pressable-tile", CARD_HOVER[tone])}
+    >
+      <Link to={`/storage/${encodeURIComponent(st.storage)}`} className="group pressable block p-4">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <MeterRow
+              label={st.storage}
+              hint={st.type}
+              value={used}
+              detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
+              detailRight={
+                offline ? undefined : (
+                  <>
+                    {formatBytes(st.avail)} free
+                    <FullHint f={forecast} />
+                  </>
+                )
+              }
+            />
+          </div>
+          <ChevronRight
+            size={18}
+            className="-mr-1 mt-0.5 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5"
+            aria-hidden
+          />
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <StorageState st={st} />
+          <ContentTags content={st.content} />
+        </div>
+      </Link>
+    </Card>
   );
 }
 
@@ -96,7 +131,7 @@ export default function StorageList() {
         <>
           {totals && (
             <Section>
-              <Card>
+              <Card tone={level === "crit" ? "err" : level === "warn" ? "warn" : "default"}>
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="text-xs font-medium text-fg-2">All storages</div>
                   <div className="num text-xs text-fg-2">{formatBytes(totals.avail)} free</div>

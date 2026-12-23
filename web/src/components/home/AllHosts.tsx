@@ -1,12 +1,13 @@
-import { CircleAlert, CircleCheck, HardDrive, RotateCw, TrendingUp, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, HardDrive, RotateCw, TrendingUp, TriangleAlert } from "lucide-react";
 import { memo } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
+import { cx } from "../../lib/cx.ts";
 import { formatPercent, ratio } from "../../lib/format.ts";
 import { hostCardViews, needsAttention, setHomeView, useOverview, type HostCardView, type Overview, type Usage } from "../../lib/overview.ts";
 import { switchHost } from "../../lib/switch-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
-import { Card, EmptyState, ErrorState, ListRow, Meter, Section, Skeleton, StatusBadge, StatusDot } from "../ui/index.ts";
+import { Card, EmptyState, ErrorState, ListRow, Meter, Section, Skeleton, StatusBadge, StatusDot, type CardTone } from "../ui/index.ts";
 
 function Gauge({ label, value, detail }: { label: string; value: number | undefined; detail?: string }) {
   return (
@@ -42,18 +43,56 @@ function SoonestFull({ f }: { f: Extract<HostCardView, { ok: true }>["soonestFul
   );
 }
 
+const CARD_HOVER: Record<CardTone, string> = {
+  default: "hover:border-line-strong",
+  warn: "hover:border-warn/60",
+  err: "hover:border-err/60",
+  ok: "hover:border-ok/60",
+  accent: "hover:border-accent/60",
+};
+
+function hostCardTone(h: HostCardView): CardTone {
+  if (!h.ok) return "err";
+  if ((h.alerts?.critical ?? 0) > 0) return "err";
+  if ((h.alerts?.open ?? 0) > 0 || h.rebootRequired || h.storages.length > 0 || h.soonestFull?.level === "warn" || h.soonestFull?.level === "crit") {
+    return "warn";
+  }
+  return "default";
+}
+
+/** Splits raw backend connection errors into a plain headline and the technical detail below. */
+function describeHostError(error: string): { headline: string; detail?: string } {
+  const raw = error.trim();
+  if (!raw) return { headline: "Host is not answering" };
+  let headline = "Host is not answering";
+  if (/ETIMEDOUT|timed out|timeout|aborted/i.test(raw)) headline = "Connection timed out";
+  else if (/ECONNREFUSED|refused/i.test(raw)) headline = "Connection refused";
+  else if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(raw)) headline = "Host address could not be resolved";
+  else if (/EHOSTUNREACH|ENETUNREACH/i.test(raw)) headline = "Host is unreachable on the network";
+  else if (/ECONNRESET|socket hang up/i.test(raw)) headline = "Connection was interrupted";
+  else if (/CERT|TLS|SSL|certificate|UNABLE_TO_VERIFY/i.test(raw)) headline = "TLS certificate error";
+  else if (/401|403|unauth|permission|token/i.test(raw)) headline = "Authentication failed";
+  return raw === headline ? { headline } : { headline, detail: raw };
+}
+
 /** Memoised on the card's own view: React Query keeps a host's view object while nothing the
  *  card draws changed, so a quiet host re-renders nothing on a poll. */
 const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
   const top = h.alerts?.items[0];
   const open = h.alerts?.open ?? 0;
+  const tone = hostCardTone(h);
+  const errInfo = h.ok ? undefined : describeHostError(h.error);
   return (
-    <Card pad="none" className="divide-y-0">
+    <Card
+      tone={tone}
+      pad="none"
+      className={cx("divide-y-0 transition-[transform,border-color] duration-150 pressable-tile", CARD_HOVER[tone])}
+    >
       <button
         type="button"
         onClick={() => openHost(h.id)}
         aria-label={`${h.name}: ${h.ok ? "reachable" : "down"}. Open this host`}
-        className="pressable block w-full px-4 py-3 text-left"
+        className="group pressable block w-full px-4 py-3 text-left"
       >
         <span className="flex items-center gap-2">
           <StatusDot tone={h.ok ? "ok" : "err"} status={h.ok ? "reachable" : "down"} />
@@ -70,6 +109,7 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
           ) : (
             <StatusBadge tone="err" label="down" />
           )}
+          <ChevronRight size={16} className="-mr-1 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden />
         </span>
 
         {h.ok ? (
@@ -105,7 +145,12 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
             <SoonestFull f={h.soonestFull} />
           </>
         ) : (
-          <span className="mt-1.5 block text-13 leading-snug text-err">{h.error}</span>
+          <span className="mt-2 block">
+            <span className="block text-13 font-medium leading-snug text-err">{errInfo?.headline}</span>
+            {errInfo?.detail && (
+              <span className="mt-0.5 block break-words font-mono text-xs leading-snug text-fg-3">{errInfo.detail}</span>
+            )}
+          </span>
         )}
 
         <span className="mt-2.5 flex items-center gap-1.5 border-t border-line pt-2.5 text-13">

@@ -145,12 +145,12 @@ async function hosts() {
     await expect("ticked host is home", async () => /^home/.test(await ticked.innerText()), true);
   });
 
-  await step(page, "hosts: choosing lab goes Home and renames the switcher", async () => {
+  await step(page, "hosts: choosing lab stays on Guests and renames the switcher", async () => {
     await dialog(page).getByRole("button", { name: /^lab/ }).click();
-    await page.waitForURL((u) => u.hash === "#/");
     await expect("sidebar", sidebarHost, "lab. Switch host");
+    await expect("stayed on Guests", () => hash(page), "#/guests");
     await dialog(page).waitFor({ state: "detached" });
-    await expect("switchers on Home", () => hostSwitch(page).count(), 1);
+    await expect("switchers on Guests", () => hostSwitch(page).count(), 1);
   });
 
   await step(page, "hosts: a cluster has a Node column and no guest name is cut off", async () => {

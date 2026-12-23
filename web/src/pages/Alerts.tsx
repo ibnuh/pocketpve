@@ -1,5 +1,5 @@
-import { AlarmClock, AlarmClockOff, BellOff, BellRing, Check, ChevronDown, ChevronLeft, CircleCheck, EllipsisVertical, ExternalLink, Settings as SettingsIcon, Undo2, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { AlarmClock, AlarmClockOff, BellOff, BellRing, Check, CheckCheck, ChevronDown, ChevronLeft, CircleCheck, EllipsisVertical, ExternalLink, Settings as SettingsIcon, Undo2, X } from "lucide-react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { SNOOZE_OPTIONS, openAlertUrl, useAlertAction, useAlerts, type Alert, type AlertAction } from "../lib/alerts.ts";
@@ -8,7 +8,9 @@ import { cx } from "../lib/cx.ts";
 import { formatRelative, formatTimeLeft } from "../lib/format.ts";
 import { useLongPress, useNow } from "../lib/hooks.ts";
 import { toast } from "../lib/toast.ts";
-import { BottomSheet, Card, EmptyState, ErrorState, Freshness, IconButton, ListRow, Page, Section, SheetAction, SkeletonRows, StatusBadge, StatusDot } from "../components/ui/index.ts";
+import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, ListRow, Page, Section, Select, SheetAction, SkeletonRows, StatusBadge, StatusDot } from "../components/ui/index.ts";
+
+type SeverityFilter = "all" | "critical" | "warning";
 
 const untilLabel = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -23,16 +25,153 @@ function timeLine(a: Alert, now: number): string {
   return `since ${formatRelative(a.firstSeen, now)}`;
 }
 
-function AlertRow({ alert, now, showHost, onMenu }: { alert: Alert; now: number; showHost: boolean; onMenu?: (a: Alert) => void }) {
+const DONE: Record<AlertAction["type"], string> = {
+  ack: "Acknowledged",
+  unack: "Moved back to Open",
+  snooze: "Snoozed",
+  unsnooze: "Snooze ended",
+  dismiss: "Dismissed",
+  mute: "Muted",
+};
+
+function undoActionFor(action: AlertAction): AlertAction | undefined {
+  if (action.type === "ack") return { type: "unack" };
+  if (action.type === "snooze") return { type: "unsnooze" };
+  if (action.type === "unack") return { type: "ack" };
+  return undefined;
+}
+
+function useRunAlertAction() {
+  const act = useAlertAction();
+  const run = useCallback(
+    (alert: Alert, action: AlertAction, detail?: string) => {
+      act.mutate(
+        { alert, action },
+        {
+          onSuccess: () => {
+            const undo = undoActionFor(action);
+            toast(DONE[action.type], {
+              tone: "ok",
+              ...(detail ? { detail } : {}),
+              ...(undo
+                ? {
+                    action: {
+                      label: "Undo",
+                      onClick: () => {
+                        act.mutate(
+                          { alert, action: undo },
+                          {
+                            onSuccess: () => toast(DONE[undo.type], { tone: "ok" }),
+                            onError: (e) => toast("Could not undo", { tone: "error", detail: errorMessage(e) }),
+                          },
+                        );
+                      },
+                    },
+                  }
+                : {}),
+            });
+          },
+          onError: (e) =>
+            toast(
+              `Could not ${action.type === "unack" ? "move it back" : action.type === "unsnooze" ? "end the snooze" : action.type}`,
+              { tone: "error", detail: errorMessage(e) },
+            ),
+        },
+      );
+    },
+    [act],
+  );
+  return { run, busyId: act.isPending ? act.variables?.alert.id : undefined };
+}
+
+function QuickPill({
+  label,
+  ariaLabel,
+  icon,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  ariaLabel: string;
+  icon: ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className="pressable relative inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-line bg-surface-2 px-2.5 text-xs font-medium text-fg-2 transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0 hover:bg-surface-3 hover:text-fg disabled:opacity-45"
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function AlertRow({
+  alert,
+  now,
+  showHost,
+  busy,
+  onMenu,
+  onQuickAction,
+}: {
+  alert: Alert;
+  now: number;
+  showHost: boolean;
+  busy?: boolean;
+  onMenu?: (a: Alert) => void;
+  onQuickAction?: (a: Alert, action: AlertAction, detail?: string) => void;
+}) {
   const navigate = useNavigate();
   const open = alert.resolvedAt === null;
   const quiet = alert.ackedAt !== null || (alert.snoozedUntil !== null && alert.snoozedUntil > now);
+  const isActiveOpen = open && !quiet;
   const tone = !open ? "off" : alert.severity === "critical" ? "err" : "warn";
   const longPress = useLongPress(() => onMenu?.(alert));
   const title = showHost ? `${alert.hostName}: ${alert.title}` : alert.title;
-  return (
+
+  const quickPills =
+    isActiveOpen && onQuickAction ? (
+      <>
+        <QuickPill
+          label="Ack"
+          ariaLabel={`Acknowledge ${title}`}
+          icon={<Check size={13} aria-hidden />}
+          disabled={busy}
+          onClick={() => onQuickAction(alert, { type: "ack" }, "It stays listed until it resolves.")}
+        />
+        <QuickPill
+          label="Snooze 1h"
+          ariaLabel={`Snooze ${title} for 1 hour`}
+          icon={<AlarmClock size={13} aria-hidden />}
+          disabled={busy}
+          onClick={() => onQuickAction(alert, { type: "snooze", duration: "1h" }, "For 1 hour")}
+        />
+        {alert.event && (
+          <QuickPill
+            label="Dismiss"
+            ariaLabel={`Dismiss ${title}`}
+            icon={<X size={13} aria-hidden />}
+            disabled={busy}
+            onClick={() => onQuickAction(alert, { type: "dismiss" })}
+          />
+        )}
+      </>
+    ) : null;
+
+  const accentBorder = isActiveOpen ? (alert.severity === "critical" ? "border-l-2 border-l-err" : "border-l-2 border-l-warn") : undefined;
+
+  const row = (
     <ListRow
       align="start"
+      className={quickPills ? undefined : accentBorder}
       leading={<StatusDot tone={tone} status={open ? alert.severity : "resolved"} />}
       title={<span className="line-clamp-2 whitespace-normal">{title}</span>}
       subtitle={
@@ -49,10 +188,33 @@ function AlertRow({ alert, now, showHost, onMenu }: { alert: Alert; now: number;
       {...(onMenu
         ? {
             pressProps: longPress,
-            action: <IconButton label={`Actions for ${title}`} icon={<EllipsisVertical size={20} />} onClick={() => onMenu(alert)} />,
+            action: (
+              <div className="flex items-center gap-1.5">
+                {quickPills && <div className="hidden items-center gap-1.5 sm:flex">{quickPills}</div>}
+                <IconButton
+                  label={`Actions for ${title}`}
+                  icon={<EllipsisVertical size={20} />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMenu(alert);
+                  }}
+                />
+              </div>
+            ),
           }
         : {})}
     />
+  );
+
+  if (!quickPills) return row;
+
+  return (
+    <div className={accentBorder}>
+      {row}
+      <div className="flex flex-wrap items-center gap-1.5 pb-2.5 pl-[calc(var(--spacing-gutter)+22px)] pr-gutter sm:hidden">
+        {quickPills}
+      </div>
+    </div>
   );
 }
 
@@ -92,28 +254,35 @@ function Group({ id, title, count, hint, children }: { id: string; title: string
         {hint && <span className="num min-w-0 flex-1 truncate text-13 text-fg-3">{hint}</span>}
         <ChevronDown size={18} className={cx("ml-auto shrink-0 text-fg-3 transition-transform duration-150", collapsed && "-rotate-90")} aria-hidden />
       </button>
-      {!collapsed && (
-        <div id={bodyId}>
+      <div
+        id={bodyId}
+        aria-hidden={collapsed}
+        className={cx(
+          "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
+          collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100",
+        )}
+      >
+        <div className="overflow-hidden" {...(collapsed ? { inert: true } : {})}>
           <Card pad="none">{children}</Card>
         </div>
-      )}
+      </div>
     </section>
   );
 }
 
-const DONE: Record<AlertAction["type"], string> = {
-  ack: "Acknowledged",
-  unack: "Moved back to Open",
-  snooze: "Snoozed",
-  unsnooze: "Snooze ended",
-  dismiss: "Dismissed",
-  mute: "Muted",
-};
-
 /** The row menu: acknowledge, snooze, dismiss, mute, open. */
-function AlertActionSheet({ alert, now, onClose }: { alert: Alert | undefined; now: number; onClose: () => void }) {
+function AlertActionSheet({
+  alert,
+  now,
+  onClose,
+  onRun,
+}: {
+  alert: Alert | undefined;
+  now: number;
+  onClose: () => void;
+  onRun: (alert: Alert, action: AlertAction, detail?: string) => void;
+}) {
   const navigate = useNavigate();
-  const act = useAlertAction();
   const [view, setView] = useState<"menu" | "snooze">("menu");
   // Keep rendering the last alert while the sheet animates out.
   const last = useRef(alert);
@@ -129,13 +298,7 @@ function AlertActionSheet({ alert, now, onClose }: { alert: Alert | undefined; n
   };
   const run = (action: AlertAction, detail?: string) => {
     close();
-    act.mutate(
-      { alert: a, action },
-      {
-        onSuccess: () => toast(DONE[action.type], { tone: "ok", detail }),
-        onError: (e) => toast(`Could not ${action.type === "unack" ? "move it back" : action.type === "unsnooze" ? "end the snooze" : action.type}`, { tone: "error", detail: errorMessage(e) }),
-      },
-    );
+    onRun(a, action, detail);
   };
 
   return (
@@ -230,9 +393,79 @@ export default function Alerts() {
   const data = q.data;
   const showHost = (data?.hosts?.length ?? 1) > 1;
   const [menu, setMenu] = useState<Alert | undefined>();
-  const snoozed = data?.snoozed ?? [];
-  const acknowledged = data?.acknowledged ?? [];
+  const [severity, setSeverity] = useState<SeverityFilter>("all");
+  const [host, setHost] = useState<string>("all");
+  const [ackingAll, setAckingAll] = useState(false);
+
+  const { run: runAction, busyId } = useRunAlertAction();
+  const bulkAct = useAlertAction();
+
+  const allOpen = data?.open ?? [];
+  const allSnoozed = data?.snoozed ?? [];
+  const allAcknowledged = data?.acknowledged ?? [];
+  const allRecent = data?.recent ?? [];
+
+  const hasAnyAlerts = allOpen.length + allSnoozed.length + allAcknowledged.length + allRecent.length > 0;
+  const activeHost = showHost && host !== "all" && (data?.hosts ?? []).some((h) => h.id === host) ? host : "all";
+  const isFiltered = severity !== "all" || activeHost !== "all";
+
+  const { byHostAll, critCount, warnCount, open, snoozed, acknowledged, recent } = useMemo(() => {
+    const matchHost = (a: Alert) => activeHost === "all" || a.host === activeHost;
+    const matchAll = (a: Alert) => matchHost(a) && (severity === "all" || a.severity === severity);
+    const hostOpen = allOpen.filter(matchHost);
+    const hostSnoozed = allSnoozed.filter(matchHost);
+    const hostAcknowledged = allAcknowledged.filter(matchHost);
+    const hostRecent = allRecent.filter(matchHost);
+    const combined = [...hostOpen, ...hostSnoozed, ...hostAcknowledged, ...hostRecent];
+    return {
+      byHostAll: combined,
+      critCount: combined.filter((a) => a.severity === "critical").length,
+      warnCount: combined.filter((a) => a.severity === "warning").length,
+      open: allOpen.filter(matchAll),
+      snoozed: allSnoozed.filter(matchAll),
+      acknowledged: allAcknowledged.filter(matchAll),
+      recent: allRecent.filter(matchAll),
+    };
+  }, [allOpen, allSnoozed, allAcknowledged, allRecent, activeHost, severity]);
+
   const nextWake = snoozed.reduce<number | null>((m, a) => (a.snoozedUntil !== null && (m === null || a.snoozedUntil < m) ? a.snoozedUntil : m), null);
+
+  const clearFilters = () => {
+    setSeverity("all");
+    setHost("all");
+  };
+
+  const acknowledgeAll = async () => {
+    const targets = open;
+    if (targets.length === 0 || ackingAll) return;
+    setAckingAll(true);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((alert) => bulkAct.mutateAsync({ alert, action: { type: "ack" } })),
+      );
+      const acked = targets.filter((_, i) => results[i]?.status === "fulfilled");
+      const failed = targets.length - acked.length;
+      if (acked.length > 0) {
+        toast(`Acknowledged ${acked.length} ${acked.length === 1 ? "alert" : "alerts"}`, {
+          tone: "ok",
+          ...(failed > 0 ? { detail: `${failed} could not be acknowledged.` } : {}),
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void Promise.allSettled(acked.map((alert) => bulkAct.mutateAsync({ alert, action: { type: "unack" } }))).then((undoResults) => {
+                const ok = undoResults.filter((r) => r.status === "fulfilled").length;
+                if (ok > 0) toast(`Moved ${ok} ${ok === 1 ? "alert" : "alerts"} back to Open`, { tone: "ok" });
+              });
+            },
+          },
+        });
+      } else {
+        toast("Could not acknowledge alerts", { tone: "error" });
+      }
+    } finally {
+      setAckingAll(false);
+    }
+  };
 
   return (
     <Page
@@ -242,6 +475,37 @@ export default function Alerts() {
       back="/"
       inSidebar
       actions={<IconButton label="Notification settings" icon={<SettingsIcon size={21} />} to="/settings#notifications" />}
+      toolbar={
+        hasAnyAlerts ? (
+          <div className="flex flex-wrap items-center gap-2 px-gutter py-2">
+            <div className="flex items-center gap-1.5" role="group" aria-label="Filter alerts by severity">
+              <Chip selected={severity === "all"} onClick={() => setSeverity("all")} count={byHostAll.length}>
+                All
+              </Chip>
+              <Chip selected={severity === "critical"} onClick={() => setSeverity("critical")} count={critCount}>
+                Critical
+              </Chip>
+              <Chip selected={severity === "warning"} onClick={() => setSeverity("warning")} count={warnCount}>
+                Warning
+              </Chip>
+            </div>
+            {showHost && (
+              <div className="ml-auto">
+                <Select
+                  compact
+                  label="Host"
+                  value={activeHost}
+                  onChange={setHost}
+                  options={[
+                    { value: "all", label: "All hosts" },
+                    ...(data?.hosts ?? []).map((h) => ({ value: h.id, label: h.name })),
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+        ) : undefined
+      }
     >
       {!data && q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
@@ -251,23 +515,59 @@ export default function Alerts() {
         </Card>
       ) : (
         <>
-          <Section title="Open">
-            {data.open.length === 0 ? (
+          <Section
+            title="Open"
+            action={
+              open.length > 1 ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  loading={ackingAll}
+                  icon={<CheckCheck size={16} aria-hidden />}
+                  onClick={() => void acknowledgeAll()}
+                >
+                  Acknowledge all
+                </Button>
+              ) : undefined
+            }
+          >
+            {open.length === 0 ? (
               <Card>
-                <EmptyState
-                  icon={<CircleCheck size={22} />}
-                  title={snoozed.length || acknowledged.length ? "Nothing needs attention" : "All clear"}
-                  description={
-                    snoozed.length || acknowledged.length
-                      ? "Snoozed and acknowledged alerts are below; they do not count or notify."
-                      : "PocketPVE checks the host every minute and notifies enabled devices when something needs attention."
-                  }
-                />
+                {isFiltered && allOpen.length > 0 ? (
+                  <EmptyState
+                    icon={<CircleCheck size={22} />}
+                    title="No matching open alerts"
+                    description="No open alerts match the current filter."
+                    action={
+                      <Button size="sm" variant="secondary" onClick={clearFilters}>
+                        Clear filters
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <EmptyState
+                    icon={<CircleCheck size={22} />}
+                    title={allSnoozed.length || allAcknowledged.length ? "Nothing needs attention" : "All clear"}
+                    description={
+                      allSnoozed.length || allAcknowledged.length
+                        ? "Snoozed and acknowledged alerts are below; they do not count or notify."
+                        : "PocketPVE checks the host every minute and notifies enabled devices when something needs attention."
+                    }
+                  />
+                )}
               </Card>
             ) : (
               <Card pad="none">
-                {data.open.map((a) => (
-                  <AlertRow key={a.id} alert={a} now={now} showHost={showHost} onMenu={setMenu} />
+                {open.map((a) => (
+                  <AlertRow
+                    key={a.id}
+                    alert={a}
+                    now={now}
+                    showHost={showHost}
+                    busy={busyId === a.id || ackingAll}
+                    onMenu={setMenu}
+                    onQuickAction={runAction}
+                  />
                 ))}
               </Card>
             )}
@@ -287,13 +587,16 @@ export default function Alerts() {
             </Group>
           )}
           <Section title="Recent">
-            {data.recent.length === 0 ? (
+            {recent.length === 0 ? (
               <Card>
-                <EmptyState icon={<BellRing size={22} />} title="Nothing resolved this week" />
+                <EmptyState
+                  icon={<BellRing size={22} />}
+                  title={isFiltered && allRecent.length > 0 ? "No matching recent alerts" : "Nothing resolved this week"}
+                />
               </Card>
             ) : (
               <Card pad="none">
-                {data.recent.slice(0, 50).map((a) => (
+                {recent.slice(0, 50).map((a) => (
                   <AlertRow key={a.id} alert={a} now={now} showHost={showHost} />
                 ))}
               </Card>
@@ -301,7 +604,7 @@ export default function Alerts() {
           </Section>
         </>
       )}
-      <AlertActionSheet alert={menu} now={now} onClose={() => setMenu(undefined)} />
+      <AlertActionSheet alert={menu} now={now} onClose={() => setMenu(undefined)} onRun={runAction} />
     </Page>
   );
 }

@@ -66,8 +66,9 @@ function TaskPill({ task }: { task: TrackedTask }) {
   );
 }
 
-/** Pills shown at `desk:`, where a bulk action can start one per guest. */
-const MAX_PILLS = 4;
+/** Maximum task pills stacked in the dock before collapsing the rest into MorePill. */
+const MAX_PILLS_MOBILE = 2;
+const MAX_PILLS_DESK = 4;
 
 /** The pills to draw: failures first claim a place, then the newest; order is kept. */
 function visiblePills(tasks: TrackedTask[], max: number): TrackedTask[] {
@@ -158,7 +159,7 @@ const RAIL = "wide:left-[calc(var(--rail)+var(--sal))]";
 export function Dock({ nav }: { nav: boolean }) {
   const tasks = useTrackedTasks();
   const desk = useDesk();
-  const pills = desk ? visiblePills(tasks, MAX_PILLS) : tasks;
+  const pills = visiblePills(tasks, desk ? MAX_PILLS_DESK : MAX_PILLS_MOBILE);
   const bar = useBarInset();
   const area = useVisualViewport();
   const bottom = dockBottom(nav, bar, area);

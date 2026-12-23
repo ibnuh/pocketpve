@@ -11,6 +11,20 @@ import { useHostOnline, useWake } from "../lib/wake.ts";
 import { BottomSheet, Card, ListRow, SheetAction } from "./ui/index.ts";
 import { WakeHostButton } from "./WakeHostButton.tsx";
 
+/** Top-level sections that exist on every host: switching hosts stays right here. */
+const SECTION_ROUTES = new Set(["/", "/guests", "/storage", "/backups", "/tasks", "/node", "/alerts", "/activity", "/settings", "/approvals"]);
+
+/** Where to land after switching hosts from `pathname`, or undefined to stay put. */
+function hostSwitchTarget(pathname: string): string | undefined {
+  const path = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (SECTION_ROUTES.has(path)) return undefined;
+  if (path.startsWith("/guests/")) return "/guests";
+  if (path.startsWith("/storage/")) return "/storage";
+  if (path.startsWith("/tasks/")) return "/tasks";
+  if (path.startsWith("/console/")) return "/";
+  return "/";
+}
+
 /** The server's hosts and the selected one; `hosts` is empty when there is only one. */
 export function useHosts(): { hosts: HostInfo[]; all: HostInfo[]; current: HostInfo | undefined; choose: (id: string) => void } {
   const me = useSession();
@@ -24,8 +38,9 @@ export function useHosts(): { hosts: HostInfo[]; all: HostInfo[]; current: HostI
     setHomeView("host");
     if (next === current?.id) return;
     switchHost(next);
-    // Guest, storage and task pages name things of the previous host.
-    if (pathname !== "/" && pathname !== "/settings") void navigate("/");
+    // Keep section-level pages; bounce host-specific detail routes back to their parent section.
+    const target = hostSwitchTarget(pathname);
+    if (target) void navigate(target);
   };
   return { hosts: all.length > 1 ? all : [], all, current, choose };
 }

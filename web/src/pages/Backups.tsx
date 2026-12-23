@@ -85,14 +85,19 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
       }
   const lastJob = c.runs.find((r) => r.vmid === null && r.ok !== null);
   const items: ReactNode[] = [];
+  let hasErr = false;
+  let hasWarn = false;
   if (s.onDegradedOnly)
-    for (const d of failingDisks.values())
+    for (const d of failingDisks.values()) {
+      hasErr = true;
       items.push(
         <Finding key={`disk-${d.name}`} tone="err" icon={<HardDrive size={18} aria-hidden />} title={<>The only backups of <span className="num">{s.onDegradedOnly}</span> {s.onDegradedOnly === 1 ? "guest are" : "guests are"} on failing disk {d.name}</>}>
           {[...d.storages].join(", ")} {d.storages.size === 1 ? "is" : "are"} on {d.name}: {d.problems.join(", ")}. If it dies, these backups go with it. Add a backup storage on another disk and a job that writes there.
         </Finding>,
       );
-  if (c.failStreak > 0 && lastJob)
+    }
+  if (c.failStreak > 0 && lastJob) {
+    hasErr = true;
     items.push(
       <Finding
         key="streak"
@@ -110,31 +115,41 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
           : `Last run ${formatDateTime(lastJob.starttime)}: ${lastJob.status ?? "failed"}`}
       </Finding>,
     );
-  if (s.stale)
+  }
+  if (s.stale) {
+    hasWarn = true;
     items.push(
       <Finding key="stale" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.stale}</span> {s.stale === 1 ? "guest has" : "guests have"} no backup from the last {c.staleDays} {c.staleDays === 1 ? "day" : "days"}</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("stale")}>Show them</Button>} />,
     );
-  if (s.noJob)
+  }
+  if (s.noJob) {
+    hasWarn = true;
     items.push(
       <Finding key="nojob" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.noJob}</span> {s.noJob === 1 ? "guest is" : "guests are"} not in any backup job</>} action={<div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => onFilter("nojob")}>Show them</Button><Button size="sm" variant="secondary" onClick={() => onTab("jobs")}>Jobs</Button></div>} />,
     );
-  if (s.singleCopy && s.singleCopy !== s.onDegradedOnly)
+  }
+  if (s.singleCopy && s.singleCopy !== s.onDegradedOnly) {
+    hasWarn = true;
     items.push(
       <Finding key="single" tone="warn" icon={<Copy size={18} aria-hidden />} title={<><span className="num">{s.singleCopy}</span> {s.singleCopy === 1 ? "guest has" : "guests have"} backups in one place only</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("single")}>Show them</Button>}>
         All their backups sit on one disk or storage. A second copy elsewhere survives losing it.
       </Finding>,
     );
-  if (s.orphans)
+  }
+  if (s.orphans) {
+    hasWarn = true;
     items.push(
       <Finding key="orphans" tone="warn" icon={<Archive size={18} aria-hidden />} title={<>Backups of <span className="num">{s.orphans}</span> deleted {s.orphans === 1 ? "guest" : "guests"} ({formatBytes(s.orphanBytes)})</>}>
         Listed below under Orphaned backups. Keep them if you may need them; delete them to free the space.
       </Finding>,
     );
+  }
   if (!items.length)
     items.push(<Finding key="ok" tone="ok" icon={<CircleCheck size={18} aria-hidden />} title="Every guest has a recent backup, in a job, in more than one place" />);
+  const cardTone = hasErr ? "err" : hasWarn ? "warn" : "ok";
   return (
     <Section title="Needs attention">
-      <Card pad="none" className="overflow-hidden">
+      <Card pad="none" tone={cardTone} className="overflow-hidden">
         {items}
       </Card>
       {!c.complete && <p className="mt-2 text-13 leading-snug text-warn">A backup storage could not be read: ages and copies may look worse than they are.</p>}
@@ -148,12 +163,12 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
 // ---------------------------------------------------------------------------------------
 
 function GuestSheet({ g, onClose, c }: { g: GuestCoverage | null; onClose: () => void; c: Coverage }) {
-  if (!g) return <BottomSheet open={false} onClose={onClose} />;
+  if (!g) return <BottomSheet open={false} onClose={onClose} desktopMode="drawer" />;
   const failing = g.storages.flatMap((s) =>
     (c.storages.find((x) => x.storage === s)?.device?.disks ?? []).filter((d) => d.problems.length).map((d) => `${d.devpath.replace(/^\/dev\//, "")} (${s})`),
   );
   return (
-    <BottomSheet open onClose={onClose} title={label(g)} subtitle={`${kind(g)} on ${g.node}`} pad="none">
+    <BottomSheet open onClose={onClose} title={label(g)} subtitle={`${kind(g)} on ${g.node}`} pad="none" desktopMode="drawer">
       <KeyValue
         className="border-y border-line"
         items={[
@@ -300,7 +315,7 @@ function Orphans({ c }: { c: Coverage }) {
         })}
       </Card>
       <p className="mt-2 text-13 leading-snug text-fg-2">Backups of guests that no longer exist. Restore one from the storage's content list, or delete them.</p>
-      <BottomSheet open={!!open} onClose={() => setOpen(null)} title={open ? `Guest ${open.vmid}` : ""} subtitle="No longer exists" pad="none">
+      <BottomSheet open={!!open} onClose={() => setOpen(null)} title={open ? `Guest ${open.vmid}` : ""} subtitle="No longer exists" pad="none" desktopMode="drawer">
         {open && (
           <>
             <div>

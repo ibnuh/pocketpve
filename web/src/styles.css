@@ -85,6 +85,7 @@
 
   --shadow-sheet: var(--shadow-sheet);
   --shadow-pop: var(--shadow-pop);
+  --shadow-card: 0 1px 2px color-mix(in srgb, var(--scrim) 14%, transparent);
 
   --breakpoint-wide: 900px;
   --breakpoint-desk: 1200px;
@@ -118,8 +119,10 @@
   --text-26: calc(26px * var(--text-scale));
 
   --animate-sheet-in: sheet-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-drawer-in: drawer-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-fade-in: fade-in 160ms ease-out;
   --animate-pop-in: pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-toast-out: toast-out 180ms ease-in forwards;
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
   --animate-indeterminate: indeterminate 1.3s ease-in-out infinite;
 }
@@ -128,6 +131,10 @@
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
 }
+@keyframes drawer-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -135,6 +142,10 @@
 @keyframes pop-in {
   from { opacity: 0; transform: translateY(8px) scale(0.98); }
   to { opacity: 1; transform: none; }
+}
+@keyframes toast-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(0.97); }
 }
 @keyframes shimmer {
   0%, 100% { opacity: 0.55; }
@@ -233,7 +244,7 @@
   }
   /* Press feedback for tappable surfaces. */
   .pressable {
-    transition: background-color 120ms, transform 120ms, opacity 120ms;
+    transition: background-color 120ms ease-out, border-color 140ms ease-out, transform 120ms ease-out, opacity 120ms ease-out;
   }
   @media (hover: hover) and (pointer: fine) {
     .pressable:hover:not(:disabled) {
@@ -242,6 +253,11 @@
   }
   .pressable:active:not(:disabled) {
     background-color: var(--surface-2);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .pressable-tile:active:not(:disabled) {
+      transform: scale(0.992);
+    }
   }
   .no-callout {
     -webkit-touch-callout: none;

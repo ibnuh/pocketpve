@@ -363,16 +363,17 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
   // The reboot check runs on the node behind SSH_TARGET (or PVE_URL): it says nothing about others.
   const rebootQ = useRebootRequired().data;
   const reboot = isLocal ? rebootQ : undefined;
+  const hasExpiredCert = expiring.some(({ days }) => days !== undefined && days < 0);
   if (guests.length === 0 && expiring.length === 0 && !reboot?.required) return null;
   return (
     <Section title="Needs attention">
       {reboot?.required && (
-        <Card className="mb-3">
+        <Card tone="warn" className="mb-3">
           <RebootBanner status={reboot} />
         </Card>
       )}
       {guests.length > 0 && (
-        <Card pad="none" className="mb-3">
+        <Card pad="none" tone="warn" className="mb-3">
           <div className="flex items-start gap-3 bg-warn-soft px-gutter py-3 text-warn">
             <ArchiveX size={18} className="mt-0.5 shrink-0" aria-hidden />
             <div className="min-w-0">
@@ -401,7 +402,7 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
         </Card>
       )}
       {expiring.length > 0 && (
-        <Card pad="none">
+        <Card pad="none" tone={hasExpiredCert ? "err" : "warn"}>
           {expiring.map(({ c, days }) => (
             <ListRow
               key={c.filename ?? c.fingerprint}
@@ -464,7 +465,7 @@ function BackupJobs() {
   const list = jobs.data;
   return (
     <Section title="Backup jobs" to="/backups?tab=jobs" toLabel="Manage">
-      <Card pad="none">
+      <Card pad="none" tone={list && list.length === 0 ? "warn" : "default"}>
         {!list ? (
           jobs.isError ? (
             <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} retrying={jobs.isFetching} />

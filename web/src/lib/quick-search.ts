@@ -1,7 +1,7 @@
 /** Matching and ranking for the quick switcher (Ctrl+K). Pure. No fuzzy matching on
  *  purpose: a wrong guest at the top is worse than no result. */
 
-export type QuickGroup = "guest" | "storage" | "page" | "host";
+export type QuickGroup = "guest" | "action" | "storage" | "page" | "host";
 
 export interface Searchable {
   group: QuickGroup;
@@ -19,7 +19,7 @@ export interface Searchable {
 export const MAX_RESULTS = 12;
 const DEFAULT_GUESTS = 5;
 
-const GROUP_ORDER: Record<QuickGroup, number> = { guest: 0, storage: 1, page: 2, host: 3 };
+const GROUP_ORDER: Record<QuickGroup, number> = { guest: 0, action: 1, storage: 2, page: 3, host: 4 };
 
 // Lower is better.
 const EXACT = 0;

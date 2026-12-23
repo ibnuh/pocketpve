@@ -1,10 +1,11 @@
-import { Ellipsis, Lock, Plus, SearchX, ShieldCheck } from "lucide-react";
+import { Check, CheckSquare, Ellipsis, Lock, Plus, SearchX, ShieldCheck, SquareTerminal } from "lucide-react";
 import { Suspense, lazy, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
 import { NewGuestSheet } from "../components/guest/NewGuestSheet.tsx";
 import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
-import { selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
+import { headerState, selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
+import { cx } from "../lib/cx.ts";
 import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
 import { useLongPress } from "../lib/hooks.ts";
@@ -32,7 +33,7 @@ import { DEFAULT_DIR, GuestTable, type GuestSort, type SortDir } from "../compon
 import { useDesk } from "../lib/media.ts";
 import { useTagStyle, type TagStyle } from "../lib/tag-colors.ts";
 
-// Desktop only, and only once something is selected.
+// Lazy-loaded once something is selected.
 const BulkActions = lazy(() => import("../components/guest/BulkActions.tsx"));
 const NONE: ReadonlySet<string> = new Set();
 
@@ -70,10 +71,12 @@ function matches(g: GuestResource, f: Filter): boolean {
 
 function MiniMetric({ label, value, warnAt, critAt }: { label: string; value: number | undefined; warnAt: number; critAt: number }) {
   return (
-    <div className="flex items-center gap-1">
-      <span className="w-[26px] text-left text-2xs text-fg-3">{label}</span>
-      <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className="w-8 shrink-0" />
-      <span className="num w-9 text-right text-xs text-fg">{formatPercent(value)}</span>
+    <div className="w-[58px] sm:w-[68px]">
+      <div className="flex items-baseline justify-between gap-1 leading-none">
+        <span className="text-10 font-medium uppercase tracking-[0.03em] text-fg-3">{label}</span>
+        <span className="num text-11 font-medium text-fg">{formatPercent(value)}</span>
+      </div>
+      <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className="mt-1 w-full" />
     </div>
   );
 }
@@ -81,26 +84,58 @@ function MiniMetric({ label, value, warnAt, critAt }: { label: string; value: nu
 interface RowProps {
   g: GuestResource;
   isProtected: boolean;
+  noConsole: boolean;
   onMore: (id: string) => void;
   /** Show the node name (clusters). */
   showNode?: boolean;
   tagStyle: TagStyle;
+  /** Mobile/tablet multi-select mode. */
+  selecting: boolean;
+  selected: boolean;
+  onSelect: (id: string, checked: boolean, shift: boolean) => void;
 }
 
 const GuestRow = memo(
-  function GuestRow({ g, isProtected, onMore, showNode, tagStyle }: RowProps) {
+  function GuestRow({ g, isProtected, noConsole, onMore, showNode, tagStyle, selecting, selected, onSelect }: RowProps) {
     const running = isRunning(g);
     const name = guestName(g);
     const tags = parseTags(g.tags);
     const ipTags = tags.filter(isIpTag);
     const labelTags = tags.filter((t) => !isIpTag(t));
-    const press = useLongPress(() => onMore(g.id));
+    const canPick = selectable(g);
+    const press = useLongPress(() => {
+      if (!selecting) onMore(g.id);
+    });
+    const showConsole = running && !g.template && !noConsole && !selecting;
     return (
       <ListRow
-        className="row-cv row-cv-guest"
-        to={guestPath(g)}
-        pressProps={press}
-        leading={<StatusDot status={g.status ?? "unknown"} />}
+        className={cx("row-cv row-cv-guest", selecting && selected && "bg-accent-soft")}
+        to={selecting ? undefined : guestPath(g)}
+        onClick={selecting && canPick ? () => onSelect(g.id, !selected, false) : undefined}
+        disabled={selecting && !canPick}
+        pressProps={selecting ? (canPick ? { "aria-pressed": selected } : undefined) : press}
+        leading={
+          selecting ? (
+            <span className="flex items-center gap-2.5">
+              {canPick ? (
+                <span
+                  aria-hidden
+                  className={cx(
+                    "flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors",
+                    selected ? "border-accent bg-accent text-accent-fg" : "border-line-strong bg-surface-2",
+                  )}
+                >
+                  {selected && <Check size={13} strokeWidth={3} />}
+                </span>
+              ) : (
+                <span className="size-[18px] shrink-0" aria-hidden />
+              )}
+              <StatusDot status={g.status ?? "unknown"} />
+            </span>
+          ) : (
+            <StatusDot status={g.status ?? "unknown"} />
+          )
+        }
         title={
           <span className="flex items-center gap-1.5">
             <span className="truncate">{name}</span>
@@ -124,24 +159,39 @@ const GuestRow = memo(
         trailing={
           running ? (
             <div className="space-y-1.5">
-              <MiniMetric label="cpu" value={g.cpu} warnAt={0.8} critAt={0.95} />
-              <MiniMetric label="mem" value={ratio(g.mem, g.maxmem)} warnAt={0.85} critAt={0.95} />
+              <MiniMetric label="CPU" value={g.cpu} warnAt={0.8} critAt={0.95} />
+              <MiniMetric label="MEM" value={ratio(g.mem, g.maxmem)} warnAt={0.85} critAt={0.95} />
             </div>
           ) : (
             <span className="text-xs text-fg-3">{g.template ? "template" : (g.status ?? "unknown")}</span>
           )
         }
         action={
-          <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={20} />} onClick={() => onMore(g.id)} />
+          selecting ? undefined : (
+            <div className="flex items-center">
+              {showConsole && (
+                <IconButton
+                  label={`Console of ${name}`}
+                  icon={<SquareTerminal size={19} />}
+                  to={`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`}
+                />
+              )}
+              <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={20} />} onClick={() => onMore(g.id)} />
+            </div>
+          )
         }
       />
     );
   },
   (a, b) =>
     a.isProtected === b.isProtected &&
+    a.noConsole === b.noConsole &&
     a.onMore === b.onMore &&
     a.showNode === b.showNode &&
     a.tagStyle === b.tagStyle &&
+    a.selecting === b.selecting &&
+    a.selected === b.selected &&
+    a.onSelect === b.onSelect &&
     a.g.node === b.g.node &&
     a.g.id === b.g.id &&
     a.g.status === b.g.status &&
@@ -255,10 +305,12 @@ export default function GuestList() {
     return dir === DEFAULT_DIR[sort] ? list : list.reverse();
   }, [all, dq, f, tag, sort, dir, cluster]);
 
-  // Multi-select (desktop table). Whatever leaves the screen (filter, search, a guest that
-  // vanishes, a narrower window) leaves the selection too.
+  // Multi-select (desktop table and mobile/tablet select mode). Whatever leaves the screen
+  // (filter, search, a guest that vanishes, exiting select mode) leaves the selection too.
+  const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(NONE);
-  const order = useMemo(() => (desk ? shown.filter(selectable).map((g) => g.id) : []), [desk, shown]);
+  const canSelect = desk || selecting;
+  const order = useMemo(() => (canSelect ? shown.filter(selectable).map((g) => g.id) : []), [canSelect, shown]);
   const selected = visibleSelection(picked, order);
   if (selected !== picked) setPicked(selected);
   const orderRef = useRef(order);
@@ -271,9 +323,22 @@ export default function GuestList() {
   }, []);
   const onSelectAll = useCallback((checked: boolean) => setPicked(new Set(checked ? orderRef.current : [])), []);
   const clearSelection = useCallback(() => setPicked(NONE), []);
-  const keepSelected = useCallback((ids: string[]) => setPicked(new Set(ids)), []);
+  const exitSelecting = useCallback(() => {
+    setSelecting(false);
+    setPicked(NONE);
+  }, []);
+  const keepSelected = useCallback(
+    (ids: string[]) => {
+      setPicked(new Set(ids));
+      if (!desk && ids.length === 0) setSelecting(false);
+    },
+    [desk],
+  );
   const selectedGuests = useMemo(() => shown.filter((g) => selected.has(g.id)), [shown, selected]);
   const visibleIds = useMemo(() => new Set(order), [order]);
+  const allState = useMemo(() => headerState(order, selected), [order, selected]);
+  const hasSelectable = useMemo(() => (all ?? []).some(selectable), [all]);
+  const noConsole = !!mutationBlock(me, undefined, "console");
   // Stays mounted after the first selection, so an open dialog survives the list changing.
   const [bulk, setBulk] = useState(false);
   if (!bulk && selected.size > 0) setBulk(true);
@@ -310,8 +375,17 @@ export default function GuestList() {
           <Button size="sm" variant="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreating(true)}>
             New guest
           </Button>
+        ) : selecting ? (
+          <Button size="sm" variant="secondary" className="mr-1" onClick={exitSelecting}>
+            Done
+          </Button>
         ) : (
-          <IconButton label="New guest" icon={<Plus size={22} />} onClick={() => setCreating(true)} />
+          <>
+            {hasSelectable && (
+              <IconButton label="Select guests" icon={<CheckSquare size={20} />} onClick={() => setSelecting(true)} />
+            )}
+            <IconButton label="New guest" icon={<Plus size={22} />} onClick={() => setCreating(true)} />
+          </>
         )
       }
       toolbar={
@@ -336,6 +410,18 @@ export default function GuestList() {
             />
           </div>
           <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter py-0.5">
+            {!desk && selecting && order.length > 0 && (
+              <>
+                <Chip
+                  selected={allState === "all"}
+                  count={selected.size > 0 ? selected.size : undefined}
+                  onClick={() => onSelectAll(allState !== "all")}
+                >
+                  {allState === "all" ? "Deselect all" : "Select all"}
+                </Chip>
+                <span className="h-5 w-px shrink-0 bg-line-strong" aria-hidden />
+              </>
+            )}
             {FILTERS.map((x) => (
               <Chip key={x.value} selected={f === x.value} count={all ? counts[x.value] : undefined} onClick={() => setParam("f", x.value, "all")}>
                 {x.label}
@@ -376,7 +462,7 @@ export default function GuestList() {
           guests={shown}
           protectedIds={protectedSet}
           showNode={cluster}
-          noConsole={!!mutationBlock(me, undefined, "console")}
+          noConsole={noConsole}
           sort={sort}
           dir={dir}
           onSort={(s) => setSort(s, true)}
@@ -389,11 +475,22 @@ export default function GuestList() {
       ) : (
         <Card pad="none" className="rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t">
           {shown.map((g) => (
-            <GuestRow key={g.id} g={g} isProtected={protectedSet.has(g.vmid)} onMore={onMore} showNode={cluster} tagStyle={tagStyle} />
+            <GuestRow
+              key={g.id}
+              g={g}
+              isProtected={protectedSet.has(g.vmid)}
+              noConsole={noConsole}
+              onMore={onMore}
+              showNode={cluster}
+              tagStyle={tagStyle}
+              selecting={selecting}
+              selected={selected.has(g.id)}
+              onSelect={onSelect}
+            />
           ))}
         </Card>
       )}
-      {desk && bulk && (
+      {bulk && (
         <Suspense fallback={null}>
           <BulkActions
             guests={all ?? []}

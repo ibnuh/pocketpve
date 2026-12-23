@@ -21,6 +21,8 @@ export interface ListRowProps {
   disabled?: boolean;
   /** Top-align leading/trailing for multi-line rows. */
   align?: "center" | "start";
+  /** Keep title stacked above subtitle on wide desktop containers instead of splitting horizontally. */
+  stackOnDesk?: boolean;
   /** Spread onto the tappable area (long-press handlers, aria). */
   pressProps?: HTMLAttributes<HTMLElement>;
   className?: string;
@@ -38,13 +40,16 @@ export function ListRow({
   action,
   disabled,
   align = "center",
+  stackOnDesk,
   pressProps,
   className,
 }: ListRowProps) {
   const interactive = !disabled && (to !== undefined || onClick !== undefined);
+  const stack = align === "start" || !!stackOnDesk;
   const inner = cx(
-    "flex min-h-14 min-w-0 flex-1 gap-3 py-2.5 pl-gutter text-left desk:@3xl:min-h-12 desk:@3xl:py-2",
-    align === "center" ? "items-center" : "items-start desk:@3xl:items-center",
+    "flex min-h-14 min-w-0 flex-1 gap-3 py-2.5 pl-gutter text-left",
+    !stack && "desk:@3xl:min-h-12 desk:@3xl:py-2",
+    align === "center" ? "items-center" : "items-start",
     action ? "pr-1" : "pr-gutter",
     interactive && "pressable",
     pressProps && "no-callout",
@@ -53,10 +58,12 @@ export function ListRow({
   const body = (
     <>
       {leading !== undefined && <div className="flex shrink-0 items-center justify-center">{leading}</div>}
-      <div className="min-w-0 flex-1 desk:@3xl:flex desk:@3xl:items-center desk:@3xl:gap-6">
-        <div className="truncate text-15 font-medium leading-snug desk:@3xl:w-2/5 desk:@3xl:shrink-0">{title}</div>
+      <div className={cx("min-w-0 flex-1", !stack && "desk:@3xl:flex desk:@3xl:items-center desk:@3xl:gap-6")}>
+        <div className={cx("truncate text-15 font-medium leading-snug", !stack && "desk:@3xl:w-2/5 desk:@3xl:shrink-0")}>{title}</div>
         {subtitle !== undefined && subtitle !== null && (
-          <div className="mt-0.5 truncate desk:@3xl:mt-0 desk:@3xl:min-w-0 desk:@3xl:flex-1 text-13 leading-snug text-fg-2">{subtitle}</div>
+          <div className={cx("mt-0.5 truncate text-13 leading-snug text-fg-2", !stack && "desk:@3xl:mt-0 desk:@3xl:min-w-0 desk:@3xl:flex-1")}>
+            {subtitle}
+          </div>
         )}
       </div>
       {trailing !== undefined && <div className="shrink-0 text-right text-13 text-fg-2">{trailing}</div>}

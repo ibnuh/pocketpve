@@ -119,6 +119,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="CPU and memory"
       subtitle={subtitle}
       footer={
@@ -321,6 +322,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Grow a disk"
       subtitle={subtitle}
       footer={

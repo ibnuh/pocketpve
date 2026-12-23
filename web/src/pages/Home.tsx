@@ -1,6 +1,6 @@
 import { AlertsButton } from "../components/AlertsButton.tsx";
 import { ApprovalsButton } from "../components/ApprovalsButton.tsx";
-import { CircleAlert, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer, Activity, Clock } from "lucide-react";
+import { Activity, ChevronRight, CircleAlert, Clock, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer } from "lucide-react";
 import { memo, useCallback, useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
@@ -108,6 +108,8 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
   }
 
   const mem = ratio(s.memory?.used, s.memory?.total);
+  const cpuLevel = usageLevel(s.cpu, 0.8, 0.95);
+  const memLevel = usageLevel(mem, 0.85, 0.95);
   const cpus = s.cpuinfo?.cpus;
   const load = (s.loadavg ?? []).map((l) => Number(l));
   const load1 = load[0];
@@ -123,20 +125,22 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
         icon={<Cpu size={ICON} aria-hidden />}
         value={s.cpu === undefined ? DASH : (Math.max(0, s.cpu) * 100).toFixed(s.cpu < 0.1 ? 1 : 0)}
         unit="%"
-        level={usageLevel(s.cpu, 0.8, 0.95)}
+        level={cpuLevel}
         sub={`IO wait ${formatPercent(s.wait)}`}
+        to="/node?tab=metrics"
       >
-        <Sparkline data={[...series.cpu, s.cpu]} floor={0.25} label="CPU usage over the last hour" />
+        <Sparkline data={[...series.cpu, s.cpu]} floor={0.25} level={cpuLevel} label="CPU usage over the last hour" />
       </Stat>
       <Stat
         label="Memory"
         icon={<MemoryStick size={ICON} aria-hidden />}
         value={mem === undefined ? DASH : (mem * 100).toFixed(0)}
         unit="%"
-        level={usageLevel(mem, 0.85, 0.95)}
+        level={memLevel}
         sub={formatBytesPair(s.memory?.used, s.memory?.total)}
+        to="/node?tab=metrics"
       >
-        <Sparkline data={[...series.mem, mem]} max={1} label="Memory usage over the last hour" />
+        <Sparkline data={[...series.mem, mem]} max={1} level={memLevel} label="Memory usage over the last hour" />
       </Stat>
       <Stat
         label="Load"
@@ -144,8 +148,9 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
         value={load1 !== undefined && Number.isFinite(load1) ? load1.toFixed(2) : DASH}
         level={loadLevel}
         sub={`5m ${s.loadavg?.[1] ?? DASH} · 15m ${s.loadavg?.[2] ?? DASH}`}
+        to="/node?tab=metrics"
       >
-        <Sparkline data={[...series.load, load1]} floor={1} color="fg-2" label="Load average over the last hour" />
+        <Sparkline data={[...series.load, load1]} floor={1} color="fg-2" level={loadLevel} label="Load average over the last hour" />
       </Stat>
       {temp ? (
         <Stat
@@ -155,6 +160,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
           unit={"°C"}
           level={tempLevel(temp)}
           sub={temp.crit ? `critical at ${formatTemp(temp.crit)}` : temp.label}
+          to="/node?tab=overview"
         >
           <div className="flex h-7 items-end">
             <Meter
@@ -174,6 +180,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
           unit={swap === undefined ? undefined : "%"}
           level={usageLevel(swap, 0.5, 0.9)}
           sub={s.swap?.total ? formatBytesPair(s.swap.used, s.swap.total) : "no swap"}
+          to="/node?tab=metrics"
         >
           <div className="flex h-7 items-end">
             <Meter value={swap} label="Swap" warnAt={0.5} size="md" />
@@ -236,8 +243,9 @@ const StorageRow = memo(function StorageRow({
   );
   // The storage pages show the local node's storages; another node's has no page here.
   return link ? (
-    <Link to={`/storage/${encodeURIComponent(storage)}`} className="pressable block px-gutter py-3">
-      {row}
+    <Link to={`/storage/${encodeURIComponent(storage)}`} className="group pressable flex items-center gap-2 px-gutter py-3">
+      <div className="min-w-0 flex-1">{row}</div>
+      <ChevronRight size={18} className="-mr-1 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden />
     </Link>
   ) : (
     <div className="px-gutter py-3">{row}</div>
@@ -292,7 +300,7 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
 
 const CountTile = memo(function CountTile({ to, n, label, dot }: { to: string; n: number | undefined; label: string; dot?: "ok" | "off" }) {
   return (
-    <Link to={to} className="pressable flex min-h-16 flex-col items-center justify-center gap-0.5 px-1 py-2.5">
+    <Link to={to} className="pressable pressable-tile flex min-h-16 flex-col items-center justify-center gap-0.5 px-1 py-2.5">
       <span className="num text-22 font-semibold leading-7">{n ?? DASH}</span>
       <span className="flex items-center gap-1.5 text-xs text-fg-2">
         {dot && <StatusDot tone={dot} size={9} status={label} />}
@@ -304,11 +312,12 @@ const CountTile = memo(function CountTile({ to, n, label, dot }: { to: string; n
 
 const ConsumerRow = memo(function ConsumerRow({ row }: { row: ConsumerRowData }) {
   return (
-    <Link to={row.path} className="pressable flex min-h-12 items-center gap-3 px-gutter py-2">
+    <Link to={row.path} className="group pressable flex min-h-12 items-center gap-2.5 px-gutter py-2">
       <span className="w-6 shrink-0 font-mono text-2xs text-fg-3">{row.kind}</span>
       <span className="min-w-0 flex-1 truncate text-15 font-medium">{row.name}</span>
       <Meter value={row.value} label={row.name} className="w-16 shrink-0" />
       <span className="num w-[68px] shrink-0 text-right text-sm">{row.text}</span>
+      <ChevronRight size={16} className="-mr-1 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden />
     </Link>
   );
 });

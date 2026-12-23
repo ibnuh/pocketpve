@@ -1,28 +1,336 @@
 /** Building blocks shared by the New container and New VM pages. */
+import { Cpu, HardDrive, MemoryStick, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { errorMessage } from "../../lib/api.ts";
-import { formatBytes } from "../../lib/format.ts";
+import { cx } from "../../lib/cx.ts";
+import { formatBytes, formatPercent } from "../../lib/format.ts";
 import { useNextVmid } from "../../lib/guest-queries.ts";
 import { mutationBlock, useGuests, useNodeStatus, useSession } from "../../lib/queries.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, KeyValue, Section, Select, TextField } from "../ui/index.ts";
-import type { KeyValueItem } from "../ui/index.ts";
+import { BottomSheet, Button, Card, KeyValue, Section, Select, StatusDot, TextField } from "../ui/index.ts";
+import type { KeyValueItem, UsageLevel } from "../ui/index.ts";
 import { diskSizeError, fitsGiB } from "./create.ts";
 import { formatMiB, memoryPresets, stepMemory } from "./resources.ts";
 import { vmidError } from "./restore.ts";
 import { Notice } from "./shared.tsx";
 import { Stepper } from "./Stepper.tsx";
 
-/** A titled card of form fields. */
-export function FormSection({ title, children }: { title: ReactNode; children: ReactNode }) {
-  return (
+/** A titled card of form fields. Optional `id` enables smooth quick-jump scrolling. */
+export function FormSection({ id, title, children }: { id?: string | undefined; title: ReactNode; children: ReactNode }) {
+  const section = (
     <Section title={title}>
       <Card className="space-y-4">{children}</Card>
     </Section>
+  );
+  if (!id) return section;
+  return (
+    <div id={id} className="scroll-mt-32">
+      {section}
+    </div>
+  );
+}
+
+export interface CreatePreset {
+  id: string;
+  title: string;
+  /** Concise resource summary, e.g. "2 cores · 2 GiB · 32 GiB". */
+  spec: string;
+  /** Optional short tag like "UEFI + TPM" or "512 MiB swap". */
+  note?: string | undefined;
+}
+
+/** Quick preset cards that fill sensible resource and OS defaults in one tap. */
+export function PresetStrip({
+  presets,
+  activeId,
+  onSelect,
+  label = "Quick presets",
+}: {
+  presets: readonly CreatePreset[];
+  activeId?: string | undefined;
+  onSelect: (id: string) => void;
+  label?: string;
+}) {
+  const three = presets.length === 3;
+  return (
+    <Section title={label}>
+      <div className={cx("grid grid-cols-2 gap-2", three ? "sm:grid-cols-3" : "sm:grid-cols-4")} role="group" aria-label={label}>
+        {presets.map((p) => {
+          const active = p.id === activeId;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(p.id)}
+              className={cx(
+                "pressable flex min-h-touch flex-col items-start justify-between gap-1 rounded-card border p-3 text-left transition-colors",
+                three && "last:col-span-2 sm:last:col-span-1",
+                active ? "border-accent bg-accent-soft" : "border-line bg-surface",
+              )}
+            >
+              <span className={cx("text-14 font-semibold leading-snug", active ? "text-accent" : "text-fg")}>{p.title}</span>
+              <span className="num text-xs leading-snug text-fg-2">{p.spec}</span>
+              {p.note && <span className="num text-2xs leading-tight text-fg-3">{p.note}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
+const HEADROOM_FILL: Record<UsageLevel, string> = { normal: "bg-accent", warn: "bg-warn", crit: "bg-err" };
+const HEADROOM_TEXT: Record<UsageLevel, string> = { normal: "text-fg", warn: "text-warn", crit: "text-err" };
+
+function StackedBar({
+  label,
+  currentRatio,
+  plannedRatio,
+  level,
+}: {
+  label: string;
+  currentRatio: number | undefined;
+  plannedRatio: number | undefined;
+  level: UsageLevel;
+}) {
+  const known = currentRatio !== undefined && plannedRatio !== undefined;
+  const curPct = known ? Math.min(100, Math.max(0, currentRatio * 100)) : 0;
+  const totalPct = known ? Math.min(100, Math.max(curPct, plannedRatio * 100)) : 0;
+  const addPct = Math.max(0, totalPct - curPct);
+  return (
+    <div
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={known ? Math.round(Math.min(100, plannedRatio * 100)) : undefined}
+      aria-valuetext={known ? formatPercent(plannedRatio, 0) : "unknown"}
+      className="flex h-2 w-full overflow-hidden rounded-full bg-track"
+    >
+      {curPct > 0 && (
+        <div
+          className="h-full bg-fg-3 transition-[width] duration-300 ease-out"
+          style={{ width: `${Math.max(1.5, curPct)}%` }}
+        />
+      )}
+      {addPct > 0 && (
+        <div
+          className={cx("h-full transition-[width] duration-300 ease-out", HEADROOM_FILL[level])}
+          style={{ width: `${Math.max(2, addPct)}%` }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Live host capacity preview: shows how the planned guest fits into current RAM, storage, and CPU threads. */
+export function HostHeadroom({
+  node,
+  cores,
+  memoryMiB,
+  storage,
+  diskGiB,
+  extraGiB = 0,
+}: {
+  node: string | undefined;
+  cores: number;
+  memoryMiB: number;
+  storage: NodeStorage | undefined;
+  diskGiB: number;
+  /** Extra GiB (EFI/TPM volumes) added on top of the main disk. */
+  extraGiB?: number;
+}) {
+  const status = useNodeStatus(node).data;
+
+  // Host RAM headroom
+  const memTotal = status?.memory?.total;
+  const memUsed = status?.memory?.used;
+  const plannedMemBytes = memoryMiB * 1024 ** 2;
+  const memCurRatio = memTotal && memTotal > 0 && memUsed !== undefined ? memUsed / memTotal : undefined;
+  const memProjBytes = memUsed !== undefined ? memUsed + plannedMemBytes : undefined;
+  const memProjRatio = memTotal && memTotal > 0 && memProjBytes !== undefined ? memProjBytes / memTotal : undefined;
+  const memRemaining = memTotal !== undefined && memProjBytes !== undefined ? memTotal - memProjBytes : undefined;
+  const memLevel: UsageLevel =
+    memProjRatio === undefined ? "normal" : memProjRatio > 1 ? "crit" : memProjRatio >= 0.85 ? "warn" : "normal";
+
+  // Selected storage headroom
+  const totalDiskGiB = diskGiB + extraGiB;
+  const plannedDiskBytes = totalDiskGiB * 1024 ** 3;
+  const stTotal = toNum(storage?.total);
+  const stAvail = toNum(storage?.avail);
+  const stUsed = toNum(storage?.used) ?? (stTotal !== undefined && stAvail !== undefined ? Math.max(0, stTotal - stAvail) : undefined);
+  const stCurRatio = stTotal && stTotal > 0 && stUsed !== undefined ? stUsed / stTotal : undefined;
+  const stProjRatio = stTotal && stTotal > 0 && stUsed !== undefined ? (stUsed + plannedDiskBytes) / stTotal : undefined;
+  const stAfter = stAvail !== undefined ? stAvail - plannedDiskBytes : undefined;
+  const stLevel: UsageLevel =
+    stAfter !== undefined && stAfter < 0
+      ? "crit"
+      : (stProjRatio !== undefined && stProjRatio >= 0.9) || (stAfter !== undefined && stAfter < 2 * 1024 ** 3)
+        ? "warn"
+        : stProjRatio !== undefined && stProjRatio >= 0.85
+          ? "warn"
+          : "normal";
+
+  // CPU threads
+  const hostCpus = status?.cpuinfo?.cpus;
+  const cpuTight = hostCpus !== undefined && cores >= hostCpus;
+
+  return (
+    <Section title="Host headroom">
+      <Card className="space-y-3.5">
+        {/* Host RAM */}
+        <div className="min-w-0">
+          <div className="mb-1.5 flex items-baseline gap-2">
+            <MemoryStick size={14} className="shrink-0 self-center text-fg-2" aria-hidden />
+            <span className="text-14 font-medium">Host RAM</span>
+            <span className="num text-xs text-fg-3">+{formatMiB(memoryMiB)}</span>
+            <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-14 font-semibold", HEADROOM_TEXT[memLevel])}>
+              {memLevel !== "normal" && (
+                <TriangleAlert size={13} className="self-center" aria-label={memLevel === "crit" ? "exceeds host memory" : "high memory usage"} />
+              )}
+              {memProjRatio !== undefined ? formatPercent(memProjRatio, 0) : "..."}
+            </span>
+          </div>
+          <StackedBar label="Host RAM with planned guest" currentRatio={memCurRatio} plannedRatio={memProjRatio} level={memLevel} />
+          <div className="num mt-1.5 flex justify-between gap-3 text-xs text-fg-2">
+            <span className="truncate">
+              {memUsed !== undefined && memTotal !== undefined
+                ? `${formatBytes(memUsed)} used of ${formatBytes(memTotal)}`
+                : "Checking host memory..."}
+            </span>
+            {memRemaining !== undefined && (
+              <span className={cx("shrink-0", memLevel !== "normal" && HEADROOM_TEXT[memLevel])}>
+                {memRemaining >= 0 ? `${formatBytes(memRemaining)} free after` : `${formatBytes(-memRemaining)} over total`}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Selected storage */}
+        <div className="min-w-0 border-t border-line pt-3">
+          <div className="mb-1.5 flex items-baseline gap-2">
+            <HardDrive size={14} className="shrink-0 self-center text-fg-2" aria-hidden />
+            <span className="min-w-0 truncate text-14 font-medium">{storage?.storage ?? "Storage"}</span>
+            {storage?.type && <span className="shrink-0 text-xs text-fg-3">{storage.type}</span>}
+            <span className="num shrink-0 text-xs text-fg-3">+{totalDiskGiB} GiB</span>
+            <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-14 font-semibold", HEADROOM_TEXT[stLevel])}>
+              {stLevel !== "normal" && (
+                <TriangleAlert size={13} className="self-center" aria-label={stLevel === "crit" ? "not enough storage space" : "low storage space"} />
+              )}
+              {stProjRatio !== undefined ? formatPercent(stProjRatio, 0) : "..."}
+            </span>
+          </div>
+          {storage && stTotal !== undefined ? (
+            <>
+              <StackedBar label="Selected storage with planned disk" currentRatio={stCurRatio} plannedRatio={stProjRatio} level={stLevel} />
+              <div className="num mt-1.5 flex justify-between gap-3 text-xs text-fg-2">
+                <span className="truncate">
+                  {stUsed !== undefined ? `${formatBytes(stUsed)} used of ${formatBytes(stTotal)}` : formatBytes(stTotal)}
+                </span>
+                {stAfter !== undefined && (
+                  <span className={cx("shrink-0", stLevel !== "normal" && HEADROOM_TEXT[stLevel])}>
+                    {stAfter >= 0 ? `${formatBytes(stAfter)} free after` : `Short by ${formatBytes(-stAfter)}`}
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="text-xs text-fg-3">Pick a storage to preview remaining disk space.</p>
+          )}
+        </div>
+
+        {/* CPU cores summary */}
+        <div className="flex items-center justify-between gap-3 border-t border-line pt-3 text-13">
+          <span className="inline-flex items-center gap-1.5 text-fg-2">
+            <Cpu size={14} aria-hidden />
+            CPU cores
+          </span>
+          <span className={cx("num inline-flex items-center gap-1 font-medium", cpuTight ? "text-warn" : "text-fg")}>
+            {cpuTight && <TriangleAlert size={13} aria-label="uses all host threads" />}
+            {cores} {cores === 1 ? "core" : "cores"}
+            {hostCpus !== undefined ? ` of ${hostCpus} ${hostCpus === 1 ? "thread" : "threads"}` : ""}
+          </span>
+        </div>
+      </Card>
+    </Section>
+  );
+}
+
+export interface JumpSection {
+  id: string;
+  label: string;
+  status: "ok" | "error" | "incomplete";
+}
+
+/** Sticky section progress and quick-jump strip rendered in `Page.toolbar`. */
+export function FormJumpStrip({ sections }: { sections: readonly JumpSection[] }) {
+  const [activeId, setActiveId] = useState<string>(() => sections[0]?.id ?? "");
+
+  useEffect(() => {
+    const ids = sections.map((s) => s.id);
+    if (ids.length === 0) return;
+
+    const update = () => {
+      const header = document.querySelector<HTMLElement>("[data-page-header]");
+      const threshold = (header?.getBoundingClientRect().height ?? 100) + 32;
+      let current = ids[0]!;
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= threshold) current = id;
+      }
+      setActiveId((prev) => (prev === current ? prev : current));
+    };
+
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [sections]);
+
+  const jumpTo = (id: string) => {
+    setActiveId(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  return (
+    <nav
+      aria-label="Form sections"
+      className="no-scrollbar flex touch-pan-x items-center gap-1.5 overflow-x-auto px-gutter py-1.5 desk:px-4"
+    >
+      {sections.map((s) => {
+        const active = s.id === activeId;
+        const tone = s.status === "error" ? "err" : s.status === "ok" ? "ok" : "off";
+        const statusWord = s.status === "error" ? "needs attention" : s.status === "ok" ? "ready" : "incomplete";
+        return (
+          <button
+            key={s.id}
+            type="button"
+            aria-current={active ? "location" : undefined}
+            onClick={() => jumpTo(s.id)}
+            className={cx(
+              "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors before:absolute before:-inset-y-1 before:inset-x-0",
+              active
+                ? "border-accent bg-accent-soft text-accent"
+                : s.status === "error"
+                  ? "border-err bg-err-soft text-err"
+                  : "border-line bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg",
+            )}
+          >
+            <StatusDot tone={tone} size={8} status={statusWord} />
+            {s.label}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 

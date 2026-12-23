@@ -233,30 +233,42 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
           {view.raw.length > 0 && (
             <Section>
               <Card pad="none">
-                <button
-                  type="button"
-                  aria-expanded={rawOpen}
-                  onClick={() => setRawOpen(!rawOpen)}
-                  className="pressable flex min-h-13 w-full items-center gap-3 px-gutter text-left"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-15 font-medium">Raw config</span>
-                    <span className="num block text-13 text-fg-2">
-                      {view.raw.length} other {view.raw.length === 1 ? "setting" : "settings"}
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={rawOpen}
+                    aria-controls="raw-config-list"
+                    onClick={() => setRawOpen(!rawOpen)}
+                    className="pressable flex min-h-13 w-full items-center gap-3 px-gutter text-left"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-15 font-medium">Raw config</span>
+                      <span className="num block text-13 text-fg-2">
+                        {view.raw.length} other {view.raw.length === 1 ? "setting" : "settings"}
+                      </span>
                     </span>
-                  </span>
-                  <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform", rawOpen && "rotate-180")} aria-hidden />
-                </button>
-                {rawOpen && (
-                  <dl className="divide-y divide-line">
-                    {view.raw.map((r, i) => (
-                      <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
-                        <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
-                        <dd tabIndex={-1} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug">{r.value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
+                    <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform duration-200", rawOpen && "rotate-180")} aria-hidden />
+                  </button>
+                  <div
+                    id="raw-config-list"
+                    className={cx(
+                      "grid transition-[grid-template-rows] duration-200 ease-out",
+                      rawOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                    )}
+                    aria-hidden={!rawOpen}
+                  >
+                    <div className="min-h-0 overflow-hidden">
+                      <dl className="divide-y divide-line border-t border-line">
+                        {view.raw.map((r, i) => (
+                          <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
+                            <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
+                            <dd tabIndex={rawOpen ? -1 : undefined} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug">{r.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  </div>
+                </div>
               </Card>
             </Section>
           )}

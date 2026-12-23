@@ -82,6 +82,7 @@ export function NotesSheet({
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Edit notes"
       subtitle={subtitle}
       footer={
@@ -176,6 +177,7 @@ export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Edit tags"
       subtitle={`${name} · ${idLabel}`}
       footer={

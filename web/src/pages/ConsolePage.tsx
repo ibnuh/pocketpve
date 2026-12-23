@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { SquareTerminal } from "lucide-react";
 import { useParams, useSearchParams } from "react-router";
-import { ConsoleFrame } from "../components/console/ConsoleFrame.tsx";
+import { ConsoleFrame, ConsoleSwitchProvider } from "../components/console/ConsoleFrame.tsx";
 import { Button, EmptyState, Page } from "../components/ui/index.ts";
 import { GUEST_KIND, guestName } from "../lib/guests.ts";
 import { nodeQuery } from "../lib/cluster.ts";
@@ -103,9 +103,11 @@ export default function ConsolePage() {
   const title = kind === "upgrade" ? `Upgrade ${node ?? "node"}` : kind === "node" ? (node ?? "Node") : guest ? guestName(guest) : short;
   const detail = kind === "qemu" ? `${short} · ${mode === "vnc" ? "display" : "serial"}` : short;
   const self = `/console/${kind}${vmid !== undefined ? `/${vmid}` : ""}`;
+  const allowSwitch = kind !== "upgrade";
+  const currentKey = kind === "node" ? "node" : kind === "upgrade" ? "upgrade" : `${kind}/${vmid}`;
 
   const waiting = (
-    <ConsoleFrame title={title} detail={detail} state="connecting" backTo={backTo}>
+    <ConsoleFrame title={title} detail={detail} state="connecting" backTo={backTo} allowSwitch={allowSwitch} currentKey={currentKey}>
       {() => null}
     </ConsoleFrame>
   );
@@ -116,20 +118,24 @@ export default function ConsolePage() {
   if (!node) return waiting;
 
   return (
-    <Suspense fallback={waiting}>
-      {mode === "vnc" ? (
-        <VncView key={`vnc-${vmid}`} node={node} vmid={vmid ?? 0} title={title} detail={detail} backTo={backTo} serialPath={`${self}?mode=serial`} />
-      ) : (
-        <TerminalView
-          key={`${kind}-${vmid ?? ""}`}
-          target={{ kind, node, vmid }}
-          title={title}
-          detail={detail}
-          backTo={backTo}
-          vncPath={kind === "qemu" ? `${self}?mode=vnc` : undefined}
-          oneShot={kind === "upgrade" ? { endedTitle: "Upgrade ended", doneLabel: "Back to updates", doneTo: UPDATES, onEnd: afterUpgrade } : undefined}
-        />
-      )}
-    </Suspense>
+    <ConsoleSwitchProvider allowSwitch={allowSwitch} currentKey={currentKey}>
+      <Suspense fallback={waiting}>
+        {mode === "vnc" ? (
+          <VncView key={`vnc-${vmid}`} node={node} vmid={vmid ?? 0} title={title} detail={detail} backTo={backTo} serialPath={`${self}?mode=serial`} />
+        ) : (
+          <TerminalView
+            key={`${kind}-${vmid ?? ""}`}
+            target={{ kind, node, vmid }}
+            title={title}
+            detail={detail}
+            backTo={backTo}
+            allowSwitch={allowSwitch}
+            currentKey={currentKey}
+            vncPath={kind === "qemu" ? `${self}?mode=vnc` : undefined}
+            oneShot={kind === "upgrade" ? { endedTitle: "Upgrade ended", doneLabel: "Back to updates", doneTo: UPDATES, onEnd: afterUpgrade } : undefined}
+          />
+        )}
+      </Suspense>
+    </ConsoleSwitchProvider>
   );
 }

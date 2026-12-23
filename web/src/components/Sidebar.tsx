@@ -1,35 +1,109 @@
-import { Archive, Bell, Boxes, Database, Gauge, Hand, History, ListChecks, Search, Server, Settings } from "lucide-react";
+import {
+  Archive,
+  Bell,
+  Boxes,
+  Database,
+  Gauge,
+  Hand,
+  History,
+  ListChecks,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Server,
+  Settings,
+  Star,
+} from "lucide-react";
+import { useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 import { usePendingApprovals } from "../lib/agents.ts";
 import { useOpenAlertCount } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
+import { favouriteKey, useFavourites } from "../lib/favourites.ts";
+import { GUEST_KIND, guestName, guestPath } from "../lib/guests.ts";
+import { currentHost, useHostId } from "../lib/host.ts";
+import { useDesk } from "../lib/media.ts";
+import { isGuest, isNode } from "../lib/pve-types.ts";
+import type { ClusterResource, GuestResource } from "../lib/pve-types.ts";
+import { useResources, useSession } from "../lib/queries.ts";
 import { SidebarFrame, useRunningTaskCount } from "./BottomNav.tsx";
 import { HostSwitcher } from "./HostSwitcher.tsx";
+import { StatusDot } from "./ui/index.ts";
 
 type Tone = "accent" | "warn" | "err";
 const BADGE: Record<Tone, string> = { accent: "bg-accent text-accent-fg", warn: "bg-warn text-surface", err: "bg-err-solid text-white" };
 
-function Item({ to, label, icon, end, count, tone = "accent", what }: { to: string; label: string; icon: ReactNode; end?: boolean; count?: number; tone?: Tone; what?: string }) {
+const COMPACT_KEY = "pp-sidebar-compact";
+const MAX_SIDEBAR_FAVS = 6;
+
+function readCompact(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(COMPACT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeCompact(compact: boolean): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (compact) window.localStorage.setItem(COMPACT_KEY, "1");
+    else window.localStorage.removeItem(COMPACT_KEY);
+  } catch {
+    /* private mode or storage disabled */
+  }
+}
+
+function Item({
+  to,
+  label,
+  icon,
+  end,
+  count,
+  tone = "accent",
+  what,
+  compact,
+}: {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  end?: boolean;
+  count?: number;
+  tone?: Tone;
+  what?: string;
+  compact: boolean;
+}) {
   return (
     <li>
       <NavLink
         to={to}
         end={end ?? false}
+        title={compact ? label : undefined}
+        aria-label={compact ? (count ? `${label}, ${count} ${what}` : label) : undefined}
         className={({ isActive }) =>
           cx(
-            "flex h-9 items-center gap-3 rounded-control px-2.5 text-14 font-medium transition-colors",
+            "relative flex h-9 items-center rounded-control text-14 font-medium transition-colors",
+            compact ? "justify-center px-0" : "gap-3 px-2.5",
             isActive ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
           )
         }
       >
         {icon}
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {!!count && (
-          <span className={cx("num flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-11 font-bold", BADGE[tone])} aria-label={`${count} ${what}`}>
-            {count}
-          </span>
-        )}
+        {!compact && <span className="min-w-0 flex-1 truncate">{label}</span>}
+        {!!count &&
+          (compact ? (
+            <span
+              className={cx("num absolute right-1.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-10 font-bold", BADGE[tone])}
+              aria-hidden
+            >
+              {count}
+            </span>
+          ) : (
+            <span className={cx("num flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-11 font-bold", BADGE[tone])} aria-label={`${count} ${what}`}>
+              {count}
+            </span>
+          ))}
       </NavLink>
     </li>
   );
@@ -38,44 +112,167 @@ function Item({ to, label, icon, end, count, tone = "accent", what }: { to: stri
 /** The labelled navigation at the `desk:` breakpoint, in place of the tab bar / icon rail
  *  (BottomNav). Loaded on demand, so a phone never downloads it. */
 export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void; searchKey: string }) {
+  const [compact, setCompact] = useState(readCompact);
+  const desk = useDesk();
+  const me = useSession();
+  const hostId = useHostId();
   const running = useRunningTaskCount();
   const alerts = useOpenAlertCount();
   const approvals = usePendingApprovals();
+  const favourites = useFavourites();
+  // No interval: the screens and TaskDock already poll this query.
+  const resources = useResources<ClusterResource[]>(undefined, { interval: false });
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (compact && desk) root.style.setProperty("--rail", "5rem");
+    else root.style.removeProperty("--rail");
+    return () => {
+      root.style.removeProperty("--rail");
+    };
+  }, [compact, desk]);
+
+  const toggleCompact = () => {
+    setCompact((prev) => {
+      const next = !prev;
+      writeCompact(next);
+      return next;
+    });
+  };
+
+  const host = me ? currentHost(me, hostId) : undefined;
+  const hostName = host?.name ?? "PocketPVE";
+  const data = resources.data ?? [];
+  const nodes = data.filter(isNode);
+  const activeNode = (me?.node ? nodes.find((n) => n.node === me.node) : undefined) ?? nodes[0];
+  const hostTone = resources.isError || activeNode?.status === "offline" ? "err" : activeNode?.status === "online" || resources.data ? "ok" : "off";
+  const hostStatus = hostTone === "ok" ? "online" : hostTone === "err" ? "offline" : "connecting";
+
+  const hostFavs = host ? favourites.filter((f) => f.host === host.id).slice(0, MAX_SIDEBAR_FAVS) : [];
+  const guestByKey = new Map<string, GuestResource>();
+  if (hostFavs.length > 0) {
+    for (const r of data) {
+      if (isGuest(r)) guestByKey.set(`${r.type}/${r.vmid}`, r);
+    }
+  }
+
   return (
     <SidebarFrame>
-      <div className="flex h-header shrink-0 items-center gap-2.5 px-4 text-15 font-semibold">
-        <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={28} height={28} className="shrink-0 rounded-[7px]" />
-        <HostSwitcher sidebar />
+      <div className={cx("flex h-header shrink-0 items-center", compact ? "justify-center px-2" : "gap-2.5 px-4 text-15 font-semibold")}>
+        <div className="relative shrink-0" title={compact ? `${hostName} (${hostStatus})` : undefined}>
+          <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={28} height={28} className="rounded-[7px]" />
+          {compact && (
+            <span className="absolute -bottom-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full bg-surface">
+              <StatusDot tone={hostTone} status={hostStatus} size={8} />
+            </span>
+          )}
+        </div>
+        {!compact && <HostSwitcher sidebar leading={<StatusDot tone={hostTone} status={hostStatus} size={9} />} />}
       </div>
       <button
         type="button"
         onClick={onSearch}
-        aria-label="Go to"
+        title={compact ? `Go to or run (${searchKey})` : undefined}
+        aria-label="Go to or run"
         aria-haspopup="dialog"
-        className="pressable mx-2.5 mb-3 flex h-9 shrink-0 items-center gap-3 rounded-control border border-line bg-surface px-2.5 text-14 text-fg-2 hover:bg-surface-2 hover:text-fg"
+        className={cx(
+          "pressable mx-2.5 mb-3 flex h-9 shrink-0 items-center rounded-control border border-line bg-surface text-14 text-fg-2 hover:bg-surface-2 hover:text-fg",
+          compact ? "justify-center px-0" : "gap-3 px-2.5",
+        )}
       >
         <Search size={18} aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-left">Go to…</span>
-        <kbd className="hidden rounded-[4px] border border-line-strong px-1.5 font-mono text-11 leading-4 text-fg-3 pointer-fine:block" aria-hidden>
-          {searchKey}
-        </kbd>
+        {!compact && (
+          <>
+            <span className="min-w-0 flex-1 truncate text-left">Go to or run...</span>
+            <kbd className="hidden rounded-[4px] border border-line-strong px-1.5 font-mono text-11 leading-4 text-fg-3 pointer-fine:block" aria-hidden>
+              {searchKey}
+            </kbd>
+          </>
+        )}
       </button>
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
         <ul className="space-y-0.5">
-          <Item to="/" end label="Home" icon={<Gauge size={18} aria-hidden />} />
-          <Item to="/guests" label="Guests" icon={<Boxes size={18} aria-hidden />} />
-          <Item to="/storage" label="Storage" icon={<Database size={18} aria-hidden />} />
-          <Item to="/backups" label="Backups" icon={<Archive size={18} aria-hidden />} />
-          <Item to="/node" label="Node" icon={<Server size={18} aria-hidden />} />
+          <Item to="/" end label="Home" icon={<Gauge size={18} aria-hidden />} compact={compact} />
+          <Item to="/guests" label="Guests" icon={<Boxes size={18} aria-hidden />} compact={compact} />
+          <Item to="/storage" label="Storage" icon={<Database size={18} aria-hidden />} compact={compact} />
+          <Item to="/backups" label="Backups" icon={<Archive size={18} aria-hidden />} compact={compact} />
+          <Item to="/node" label="Node" icon={<Server size={18} aria-hidden />} compact={compact} />
         </ul>
         <ul className="mt-3 space-y-0.5 border-t border-line pt-3">
-          <Item to="/tasks" label="Tasks" icon={<ListChecks size={18} aria-hidden />} count={running} what="running" />
-          <Item to="/alerts" label="Alerts" icon={<Bell size={18} aria-hidden />} count={alerts.count} tone={alerts.critical ? "err" : "warn"} what="open" />
-          {approvals > 0 && <Item to="/approvals" label="Approvals" icon={<Hand size={18} aria-hidden />} count={approvals} tone="warn" what="waiting" />}
-          <Item to="/activity" label="Activity" icon={<History size={18} aria-hidden />} />
+          <Item to="/tasks" label="Tasks" icon={<ListChecks size={18} aria-hidden />} count={running} what="running" compact={compact} />
+          <Item
+            to="/alerts"
+            label="Alerts"
+            icon={<Bell size={18} aria-hidden />}
+            count={alerts.count}
+            tone={alerts.critical ? "err" : "warn"}
+            what="open"
+            compact={compact}
+          />
+          {approvals > 0 && (
+            <Item to="/approvals" label="Approvals" icon={<Hand size={18} aria-hidden />} count={approvals} tone="warn" what="waiting" compact={compact} />
+          )}
+          <Item to="/activity" label="Activity" icon={<History size={18} aria-hidden />} compact={compact} />
         </ul>
-        <ul className="mt-auto pt-3">
-          <Item to="/settings" label="Settings" icon={<Settings size={18} aria-hidden />} />
+        {hostFavs.length > 0 && (
+          <div className="mt-3 border-t border-line pt-3">
+            {!compact && (
+              <div className="mb-1 flex items-center gap-1.5 px-2.5 text-2xs font-semibold uppercase tracking-wide text-fg-3">
+                <Star size={11} aria-hidden />
+                <span>Favourites</span>
+              </div>
+            )}
+            <ul className="space-y-0.5" aria-label="Favourites">
+              {hostFavs.map((fav) => {
+                const live = guestByKey.get(`${fav.type}/${fav.vmid}`);
+                const label = live ? guestName(live) : (fav.name ?? `${GUEST_KIND[fav.type].short} ${fav.vmid}`);
+                const status = live?.status ?? "unknown";
+                return (
+                  <li key={favouriteKey(fav)}>
+                    <NavLink
+                      to={guestPath(fav)}
+                      title={compact ? `${label} (${status})` : undefined}
+                      aria-label={compact ? `${label}, ${status}` : undefined}
+                      className={({ isActive }) =>
+                        cx(
+                          "flex h-9 items-center rounded-control text-14 font-medium transition-colors",
+                          compact ? "justify-center px-0" : "gap-2.5 px-2.5",
+                          isActive ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
+                        )
+                      }
+                    >
+                      <StatusDot status={status} size={10} />
+                      {!compact && (
+                        <>
+                          <span className="min-w-0 flex-1 truncate">{label}</span>
+                          <span className="num shrink-0 font-mono text-11 text-fg-3">{fav.vmid}</span>
+                        </>
+                      )}
+                    </NavLink>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        <ul className="mt-auto space-y-0.5 pt-3">
+          <Item to="/settings" label="Settings" icon={<Settings size={18} aria-hidden />} compact={compact} />
+          <li>
+            <button
+              type="button"
+              onClick={toggleCompact}
+              title={compact ? "Expand sidebar" : "Collapse sidebar"}
+              aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!compact}
+              className={cx(
+                "flex h-9 w-full items-center rounded-control text-14 font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg",
+                compact ? "justify-center px-0" : "gap-3 px-2.5",
+              )}
+            >
+              {compact ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
+              {!compact && <span className="min-w-0 flex-1 truncate text-left">Collapse</span>}
+            </button>
+          </li>
         </ul>
       </nav>
     </SidebarFrame>
