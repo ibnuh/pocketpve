@@ -60,13 +60,11 @@ function DiskRow({ d, warnings, onOpen }: { d: Disk; warnings: string[] | undefi
           <span className="min-w-0 flex-1 truncate text-15 font-medium leading-snug">{d.model?.replace(/_/g, " ") || d.devpath}</span>
           <StatusBadge className="shrink-0" tone={warn ? "warn" : tone} label={warn ? "warning" : healthWord(d.health)} />
         </span>
+        {/* The badge says it is a warning; this line says why, in plain text. */}
         {!!warnings?.length && (
-          <span className="num mt-0.5 flex items-center gap-1.5 text-13 font-medium leading-snug text-warn">
-            <TriangleAlert size={13} className="shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">
-              {warnings[0]}
-              {warnings.length > 1 ? ` and ${warnings.length - 1} more` : ""}
-            </span>
+          <span className="num mt-0.5 block truncate text-13 leading-snug">
+            {warnings[0]}
+            {warnings.length > 1 ? ` and ${warnings.length - 1} more` : ""}
           </span>
         )}
         <span className="num mt-0.5 block truncate text-13 leading-snug text-fg-2">
@@ -145,7 +143,6 @@ function SmartBody({ disk, smart }: { disk: Disk; smart: Smart }) {
     <>
       <div className="flex flex-wrap items-center gap-2 px-gutter pb-3">
         <StatusBadge tone={healthTone(smart.health)} label={`SMART ${healthWord(smart.health)}`} />
-        {sum.warnings.length > 0 && <StatusBadge tone="warn" label={`${sum.warnings.length} ${sum.warnings.length === 1 ? "warning" : "warnings"}`} />}
       </div>
       {sum.warnings.length > 0 && (
         <div className="mx-gutter mb-3 rounded-control bg-warn-soft p-3 text-warn">

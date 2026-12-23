@@ -507,7 +507,7 @@ function QuickSwitcherDialog({
           autoComplete="off"
           spellCheck={false}
           enterKeyHint="go"
-          placeholder="Guest, page, or command (reboot, theme, console)"
+          placeholder="Guest, page or command"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

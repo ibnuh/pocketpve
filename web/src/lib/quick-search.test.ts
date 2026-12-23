@@ -82,6 +82,12 @@ describe("defaultEntries", () => {
     expect(list.map((e) => e.names[0])).toEqual(["api", "nginx-proxy-manager", "pihole", "rapid", "truenas", "Storage", "Backups", "Backup jobs", "Network"]);
   });
 
+  it("offers the other hosts between the guests and the pages", () => {
+    const list: E[] = [{ group: "page", names: ["Home"], main: true }, guest(101, "api", { running: true }), { group: "host", names: ["Switch to lab", "lab"] }];
+    expect(defaultEntries(list).list.map((e) => e.names[0])).toEqual(["api", "Switch to lab", "Home"]);
+    expect(searchEntries(list, "lab").map((e) => e.group)).toEqual(["host"]);
+  });
+
   it("shows favourites instead when there are any, stopped ones too", () => {
     const list = [guest(1, "a"), guest(2, "b", { favourite: true, running: false })];
     expect(defaultEntries(list)).toEqual({ guests: "favourites", list: [list[1]] });

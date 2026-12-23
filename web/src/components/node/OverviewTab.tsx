@@ -139,9 +139,10 @@ function Live({ node }: { node: string }) {
             detailRight={`${formatBytes(s.rootfs?.avail ?? s.rootfs?.free)} free`}
           />
         </div>
-        <div className="grid grid-cols-[3fr_2fr] divide-x divide-line">
+        <div className={cx("grid divide-x divide-line", s.ksm?.shared ? "grid-cols-[3fr_2fr]" : "grid-cols-1")}>
           <Mini label="Load average 1 · 5 · 15 min" value={`${loadText(0)} · ${loadText(1)} · ${loadText(2)}`} level={loadHigh ? "warn" : "normal"} />
-          <Mini label="KSM shared" value={formatBytes(s.ksm?.shared)} />
+          {/* Nothing shared (the usual case): not worth a cell. */}
+          {!!s.ksm?.shared && <Mini label="KSM shared" value={formatBytes(s.ksm.shared)} />}
         </div>
       </Card>
     </Section>

@@ -17,6 +17,8 @@ export interface Searchable {
 }
 
 export const MAX_RESULTS = 12;
+// The list before anything is typed scrolls, and must not cut the last pages off.
+const MAX_DEFAULTS = 16;
 const DEFAULT_GUESTS = 5;
 
 const GROUP_ORDER: Record<QuickGroup, number> = { guest: 0, action: 1, storage: 2, page: 3, host: 4 };
@@ -84,10 +86,11 @@ export function searchEntries<T extends Searchable>(entries: readonly T[], query
   return hits.slice(0, limit).map((h) => h.entry);
 }
 
-/** Before anything is typed: the favourite guests (or else running ones), then the main pages. */
+/** Before anything is typed: the favourite guests (or else running ones), the other hosts to
+ *  switch to, then the main pages. */
 export function defaultEntries<T extends Searchable & { favourite?: boolean; main?: boolean }>(
   entries: readonly T[],
-  limit = MAX_RESULTS,
+  limit = MAX_DEFAULTS,
 ): { guests: "favourites" | "running"; list: T[] } {
   const guests = entries.filter((e) => e.group === "guest");
   const favourites = guests.filter((e) => e.favourite);
@@ -96,7 +99,7 @@ export function defaultEntries<T extends Searchable & { favourite?: boolean; mai
     .slice(0, DEFAULT_GUESTS);
   return {
     guests: favourites.length ? "favourites" : "running",
-    list: [...picked, ...entries.filter((e) => e.main)].slice(0, limit),
+    list: [...picked, ...entries.filter((e) => e.group === "host"), ...entries.filter((e) => e.main)].slice(0, limit),
   };
 }
 

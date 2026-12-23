@@ -294,12 +294,12 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
         <EmptyState title="No log lines" description={service ? `${service} has not logged anything in the last two days.` : "The journal is empty."} />
       ) : (
         <>
-          <div className="num mb-1.5 flex justify-between gap-3 px-1 text-xs text-fg-3">
+          {/* The order is said once, under the newest line. */}
+          <div className="num mb-1.5 px-1 text-xs text-fg-3">
             <span>
               {terms.length > 0 ? `${matching} of ${total} lines match` : `Last ${total} lines`}
               {state.truncated ? " · log too long, newest lines may be missing" : ""}
             </span>
-            <span>oldest first</span>
           </div>
           {matching === 0 ? (
             <EmptyState icon={<SearchX size={22} aria-hidden />} title="No line matches" description="The filter looks at the lines already loaded." />
