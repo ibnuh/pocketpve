@@ -67,7 +67,7 @@ export const apiFetch: (url: string, init?: RequestInit) => Promise<Response> = 
   : (url, init) => fetch(url, init);
 
 /** API paths whose answer depends on the selected host (the X-PocketPVE-Host header). */
-const HOST_SCOPED = ["/api/pve/", "/api/host/", "/api/forecast/", "/api/backups", "/api/console/"];
+const HOST_SCOPED = ["/api/pve/", "/api/host/", "/api/forecast/", "/api/backups", "/api/backup-tests", "/api/console/"];
 
 /** Whether a GET to `url` reads the selected host's data (and is dropped on a host switch). */
 export function hostScoped(url: string): boolean {

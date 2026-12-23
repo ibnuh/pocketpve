@@ -21,7 +21,7 @@ agent token (`Authorization: Bearer ppa_…`, no cookie, no `X-Requested-With`);
 | `POST /api/auth/logout` | Clears the cookie. Sessions are stateless signed cookies, so this only forgets the cookie in the browser; changing `SESSION_SECRET` **or `APP_PASSWORD`** invalidates every session (the signing key is derived from both). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail; cookies from before passkeys count as `password`), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey, turning TOTP on or off, or turning on `AUTH_REQUIRE_2FA` never ends a session, including sessions signed in with a credential that was since removed. To sign every device out, change `SESSION_SECRET`. |
 | `GET /api/auth/oidc/start` | Browser navigation, not a fetch (only with `OIDC_ISSUER`, see [OpenID Connect](#openid-connect)). Sets the `pp_oidc` transaction cookie and redirects (302) to the provider. `?purpose=unlock` unlocks the current session instead (see [App lock](#app-lock)). |
 | `GET /api/auth/oidc/callback` | The redirect URI. Checks everything, then sets the session cookie (method `oidc`) and redirects (303) to `/`, or to `/?oidc_error=denied\|failed\|unavailable\|expired`. Logged in the activity log, refusals too. |
-| `GET /api/auth/me` | Never 401. Signed out: `{ authenticated: false, login: { password: boolean, oidc: { name } \| null } }` (what the login screen offers). A session whose app lock is closed: `{ authenticated: true, locked: true, lock: Lock, unlock: { passkey: boolean, password: boolean, oidc: { name } \| null } }` and nothing about the hosts. Otherwise `{ authenticated: true, locked: false, lock: Lock, session: { method, user? }, pve: { url, tokenId }, node: string \| null, protectedVmids: number[], readOnly: boolean, features: { sensors: boolean, nodeShell: "ssh" \| "pve", upgrade: boolean, wol: boolean }, hosts: Host[] }` with `Host = { id, name, pve: { url, tokenId }, node, protectedVmids, features }`. `hosts` lists every Proxmox host in configuration order (see [Hosts](#hosts)); the top-level `pve`, `node`, `protectedVmids` and `features` repeat those of the first host. `node` is `null` when the host did not answer within 3 s (0.5 s when it did not answer the call before either). `nodeShell` says what `kind=node` terminals give: `"ssh"` a root shell on the host, `"pve"` the host's `login:` prompt (see Consoles). `upgrade` says whether `kind=upgrade` terminals exist (same condition as `"ssh"`). `wol` says whether the host has Wake-on-LAN (see [Wake-on-LAN](#wake-on-lan)). This route ignores `X-PocketPVE-Host`, so a device with a stale host id still gets the list. |
+| `GET /api/auth/me` | Never 401. Signed out: `{ authenticated: false, login: { password: boolean, oidc: { name } \| null } }` (what the login screen offers). A session whose app lock is closed: `{ authenticated: true, locked: true, lock: Lock, unlock: { passkey: boolean, password: boolean, oidc: { name } \| null } }` and nothing about the hosts. Otherwise `{ authenticated: true, locked: false, lock: Lock, session: { method, user? }, pve: { url, tokenId }, node: string \| null, protectedVmids: number[], readOnly: boolean, features: { sensors: boolean, nodeShell: "ssh" \| "pve", upgrade: boolean, ctUpdates: boolean, wol: boolean }, hosts: Host[] }` with `Host = { id, name, pve: { url, tokenId }, node, protectedVmids, features }`. `hosts` lists every Proxmox host in configuration order (see [Hosts](#hosts)); the top-level `pve`, `node`, `protectedVmids` and `features` repeat those of the first host. `node` is `null` when the host did not answer within 3 s (0.5 s when it did not answer the call before either). `nodeShell` says what `kind=node` terminals give: `"ssh"` a root shell on the host, `"pve"` the host's `login:` prompt (see Consoles). `upgrade` says whether `kind=upgrade` and `kind=ct-upgrade` terminals exist (same condition as `"ssh"`). `ctUpdates` says whether [container updates](#container-updates) can be read (`SSH_TARGET`). `wol` says whether the host has Wake-on-LAN (see [Wake-on-LAN](#wake-on-lan)). This route ignores `X-PocketPVE-Host`, so a device with a stale host id still gets the list. |
 
 The server refuses to start when `APP_PASSWORD` is shorter than 12 characters, when
 `SESSION_SECRET` is shorter than 32 characters or has fewer than 8 distinct characters, or
@@ -350,7 +350,7 @@ when missing.
 
 Terminal (xterm.js), for the node shell, containers and VMs with a serial port:
 
-`WS /api/console/term?kind=node|upgrade|lxc|qemu&node=<node>[&vmid=<id>][&host=<host id>]`
+`WS /api/console/term?kind=node|upgrade|ct-upgrade|lxc|qemu&node=<node>[&vmid=<id>][&host=<host id>]`
 
 - For containers, VMs, and the node shell in `"pve"` mode, the server calls PVE
   `termproxy`, opens the upstream websocket and performs the ticket handshake itself.
@@ -419,6 +419,14 @@ the same protocol and limits as the `"ssh"` node shell, so the user answers apt'
 - Refused in read-only mode like every console. The web UI opens it only right after the user
   confirmed the upgrade on the Updates tab.
 
+Container upgrade (`kind=ct-upgrade&vmid=<id>`, `features.upgrade`): runs
+`pct exec <id> -- env LC_ALL=C.UTF-8 apt-get dist-upgrade` on the host over `ssh -tt`, like
+the node upgrade: one at a time per host (`"Update is already running in another window."`),
+the same exit line, the same hang-up behaviour. `<id>` is taken from the host's own
+`cluster/resources` answer: type `lxc`, running, on the node `PVE_URL` points at (which must
+match `node`), not a template. Protected containers get an `error` frame, `READ_ONLY` refuses
+the socket. See [Container updates](#container-updates).
+
 Graphical console (noVNC) for VMs:
 
 1. `POST /api/console/vnc` with `{ node, vmid }` returns `{ id, password }`
@@ -453,6 +461,37 @@ the Wake-on-LAN relay) share one connection per target (OpenSSH `ControlMaster=a
 each run connects on its own. The node shell and the upgrade terminal never share.
 `available` is `false` when `SSH_TARGET` is unset or the command fails (a failure is
 cached for the same 10 s).
+
+## Container updates
+
+Package updates inside running LXC containers on the node behind `SSH_TARGET`, over
+`pct exec` (the SSH user must be root). Owner sessions only: agent tokens get `403`.
+
+- `GET /api/host/updates`: `{ available, reason?: "no-ssh" | "no-node", node, containers: { vmid, name, protected, result: Result | null }[] }`.
+  Lists the running containers and what was read before; runs nothing in them.
+- `GET /api/host/updates/:vmid[?fresh=1]`: `{ vmid, name, protected, result: Result }`.
+  A cached result younger than 10 minutes (errors are not reused), else a simulated upgrade.
+- `POST /api/host/updates/:vmid/check`: `apt-get update`, then the same. Refused with `403`
+  in read-only mode and for a protected container.
+
+`Result = { status: "ok" | "unsupported" | "no-lists" | "error", readAt, listsAt: number | null, packages: { name, from: string | null, to, security: boolean }[], security: number, held: string[], removed: string[], rebootRequired: boolean, error?, warning? }`.
+`warning` says `apt-get update` failed (the list is then from the older lists). `listsAt` is
+the newest of apt's periodic stamps and list directories, so it is approximate.
+
+`:vmid` must be digits naming a running container of that node (else `400` or `404`). The
+commands are fixed; only that id, taken from the host's answer, varies:
+
+```
+pct exec <id> -- sh -c '<fixed script>'
+```
+
+The script sets `LC_ALL=C`, stops unless `/etc/debian_version` and `apt-get` exist, looks
+for `/run/reboot-required` and package lists, and runs
+`apt-get -s -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= dist-upgrade` (nothing is
+installed or written). A check first runs `apt-get -o APT::Update::Error-Mode=any update`.
+Both have a timeout inside the container and in the server, output is capped at 1 MB,
+control characters are stripped and only well-formed names and versions are returned. At
+most 3 containers per host are read at once.
 
 ## Reboot required
 
@@ -500,7 +539,7 @@ alerts that can be dismissed (failed tasks, rising SMART errors); `mutable` and
 `guestStopped`, `taskFailed`, `storage`, `smart`, `temperature`, `rebootRequired`,
 `unreachable`, `storageForecast`, `backupAge`, `backupDegraded`. Settings, push subscriptions and [notification channels](#notification-channels) are global, not per host. There is at most one open alert per subject; a push goes out
 when it opens, when it escalates to critical and, with `notifyResolved`, when it resolves
-(recovery from `unreachable` always, unless it was acknowledged or snoozed). Conditions resolve after 2 clear checks; a failed task
+(recovery from `unreachable` always, unless it was acknowledged or snoozed); [quiet hours](#quiet-hours) can delay delivery. Conditions resolve after 2 clear checks; a failed task
 resolves when the same job later succeeds, or after 24 h.
 
 **What counts.** An alert *counts* (nav badge, app icon, `open`, `hosts[].open`) when it is
@@ -532,8 +571,8 @@ When `DATA_DIR` is not usable every route below answers `503 { message }`.
 | `POST /api/alerts/snooze` | Body `{ id, duration: "1h" \| "8h" \| "1d" \| "1w" }`; replaces an acknowledgement (and an acknowledgement replaces a snooze). `POST /api/alerts/unsnooze` `{ id }` ends it now |
 | `POST /api/alerts/dismiss` | Body `{ id }`; events only (`409` for a condition, which clears by itself) |
 | `POST /api/alerts/mute` | Body `{ id }`: mutes the alert's subject on its host (the server derives it). `{ mute: { host, rule, subject, label, createdAt }, settings }`; `409` when the alert cannot be muted. Unmute by `PUT /api/alerts/settings` with `muted` minus the entry |
-| `GET /api/alerts/settings` | `{ guestStopped: { enabled }, taskFailed: { enabled, backupsOnly }, storage: { enabled, warnPct, critPct }, smart: { enabled }, temperature: { enabled, threshold: "crit" \| "high" }, rebootRequired: { enabled }, unreachable: { enabled, checks }, storageForecast: { enabled, warnDays, critDays }, backupAge: { enabled, days }, backupDegraded: { enabled }, notifyResolved, muted: { host, rule, subject, label, createdAt }[] }` |
-| `PUT /api/alerts/settings` | Partial object of the same shape, merged; `muted`, when given, replaces the whole list (at most 500). `400 { message, errors }` with keys like `storage.critPct` or `muted.0` (warnPct 50-99, critPct 51-100 and above warnPct, checks 1-60, warnDays 2-90, critDays 1-60 and fewer than warnDays, backupAge.days 1-60) |
+| `GET /api/alerts/settings` | `{ guestStopped: { enabled }, taskFailed: { enabled, backupsOnly }, storage: { enabled, warnPct, critPct }, smart: { enabled }, temperature: { enabled, threshold: "crit" \| "high" }, rebootRequired: { enabled }, unreachable: { enabled, checks }, storageForecast: { enabled, warnDays, critDays }, backupAge: { enabled, days }, backupDegraded: { enabled }, notifyResolved, muted: { host, rule, subject, label, createdAt }[], quietHours: { enabled, start: "HH:MM", end: "HH:MM" } }` |
+| `PUT /api/alerts/settings` | Partial object of the same shape, merged; `muted`, when given, replaces the whole list (at most 500). `400 { message, errors }` with keys like `storage.critPct` or `muted.0` (warnPct 50-99, critPct 51-100 and above warnPct, checks 1-60, warnDays 2-90, critDays 1-60 and fewer than warnDays, backupAge.days 1-60, quietHours.start and end different) |
 | `GET /api/alerts/push/key` | `{ publicKey }`: the VAPID key (base64url) for `pushManager.subscribe` |
 | `POST /api/alerts/push/subscription` | Body: `PushSubscription.toJSON()`. Only `https` endpoints of FCM, Mozilla, Apple and WNS push services are accepted (`400` otherwise); at most 20 devices, the oldest is dropped |
 | `DELETE /api/alerts/push/subscription` | Body `{ endpoint }`. `{ removed: boolean }` |
@@ -574,6 +613,23 @@ command (`DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recomme
 nothing from the request reaches the command). Concurrent requests share one run. Answers the fresh
 `GET /api/host/sensors` result, `400` without `SSH_TARGET`, `403` in read-only mode and `502` with
 the last line ssh printed when the install fails.
+
+### Quiet hours
+
+`settings.quietHours` (default off, `22:00` to `07:00`), in the server's local time; the
+start is included, the end is not, and an end before the start crosses midnight. During them
+only notifications that are critical go out, by push and on every channel, plus recovery from
+`unreachable`; warnings and all other resolves are held. Alerts are created and listed as
+usual. A held warning that turns critical goes out at once and is not repeated later.
+
+The first check after quiet hours sends one message (channel `event: "quiet"`, a push to
+`/alerts`): held alerts still open, how many opened and closed unsent, and which already
+announced alerts resolved. Alerts acknowledged, snoozed, muted or dismissed meanwhile (or
+whose rule was turned off) are left out, and nothing is sent when nothing is left. Each
+channel's `minSeverity` applies, and resolves of announced alerts are listed only with
+`sendResolved` (push: `notifyResolved`). Held alerts are kept in `alerts.json` (at most 500),
+so a restart neither loses nor repeats the message. Test sends, the daily summary and agent
+approval and token notices are never held.
 
 ### Notification channels
 
@@ -625,11 +681,13 @@ server, often a relay on the same machine.
 
 | Route | Notes |
 |---|---|
-| `GET /api/alerts/channels` | `{ appUrl, channels: Channel[], summary: { enabled, time, channels, lastDate, last } }` |
+| `GET /api/alerts/channels` | `{ appUrl, channels: Channel[], summary: { enabled, time, channels, lastDate, last }, ping: { enabled, lan, urlSet, target, last } }` |
 | `PUT /api/alerts/channels` | `{ appUrl?, summary?: { enabled?, time?: "HH:MM", channels?: kind[] } }`. `appUrl` is the address phones open the app at; messages link to `appUrl + alert.url` (empty: no links). Answers the `GET` shape |
 | `PUT /api/alerts/channels/:kind` | Partial channel (`enabled`, `minSeverity`, `sendResolved`, fields, `secrets`). `400 { message, errors }` per field (`topic`, `secrets.botToken`); unknown fields are refused. Answers the `GET` shape |
 | `DELETE /api/alerts/channels/:kind` | Forgets the channel's settings and secrets (and takes it out of the summary) |
 | `POST /api/alerts/channels/:kind/test` | One attempt, no retries, also while the channel is off. `{ ok: true, view }`; `502 { message: "failed: HTTP 401" }`; `409` while fields are missing; `429` for a second test of the same channel within 5 s, or more than 10 tests (summary included) in 10 minutes |
+| `PUT /api/alerts/ping` | `{ enabled?, lan?, url?: string \| null }`, the [outage ping](#outage-ping); `url: null` forgets it. `400 { message, errors }`. Answers the `GET /api/alerts/channels` shape |
+| `POST /api/alerts/ping/test` | One ping now, also while off. `{ ok: true, view }`; `502 { message: "failed: HTTP 404" }`; `409` without a URL; `429` as for channel tests |
 | `POST /api/alerts/summary/test` | Sends the daily summary now to its chosen channels that are complete (on or off). `{ sent, failed: { kind, detail }[], skipped, view }`; `502` when all failed, `409` with no channel, `429` as for channel tests |
 
 **Delivery.** Every notification the checker makes goes to each enabled channel whose
@@ -668,8 +726,8 @@ independently and the checker never waits for them.
   }
   ```
 
-  `event` is `open`, `escalate`, `resolve`, `remind` (a snooze ran out), `batch`, `summary`
-  or `test` (`alert` is null for the last three). `url` is null without `appUrl`.
+  `event` is `open`, `escalate`, `resolve`, `remind` (a snooze ran out), `batch`, `summary`,
+  `quiet` (after quiet hours) or `test` (`alert` is null for the last four). `url` is null without `appUrl`.
 
 **Daily summary.** At `summary.time` in the server's time zone (checked every 30 s), once
 per day, to the chosen channels that are on. The date of the last one is saved, so a
@@ -679,7 +737,19 @@ count, backups (`vzdump`) that failed in the last 24 h, storages whose forecast 
 100 % within 14 days, and open SMART alerts (also acknowledged or snoozed ones). It is
 built from the checker's state and the forecast cache: it reads nothing from Proxmox.
 
-**Activity log.** `channel.update` (with `channel` and `changed`: the names of the fields
+#### Outage ping
+
+A "dead man's switch" for when the server or its host dies: a URL of a monitor that runs
+elsewhere (healthchecks.io, an Uptime Kuma push monitor), requested with `GET` after every
+completed alert check, so about once a minute. The monitor alerts when the pings stop. A
+check that hangs or fails inside sends none; a Proxmox host that does not answer does not stop
+them, and they need no rule or channel to be on. Never two at once; 10 s timeout; the channel
+egress rules above (`http://` only with `lan`, redirects not followed). The URL is stored with
+the channel secrets and never sent back: `urlSet`, and `target` (scheme and host only). A
+failing ping is logged when it starts and when it recovers, and sends no notification.
+`last` is `{ at, ok, detail?, test? }`.
+
+**Activity log.** `settings.ping` (changed field names), `ping.test`, `channel.update` (with `channel` and `changed`: the names of the fields
 and secrets that changed, never a value), `channel.remove`, `channel.test` (failed tests
 with the fixed-form detail), `settings.notify` (`appUrl`, `summary`) and `summary.test`, all
 of kind `settings`.
@@ -812,6 +882,35 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
 - `failStreak`: job runs in a row, newest first, that ended with an error.
 - `complete`: false when a backup storage could not be read (then ages and copies may be understated).
 
+## Backup tests
+
+`/api/backup-tests`, for the selected host: restore a backup to a temporary guest, start it,
+watch it, delete it ([what it checks](features.md#testing-a-backup)). Session only (agent
+tokens get 403); writes need the CSRF header like any other.
+
+- `GET /` answers `{ available, reason, active, leftovers, results, last }`. `active` is the
+  running test `{ id, node, type, volid, sourceVmid, sourceName, backupTime, storage, vmid,
+  name, phase, cancel, watchUntil?, ... }` with `phase` one of `restore`, `secure`, `start`,
+  `watch`, `stop`, `delete`; `leftovers` are tests whose temporary guest is still there
+  (`phase: "leftover"`, `leftover` says why). `results[]`, newest first and one per backup:
+  `{ volid, vmid, type, backupTime, at, outcome: "passed"|"failed"|"unsafe", message, ranSeconds, agent: "answered"|"silent"|"none"|"unchecked" }`.
+  `last` is how the newest test ended, `cancelled` included.
+- `GET /plan?node&volid[&storage]` reads the backup and the cluster and answers what a test
+  would do: `{ planId, blocked, type, vmid, name, storage, storages: { storage, avail, fits }[], spaceNeeded, memoryNeeded, memoryAvailable, memoryReserve, ... }`.
+  `planId` is null when `blocked` says why. A plan is kept for 15 minutes.
+- `POST /` `{ planId }` starts it (201). 409 when the plan is out of date (the id was taken,
+  or less space or memory is free), another test runs on the host, or it is blocked; 503
+  without a writable `DATA_DIR`.
+- `POST /:id/cancel` stops the test and cleans up. `POST /:id/retry` tries the cleanup of a
+  left-over guest again. `POST /:id/forget` drops the record and deletes nothing.
+
+The Proxmox calls of one test: `POST nodes/{node}/{qemu|lxc}` (restore with `unique=1`,
+`onboot=0` and the temporary name), `GET` then `PUT .../config`, `GET .../pending`,
+`POST .../status/start`, `GET .../status/current`, `POST .../agent/ping`,
+`POST .../status/stop`, `DELETE nodes/{node}/{type}/{vmid}?destroy-unreferenced-disks=0&purge=0`.
+State is written to `DATA_DIR/restore-tests.json` before each step; after a restart the server
+does not resume a test, it cleans up.
+
 ## Wake-on-LAN
 
 These name the host in the path, so they work on any host, not just the one in
@@ -840,8 +939,9 @@ Recorded:
   message on failure, and the UPID when the answer is one (a UPID-shaped string; no other
   part of a PVE answer is read);
 - console and shell sessions (`/api/console/term` and VNC): one event when the websocket
-  opens and one when it closes, with kind (`node`, `upgrade`, `lxc`, `qemu`, `vnc`),
-  node, guest, host and how long it was open. The upgrade terminal is `term: "upgrade"`;
+  opens and one when it closes, with kind (`node`, `upgrade`, `ct-upgrade`, `lxc`, `qemu`, `vnc`),
+  node, guest, host and how long it was open. The upgrade terminal is `term: "upgrade"`, a container's `term: "ct-upgrade"`;
+- checking a container for updates (`guest.apt-update`, with the container's name);
 - sign-in success (with `password`, `password+2fa`, `passkey` or `oidc`, the last with the
   user's e-mail or subject as `user`) and failure (`401` and `403`, `400` from a passkey
   sign-in, and every refused OIDC callback with its reason), with the client address from `X-Forwarded-For`

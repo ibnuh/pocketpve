@@ -67,8 +67,8 @@ export function parseControl(text: string): ControlMessage | undefined {
 }
 
 export interface TermTarget {
-  /** `upgrade` runs apt-get dist-upgrade on the node (SSH only). */
-  kind: "node" | "upgrade" | "lxc" | "qemu";
+  /** `upgrade` runs apt-get dist-upgrade on the node, `ct-upgrade` in a container (SSH only). */
+  kind: "node" | "upgrade" | "ct-upgrade" | "lxc" | "qemu";
   node: string;
   vmid?: number | undefined;
 }
@@ -76,7 +76,7 @@ export interface TermTarget {
 /** Path + query of the terminal websocket (the caller prefixes ws(s)://host). */
 export function termSocketPath(target: TermTarget): string {
   const q = new URLSearchParams({ kind: target.kind, node: target.node });
-  if ((target.kind === "lxc" || target.kind === "qemu") && target.vmid !== undefined) q.set("vmid", String(target.vmid));
+  if (target.kind !== "node" && target.kind !== "upgrade" && target.vmid !== undefined) q.set("vmid", String(target.vmid));
   return `/api/console/term?${q.toString()}`;
 }
 

@@ -14,6 +14,8 @@ import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { createConsoles } from "./console.ts";
 import { createStorageForecasts } from "./forecast-service.ts";
 import { createBackupCoverage } from "./backup-service.ts";
+import { createRestoreTests } from "./restore-test-service.ts";
+import { FileTestStore } from "./restore-test-store.ts";
 import { createHostRegistry, makeHost, type Host } from "./hosts.ts";
 import { createPve } from "./pve.ts";
 import { createRebootCheck } from "./reboot.ts";
@@ -46,6 +48,7 @@ const hosts = createHostRegistry(
     // So does the upgrade terminal: one at a time per host, and it always runs the same fixed command.
     let shells: Shells | null = null;
     let upgrades: Shells | null = null;
+    let ctUpgrades: Shells | null = null;
     if (h.sshTarget) {
       if (python) {
         shells = createShells({ command: sshShellCommand(h.sshTarget, h.sshPort) });
@@ -56,9 +59,11 @@ const hosts = createHostRegistry(
           reportExit: UPGRADE_COMMAND,
           onEnd: () => rebootRequired.invalidate(),
         });
+        // Also one at a time per host; which container is decided when the terminal opens.
+        ctUpgrades = createShells({ max: 1, name: "Update" });
       } else console.warn(`${h.id}: python3 was not found: the node shell falls back to the Proxmox login prompt (termproxy) instead of SSH.`);
     }
-    return makeHost(h, { pve, sensors: createSensors(h.sshTarget, undefined, h.sshPort), shells, upgrades, rebootRequired });
+    return makeHost(h, { pve, sensors: createSensors(h.sshTarget, undefined, h.sshPort), shells, upgrades, ctUpgrades, rebootRequired });
   }),
 );
 // The activity log needs a writable DATA_DIR too; without one it is off and the rest works.
@@ -95,6 +100,14 @@ try {
   alertsUnavailable = "Alerts are off: the server cannot use its DATA_DIR (see the server log)";
   console.warn(`Alerts are off: cannot use DATA_DIR ${resolve(config.dataDir)}: ${(e as Error).message}`);
 }
+
+// "Test this backup" restores a temporary guest, so it needs DATA_DIR to remember it by.
+const testStore = await FileTestStore.open(resolve(config.dataDir)).catch((e: Error) => {
+  console.warn(`Backup tests are off: cannot use DATA_DIR ${resolve(config.dataDir)}: ${e.message}`);
+  return { unavailable: "Backup tests are off: the server cannot use its DATA_DIR (see the server log)" };
+});
+const restoreTests = createRestoreTests({ hosts, readOnly: config.readOnly, store: testStore, activity, notify: alerts?.notify });
+restoreTests.resume();
 
 // Temperature history: sampled once a minute from each host with SSH. Without a writable
 // DATA_DIR it is kept in memory only.
@@ -134,6 +147,7 @@ const app = createApp({
   activity,
   forecasts,
   backups,
+  restoreTests,
   temps,
   lock,
   vnc: consoles.vnc,
@@ -173,6 +187,7 @@ function shutdown(signal: string): void {
   consoles.closeAll();
   alerts?.stop();
   temps.stop();
+  restoreTests.stop();
   // Also wakes every approval long poll (`?wait=60`), which would otherwise hold server.close().
   app.agents.stop();
   // The stores are written now, not only once every connection has closed: the force-exit

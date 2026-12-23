@@ -1,6 +1,7 @@
-import { Archive, ArchiveRestore, Check, DatabaseBackup, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Check, DatabaseBackup, ShieldCheck, ShieldOff, TestTube, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, errorMessage, pve, pvePath } from "../../lib/api.ts";
+import { resultLine, resultShort, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts";
 import { useGuestBackups } from "../../lib/guest-queries.ts";
@@ -25,6 +26,8 @@ import {
   Switch,
   TextField,
 } from "../ui/index.ts";
+import { TestBackupSheet } from "../backup/TestBackup.tsx";
+import type { TestTarget } from "../backup/TestSheet.tsx";
 import { volidFile, volidStorage } from "./parse.ts";
 import { RestoreSheet } from "./RestoreSheet.tsx";
 import { Notice } from "./shared.tsx";
@@ -251,6 +254,9 @@ export function BackupsTab({ g }: GuestTabProps) {
   const [picked, setPicked] = useState<string | undefined>();
   const [del, setDel] = useState<BackupVolume | undefined>();
   const [restore, setRestore] = useState<BackupVolume | undefined>();
+  const [test, setTest] = useState<TestTarget | null>(null);
+  const tests = useBackupTests().data;
+  const testOf = (volid: string) => tests?.results.find((r) => r.volid === volid);
   const lastDel = useRef(del);
   if (del) lastDel.current = del;
   const d = del ?? lastDel.current;
@@ -334,6 +340,7 @@ export function BackupsTab({ g }: GuestTabProps) {
                     {formatBytes(b.size)} {"·"} {volidStorage(b.volid)}
                     {b.notes?.trim() ? ` · ${b.notes.trim().split("\n")[0]}` : ""}
                   </span>
+                  {testOf(b.volid) && <span className={cx("num block truncate text-13 leading-snug", resultTone(testOf(b.volid)!))}>{resultShort(testOf(b.volid)!, now)}</span>}
                 </span>
                 <span className="num shrink-0 text-xs text-fg-2">{formatRelative((b.ctime ?? 0) * 1000, Math.max(now, (b.ctime ?? 0) * 1000))}</span>
               </button>
@@ -373,7 +380,22 @@ export function BackupsTab({ g }: GuestTabProps) {
                 { label: "Protected", value: isProtected(shown) ? "Yes" : "No" },
               ]}
             />
+            {testOf(shown.volid) && (
+              <p tabIndex={-1} data-testid="test-result" className={cx("num select-text px-gutter py-2 text-13 leading-snug", resultTone(testOf(shown.volid)!))}>
+                {resultLine(testOf(shown.volid)!, now)}
+              </p>
+            )}
             {volBlock && <Notice tone="blocked" className="mx-gutter my-2">{volBlock}</Notice>}
+            <SheetAction
+              icon={<TestTube size={18} aria-hidden />}
+              label="Test this backup"
+              description={block ?? "Restore it to a temporary guest without network, start it, then delete it"}
+              disabled={!!block}
+              onClick={() => {
+                setPicked(undefined);
+                setTest({ node: g.node, volid: shown.volid });
+              }}
+            />
             <SheetAction
               icon={<ArchiveRestore size={18} aria-hidden />}
               label="Restore…"
@@ -410,6 +432,8 @@ export function BackupsTab({ g }: GuestTabProps) {
           </>
         )}
       </BottomSheet>
+
+      <TestBackupSheet target={test} onClose={() => setTest(null)} />
 
       <RestoreSheet
         open={!!restore}

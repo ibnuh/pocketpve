@@ -12,6 +12,7 @@ import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, MeterRow, Select, TextField } from "../ui/index.ts";
 import {
   STORAGE_WARN_AT,
+  THIN,
   applyTiming,
   formFromConfig,
   formatMiB,
@@ -266,7 +267,6 @@ const AMOUNTS: { value: Amount; label: string }[] = [
   { value: "32", label: "+32 GiB" },
   { value: "custom", label: "Custom" },
 ];
-const THIN = new Set(["lvmthin", "zfspool", "rbd", "btrfs"]);
 
 export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, block }: SheetProps) {
   const disks = useMemo(() => resizableDisks(gref.type, cfg), [gref.type, cfg]);

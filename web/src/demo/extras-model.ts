@@ -2,6 +2,7 @@
  *  network, firewall and services. Stored with the host; plain JSON. Things that only grow
  *  (logs) are computed from the clock instead. */
 import type { DemoHost } from "./model.ts";
+import type { DemoTests } from "./routes-tests.ts";
 
 type Val = string | number;
 
@@ -62,6 +63,8 @@ export interface HostExtras {
   fw: Record<string, DemoFw>;
   /** Backup jobs (`cluster/backup`), seeded on first read. */
   jobs?: Record<string, string | number>[];
+  /** Restore tests of backups, seeded on first read. */
+  tests?: DemoTests;
 }
 
 const SERVICES_DOWN_STANDALONE = ["corosync", "pve-ha-crm", "pve-ha-lrm"];

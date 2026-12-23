@@ -133,6 +133,25 @@ export function applyEffect(server: DemoServer, host: DemoHost, e: Effect, at: n
       g.config[e.disk] = /size=[^,]+/.test(cur) ? cur.replace(/size=[^,]+/, `size=${e.size}`) : `${cur},size=${e.size}`;
       return;
     }
+    case "move-disk": {
+      const g = mustGuest(host, e.type, e.vmid);
+      delete g.lock;
+      const cur = g.config[e.disk];
+      if (typeof cur !== "string") throw new Error(`disk '${e.disk}' does not exist`);
+      const [old = "", ...options] = cur.split(",");
+      const used = new Set(Object.values(g.config).map((v) => String(v).split(",")[0]));
+      const kind = e.type === "lxc" ? "subvol" : "vm";
+      let n = 0;
+      while (used.has(`${e.storage}:${kind}-${e.vmid}-disk-${n}`)) n++;
+      g.config[e.disk] = [`${e.storage}:${kind}-${e.vmid}-disk-${n}`, ...options].join(",");
+      if (e.deleteOld) return;
+      // Snapshots stay on the old volume.
+      for (const s of g.snapshots) s.disks = { [e.disk]: cur, ...s.disks };
+      let free = 0;
+      while (g.config[`unused${free}`] !== undefined) free++;
+      g.config[`unused${free}`] = old;
+      return;
+    }
     case "migrate": {
       const g = mustGuest(host, e.type, e.vmid);
       g.node = e.target;

@@ -85,9 +85,20 @@ function lastLine(stderr: string): string {
   return (lines.at(-1) ?? "").slice(0, 300);
 }
 
-export interface ShellOptions {
+/** What one session runs, for a terminal whose command is chosen when it opens. */
+export interface ShellRun {
   /** The command to run on the terminal, as an argv (no shell involved). */
   command: string[];
+  /** For a command (not a shell): printed with its exit status on the terminal before closing. */
+  reportExit?: string;
+  /** Called when a session that got ready has ended. */
+  onEnd?: () => void;
+}
+
+export interface ShellOptions {
+  /** The command to run on the terminal, as an argv (no shell involved). Left out when every
+   *  `attach` brings its own. */
+  command?: string[];
   /** Concurrent sessions; further ones are answered with an `error` frame. */
   max?: number;
   python?: string;
@@ -102,7 +113,7 @@ export interface ShellOptions {
 }
 
 export interface Shells {
-  attach(browser: WebSocket, label: string): void;
+  attach(browser: WebSocket, label: string, run?: ShellRun): void;
   closeAll(): void;
   readonly active: number;
 }
@@ -123,9 +134,11 @@ export function createShells(options: ShellOptions): Shells {
     child.once("close", () => clearTimeout(timer));
   }
 
-  function attach(browser: WebSocket, label: string): void {
+  function attach(browser: WebSocket, label: string, run?: ShellRun): void {
+    const { command: argv = [], reportExit: report, onEnd: ended } = run ?? { command, reportExit, onEnd };
     const send = (message: object) => browser.readyState === WebSocket.OPEN && browser.send(JSON.stringify(message));
     if (browser.readyState !== WebSocket.OPEN) return;
+    if (run === undefined && !command) throw new Error(`${name}: no command`);
     if (active >= max) {
       console.warn(`console refuse ${label} (${active} shells already open)`);
       send({
@@ -181,8 +194,8 @@ export function createShells(options: ShellOptions): Shells {
       if (closed || child) return;
       clearTimeout(sizeTimer);
       const { cols, rows } = size ?? DEFAULT_SIZE;
-      // An argv array and no shell: nothing in `command` is ever interpreted.
-      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--stderr-pipe", "--", ...command], {
+      // An argv array and no shell: nothing in `argv` is ever interpreted here.
+      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--stderr-pipe", "--", ...argv], {
         stdio: ["pipe", "pipe", "pipe", "pipe"],
         env: shellEnv(),
       });
@@ -221,11 +234,11 @@ export function createShells(options: ShellOptions): Shells {
         children.delete(proc);
         const how = signal ? `signal ${signal}` : `exit ${code}`;
         if (ready) {
-          if (reportExit && browser.readyState === WebSocket.OPEN) {
+          if (report && browser.readyState === WebSocket.OPEN) {
             const note = code === 0 ? "finished" : `ended with ${signal ? `signal ${signal}` : `exit status ${code}`}`;
-            browser.send(Buffer.from(`\r\n\x1b[1m--- ${reportExit} ${note} ---\x1b[0m\r\n`), { binary: true });
+            browser.send(Buffer.from(`\r\n\x1b[1m--- ${report} ${note} ---\x1b[0m\r\n`), { binary: true });
           }
-          onEnd?.();
+          ended?.();
           return close(how);
         }
         const said = lastLine(stderr);

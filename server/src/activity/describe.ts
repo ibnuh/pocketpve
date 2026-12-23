@@ -14,6 +14,9 @@ export interface PveDescription {
 }
 
 const POWER = new Set(["start", "stop", "shutdown", "reboot", "suspend", "resume", "reset"]);
+const NET_KEY = /^(net|ipconfig)\d+$/;
+/** The config keys a guest config write sets, removes or reverts. */
+const touchedKeys = (params: Record<string, string>) => [...Object.keys(params), ...`${params.delete ?? ""},${params.revert ?? ""}`.split(/[,;\s]+/)];
 const isGuestType = (s: string | undefined): s is "qemu" | "lxc" => s === "qemu" || s === "lxc";
 const vmidOf = (v: unknown): number | undefined => {
   const s = typeof v === "number" ? String(v) : typeof v === "string" ? v : "";
@@ -70,8 +73,13 @@ function classify(method: string, segments: readonly string[], params: Record<st
         return withFields(base("backup", "snapshot.edit", at), snap);
       }
       if (rest.length === 0 && m === "DELETE") return base("config", "guest.delete", at);
-      if (rest[0] === "config" || rest[0] === "pending")
-        return withFields(base("config", "guest.config", at), { keys: changedKeys(params) });
+      if (rest[0] === "config" || rest[0] === "pending" || rest[0] === "unlink") {
+        // Deleting an unusedN entry (or `unlink`) destroys the volume.
+        const gone = (rest[0] === "unlink" ? (params.idlist ?? "") : (params.delete ?? "")).split(/[,;\s]+/).filter((k) => rest[0] === "unlink" ? k : /^unused\d+$/.test(k));
+        if (gone.length) return withFields(base("config", "guest.delete-disk", at), { keys: gone.join(", ") });
+        const net = touchedKeys(params).some((k) => NET_KEY.test(k));
+        return withFields(base("config", net ? "guest.network" : "guest.config", at), { keys: changedKeys(params) });
+      }
       if (rest[0] === "resize") return base("config", "guest.resize", at);
       if (rest[0] === "move_disk" || rest[0] === "move_volume") return base("config", "guest.move-disk", at);
       if (rest[0] === "migrate") return base("config", "guest.migrate", at);
@@ -141,8 +149,10 @@ const VERBS: Record<string, [string, string]> = {
   "guest.agent": ["send a guest agent command to", "Sent a guest agent command to"],
   "guest.delete": ["delete", "Deleted"],
   "guest.config": ["change the configuration of", "Changed the configuration of"],
+  "guest.network": ["change the network of", "Changed the network of"],
   "guest.resize": ["resize a disk of", "Resized a disk of"],
   "guest.move-disk": ["move a disk of", "Moved a disk of"],
+  "guest.delete-disk": ["delete a disk of", "Deleted a disk of"],
   "guest.migrate": ["migrate", "Migrated"],
   "guest.clone": ["clone", "Cloned"],
   "guest.template": ["convert to a template", "Converted to a template"],
@@ -155,7 +165,10 @@ const VERBS: Record<string, [string, string]> = {
   "snapshot.rollback": ["roll back", "Rolled back"],
   "snapshot.edit": ["edit a snapshot of", "Edited a snapshot of"],
   "backup.create": ["back up", "Backed up"],
+  "guest.apt-update": ["check for updates in", "Checked for updates in"],
 };
+
+const STARTUP_VERB: [string, string] = ["change the startup order of", "Changed the startup order of"];
 
 /** Notification channel names as they read in a sentence. */
 const CHANNEL_TEXT: Record<string, string> = { ntfy: "ntfy", telegram: "Telegram", gotify: "Gotify", email: "email", webhook: "webhook" };
@@ -178,6 +191,28 @@ export function formatDuration(seconds: number): string {
   return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
 }
 
+function backupTestSummary(e: ActivityEvent): string {
+  const of = e.guest ? `a backup of ${guestLabel(e.guest)}` : "a backup";
+  const temp = e.fields?.temp !== undefined ? ` ${String(e.fields.temp)}` : "";
+  switch (e.action) {
+    case "backup-test.start":
+      return done(e, ["start a test of", "Started a test of"], of);
+    case "backup-test.cancel":
+      return done(e, ["cancel a backup test", "Cancelled a backup test"], "");
+    case "backup-test.retry":
+      return done(e, ["retry a backup test's cleanup", "Retried a backup test's cleanup"], "");
+    case "backup-test.forget":
+      return done(e, ["dismiss a left-over test guest", "Dismissed a left-over test guest"], "");
+    case "backup-test.cleanup":
+      return withHost(e, e.ok ? `Removed the temporary guest${temp} of a backup test` : `A backup test left the temporary guest${temp} behind`);
+    default: {
+      const result = String(e.fields?.result ?? "");
+      const words = result === "passed" ? "passed" : result === "cancelled" ? "was cancelled" : result === "unsafe" ? "was not run safely" : "failed";
+      return withHost(e, `The test of ${of} ${words}`);
+    }
+  }
+}
+
 /** `text` plus " on <host>", unless the text already names it (a host named like its node). */
 function withHost(e: ActivityEvent, text: string): string {
   const host = e.hostName || e.host;
@@ -192,7 +227,7 @@ function done(e: ActivityEvent, verb: [string, string], object: string, extra = 
 
 function consoleTarget(e: ActivityEvent): string {
   const term = e.fields?.term;
-  if (e.guest) return `the console of ${guestLabel(e.guest)}`;
+  if (e.guest) return `${term === "ct-upgrade" ? "the update terminal" : "the console"} of ${guestLabel(e.guest)}`;
   if (term === "upgrade") return `the upgrade terminal on ${e.node ?? "the node"}`;
   return `a shell on ${e.node ?? "the node"}`;
 }
@@ -237,11 +272,13 @@ export function summarise(e: ActivityEvent): string {
 
 function summariseCore(e: ActivityEvent): string {
   const f = e.fields ?? {};
-  const verb = VERBS[e.action];
+  const verb = e.action === "guest.config" && f.keys === "startup" ? STARTUP_VERB : VERBS[e.action];
   if (verb && e.guest) {
     const extra =
       e.action.startsWith("snapshot.") && f.snapname ? quote(f.snapname)
-      : e.action === "guest.config" && f.keys ? ` (${String(f.keys)})`
+      : (e.action === "guest.config" || e.action === "guest.network") && f.keys && verb !== STARTUP_VERB ? ` (${String(f.keys)})`
+      : e.action === "guest.delete-disk" && f.keys ? ` (${String(f.keys)})`
+      : e.action === "guest.move-disk" && f.storage ? ` (${String(f.disk ?? f.volume ?? "disk")} to ${String(f.storage)}${/^(1|true)$/.test(String(f.delete ?? "")) ? ", old copy deleted" : ""})`
       : e.action === "guest.migrate" && f.target ? ` to ${String(f.target)}`
       : "";
     return done(e, verb, guestLabel(e.guest), extra);
@@ -306,8 +343,19 @@ function summariseCore(e: ActivityEvent): string {
     }
     case "settings.notify":
       return done(e, ["change notification settings", "Changed notification settings"], "", f.changed ? ` (${String(f.changed)})` : "");
+    case "settings.ping":
+      return done(e, ["change the outage ping", "Changed the outage ping"], "", f.changed ? ` (${String(f.changed)})` : "");
+    case "ping.test":
+      return done(e, ["send a test outage ping", "Sent a test outage ping"], "");
     case "summary.test":
       return done(e, ["send a test daily summary", "Sent a test daily summary"], "");
+    case "backup-test.start":
+    case "backup-test.cancel":
+    case "backup-test.retry":
+    case "backup-test.forget":
+    case "backup-test.result":
+    case "backup-test.cleanup":
+      return backupTestSummary(e);
     case "wol.send":
       return e.ok ? `Sent Wake-on-LAN to ${e.hostName || e.host}` : `Could not send Wake-on-LAN to ${e.hostName || e.host}`;
     case "sensors.install":

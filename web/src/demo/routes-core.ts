@@ -1,12 +1,13 @@
 /** App routes of the demo (everything under /api that is not the Proxmox passthrough):
  *  session, all-hosts overview, alerts, activity, forecast, host extras, Wake-on-LAN. */
 import type { AlertSettings } from "../lib/alerts.ts";
+import type { Channels } from "../lib/channels.ts";
 import type { AuthedMe, HostInfo, Me, RebootStatus, Sensors, TempHistory, TempSeries } from "../lib/pve-types.ts";
 import { activityPage, record } from "./activity.ts";
 import { alertAction, alertList, hostAlerts, hostReachable } from "./alerting.ts";
 import type { AlertAction } from "./alerting.ts";
 import { forecast, guestNow, nodeNow, storageUsed } from "./metrics.ts";
-import type { DemoHost } from "./model.ts";
+import type { DemoHost, DemoState } from "./model.ts";
 import { HttpError, Reply } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 import type { DemoServer } from "./server.ts";
@@ -22,7 +23,7 @@ export function hostInfo(h: DemoHost): HostInfo {
     pve: { url: h.url, tokenId: "root@pam!pocketpve" },
     node: h.online ? h.nodes[0]!.node : null,
     protectedVmids: h.protectedVmids,
-    features: { sensors: true, nodeShell: "ssh", upgrade: true, wol: h.wol },
+    features: { sensors: true, nodeShell: "ssh", upgrade: true, ctUpdates: true, wol: h.wol },
   };
 }
 
@@ -193,6 +194,43 @@ function rebootStatus(h: DemoHost, now: number): RebootStatus {
   };
 }
 
+/** A world saved before quiet hours existed gets the default. */
+function alertSettingsOf(state: DemoState): AlertSettings {
+  state.alertSettings.quietHours ??= { enabled: false, start: "22:00", end: "07:00" };
+  return state.alertSettings;
+}
+
+function channelsView(state: DemoState, now: number): Channels {
+  const p = state.ping;
+  // An enabled ping has "just been sent": nothing really leaves the browser.
+  const last = p?.enabled ? { at: now - 20_000, ok: true } : (p?.last ?? null);
+  return {
+    appUrl: "",
+    channels: [],
+    summary: { enabled: false, time: "08:00", channels: [], lastDate: null, last: null },
+    ping: { enabled: p?.enabled ?? false, lan: p?.lan ?? false, urlSet: !!p?.target, target: p?.target ?? null, last },
+  };
+}
+
+/** Only the host of the URL is kept: the rest may hold a real token someone pasted. */
+function updatePing(state: DemoState, body: Record<string, unknown>): void {
+  const next = { enabled: false, lan: false, target: null as string | null, last: null as Channels["ping"]["last"], ...state.ping };
+  if (typeof body.lan === "boolean") next.lan = body.lan;
+  if (typeof body.enabled === "boolean") next.enabled = body.enabled;
+  if (body.url !== undefined) {
+    next.last = null;
+    next.target = null;
+    if (typeof body.url === "string" && body.url.trim()) {
+      const url = URL.parse(body.url.trim());
+      if (!url || !/^https?:$/.test(url.protocol)) throw new HttpError(400, "Invalid ping settings", { url: "URL must be a full http:// or https:// address" });
+      if (url.protocol === "http:" && !next.lan) throw new HttpError(400, "Invalid ping settings", { url: 'http:// only for a server on your LAN (turn on "On my LAN"); otherwise use https://' });
+      next.target = url.origin;
+    }
+  }
+  if (next.enabled && !next.target) throw new HttpError(400, "Invalid ping settings", { url: "is needed to turn the ping on" });
+  state.ping = next;
+}
+
 function mergeSettings(cur: AlertSettings, patch: Record<string, unknown>): AlertSettings {
   const next = structuredClone(cur) as unknown as Record<string, unknown>;
   for (const [k, v] of Object.entries(patch)) {
@@ -205,6 +243,7 @@ function mergeSettings(cur: AlertSettings, patch: Record<string, unknown>): Aler
   if (s.storage.warnPct < 50 || s.storage.warnPct > 99) errors["storage.warnPct"] = "between 50 and 99";
   if (s.storage.critPct <= s.storage.warnPct || s.storage.critPct > 100) errors["storage.critPct"] = "above warnPct, at most 100";
   if (s.storageForecast.critDays >= s.storageForecast.warnDays) errors["storageForecast.critDays"] = "fewer than warnDays";
+  if (s.quietHours.start === s.quietHours.end) errors["quietHours.end"] = "must differ from the start";
   if (Object.keys(errors).length) throw new HttpError(400, "Invalid alert settings", errors);
   return s;
 }
@@ -257,9 +296,9 @@ export function registerCore(r: Router): void {
       return res;
     });
   }
-  r.get("alerts/settings", (c) => c.state.alertSettings);
+  r.get("alerts/settings", (c) => alertSettingsOf(c.state));
   r.put("alerts/settings", (c) => {
-    c.state.alertSettings = mergeSettings(c.state.alertSettings, c.body);
+    c.state.alertSettings = mergeSettings(alertSettingsOf(c.state), c.body);
     record(c.server, { kind: "settings", action: "alerts.settings", ok: true, fields: { keys: Object.keys(c.body).join(", ") }, summary: `Changed alert settings (${Object.keys(c.body).join(", ")})` });
     return c.state.alertSettings;
   });
@@ -305,7 +344,18 @@ export function registerCore(r: Router): void {
   r.post("console/vnc", notInDemo);
 
   // --- notification channels: they send from a real server ---------------------------------
-  r.get("alerts/channels", () => ({ appUrl: "", channels: [], summary: { enabled: false, time: "08:00", channels: [], lastDate: null, last: null } }));
+  r.get("alerts/channels", (c) => channelsView(c.state, c.now));
+  r.put("alerts/ping", (c) => {
+    updatePing(c.state, c.body);
+    record(c.server, { kind: "settings", action: "settings.ping", ok: true, summary: "Changed the outage ping" });
+    return channelsView(c.state, c.now);
+  });
+  r.post("alerts/ping/test", (c) => {
+    if (!c.state.ping?.target) throw new HttpError(409, "Set the URL first");
+    c.state.ping.last = { at: c.now, ok: true, test: true };
+    record(c.server, { kind: "settings", action: "ping.test", ok: true, summary: "Sent a test outage ping" });
+    return { ok: true, view: channelsView(c.state, c.now) };
+  });
   const noChannels = () => {
     throw new HttpError(501, "Notification channels send messages from a real server: not available in the demo");
   };

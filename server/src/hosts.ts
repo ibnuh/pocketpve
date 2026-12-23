@@ -1,4 +1,5 @@
 import type { HostConfig } from "./config.ts";
+import { createCtUpdates, type CtUpdates } from "./ct-updates.ts";
 import { withSharedReads, type Pve } from "./pve.ts";
 import { createRebootCheck, type RebootCheck } from "./reboot.ts";
 import { createSensorsInstaller, type SensorsResult } from "./sensors.ts";
@@ -23,6 +24,10 @@ export interface Host {
   nodeShell: "ssh" | "pve";
   /** `kind=upgrade` terminals (apt-get dist-upgrade over SSH), or null without SSH + python3. */
   upgrades: Shells | null;
+  /** Package updates inside this host's containers (`/api/host/updates`). */
+  ctUpdates: CtUpdates;
+  /** `kind=ct-upgrade` terminals (apt-get dist-upgrade in a container), or null without SSH + python3. */
+  ctUpgrades: Shells | null;
   /** `GET /api/host/reboot-required` for this host. */
   rebootRequired: RebootCheck;
   /** Sends a Wake-on-LAN packet (`POST /api/hosts/:id/wake`), or null without `wol`. */
@@ -51,11 +56,13 @@ export interface HostParts {
   installSensors?: () => Promise<void>;
   shells?: Shells | null;
   upgrades?: Shells | null;
+  ctUpdates?: CtUpdates;
+  ctUpgrades?: Shells | null;
   rebootRequired?: RebootCheck;
   wake?: Waker | null;
 }
 
-export function makeHost(config: HostConfig, { pve: client, sensors, installSensors, shells = null, upgrades = null, rebootRequired, wake }: HostParts): Host {
+export function makeHost(config: HostConfig, { pve: client, sensors, installSensors, shells = null, upgrades = null, ctUpdates, ctUpgrades = null, rebootRequired, wake }: HostParts): Host {
   // GETs that pass `maxAgeMs` share one cached read per host; writes drop the cache.
   const pve = withSharedReads(client);
   const read: (() => Promise<SensorsResult>) & { invalidate?: () => void } = sensors ?? (async (): Promise<SensorsResult> => ({ available: false, readings: [], reason: "no-ssh" }));
@@ -71,6 +78,8 @@ export function makeHost(config: HostConfig, { pve: client, sensors, installSens
     shells,
     nodeShell: shells ? "ssh" : "pve",
     upgrades,
+    ctUpdates: ctUpdates ?? createCtUpdates({ target: config.sshTarget, port: config.sshPort, pve, protectedVmids: config.protectedVmids }),
+    ctUpgrades,
     rebootRequired: rebootRequired ?? createRebootCheck({ target: config.sshTarget, port: config.sshPort, pve }),
     wake: wake !== undefined ? wake : config.wol ? createWaker(config.wol) : null,
   };

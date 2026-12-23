@@ -13,6 +13,7 @@ import type { ActivityLog } from "./activity/log.ts";
 import type { StorageForecasts } from "./forecast-service.ts";
 import type { AppLock } from "./auth/applock.ts";
 import type { BackupCoverage } from "./backup-service.ts";
+import type { RestoreTests } from "./restore-test-service.ts";
 import type { AgentCall, AgentPrincipal } from "./agents/service.ts";
 import type { AgentStore } from "./agents/tokens.ts";
 
@@ -32,6 +33,8 @@ export interface Deps {
   forecasts?: StorageForecasts;
   /** Backup coverage (cached per host); absent in tests that do not need it. */
   backups?: BackupCoverage;
+  /** "Test this backup" jobs; absent in tests that do not need them. */
+  restoreTests?: RestoreTests;
   /** The app lock state, shared with the consoles; tests without it get a fresh one. */
   lock?: AppLock;
   /** Agent API tokens (`DATA_DIR/agents.json`); tests without it get an empty in-memory store. */

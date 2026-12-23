@@ -8,8 +8,9 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizeAlert } from "./engine.ts";
+import { MAX_HELD } from "./quiet.ts";
 import { normalizeSettings } from "./settings.ts";
-import { emptyState, type AlertSettings, type EngineState } from "./types.ts";
+import { emptyState, type AlertSettings, type EngineState, type HeldItem, type HeldState } from "./types.ts";
 
 export interface StoredSubscription {
   endpoint: string;
@@ -29,6 +30,8 @@ export interface StoreData {
   settings: AlertSettings;
   /** Engine state per Proxmox host id. */
   engines: Record<string, EngineState>;
+  /** Notifications waiting for quiet hours to end. */
+  held: HeldState;
 }
 
 /** Engine state from before multi-host support; the service hands it to the first host. */
@@ -58,7 +61,16 @@ function normalize(raw: Record<string, unknown>, file: string): StoreData {
     subscriptions,
     settings: normalizeSettings(raw.settings),
     engines,
+    held: normalizeHeld(raw.held),
   };
+}
+
+function normalizeHeld(raw: unknown): HeldState {
+  const v = isRecord(raw) ? raw : {};
+  const items = Array.isArray(v.items)
+    ? v.items.filter((i): i is HeldItem => isRecord(i) && typeof i.host === "string" && typeof i.alertId === "string" && typeof i.title === "string")
+    : [];
+  return { items: items.slice(0, MAX_HELD), dropped: typeof v.dropped === "number" ? v.dropped : 0 };
 }
 
 function normalizeEngine(e: Record<string, unknown>): EngineState {
@@ -123,6 +135,7 @@ export class AlertStore {
         subscriptions: [],
         settings: normalizeSettings(undefined),
         engines: {},
+        held: normalizeHeld(undefined),
       });
       await store.save(); // also proves the directory is writable
       return store;
