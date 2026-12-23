@@ -54,10 +54,12 @@ export const DEFAULT_APPROVAL: Record<ApprovalKey, boolean> = {
 export interface ActionPolicy {
   scope: Scope;
   key: ApprovalKey;
+  /** Further kinds the action also is: it waits when any of them does. */
+  also?: ApprovalKey[];
 }
 
 const op = (key: ApprovalKey): ActionPolicy => ({ scope: "operate", key });
-const admin = (key: ApprovalKey): ActionPolicy => ({ scope: "admin", key });
+const admin = (key: ApprovalKey, ...also: ApprovalKey[]): ActionPolicy => ({ scope: "admin", key, ...(also.length ? { also } : {}) });
 
 /** By the activity log's action name (describePve, and the alert routes). */
 const ACTIONS: Record<string, ActionPolicy> = {
@@ -84,6 +86,10 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "node.network": admin("network"),
   "node.network-apply": admin("network"),
   "node.network-revert": admin("network"),
+  "guest.network": admin("network", "config"),
+  // A move can delete its source (`delete=1`); a disk delete write may carry a netN too.
+  "guest.move-disk": admin("config", "delete"),
+  "guest.delete-disk": admin("delete", "config", "network"),
   "guest.firewall": admin("firewall"),
   "node.firewall": admin("firewall"),
   "cluster.firewall": admin("firewall"),
@@ -101,7 +107,10 @@ const ACTIONS: Record<string, ActionPolicy> = {
 export const actionPolicy = (action: string): ActionPolicy => (Object.hasOwn(ACTIONS, action) ? ACTIONS[action]! : admin("config"));
 
 /** Whether a token's policy makes this action wait for the owner. */
-export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: string): boolean => policy[actionPolicy(action).key] !== false;
+export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: string): boolean => {
+  const { key, also = [] } = actionPolicy(action);
+  return [key, ...also].some((k) => policy[k] !== false);
+};
 
 /* ---------------------------------------------------------------- Proxmox paths */
 

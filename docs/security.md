@@ -22,9 +22,28 @@ This page describes how PocketPVE protects that access and what it expects from 
   believed only from loopback and `TRUSTED_PROXIES`.
 - **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
   the app asks: protected guests also cannot be put into HA rules, replication or a
-  pruning backup, and read-only mode also refuses reads that make the node connect to an
+  pruning backup, their disks are not deleted through another guest they are attached to,
+  and read-only mode also refuses reads that make the node connect to an
   address from the request. Network changes that would cut a host off its management
   address are refused.
+- **Updates inside containers** (`SSH_TARGET`). Fixed `pct exec` commands as root on the
+  host; the only variable is a container id taken from the host's own list of running
+  containers, never text from the request. What a container prints is treated as untrusted:
+  capped, timed out, filtered and shown as text. It runs as root inside the container, so
+  apt's hooks there run as they would in its own shell. The update terminal is interactive:
+  whoever watches it answers apt, inside that container. Protected containers are only
+  read, read-only mode refuses checks and updates, and agent tokens reach none of it.
+  Leaving the terminal (or the app lock closing it) interrupts apt like the host upgrade
+  does; see [features](features.md#updates-in-containers).
+- **Restore tests** start a copy of a real machine and delete it again, so they fail closed.
+  After the restore (never with `start` or `force`) the config is cut down by an allowlist
+  before the start: only disks of the new id on the chosen storage stay; network devices, PCI,
+  USB and serial passthrough, bind and device mounts, ISOs, `args`, hook scripts and unknown
+  keys do not. What cannot be removed stops the test. The job stops and deletes only the guest
+  carrying its random marker, re-read just before, with `destroy-unreferenced-disks=0` and
+  `purge=0`; when in doubt it leaves the guest and says so. It goes through the same
+  `PROTECTED_VMIDS` and `READ_ONLY` guards as everything else, never changes the backup, and
+  agent tokens cannot use it.
 - **Agent tokens.** Shown once, stored as an HMAC (`DATA_DIR/agents.json`, mode 600), sent as
   `Authorization: Bearer` (exempt from the CSRF header). They go through every guard above,
   never reach consoles, shells, sign-in, security or token settings, and risky actions wait

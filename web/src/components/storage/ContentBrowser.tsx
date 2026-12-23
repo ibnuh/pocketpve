@@ -5,7 +5,7 @@ import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath } from "../../lib/guests.ts";
 import { isOciTemplate } from "../../lib/oci.ts";
-import { useGuests } from "../../lib/queries.ts";
+import { useResources } from "../../lib/queries.ts";
 import {
   contentCounts,
   contentLabel,
@@ -13,6 +13,7 @@ import {
   groupVolumes,
   isProtected,
   parseVolid,
+  selectGuestLabels,
   sortVolumes,
   toNum,
   useStorageContent,
@@ -148,7 +149,7 @@ type Entry = { kind: "group"; g: VolumeGroup; open: boolean } | { kind: "volume"
 
 export function ContentBrowser({ node, storage }: { node: string; storage: string }) {
   const content = useStorageContent(node, storage);
-  const guests = useGuests().data;
+  const guests = useResources(selectGuestLabels).data;
   const [c, setC] = useUrlParam<string>("c", "");
   const [q, setQ, flushQ] = useDebouncedUrlParam("q");
   const [sort, setSort] = useUrlParam<VolumeSort>("sort", "name", ["name", "size", "date"]);
@@ -168,9 +169,11 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
     return m;
   }, [guests]);
 
+  // Only a search reads guest names: without one a rename need not filter and sort again.
+  const searchNames = dq.trim() === "" ? undefined : guestNames;
   const shown = useMemo(
-    () => sortVolumes(filterVolumes(all ?? [], { content: active, q: dq, guestName: (id) => guestNames.get(id) }), sort),
-    [all, active, dq, sort, guestNames],
+    () => sortVolumes(filterVolumes(all ?? [], { content: active, q: dq, guestName: (id) => searchNames?.get(id) }), sort),
+    [all, active, dq, sort, searchNames],
   );
   const groups = useMemo(() => {
     const g = groupVolumes(shown, guests, sort === "size");

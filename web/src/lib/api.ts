@@ -6,6 +6,8 @@ export class ApiError extends Error {
   errors: Record<string, string> | undefined;
   /** What the server wants first, e.g. "verify" (a fresh password or passkey check). */
   need: string | undefined;
+  /** The request ran out of time (status 0). */
+  timedOut = false;
   constructor(status: number, message: string, errors?: Record<string, string>, need?: string) {
     super(message);
     this.name = "ApiError";
@@ -48,8 +50,12 @@ export interface RequestOptions {
   params?: Params;
   body?: unknown;
   signal?: AbortSignal;
-  /** Do not treat 401 as "session expired" (used by the login call itself). */
+  /** A 401 or 423 is only an error: no sign-out, no lock screen (the login call, and reads
+   *  sent before `auth/me` has answered). */
   noAuthRedirect?: boolean;
+  /** Time limit of a GET, body included. Writes never have one: they change the hypervisor,
+   *  and giving up here would hide what happened. */
+  timeoutMs?: number;
   /** Called with the response headers of a successful request, before it resolves. */
   onHeaders?: (headers: Headers) => void;
 }
@@ -61,12 +67,59 @@ export const apiFetch: (url: string, init?: RequestInit) => Promise<Response> = 
   : (url, init) => fetch(url, init);
 
 /** API paths whose answer depends on the selected host (the X-PocketPVE-Host header). */
-const HOST_SCOPED = ["/api/pve/", "/api/host/", "/api/forecast/", "/api/backups", "/api/console/"];
+const HOST_SCOPED = ["/api/pve/", "/api/host/", "/api/forecast/", "/api/backups", "/api/backup-tests", "/api/console/"];
 
 /** Whether a GET to `url` reads the selected host's data (and is dropped on a host switch). */
 export function hostScoped(url: string): boolean {
   const path = url.split("?")[0]!;
   return HOST_SCOPED.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p || path.startsWith(`${p}/`)));
+}
+
+/** Above the server's own limit for one Proxmox read (15 s), so its answer arrives first. */
+export const GET_TIMEOUT_MS = 20_000;
+/** Reads the server builds from many Proxmox requests made one after another, and reads
+ *  inside a container, which can wait for a running check (210 s) and then take 60 s. */
+const SLOW_GETS: readonly [prefix: string, ms: number][] = [
+  ["/api/backups", 120_000],
+  ["/api/backup-tests/", 120_000],
+  ["/api/forecast/", 60_000],
+  ["/api/host/updates/", 300_000],
+];
+const timeoutFor = (url: string) => SLOW_GETS.find(([prefix]) => url.startsWith(prefix))?.[1] ?? GET_TIMEOUT_MS;
+
+/** The response and its whole body. A GET is aborted after `timeoutMs`. */
+async function exchange(url: string, init: RequestInit, timeoutMs: number | undefined): Promise<{ res: Response; text: string }> {
+  const caller = init.signal;
+  // Not AbortSignal.any / timeout(): some iPhones still in use lack them.
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (timeoutMs !== undefined) {
+    if (caller?.aborted) abort();
+    caller?.addEventListener("abort", abort);
+    timer = setTimeout(() => {
+      timedOut = true;
+      abort();
+    }, timeoutMs);
+    init = { ...init, signal: controller.signal };
+  }
+  try {
+    const res = await apiFetch(url, init);
+    return { res, text: await res.text() };
+  } catch (e) {
+    if (caller?.aborted) throw new DOMException("The request was aborted", "AbortError");
+    if (timedOut) {
+      const error = new ApiError(0, "The PocketPVE server did not answer in time");
+      error.timedOut = true;
+      throw error;
+    }
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError(0, "Cannot reach the PocketPVE server");
+  } finally {
+    clearTimeout(timer);
+    caller?.removeEventListener("abort", abort);
+  }
 }
 
 export async function request<T>(method: string, url: string, opts: RequestOptions = {}): Promise<T> {
@@ -84,15 +137,8 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
     }
   }
 
-  let res: Response;
-  try {
-    res = await apiFetch(url + query(opts.params), init);
-  } catch (e) {
-    if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new ApiError(0, "Cannot reach the PocketPVE server");
-  }
-
-  const text = await res.text();
+  const limit = method === "GET" ? (opts.timeoutMs ?? timeoutFor(url)) : undefined;
+  const { res, text } = await exchange(url + query(opts.params), init, limit);
   // A read that was sent to the previous host must not land in the cache of the new one.
   // (Writes still resolve: they did happen, on the host they were sent to.) Only reads of
   // the selected host are dropped; the rest (session, overview, alerts, agents...) are the
@@ -114,7 +160,7 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
     const errors =
       obj.errors && typeof obj.errors === "object" ? (obj.errors as Record<string, string>) : undefined;
     if (res.status === 401 && !opts.noAuthRedirect) onUnauthorized();
-    if (res.status === 423) onLocked();
+    if (res.status === 423 && !opts.noAuthRedirect) onLocked();
     throw new ApiError(res.status, message.trim(), errors, typeof obj.need === "string" ? obj.need : undefined);
   }
   opts.onHeaders?.(res.headers);
@@ -150,13 +196,15 @@ export function pvePath(...segments: (string | number)[]): string {
   return segments.map((s) => encodeURIComponent(String(s))).join("/");
 }
 
+type ReadOptions = Pick<RequestOptions, "noAuthRedirect" | "timeoutMs">;
+
 const pveUrl = (path: string) => `/api/pve/${path.replace(/^\/+/, "")}`;
 
 /** Proxmox passthrough. `path` is relative to /api2/json, e.g. "cluster/resources".
  *  Resolves with the unwrapped PVE `data`. Power actions resolve with a UPID string. */
 export const pve = {
-  get: <T>(path: string, params?: Params, signal?: AbortSignal) =>
-    request<T>("GET", pveUrl(path), { params, signal }),
+  get: <T>(path: string, params?: Params, signal?: AbortSignal, opts?: ReadOptions) =>
+    request<T>("GET", pveUrl(path), { params, signal, ...opts }),
   /** Like `get`, plus the pending changes the server sends in `X-PVE-Changes`
    *  (only `nodes/<node>/network` has them). */
   getWithChanges: async <T>(path: string, params?: Params, signal?: AbortSignal) => {
@@ -175,7 +223,7 @@ export const pve = {
 
 /** Non-PVE app routes. */
 export const app = {
-  get: <T>(path: string, signal?: AbortSignal) => request<T>("GET", `/api/${path}`, { signal }),
+  get: <T>(path: string, signal?: AbortSignal, opts?: ReadOptions) => request<T>("GET", `/api/${path}`, { signal, ...opts }),
   post: <T>(path: string, body?: unknown, opts?: Pick<RequestOptions, "noAuthRedirect">) =>
     request<T>("POST", `/api/${path}`, { body: body ?? {}, ...opts }),
 };

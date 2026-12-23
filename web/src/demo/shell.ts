@@ -5,6 +5,7 @@
  *  clear, exit and a few more. */
 import type { SocketLike } from "../lib/term-socket.ts";
 import { record } from "./activity.ts";
+import { demoCtUpgradeLines } from "./ct-updates.ts";
 import { configDiskBytes, configMemBytes, guestNow, nodeNow, storageUsed } from "./metrics.ts";
 import type { DemoGuest, DemoHost } from "./model.ts";
 import type { DemoServer } from "./server.ts";
@@ -212,9 +213,11 @@ class FakeTermSocket implements SocketLike {
     const host = state.hosts.find((h) => h.id === q.get("host")) ?? state.hosts[0]!;
     const node = q.get("node") ?? host.nodes[0]!.node;
     const vmid = Number(q.get("vmid"));
-    const guest = this.kind === "lxc" || this.kind === "qemu" ? host.guests.find((g) => g.type === this.kind && g.vmid === vmid) : undefined;
+    const type = this.kind === "ct-upgrade" ? "lxc" : this.kind;
+    const guest = type === "lxc" || type === "qemu" ? host.guests.find((g) => g.type === type && g.vmid === vmid) : undefined;
     if (!host.online) return this.fail(`Cannot reach ${host.name}`);
-    if ((this.kind === "lxc" || this.kind === "qemu") && !guest) return this.fail(`${this.kind === "qemu" ? "VM" : "CT"} ${vmid} does not exist`);
+    if ((type === "lxc" || type === "qemu") && !guest) return this.fail(`${type === "qemu" ? "VM" : "CT"} ${vmid} does not exist`);
+    if (this.kind === "ct-upgrade" && guest && host.protectedVmids.includes(guest.vmid)) return this.fail(`CT ${guest.vmid} is protected (PROTECTED_VMIDS): PocketPVE only reads it.`);
     if (guest && guest.status !== "running") return this.fail(`${guest.type === "qemu" ? "VM" : "CT"} ${guest.vmid} is not running`);
     this.session = { host, node, guest, hostname: guest ? String(guest.config.name ?? guest.config.hostname ?? `ct${vmid}`) : node };
     this.openedAt = Date.now();
@@ -234,6 +237,7 @@ class FakeTermSocket implements SocketLike {
       if (this.readyState !== OPEN) return;
       this.onmessage?.({ data: JSON.stringify({ type: "ready" }) });
       if (this.kind === "upgrade") this.runUpgrade();
+      else if (this.kind === "ct-upgrade") this.runCtUpgrade();
       else {
         this.write(
           [
@@ -281,8 +285,26 @@ class FakeTermSocket implements SocketLike {
       "",
       "--- apt-get dist-upgrade finished ---",
     ];
+    this.play(lines);
+  }
+
+  private runCtUpgrade(): void {
+    const g = this.session!.guest!;
+    this.play(demoCtUpgradeLines(g, this.server.now()), () => {
+      g.updated = this.server.now();
+      void this.server.persist();
+    });
+  }
+
+  /** Prints the lines like a running command, then ends the session. */
+  private play(lines: string[], done?: () => void): void {
     lines.forEach((l, i) => this.upgrade.push(setTimeout(() => this.write(`${l}\r\n`), 300 + i * 260)));
-    this.upgrade.push(setTimeout(() => this.finish(1000), 600 + lines.length * 260));
+    this.upgrade.push(
+      setTimeout(() => {
+        done?.();
+        this.finish(1000);
+      }, 600 + lines.length * 260),
+    );
   }
 
   private submit(): void {
@@ -312,7 +334,7 @@ class FakeTermSocket implements SocketLike {
   }
 
   private input(data: string): void {
-    if (!this.session || this.kind === "upgrade") return;
+    if (!this.session || this.kind === "upgrade" || this.kind === "ct-upgrade") return;
     // Escape sequences first: arrows (history), the rest is ignored.
     if (data === "\x1b[A" || data === "\x1bOA") {
       if (this.histPos > 0) this.replaceLine(this.history[--this.histPos] ?? "");

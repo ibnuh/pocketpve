@@ -4,7 +4,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { pve, pvePath } from "./api.ts";
-import type { GuestResource } from "./pve-types.ts";
+import { isGuest } from "./pve-types.ts";
+import type { ClusterResource, GuestResource } from "./pve-types.ts";
 import { SLOW_POLL_MS } from "./queries.ts";
 import type { RrdTimeframe } from "./queries.ts";
 
@@ -239,13 +240,30 @@ export function filterVolumes(
   });
 }
 
+/** One collator for all comparisons: localeCompare with options builds one per call, which
+ *  makes sorting a big storage more than ten times slower. */
+const volidOrder = new Intl.Collator(undefined, { numeric: true });
+
 /** Name ascending; size and date descending (biggest / newest first). Does not mutate. */
 export function sortVolumes(items: StorageVolume[], sort: VolumeSort): StorageVolume[] {
-  const byName = (a: StorageVolume, b: StorageVolume) => a.volid.localeCompare(b.volid, undefined, { numeric: true });
+  const byName = (a: StorageVolume, b: StorageVolume) => volidOrder.compare(a.volid, b.volid);
   const out = [...items];
   if (sort === "size") return out.sort((a, b) => (toNum(b.size) ?? -1) - (toNum(a.size) ?? -1) || byName(a, b));
   if (sort === "date") return out.sort((a, b) => (toNum(b.ctime) ?? -1) - (toNum(a.ctime) ?? -1) || byName(a, b));
   return out.sort(byName);
+}
+
+/** What the storage screens show of a guest. */
+export type GuestLabel = Pick<GuestResource, "vmid" | "type" | "name">;
+
+/** `useResources` select for those fields only. CPU, memory and uptime move on every poll;
+ *  without them React Query keeps the same array, so the volume list is not rebuilt. Sorted
+ *  because a different row order from PVE would count as a change. */
+export function selectGuestLabels(data: ClusterResource[]): GuestLabel[] {
+  return data
+    .filter(isGuest)
+    .map(({ vmid, type, name }) => (name === undefined ? { vmid, type } : { vmid, type, name }))
+    .sort((a, b) => a.vmid - b.vmid);
 }
 
 export interface VolumeGroup {
@@ -253,7 +271,7 @@ export interface VolumeGroup {
   key: string;
   vmid?: number;
   /** The guest out of the shared resources poll; undefined when no such guest exists. */
-  guest?: GuestResource;
+  guest?: GuestLabel;
   /** Content type of a non-guest group. */
   content?: string;
   items: StorageVolume[];
@@ -268,10 +286,10 @@ export interface VolumeGroup {
  *  ordered by vmid; pass `bySize` to put the biggest group first instead. */
 export function groupVolumes(
   items: StorageVolume[],
-  guests: GuestResource[] | undefined,
+  guests: readonly GuestLabel[] | undefined,
   bySize = false,
 ): VolumeGroup[] {
-  const byVmid = new Map<number, GuestResource>();
+  const byVmid = new Map<number, GuestLabel>();
   for (const g of guests ?? []) byVmid.set(g.vmid, g);
   const groups = new Map<string, VolumeGroup>();
   for (const v of items) {

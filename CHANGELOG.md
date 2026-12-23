@@ -21,6 +21,8 @@ on your network holds the API token and serves an installable app.
   an all-hosts Home (CPU, memory, guests, alerts, reboot required, full and soon-full
   storage, stopped guests set to start at boot). Single-host `.env` setups work unchanged.
 - Favourite guests, starred per device.
+- A host that is switched off does not hold up the others: Home and the sign-in check wait
+  for it once, then keep trying in the background.
 - Wake-on-LAN for a powered-off host, sent locally or through an SSH relay on the host's
   LAN, offered on Home, in the host switcher and in Settings.
 
@@ -33,6 +35,12 @@ on your network holds the API token and serves an installable app.
   firewall and tasks; notes rendered as Markdown.
 - New container and New VM wizards, cloning, and deleting guests.
 - Editing start at boot, tags, notes, CPU, memory and disk size.
+- Moving a disk or container volume to another storage, with progress for VM disks, and
+  deleting unused disks.
+- Editing the startup order and the up and down delays.
+- Editing network interfaces: bridge, VLAN tag, firewall, container and cloud-init
+  addresses, VM model and link state; adding and removing interfaces, with old and new
+  values shown before saving.
 - Snapshots (take, roll back, delete), backups (run now, delete), and restoring a backup
   over its guest or as a new guest with its own VMID, storage, name and fresh MAC
   addresses.
@@ -43,6 +51,9 @@ on your network holds the API token and serves an installable app.
   with each failed guest. Backup jobs can be created, edited, enabled or disabled, run now
   and deleted, with schedule presets, the next runs in words and retention. Jobs that
   include a protected guest must use snapshot mode and keep its backups.
+- "Test this backup": the server restores it to a temporary guest without network, starts
+  it, checks that it stays up (and that the guest agent answers, when the VM has one), then
+  stops and deletes it. The result shows on the backup and on the guest's row in Backups.
 - Backup alerts: a guest not backed up in N days (default 2), only backups on a failing
   disk, and a failed job's run count in a row.
 - Guest firewall editing: rules (add, edit, move, delete, with macros, aliases and IP
@@ -65,6 +76,9 @@ on your network holds the API token and serves an installable app.
   pending updates with changelogs, the system journal, and host reboot and shutdown.
 - An upgrade terminal (`apt-get dist-upgrade` over SSH) and a reboot-required check after
   kernel or library updates.
+- Updates inside containers over SSH: pending and security updates per running Debian or
+  Ubuntu container, "Check for updates", and `apt-get dist-upgrade` in a terminal with a
+  snapshot first. Protected containers are only read.
 - Network changes: stage safe interface edits and new bridges, apply or revert pending
   changes; the server refuses changes that would cut a host off its management address.
 - Clusters: a node picker, node names on guests, a Cluster tab with quorum, HA and Ceph
@@ -159,6 +173,10 @@ on your network holds the API token and serves an installable app.
   when needed; screens poll only for what they show. On the server, hosts are read in
   parallel through a shared cache, and static files are revalidated with ETags and served
   compressed.
+- Opens on a bad link: when the server does not answer within 2.5 seconds the stored app is
+  shown, and a clear "did not answer" screen with Retry follows. The first screen's data is
+  asked for together with the session check, and the guest screens load ahead of the first
+  tap (not with the browser's data saver on).
 
 ### Install
 

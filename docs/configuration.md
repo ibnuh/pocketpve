@@ -211,6 +211,7 @@ What the server writes there, each file atomically and with mode 600:
 | `auth.json` | Passkeys, the TOTP secret, hashed recovery codes | Every passkey and TOTP is gone; the password alone signs in. This is also the lockout escape |
 | `activity.jsonl` (+ `.1` to `.3`) | The activity log, rotated at 5 MB with 3 older files kept (20 MB at most) | The history is gone |
 | `temps.json` | Temperature history (a year of per-minute to per-day samples), saved every 5 minutes and on shutdown | The temperature charts start over |
+| `restore-tests.json` | [Backup tests](features.md#testing-a-backup): the running one, guests left behind, and the results | Results are gone; a test that was running leaves a `pp-test-…` guest to delete by hand |
 | `agents.json` | [Agent API tokens](agents.md): each token's settings and an HMAC of it with a random pepper (never the token itself) | Every agent token is gone; make new ones. A damaged file stops the server so revocations are never forgotten |
 
 `auth.json`, `alerts.json`, `channels.json` and `agents.json` hold secrets (the TOTP secret,

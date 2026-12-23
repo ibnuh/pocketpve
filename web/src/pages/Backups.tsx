@@ -1,13 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveX, CircleCheck, Copy, HardDrive, Lock, RotateCw, ShieldAlert, Trash2, TriangleAlert } from "lucide-react";
+import { Archive, ArchiveX, CircleCheck, Copy, HardDrive, Lock, RotateCw, ShieldAlert, TestTube, Trash2, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { AllowBackupSheet } from "../components/backup/AllowBackupSheet.tsx";
 import { JobsList } from "../components/backup/JobsList.tsx";
+import { TestBackupSheet } from "../components/backup/TestBackup.tsx";
+import { TestsCard } from "../components/backup/TestsCard.tsx";
+import type { TestTarget } from "../components/backup/TestSheet.tsx";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { useUrlParam } from "../components/node/url.ts";
 import { app, pve } from "../lib/api.ts";
+import { resultLine, resultShort, resultTone, useBackupTests, type TestResult } from "../lib/backup-tests.ts";
 import {
   coverageKey,
   excludedReason,
@@ -162,7 +166,8 @@ function Findings({ c, onFilter, onTab }: { c: Coverage; onFilter: (f: GuestFilt
 // Guests
 // ---------------------------------------------------------------------------------------
 
-function GuestSheet({ g, onClose, c }: { g: GuestCoverage | null; onClose: () => void; c: Coverage }) {
+function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null; onClose: () => void; c: Coverage; tested: TestResult | undefined; onTest: (t: TestTarget) => void }) {
+  const me = useSession();
   if (!g) return <BottomSheet open={false} onClose={onClose} desktopMode="drawer" />;
   const failing = g.storages.flatMap((s) =>
     (c.storages.find((x) => x.storage === s)?.device?.disks ?? []).filter((d) => d.problems.length).map((d) => `${d.devpath.replace(/^\/dev\//, "")} (${s})`),
@@ -191,6 +196,12 @@ function GuestSheet({ g, onClose, c }: { g: GuestCoverage | null; onClose: () =>
           },
         ]}
       />
+      {tested && (
+        <p tabIndex={-1} data-testid="test-result" className={`num select-text px-gutter pt-3 text-13 leading-snug ${resultTone(tested)}`}>
+          {resultLine(tested)}
+          {g.last && tested.volid !== g.last.volid ? " (an older backup)" : ""}
+        </p>
+      )}
       {g.excludedVolumes.length > 0 && (
         <div className="px-gutter pt-4">
           <div className="mb-1.5 text-13 font-medium text-fg-2">Not in its backups</div>
@@ -204,7 +215,22 @@ function GuestSheet({ g, onClose, c }: { g: GuestCoverage | null; onClose: () =>
           </ul>
         </div>
       )}
-      <div className="px-gutter py-4">
+      <div className="space-y-2 px-gutter py-4">
+        {g.last && (
+          <Button
+            full
+            variant="primary"
+            icon={<TestTube size={18} aria-hidden />}
+            disabled={!!mutationBlock(me)}
+            onClick={() => {
+              onClose();
+              onTest({ node: g.last!.node, volid: g.last!.volid });
+            }}
+          >
+            Test newest backup
+          </Button>
+        )}
+        {g.last && mutationBlock(me) && <p className="text-13 text-fg-2">{mutationBlock(me)}</p>}
         <Button full variant="secondary" to={`/guests/${g.type}/${g.vmid}?tab=backups`}>
           Backups of {label(g)}
         </Button>
@@ -215,6 +241,9 @@ function GuestSheet({ g, onClose, c }: { g: GuestCoverage | null; onClose: () =>
 
 function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter; setFilter: (f: GuestFilter) => void }) {
   const [open, setOpen] = useState<GuestCoverage | null>(null);
+  const [test, setTest] = useState<TestTarget | null>(null);
+  const results = useBackupTests().data?.results;
+  const testOf = (g: Pick<GuestCoverage, "type" | "vmid">) => results?.find((r) => r.vmid === g.vmid && r.type === g.type);
   const list = filterGuests(c.guests, filter);
   const counts = {
     attention: filterGuests(c.guests, "attention").length,
@@ -254,6 +283,7 @@ function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter;
               g.lastAttempt?.ok === false ? "last run failed" : null,
               g.excludedVolumes.some((v) => v.reason === "disabled") ? "backup=0 disk" : null,
             ].filter(Boolean) as string[];
+            const tested = testOf(g);
             return (
               <ListRow
                 key={g.vmid}
@@ -264,6 +294,7 @@ function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter;
                     <span className="block truncate">
                       {kind(g)} · {g.last ? `${ago(g.last.at)} · ${formatBytes(g.last.size)} · ${g.last.storage}` : "no backup"}
                     </span>
+                    {tested ? <span className={`block truncate ${resultTone(tested)}`}>{resultShort(tested)}</span> : null}
                     {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
                   </span>
                 }
@@ -274,7 +305,8 @@ function GuestRows({ c, filter, setFilter }: { c: Coverage; filter: GuestFilter;
           })
         )}
       </Card>
-      <GuestSheet g={open} onClose={() => setOpen(null)} c={c} />
+      <GuestSheet g={open} onClose={() => setOpen(null)} c={c} tested={open ? testOf(open) : undefined} onTest={setTest} />
+      <TestBackupSheet target={test} onClose={() => setTest(null)} />
     </Section>
   );
 }
@@ -551,6 +583,7 @@ export default function Backups() {
         />
       }
     >
+      <TestsCard />
       {tab === "jobs" ? (
         <JobsList {...(c ? { storages: c.storages } : {})} />
       ) : !c ? (

@@ -381,7 +381,7 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   }
 
   // Boot and options
-  const startup = take("startup");
+  take("startup"); // next to "Start at boot"
   const agent = take("agent");
   const os = take("ostype");
   const bios = take("bios");
@@ -390,7 +390,6 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   const unpriv = take("unprivileged");
   push(type === "qemu" ? "Boot and options" : "Options", [
     type === "qemu" && row("Boot order", has(left.get("boot")) ? describeBoot(left.get("boot")) : undefined, { mono: true }),
-    row("Startup order", has(startup) ? describeStartup(startup) : undefined),
     row("OS type", has(os) ? (type === "qemu" ? (OS_TYPES[str(os)] ?? str(os)) : str(os)) : undefined),
     type === "lxc" && row("Architecture", take("arch")),
     type === "lxc" && { label: "Unprivileged", value: yesNo(unpriv ?? 0) },

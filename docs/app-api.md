@@ -21,7 +21,7 @@ agent token (`Authorization: Bearer ppa_…`, no cookie, no `X-Requested-With`);
 | `POST /api/auth/logout` | Clears the cookie. Sessions are stateless signed cookies, so this only forgets the cookie in the browser; changing `SESSION_SECRET` **or `APP_PASSWORD`** invalidates every session (the signing key is derived from both). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail; cookies from before passkeys count as `password`), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey, turning TOTP on or off, or turning on `AUTH_REQUIRE_2FA` never ends a session, including sessions signed in with a credential that was since removed. To sign every device out, change `SESSION_SECRET`. |
 | `GET /api/auth/oidc/start` | Browser navigation, not a fetch (only with `OIDC_ISSUER`, see [OpenID Connect](#openid-connect)). Sets the `pp_oidc` transaction cookie and redirects (302) to the provider. `?purpose=unlock` unlocks the current session instead (see [App lock](#app-lock)). |
 | `GET /api/auth/oidc/callback` | The redirect URI. Checks everything, then sets the session cookie (method `oidc`) and redirects (303) to `/`, or to `/?oidc_error=denied\|failed\|unavailable\|expired`. Logged in the activity log, refusals too. |
-| `GET /api/auth/me` | Never 401. Signed out: `{ authenticated: false, login: { password: boolean, oidc: { name } \| null } }` (what the login screen offers). A session whose app lock is closed: `{ authenticated: true, locked: true, lock: Lock, unlock: { passkey: boolean, password: boolean, oidc: { name } \| null } }` and nothing about the hosts. Otherwise `{ authenticated: true, locked: false, lock: Lock, session: { method, user? }, pve: { url, tokenId }, node: string \| null, protectedVmids: number[], readOnly: boolean, features: { sensors: boolean, nodeShell: "ssh" \| "pve", upgrade: boolean, wol: boolean }, hosts: Host[] }` with `Host = { id, name, pve: { url, tokenId }, node, protectedVmids, features }`. `hosts` lists every Proxmox host in configuration order (see [Hosts](#hosts)); the top-level `pve`, `node`, `protectedVmids` and `features` repeat those of the first host. `node` is `null` when the host did not answer within 3 s. `nodeShell` says what `kind=node` terminals give: `"ssh"` a root shell on the host, `"pve"` the host's `login:` prompt (see Consoles). `upgrade` says whether `kind=upgrade` terminals exist (same condition as `"ssh"`). `wol` says whether the host has Wake-on-LAN (see [Wake-on-LAN](#wake-on-lan)). This route ignores `X-PocketPVE-Host`, so a device with a stale host id still gets the list. |
+| `GET /api/auth/me` | Never 401. Signed out: `{ authenticated: false, login: { password: boolean, oidc: { name } \| null } }` (what the login screen offers). A session whose app lock is closed: `{ authenticated: true, locked: true, lock: Lock, unlock: { passkey: boolean, password: boolean, oidc: { name } \| null } }` and nothing about the hosts. Otherwise `{ authenticated: true, locked: false, lock: Lock, session: { method, user? }, pve: { url, tokenId }, node: string \| null, protectedVmids: number[], readOnly: boolean, features: { sensors: boolean, nodeShell: "ssh" \| "pve", upgrade: boolean, ctUpdates: boolean, wol: boolean }, hosts: Host[] }` with `Host = { id, name, pve: { url, tokenId }, node, protectedVmids, features }`. `hosts` lists every Proxmox host in configuration order (see [Hosts](#hosts)); the top-level `pve`, `node`, `protectedVmids` and `features` repeat those of the first host. `node` is `null` when the host did not answer within 3 s (0.5 s when it did not answer the call before either). `nodeShell` says what `kind=node` terminals give: `"ssh"` a root shell on the host, `"pve"` the host's `login:` prompt (see Consoles). `upgrade` says whether `kind=upgrade` and `kind=ct-upgrade` terminals exist (same condition as `"ssh"`). `ctUpdates` says whether [container updates](#container-updates) can be read (`SSH_TARGET`). `wol` says whether the host has Wake-on-LAN (see [Wake-on-LAN](#wake-on-lan)). This route ignores `X-PocketPVE-Host`, so a device with a stale host id still gets the list. |
 
 The server refuses to start when `APP_PASSWORD` is shorter than 12 characters, when
 `SESSION_SECRET` is shorter than 32 characters or has fewer than 8 distinct characters, or
@@ -350,7 +350,7 @@ when missing.
 
 Terminal (xterm.js), for the node shell, containers and VMs with a serial port:
 
-`WS /api/console/term?kind=node|upgrade|lxc|qemu&node=<node>[&vmid=<id>][&host=<host id>]`
+`WS /api/console/term?kind=node|upgrade|ct-upgrade|lxc|qemu&node=<node>[&vmid=<id>][&host=<host id>]`
 
 - For containers, VMs, and the node shell in `"pve"` mode, the server calls PVE
   `termproxy`, opens the upstream websocket and performs the ticket handshake itself.
@@ -419,6 +419,14 @@ the same protocol and limits as the `"ssh"` node shell, so the user answers apt'
 - Refused in read-only mode like every console. The web UI opens it only right after the user
   confirmed the upgrade on the Updates tab.
 
+Container upgrade (`kind=ct-upgrade&vmid=<id>`, `features.upgrade`): runs
+`pct exec <id> -- env LC_ALL=C.UTF-8 apt-get dist-upgrade` on the host over `ssh -tt`, like
+the node upgrade: one at a time per host (`"Update is already running in another window."`),
+the same exit line, the same hang-up behaviour. `<id>` is taken from the host's own
+`cluster/resources` answer: type `lxc`, running, on the node `PVE_URL` points at (which must
+match `node`), not a template. Protected containers get an `error` frame, `READ_ONLY` refuses
+the socket. See [Container updates](#container-updates).
+
 Graphical console (noVNC) for VMs:
 
 1. `POST /api/console/vnc` with `{ node, vmid }` returns `{ id, password }`
@@ -453,6 +461,37 @@ the Wake-on-LAN relay) share one connection per target (OpenSSH `ControlMaster=a
 each run connects on its own. The node shell and the upgrade terminal never share.
 `available` is `false` when `SSH_TARGET` is unset or the command fails (a failure is
 cached for the same 10 s).
+
+## Container updates
+
+Package updates inside running LXC containers on the node behind `SSH_TARGET`, over
+`pct exec` (the SSH user must be root). Owner sessions only: agent tokens get `403`.
+
+- `GET /api/host/updates`: `{ available, reason?: "no-ssh" | "no-node", node, containers: { vmid, name, protected, result: Result | null }[] }`.
+  Lists the running containers and what was read before; runs nothing in them.
+- `GET /api/host/updates/:vmid[?fresh=1]`: `{ vmid, name, protected, result: Result }`.
+  A cached result younger than 10 minutes (errors are not reused), else a simulated upgrade.
+- `POST /api/host/updates/:vmid/check`: `apt-get update`, then the same. Refused with `403`
+  in read-only mode and for a protected container.
+
+`Result = { status: "ok" | "unsupported" | "no-lists" | "error", readAt, listsAt: number | null, packages: { name, from: string | null, to, security: boolean }[], security: number, held: string[], removed: string[], rebootRequired: boolean, error?, warning? }`.
+`warning` says `apt-get update` failed (the list is then from the older lists). `listsAt` is
+the newest of apt's periodic stamps and list directories, so it is approximate.
+
+`:vmid` must be digits naming a running container of that node (else `400` or `404`). The
+commands are fixed; only that id, taken from the host's answer, varies:
+
+```
+pct exec <id> -- sh -c '<fixed script>'
+```
+
+The script sets `LC_ALL=C`, stops unless `/etc/debian_version` and `apt-get` exist, looks
+for `/run/reboot-required` and package lists, and runs
+`apt-get -s -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= dist-upgrade` (nothing is
+installed or written). A check first runs `apt-get -o APT::Update::Error-Mode=any update`.
+Both have a timeout inside the container and in the server, output is capped at 1 MB,
+control characters are stripped and only well-formed names and versions are returned. At
+most 3 containers per host are read at once.
 
 ## Reboot required
 
@@ -726,6 +765,12 @@ node status may come from the host's shared read cache (at most 2.5 s old); the 
 check's last answer is used while a newer one is read over SSH. The answer is cached for 5 s
 and concurrent calls share one run.
 
+A host that was down at its last read is retried in the background, one retry at a time, and
+the answer does not wait for it: unless the retry has ended by the time the other hosts are
+read, the last `error` is sent again (`alerts` and `wol` are current). When that result is
+more than 15 s old, the retry gets up to 500 ms first. Once a retry finds the host up, the
+cached answer is dropped, so the next call shows it.
+
 ```
 { generatedAt: number,
   hosts: (
@@ -837,6 +882,35 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
 - `failStreak`: job runs in a row, newest first, that ended with an error.
 - `complete`: false when a backup storage could not be read (then ages and copies may be understated).
 
+## Backup tests
+
+`/api/backup-tests`, for the selected host: restore a backup to a temporary guest, start it,
+watch it, delete it ([what it checks](features.md#testing-a-backup)). Session only (agent
+tokens get 403); writes need the CSRF header like any other.
+
+- `GET /` answers `{ available, reason, active, leftovers, results, last }`. `active` is the
+  running test `{ id, node, type, volid, sourceVmid, sourceName, backupTime, storage, vmid,
+  name, phase, cancel, watchUntil?, ... }` with `phase` one of `restore`, `secure`, `start`,
+  `watch`, `stop`, `delete`; `leftovers` are tests whose temporary guest is still there
+  (`phase: "leftover"`, `leftover` says why). `results[]`, newest first and one per backup:
+  `{ volid, vmid, type, backupTime, at, outcome: "passed"|"failed"|"unsafe", message, ranSeconds, agent: "answered"|"silent"|"none"|"unchecked" }`.
+  `last` is how the newest test ended, `cancelled` included.
+- `GET /plan?node&volid[&storage]` reads the backup and the cluster and answers what a test
+  would do: `{ planId, blocked, type, vmid, name, storage, storages: { storage, avail, fits }[], spaceNeeded, memoryNeeded, memoryAvailable, memoryReserve, ... }`.
+  `planId` is null when `blocked` says why. A plan is kept for 15 minutes.
+- `POST /` `{ planId }` starts it (201). 409 when the plan is out of date (the id was taken,
+  or less space or memory is free), another test runs on the host, or it is blocked; 503
+  without a writable `DATA_DIR`.
+- `POST /:id/cancel` stops the test and cleans up. `POST /:id/retry` tries the cleanup of a
+  left-over guest again. `POST /:id/forget` drops the record and deletes nothing.
+
+The Proxmox calls of one test: `POST nodes/{node}/{qemu|lxc}` (restore with `unique=1`,
+`onboot=0` and the temporary name), `GET` then `PUT .../config`, `GET .../pending`,
+`POST .../status/start`, `GET .../status/current`, `POST .../agent/ping`,
+`POST .../status/stop`, `DELETE nodes/{node}/{type}/{vmid}?destroy-unreferenced-disks=0&purge=0`.
+State is written to `DATA_DIR/restore-tests.json` before each step; after a restart the server
+does not resume a test, it cleans up.
+
 ## Wake-on-LAN
 
 These name the host in the path, so they work on any host, not just the one in
@@ -865,8 +939,9 @@ Recorded:
   message on failure, and the UPID when the answer is one (a UPID-shaped string; no other
   part of a PVE answer is read);
 - console and shell sessions (`/api/console/term` and VNC): one event when the websocket
-  opens and one when it closes, with kind (`node`, `upgrade`, `lxc`, `qemu`, `vnc`),
-  node, guest, host and how long it was open. The upgrade terminal is `term: "upgrade"`;
+  opens and one when it closes, with kind (`node`, `upgrade`, `ct-upgrade`, `lxc`, `qemu`, `vnc`),
+  node, guest, host and how long it was open. The upgrade terminal is `term: "upgrade"`, a container's `term: "ct-upgrade"`;
+- checking a container for updates (`guest.apt-update`, with the container's name);
 - sign-in success (with `password`, `password+2fa`, `passkey` or `oidc`, the last with the
   user's e-mail or subject as `user`) and failure (`401` and `403`, `400` from a passkey
   sign-in, and every refused OIDC callback with its reason), with the client address from `X-Forwarded-For`

@@ -321,6 +321,7 @@ Things to know:
 - **`/data`** (`DATA_DIR` in the image) is where the server keeps its state:
   `alerts.json` (alerts, push subscriptions, the VAPID key pair), `channels.json`
   (notification channels), `auth.json` (passkeys, TOTP), `agents.json` (agent API tokens),
+  `restore-tests.json` (backup tests),
   `temps.json` (temperature history) and `activity.jsonl` (the activity log); see [the data directory](#backing-up-data_dir).
   It also holds your optional files: the hosts file (`HOSTS_FILE=/data/hosts.json`), the CA
   certificate (`PVE_CA_FILE=/data/pve-root-ca.pem`) and the SSH key and `known_hosts` for
@@ -736,7 +737,7 @@ version call, `apt/update` and the consoles were run.
 | Download ISOs, templates and OCI images onto a storage | yes (verified) | **no** (`Datastore.AllocateTemplate`, and `Sys.AccessNetwork` on the node) | no |
 | Migrate a guest | yes | **no** (`VM.Migrate`) | no |
 | Cluster status, HA and Ceph (read only) | yes | expected (`Sys.Audit`) | expected |
-| Root shell, temperatures, upgrade terminal, reboot check over SSH | independent of the token: see below | | |
+| Root shell, temperatures, upgrade terminal, reboot check, updates inside containers over SSH | independent of the token: see below | | |
 
 The rows added for the newer features (create and below) follow Proxmox's permission
 checks and were not exercised with a least-privilege token; downloads were tested with a
@@ -770,7 +771,11 @@ Two things are not available through the Proxmox API with a token:
 - **A root shell on the node.** Through the API a token only ever gets a `login:` prompt.
 - **Temperatures** (`sensors -j`; needs `apt install lm-sensors` on the Proxmox host).
 
-With `SSH_TARGET=root@pve.example.lan` PocketPVE does both over SSH, using the system
+The same connection also serves the host upgrade terminal, the reboot-required check and
+[updates inside containers](features.md#updates-in-containers) (`pct exec`, so the SSH user
+must be root).
+
+With `SSH_TARGET=root@pve.example.lan` PocketPVE does these over SSH, using the system
 `ssh` client with key authentication and, for the shell, `python3` to provide the
 terminal. Without it: no temperatures, and the node console is Proxmox's login prompt.
 Everything else is unaffected.

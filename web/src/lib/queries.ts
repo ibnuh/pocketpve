@@ -1,8 +1,8 @@
 import { QueryClient, focusManager, keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { QueryKey, UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, QueryKey, UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import { ApiError, app, pve, pvePath, setUnauthorizedHandler } from "./api.ts";
-import { reconcileHost, useHostId, withHost } from "./host.ts";
+import { getHostId, reconcileHost, useHostId, withHost } from "./host.ts";
 import type {
   AuthedMe,
   ClusterResource,
@@ -25,6 +25,12 @@ import { clearTrackedTasks } from "./tasks.ts";
 export const POLL_MS = 5000;
 export const SLOW_POLL_MS = 15000;
 
+/** One quick retry for flaky mobile networks; never retry a refusal. */
+const retryOnce = (count: number, error: Error): boolean => {
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
+  return count < 1;
+};
+
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -33,11 +39,7 @@ export const queryClient = new QueryClient({
       networkMode: "always",
       staleTime: 2000,
       gcTime: 10 * 60_000,
-      // One quick retry for flaky mobile networks; never retry a refusal.
-      retry: (count, error) => {
-        if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
-        return count < 1;
-      },
+      retry: retryOnce,
       retryDelay: 800,
       refetchOnWindowFocus: true,
       refetchOnReconnect: true,
@@ -72,36 +74,102 @@ export function clearSession(client: QueryClient = queryClient): void {
   void client.cancelQueries({ predicate: notMe });
   client.removeQueries({ predicate: notMe });
   clearTrackedTasks();
+  saveHostsHint(null);
   client.setQueryData<Me>(qk.me, { authenticated: false });
   void client.invalidateQueries({ queryKey: qk.me });
 }
 
 setUnauthorizedHandler(() => clearSession());
 
+/** Whether the server had one host or several at the last sign-in: known before `me` answers,
+ *  it says which data the first screen will want (lib/early.ts). Nothing sensitive. */
+export type HostsHint = "one" | "many";
+const HINT_KEY = "pocketpve.hosts";
+
+export function hostsHint(): HostsHint | null {
+  try {
+    const v = typeof window === "undefined" ? null : window.localStorage.getItem(HINT_KEY);
+    return v === "one" || v === "many" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveHostsHint(hint: HostsHint | null): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (hint) window.localStorage.setItem(HINT_KEY, hint);
+    else window.localStorage.removeItem(HINT_KEY);
+  } catch {
+    /* private mode or storage disabled: no early request next time */
+  }
+}
+
+/** Drops what may have been requested before `me` answered, requests in flight included. */
+function dropEarly(client: QueryClient): void {
+  const early = (q: { queryKey: QueryKey }) => q.queryKey[0] === "pve" || q.queryKey[0] === "overview";
+  void client.cancelQueries({ predicate: early });
+  client.removeQueries({ predicate: early });
+}
+
+/** Above what the server needs for `me` (it waits 3 s for a host that is down), short enough
+ *  that a stalled server soon shows the error screen. */
+export const ME_TIMEOUT_MS = 8000;
+
 /** Session + server configuration. Never 401s. The per-host fields (`node`,
  *  `protectedVmids`, `features`, `pve`) are those of the selected host (lib/host.ts). */
-async function fetchMe({ signal }: { signal?: AbortSignal }): Promise<Me> {
-  const me = await app.get<Me>("auth/me", signal);
+async function fetchMe({ signal, client }: QueryFunctionContext): Promise<Me> {
+  let me: Me;
+  try {
+    me = await app.get<Me>("auth/me", signal, { timeoutMs: ME_TIMEOUT_MS });
+  } catch (error) {
+    // First load failed: a stalled early request must not be what Retry waits for.
+    if (!client.getQueryData(qk.me)) dropEarly(client);
+    throw error;
+  }
+  if (!me.authenticated) saveHostsHint(null);
+  if (!me.authenticated || me.locked) {
+    // Nothing asked for early may stay behind.
+    dropEarly(client);
+    return me;
+  }
+  saveHostsHint((me.hosts?.length ?? 1) > 1 ? "many" : "one");
   // Before any PVE request goes out: drop a stored host id the server does not have.
-  if (me.authenticated && !me.locked && me.hosts) reconcileHost(me.hosts.map((h) => h.id));
+  const sent = getHostId();
+  if (me.hosts) reconcileHost(me.hosts.map((h) => h.id));
+  // An early read named the dropped id: forget it (a mounted screen asks again at once).
+  if (getHostId() !== sent) void client.resetQueries({ queryKey: qk.resources });
   return me;
 }
 
 const ME_STALE_MS = 60_000;
 
+const meQuery = {
+  queryKey: qk.me,
+  queryFn: fetchMe,
+  staleTime: ME_STALE_MS,
+  // A server that did not answer in time will not on the second try: show the error screen.
+  retry: (count: number, error: Error) => !(error instanceof ApiError && error.timedOut) && retryOnce(count, error),
+};
+
 /** Starts `auth/me` at startup, while the route chunks are still loading; `useMe` then finds
  *  it in flight or done instead of asking only once the shell renders. */
 export function prefetchMe(client: QueryClient = queryClient): Promise<void> {
-  return client.prefetchQuery({ queryKey: qk.me, queryFn: fetchMe, staleTime: ME_STALE_MS });
+  return client.prefetchQuery(meQuery);
 }
+
+/** Shared by `useResources` and the early request at startup, which sets `meta.early`. */
+export const resourcesQuery = {
+  queryKey: qk.resources,
+  queryFn: ({ signal, meta }: QueryFunctionContext) =>
+    pve.get<ClusterResource[]>("cluster/resources", undefined, signal, { noAuthRedirect: !!meta?.early }),
+};
 
 export function useMe(): UseQueryResult<Me> {
   const hostId = useHostId();
   return useQuery({
-    queryKey: qk.me,
-    queryFn: fetchMe,
+    ...meQuery,
     select: useCallback((me: Me) => withHost(me, hostId), [hostId]),
-    staleTime: ME_STALE_MS,
     refetchInterval: 5 * 60_000,
   });
 }
@@ -169,8 +237,7 @@ export function useResources<T = ClusterResource[]>(
   { interval = POLL_MS }: { interval?: number | false } = {},
 ): UseQueryResult<T> {
   return useQuery({
-    queryKey: qk.resources,
-    queryFn: ({ signal }) => pve.get<ClusterResource[]>("cluster/resources", undefined, signal),
+    ...resourcesQuery,
     refetchInterval: interval,
     placeholderData: keepPreviousData,
     ...(select ? { select } : {}),

@@ -11,4 +11,9 @@ describe("upgrade arming", () => {
     disarmUpgrade();
     expect(upgradeArmed(1001)).toBe(false);
   });
+  it("is only for what was confirmed", () => {
+    armUpgrade(1000, "ct:101");
+    expect([upgradeArmed(1001), upgradeArmed(1001, "ct:102"), upgradeArmed(1001, "ct:101")]).toEqual([false, false, true]);
+    disarmUpgrade();
+  });
 });

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, PackageCheck, RefreshCw, ScrollText, SquareTerminal, TriangleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
 import { changelogView, hasKernelUpdate, upgradeSummary, useAptChangelog, useAptUpdates, useAptVersions } from "../../lib/node-queries.ts";
@@ -11,6 +11,8 @@ import { runTask } from "../../lib/tasks.ts";
 import { armUpgrade } from "../../lib/upgrade.ts";
 import { BottomSheet, Button, Card, ConfirmSheet, ErrorState, Freshness, Section, Skeleton, SkeletonRows } from "../ui/index.ts";
 import { RebootBanner } from "./RebootBanner.tsx";
+
+const CtUpdatesSection = lazy(() => import("../guest/CtUpdates.tsx").then((m) => ({ default: m.CtUpdatesSection })));
 
 function PackageRow({ p, onOpen }: { p: AptPackage; onOpen: () => void }) {
   return (
@@ -252,7 +254,12 @@ export function UpdatesTab({ node }: { node: string }) {
             </Section>
           )}
         </div>
-        <Versions node={node} />
+        <div>
+          <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-card" />}>
+            <CtUpdatesSection node={node} />
+          </Suspense>
+          <Versions node={node} />
+        </div>
       </div>
 
       <Changelog node={node} p={changelog} onClose={() => setChangelog(undefined)} />

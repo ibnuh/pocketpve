@@ -23,7 +23,7 @@ export function hostInfo(h: DemoHost): HostInfo {
     pve: { url: h.url, tokenId: "root@pam!pocketpve" },
     node: h.online ? h.nodes[0]!.node : null,
     protectedVmids: h.protectedVmids,
-    features: { sensors: true, nodeShell: "ssh", upgrade: true, wol: h.wol },
+    features: { sensors: true, nodeShell: "ssh", upgrade: true, ctUpdates: true, wol: h.wol },
   };
 }
 

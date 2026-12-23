@@ -1,6 +1,6 @@
 /** The all-hosts overview (`GET /api/overview`, docs/app-api.md#overview) and Home's view mode. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app } from "./api.ts";
 import { forecastLevel, fullHint } from "./forecast.ts";
 import { formatUptime } from "./format.ts";
@@ -78,14 +78,19 @@ export interface Overview {
  *  (switch-host.ts removes exactly those two) and `request()` lets it through a switch. */
 export const overviewKey = ["overview"] as const;
 
+/** Shared by `useOverview` and the early request at startup, which sets `meta.early`. */
+export const overviewQuery = {
+  queryKey: overviewKey,
+  queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Overview>("overview", signal, { noAuthRedirect: !!meta?.early }),
+};
+
 export function useOverview<T = Overview>(
   options: { enabled?: boolean; select?: (data: Overview) => T } = {},
 ): UseQueryResult<T> {
   const me = useSession();
   const { enabled = true, select } = options;
   return useQuery({
-    queryKey: overviewKey,
-    queryFn: ({ signal }) => app.get<Overview>("overview", signal),
+    ...overviewQuery,
     enabled: enabled && !!me,
     refetchInterval: POLL_MS,
     placeholderData: keepPreviousData,
