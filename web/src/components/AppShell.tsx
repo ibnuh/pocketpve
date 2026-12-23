@@ -1,10 +1,13 @@
-import { Fragment, Suspense, lazy, useEffect } from "react";
+import { Fragment, Suspense, lazy, useEffect, useState } from "react";
+import type { ComponentType } from "react";
 import { Outlet, ScrollRestoration, useLocation, useNavigation } from "react-router";
 import { cx } from "../lib/cx.ts";
 import { useHostId } from "../lib/host.ts";
 import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
 import { useDesk } from "../lib/media.ts";
+import { createStore, useStore } from "../lib/store.ts";
+import { toast } from "../lib/toast.ts";
 import { BottomNav, SidebarFrame } from "./BottomNav.tsx";
 import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
@@ -46,6 +49,49 @@ function AppLockWatcher({ minutes }: { minutes: number | null }) {
     if (minutes) void loadLockScreen().catch(() => {});
   }, [minutes]);
   return null;
+}
+
+const quickSwitcher = createStore(false);
+const openQuickSwitcher = () => quickSwitcher.set(true);
+const closeQuickSwitcher = () => quickSwitcher.set(false);
+const APPLE = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** Ctrl+K (Cmd+K on Apple) and the dialog it opens. Mounted only where the shortcut may
+ *  work: signed in, unlocked, and not on a console, where Ctrl+K belongs to the shell.
+ *  The dialog's code loads on first use. */
+function QuickSwitch() {
+  const open = useStore(quickSwitcher);
+  const [Switcher, setSwitcher] = useState<ComponentType<{ onClose: () => void }>>();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // By position too: a non-Latin layout types another letter on that key.
+      const k = e.key.toLowerCase() === "k" || (e.code === "KeyK" && !/^[a-z]$/i.test(e.key));
+      const mod = APPLE ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!k || !mod || e.shiftKey || e.altKey || e.defaultPrevented) return;
+      const isOpen = quickSwitcher.get();
+      // Another dialog owns the keyboard.
+      if (!isOpen && document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return;
+      e.preventDefault();
+      if (!e.repeat) quickSwitcher.set(!isOpen);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      closeQuickSwitcher();
+    };
+  }, []);
+  useEffect(() => {
+    if (!open || Switcher) return;
+    // Not lazy(): a chunk that fails to load must not take the whole screen down.
+    import("./QuickSwitcher.tsx").then(
+      (m) => setSwitcher(() => m.default),
+      () => {
+        closeQuickSwitcher();
+        toast("Could not open the quick switcher", { tone: "error", detail: "Check the connection, then reload." });
+      },
+    );
+  }, [open, Switcher]);
+  return open && Switcher ? <Switcher onClose={closeQuickSwitcher} /> : null;
 }
 
 /** Root layout: auth gate, app lock, page outlet, bottom nav, floating dock. */
@@ -100,12 +146,13 @@ export function AppShell() {
       {!fullscreen &&
         (desk ? (
           <Suspense fallback={<SidebarFrame />}>
-            <Sidebar />
+            <Sidebar onSearch={openQuickSwitcher} searchKey={APPLE ? "⌘K" : "Ctrl K"} />
           </Suspense>
         ) : (
           <BottomNav />
         ))}
       <Dock nav={!fullscreen} />
+      {!fullscreen && <QuickSwitch />}
       <ScrollRestoration />
     </Fragment>
   );

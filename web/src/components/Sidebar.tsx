@@ -1,4 +1,4 @@
-import { Archive, Bell, Boxes, Database, Gauge, Hand, History, ListChecks, Server, Settings } from "lucide-react";
+import { Archive, Bell, Boxes, Database, Gauge, Hand, History, ListChecks, Search, Server, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 import { usePendingApprovals } from "../lib/agents.ts";
@@ -37,7 +37,7 @@ function Item({ to, label, icon, end, count, tone = "accent", what }: { to: stri
 
 /** The labelled navigation at the `desk:` breakpoint, in place of the tab bar / icon rail
  *  (BottomNav). Loaded on demand, so a phone never downloads it. */
-export default function Sidebar() {
+export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void; searchKey: string }) {
   const running = useRunningTaskCount();
   const alerts = useOpenAlertCount();
   const approvals = usePendingApprovals();
@@ -47,6 +47,19 @@ export default function Sidebar() {
         <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={28} height={28} className="shrink-0 rounded-[7px]" />
         <HostSwitcher sidebar />
       </div>
+      <button
+        type="button"
+        onClick={onSearch}
+        aria-label="Go to"
+        aria-haspopup="dialog"
+        className="pressable mx-2.5 mb-3 flex h-9 shrink-0 items-center gap-3 rounded-control border border-line bg-surface px-2.5 text-14 text-fg-2 hover:bg-surface-2 hover:text-fg"
+      >
+        <Search size={18} aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-left">Go to…</span>
+        <kbd className="hidden rounded-[4px] border border-line-strong px-1.5 font-mono text-11 leading-4 text-fg-3 pointer-fine:block" aria-hidden>
+          {searchKey}
+        </kbd>
+      </button>
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
         <ul className="space-y-0.5">
           <Item to="/" end label="Home" icon={<Gauge size={18} aria-hidden />} />

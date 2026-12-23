@@ -12,7 +12,7 @@ import { BottomSheet, Card, ListRow, SheetAction } from "./ui/index.ts";
 import { WakeHostButton } from "./WakeHostButton.tsx";
 
 /** The server's hosts and the selected one; `hosts` is empty when there is only one. */
-function useHosts(): { hosts: HostInfo[]; all: HostInfo[]; current: HostInfo | undefined; choose: (id: string) => void } {
+export function useHosts(): { hosts: HostInfo[]; all: HostInfo[]; current: HostInfo | undefined; choose: (id: string) => void } {
   const me = useSession();
   const id = useHostId();
   const navigate = useNavigate();

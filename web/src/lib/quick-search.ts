@@ -1,0 +1,113 @@
+/** Matching and ranking for the quick switcher (Ctrl+K). Pure. No fuzzy matching on
+ *  purpose: a wrong guest at the top is worse than no result. */
+
+export type QuickGroup = "guest" | "storage" | "page" | "host";
+
+export interface Searchable {
+  group: QuickGroup;
+  /** What the row is called, first; then other words that find it. */
+  names: string[];
+  /** Guests: "110", "ct 110". */
+  ids?: string[];
+  tags?: string[];
+  /** Only on a cluster: on one node it would match every guest. */
+  node?: string;
+  /** Guests only; running ones win a tie. */
+  running?: boolean;
+}
+
+export const MAX_RESULTS = 12;
+const DEFAULT_GUESTS = 5;
+
+const GROUP_ORDER: Record<QuickGroup, number> = { guest: 0, storage: 1, page: 2, host: 3 };
+
+// Lower is better.
+const EXACT = 0;
+const PREFIX = 1;
+const WORD = 2;
+const SUBSTRING = 3;
+const TAG = 4;
+const NODE = 5;
+
+const lower = (list: readonly string[] | undefined): string[] => (list ?? []).map((s) => s.toLowerCase());
+const wordsOf = (s: string): string[] => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** How well an entry answers the query, or undefined when some word of it matches nothing. */
+export function rankEntry(entry: Searchable, query: string): number | undefined {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return undefined;
+  const whole = words.join(" ");
+  const names = lower(entry.names);
+  const ids = lower(entry.ids);
+  if (names.includes(whole) || ids.includes(whole)) return EXACT;
+  if (names.some((n) => n.startsWith(whole))) return PREFIX;
+  const all = [...names, ...ids];
+  const starts = all.flatMap(wordsOf);
+  const tags = lower(entry.tags);
+  const node = entry.node?.toLowerCase();
+  let worst = PREFIX;
+  // The weakest word decides.
+  for (const w of words) {
+    const rank = names.some((n) => n.startsWith(w))
+      ? PREFIX
+      : starts.some((s) => s.startsWith(w))
+        ? WORD
+        : all.some((s) => s.includes(w))
+          ? SUBSTRING
+          : tags.some((t) => t.includes(w))
+            ? TAG
+            : node?.includes(w)
+              ? NODE
+              : undefined;
+    if (rank === undefined) return undefined;
+    worst = Math.max(worst, rank);
+  }
+  return worst;
+}
+
+const byName = (a: Searchable, b: Searchable): number => (a.names[0] ?? "").localeCompare(b.names[0] ?? "", undefined, { numeric: true });
+
+/** The matches, best first. Pages and hosts keep the order they were given in on a tie. */
+export function searchEntries<T extends Searchable>(entries: readonly T[], query: string, limit = MAX_RESULTS): T[] {
+  const hits: { entry: T; rank: number }[] = [];
+  for (const entry of entries) {
+    const rank = rankEntry(entry, query);
+    if (rank !== undefined) hits.push({ entry, rank });
+  }
+  hits.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      GROUP_ORDER[a.entry.group] - GROUP_ORDER[b.entry.group] ||
+      Number(!!b.entry.running) - Number(!!a.entry.running) ||
+      (a.entry.group === "guest" || a.entry.group === "storage" ? byName(a.entry, b.entry) : 0),
+  );
+  return hits.slice(0, limit).map((h) => h.entry);
+}
+
+/** Before anything is typed: the favourite guests (or else running ones), then the main pages. */
+export function defaultEntries<T extends Searchable & { favourite?: boolean; main?: boolean }>(
+  entries: readonly T[],
+  limit = MAX_RESULTS,
+): { guests: "favourites" | "running"; list: T[] } {
+  const guests = entries.filter((e) => e.group === "guest");
+  const favourites = guests.filter((e) => e.favourite);
+  const picked = (favourites.length ? favourites : guests.filter((e) => e.running))
+    .sort((a, b) => Number(!!b.running) - Number(!!a.running) || byName(a, b))
+    .slice(0, DEFAULT_GUESTS);
+  return {
+    guests: favourites.length ? "favourites" : "running",
+    list: [...picked, ...entries.filter((e) => e.main)].slice(0, limit),
+  };
+}
+
+/** Results by group for display, groups in the order of their best match, so the first row
+ *  stays the best one. */
+export function groupEntries<T extends Searchable>(results: readonly T[]): [QuickGroup, T[]][] {
+  const groups = new Map<QuickGroup, T[]>();
+  for (const e of results) {
+    const list = groups.get(e.group);
+    if (list) list.push(e);
+    else groups.set(e.group, [e]);
+  }
+  return [...groups];
+}
