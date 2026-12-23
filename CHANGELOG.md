@@ -21,6 +21,8 @@ on your network holds the API token and serves an installable app.
   an all-hosts Home (CPU, memory, guests, alerts, reboot required, full and soon-full
   storage, stopped guests set to start at boot). Single-host `.env` setups work unchanged.
 - Favourite guests, starred per device.
+- A host that is switched off does not hold up the others: Home and the sign-in check wait
+  for it once, then keep trying in the background.
 - Wake-on-LAN for a powered-off host, sent locally or through an SSH relay on the host's
   LAN, offered on Home, in the host switcher and in Settings.
 

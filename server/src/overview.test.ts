@@ -5,7 +5,7 @@ import { createHostRegistry, makeHost } from "./hosts.ts";
 import { signSession } from "./session.ts";
 import { PveError, type Pve, type PveResult } from "./pve.ts";
 import { unavailable, type RebootStatus } from "./reboot.ts";
-import { createOverview, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
+import { createOverview, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
 
 const GiB = 1024 ** 3;
 const RESOURCES = [
@@ -229,6 +229,149 @@ describe("createOverview", () => {
       },
     }).read();
     expect((hosts[0] as OverviewHostOk).alerts).toBeNull();
+  });
+});
+
+describe("createOverview with a host that is down", () => {
+  const refused = () => {
+    throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)");
+  };
+  /** A host whose behaviour the test changes between reads. */
+  const switchable = (id: string, handler: Handler) => {
+    const state = { handler };
+    return { state, source: host(id, (path) => state.handler(path)) };
+  };
+  const reads = (source: { pve: { calls: string[] } }) => source.pve.calls.filter((p) => p === "cluster/resources").length;
+  /** A cluster/resources answer the test gives when it likes. */
+  const held = () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    return { release, handler: (async (path) => (await gate, healthy(path))) satisfies Handler };
+  };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("waits the deadline once, then answers without the hanging host, one retry at a time", async () => {
+    const b = switchable("b", never);
+    let list = RESOURCES;
+    const a = host("a", (path) => (path === "cluster/resources" ? list : healthy(path)));
+    let t = 0;
+    const ov = createOverview({ hosts: [b.source, a], now: () => t, ttlMs: 0, timeoutMs: 400 });
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false, error: "Proxmox did not answer in time" });
+    list = RESOURCES.filter((r) => r.vmid !== 102);
+    const started = performance.now();
+    const second = await ov.read();
+    await ov.read();
+    expect(performance.now() - started).toBeLessThan(350); // neither waited for the 400 ms deadline
+    expect(second.hosts[0]).toMatchObject({ ok: false, error: "Proxmox did not answer in time" });
+    expect((second.hosts[1] as OverviewHostOk).guests.total).toBe(2);
+    expect(reads(b.source)).toBe(2);
+  });
+
+  it("reports a host down after the deadline when it goes down", async () => {
+    const b = switchable("b", healthy);
+    const ov = createOverview({ hosts: [b.source], ttlMs: 0, timeoutMs: 80 });
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: true });
+    b.state.handler = never;
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false, error: "Proxmox did not answer in time" });
+  });
+
+  it("takes the newest error", async () => {
+    const b = switchable("b", refused);
+    const ov = createOverview({ hosts: [b.source], ttlMs: 0 });
+    await ov.read();
+    b.state.handler = () => {
+      throw new PveError(401, "Bad token");
+    };
+    await ov.read(); // starts the retry that sees the new error
+    await settled();
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false, error: "Bad token" });
+  });
+
+  it("sends the current alerts with a remembered down entry", async () => {
+    const b = switchable("b", refused);
+    let alerts: OverviewAlertInput[] = [];
+    const ov = createOverview({ hosts: [b.source], openAlerts: () => alerts, ttlMs: 0 });
+    await ov.read();
+    b.state.handler = never;
+    alerts = [{ id: "b/1", rule: "host", severity: "critical", title: "b is down", url: "/?host=b", host: "b", firstSeen: 1 }];
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false, alerts: { open: 1, critical: 1 } });
+    alerts = [];
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false, alerts: { open: 0, critical: 0 } });
+  });
+
+  it("drops the cached answer when a retry finds the host up", async () => {
+    const b = switchable("b", refused);
+    let t = 0;
+    const ov = createOverview({ hosts: [b.source], now: () => t });
+    await ov.read();
+    const back = held();
+    b.state.handler = back.handler;
+    t += 6000;
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false }); // cached from here on
+    back.release();
+    await settled();
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: true }); // within the TTL
+  });
+
+  it("uses a retry that ends while other hosts are still being read", async () => {
+    const a = switchable("a", healthy);
+    const b = switchable("b", refused);
+    const ov = createOverview({ hosts: [a.source, b.source], ttlMs: 0 });
+    await ov.read();
+    const slow = held();
+    const back = held();
+    a.state.handler = slow.handler;
+    b.state.handler = back.handler;
+    const pending = ov.read();
+    back.release();
+    await settled();
+    slow.release();
+    expect((await pending).hosts.map((h) => h.ok)).toEqual([true, true]);
+  });
+
+  it("does not keep a 'down' answer that was built while the host came back", async () => {
+    // The retry gets a longer head start each round, so some round ends it in the gap between
+    // the answer being put together and being cached.
+    for (let hops = 0; hops < 60; hops++) {
+      const a = switchable("a", healthy);
+      const b = switchable("b", refused);
+      let t = 0;
+      const ov = createOverview({ hosts: [a.source, b.source], now: () => t });
+      await ov.read();
+      const slow = held();
+      const back = held();
+      a.state.handler = slow.handler;
+      b.state.handler = back.handler;
+      t += 6000;
+      const pending = ov.read();
+      await settled();
+      back.release();
+      for (let i = 0; i < hops; i++) await null;
+      slow.release();
+      await pending;
+      await settled();
+      expect((await ov.read()).hosts[1], `retry released ${hops} ticks early`).toMatchObject({ ok: true });
+    }
+  });
+
+  it("shows a host that came back long ago as up on the first read", async () => {
+    const b = switchable("b", refused);
+    let t = 0;
+    const ov = createOverview({ hosts: [b.source, host("a", healthy)], now: () => t, graceMs: 2000 });
+    await ov.read();
+    b.state.handler = async (path) => (await new Promise((r) => setTimeout(r, 20)), healthy(path));
+    t += STALE_DOWN_MS + 1;
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: true });
+  });
+
+  it("gives up on an old down host after the grace", async () => {
+    const b = switchable("b", refused);
+    let t = 0;
+    const ov = createOverview({ hosts: [b.source], now: () => t, graceMs: 30 });
+    await ov.read();
+    b.state.handler = never;
+    t += STALE_DOWN_MS + 1;
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false, error: "Proxmox is unreachable (ECONNREFUSED)" });
   });
 });
 

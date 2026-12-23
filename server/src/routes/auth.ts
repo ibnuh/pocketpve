@@ -67,9 +67,31 @@ export function loginOptions(config: Config) {
   return { password: !config.oidcOnly, oidc: config.oidc ? { name: config.oidc.name } : null };
 }
 
-/** `localNode()` for /me, which must not wait long for a host that is down. */
-const nodeOf = (host: Host, ms = 3000): Promise<string | null> =>
-  Promise.race([host.pve.localNode(), new Promise<null>((resolve) => setTimeout(resolve, ms, null).unref())]);
+/** How long /me waits for a host's node name, and for one that did not answer the last time. */
+const NODE_WAIT_MS = 3000;
+const NODE_RETRY_WAIT_MS = 500;
+
+/**
+ * `localNode()` for /me, which must not wait long for a host that is down. The app shows nothing
+ * until /me has answered, so only the first call waits the full time for such a host: the lookup
+ * goes on in the background, and its name is there for the next call once the host is back.
+ */
+function nodeNames(): (host: Host) => Promise<string | null> {
+  const running = new Map<string, Promise<string | null>>();
+  const silent = new Set<string>();
+  return async (host) => {
+    let lookup = running.get(host.id);
+    if (!lookup) {
+      lookup = host.pve.localNode().finally(() => running.delete(host.id));
+      running.set(host.id, lookup);
+    }
+    const ms = silent.has(host.id) ? NODE_RETRY_WAIT_MS : NODE_WAIT_MS;
+    const node = await Promise.race([lookup, new Promise<null>((resolve) => setTimeout(resolve, ms, null).unref())]);
+    if (node === null) silent.add(host.id);
+    else silent.delete(host.id);
+    return node;
+  };
+}
 
 /** Whether an OIDC flow can come back to this address (OIDC_REDIRECT_URI names one address). */
 export function oidcHere(c: Ctx, config: Config): boolean {
@@ -87,6 +109,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
   const app = new Hono<AppEnv>();
   const { limiter, optionsLimiter, store, challenges } = kit;
   const signIn = (c: Ctx, method: AuthMethod) => startSession(c, kit, method);
+  const nodeOf = nodeNames();
 
   app.post("/login", async (c) => {
     const ip = requestIp(c, config);
@@ -194,7 +217,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
       });
     }
     // Answers whatever X-PocketPVE-Host says: a device with a stale host id must still get the list.
-    const nodes = await Promise.all(hosts.list.map((h) => nodeOf(h)));
+    const nodes = await Promise.all(hosts.list.map(nodeOf));
     const list = hosts.list.map((h, i) => ({
       id: h.id,
       name: h.name,

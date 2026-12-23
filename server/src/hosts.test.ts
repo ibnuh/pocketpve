@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
@@ -130,7 +130,7 @@ describe("host registry", () => {
 });
 
 /** Two hosts, each with its own fake PVE that records calls and answers with its id. */
-function setup() {
+function setup({ localNode = async (id) => `node-${id}` }: { localNode?: (id: string) => Promise<string | null> } = {}) {
   const config = loadConfig({ ...login, HOSTS_FILE: hostsFile(goodHosts) });
   const calls: string[] = [];
   const registry = createHostRegistry(
@@ -143,7 +143,7 @@ function setup() {
         websocket: () => {
           throw new Error("not used");
         },
-        localNode: async () => `node-${h.id}`,
+        localNode: () => localNode(h.id),
         close: async () => {},
       };
       return makeHost(h, {
@@ -213,6 +213,33 @@ describe("per-host requests", () => {
     expect((await send("GET", "/api/host/reboot-required", "nope")).status).toBe(400);
     expect(await (await send("GET", "/api/host/sensors", "office")).json()).toMatchObject({ readings: [{ chip: "office" }] });
     expect(await (await send("POST", "/api/console/vnc", "office", { node: "n", vmid: 106 })).json()).toMatchObject({ password: "office" });
+  });
+
+  it("waits only once for the node name of a host that is down, and has it once the host is back", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (name: string) => void = () => {};
+      let lookups = 0;
+      const office = new Promise<string>((resolve) => (answer = resolve));
+      const { send } = setup({ localNode: (id) => (id === "home" ? Promise.resolve("node-home") : (lookups++, office)) });
+      const nodesAfter = async (ms: number) => {
+        let nodes: (string | null)[] | undefined;
+        void Promise.resolve(send("GET", "/api/auth/me"))
+          .then((r) => r.json() as Promise<{ hosts: { node: string | null }[] }>)
+          .then((me) => (nodes = me.hosts.map((h) => h.node)));
+        await vi.advanceTimersByTimeAsync(ms);
+        return nodes;
+      };
+      expect(await nodesAfter(2900)).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await nodesAfter(500)).toEqual(["node-home", null]);
+      expect(await nodesAfter(500)).toEqual(["node-home", null]);
+      expect(lookups).toBe(1); // still the first one, not one more per call
+      answer("node-office");
+      expect(await nodesAfter(0)).toEqual(["node-home", "node-office"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lists the hosts in /api/auth/me, whatever host the request names", async () => {
