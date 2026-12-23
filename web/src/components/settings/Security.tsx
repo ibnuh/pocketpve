@@ -682,7 +682,7 @@ function Policy({ state }: { state: SecurityState }) {
   const badge = state.oidc?.only ? (
     <StatusBadge tone="ok" label="no password (OIDC_ONLY)" />
   ) : state.passwordLogin === "password" ? (
-    <StatusBadge tone="warn" label="password only" />
+    <StatusBadge tone="warn" label="password, no code" />
   ) : state.passwordLogin === "password+totp" ? (
     <StatusBadge tone="ok" label="password + code" />
   ) : (
