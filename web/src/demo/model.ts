@@ -33,6 +33,9 @@ export interface DemoGuest {
   load: { cpu: number; mem: number; disk: number; net: number };
   lock?: string;
   hastate?: string;
+  /** Containers: the package lists were fetched / the packages updated (epoch ms). */
+  listsAt?: number;
+  updated?: number;
 }
 
 export interface DemoVolume {

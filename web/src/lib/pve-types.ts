@@ -194,6 +194,8 @@ export interface HostFeatures {
   nodeShell?: "ssh" | "pve";
   /** The upgrade terminal (apt-get dist-upgrade over SSH) exists. */
   upgrade?: boolean;
+  /** Container package updates can be read and checked (`/api/host/updates`, needs SSH_TARGET). */
+  ctUpdates?: boolean;
   /** Wake-on-LAN is configured (`POST /api/hosts/:id/wake`). */
   wol?: boolean;
 }

@@ -1,6 +1,7 @@
 /** Proxmox passthrough routes of the demo for guests, nodes, tasks and storage contents:
  *  the parts with state that the visitor changes (power, snapshots, backups, config, create,
  *  clone, restore, migrate). Shapes follow PVE 9's /api2/json `data`. */
+import { demoCanSnapshot } from "./ct-updates.ts";
 import type { GuestType } from "../lib/pve-types.ts";
 import { findGuest } from "./effects.ts";
 import { configDiskBytes, configMemBytes, guestNow, guestRrd, nodeNow, nodeRrd, storageRrd, storageUsed } from "./metrics.ts";
@@ -800,6 +801,10 @@ export function registerGuest(r: Router): void {
       log: [`  Size of logical volume pve/${vol?.replace(/^[^:]+:/, "")} changed to ${size.replace(/G$/, ".00 GiB")}.`, `  Logical volume pve/${vol?.replace(/^[^:]+:/, "")} successfully resized.`, ...(g.type === "lxc" ? [`resize2fs 1.47.2 (1-Jan-2025)`, `The filesystem is now ${(Number.parseInt(size, 10) * 262144) | 0} (4k) blocks long.`] : [])],
       effect: { k: "resize", type: g.type, vmid: g.vmid, disk, size },
     });
+  });
+  r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/feature", (c) => {
+    const g = guestAt(c);
+    return { hasFeature: g.type === "lxc" && !demoCanSnapshot(g.vmid) ? 0 : 1 };
   });
   r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/snapshot", (c) => {
     const g = guestAt(c);

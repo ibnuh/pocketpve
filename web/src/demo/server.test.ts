@@ -248,3 +248,16 @@ describe("demo server: agents and approvals", () => {
     expect(guestRow(rows, 120)?.status).toBe("running");
   });
 });
+
+describe("demo container updates", () => {
+  it("lists, reads and checks, and refuses a protected container", async () => {
+    const { call } = setup();
+    const list = (await call("GET", "host/updates")).data as { containers: { vmid: number; protected: boolean }[] };
+    expect(list.containers.map((c) => c.vmid)).toContain(112);
+    const read = (await call("GET", "host/updates/112")).data as { result: { security: number; rebootRequired: boolean } };
+    expect(read.result.security).toBeGreaterThan(0);
+    expect(read.result.rebootRequired).toBe(true);
+    expect((await call("POST", "host/updates/112/check", {})).status).toBe(200);
+    expect((await call("GET", "host/updates/120")).status).toBe(404);
+  });
+});

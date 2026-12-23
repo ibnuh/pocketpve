@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Copy, Cpu, HardDrive, MemoryStick, Repeat } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatRate, formatUptime, rate, ratio } from "../../lib/format.ts";
 import { useGuestConfig, useGuestInterfaces, useGuestStatus } from "../../lib/guest-queries.ts";
@@ -14,6 +14,8 @@ import { agentEnabled, formatPressure, normaliseInterfaces, pressureValue } from
 import type { GuestInterface } from "./parse.ts";
 import { SectionButton, copyText } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
+
+const GuestUpdates = lazy(() => import("./CtUpdates.tsx").then((m) => ({ default: m.GuestUpdates })));
 
 interface Sample {
   t: number;
@@ -301,6 +303,11 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {wantIps && visibleCount > 0 && <p className="mt-1.5 px-1 text-xs text-fg-3"><TapWord /> an address to copy it.</p>}
         </Section>
       );
+  const updates = !template && (
+    <Suspense fallback={null}>
+      <GuestUpdates vmid={g.vmid} name={guestName(g)} node={g.node} running={running} type={g.type} />
+    </Suspense>
+  );
   const notesSection = (
     <Section title="Notes" action={cfg ? <SectionButton onClick={() => setEditNotes(true)}>{notes ? "Edit" : "Add"}</SectionButton> : undefined}>
       {!cfg ? (
@@ -330,6 +337,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <div>
             {controls}
             {addresses}
+            {updates}
           </div>
         </div>
       ) : (
@@ -337,6 +345,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {controls}
           {live}
           {addresses}
+          {updates}
           {notesSection}
         </>
       )}
