@@ -1,8 +1,8 @@
 import { AlertsButton } from "../components/AlertsButton.tsx";
 import { ApprovalsButton } from "../components/ApprovalsButton.tsx";
 import { Activity, ChevronRight, CircleAlert, Clock, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer } from "lucide-react";
-import { memo, useCallback, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import {
   DASH,
   formatBytes,
@@ -33,7 +33,7 @@ import {
   useStorages,
 } from "../lib/queries.ts";
 import { describeTask } from "../lib/tasks.ts";
-import { HostSwitcher } from "../components/HostSwitcher.tsx";
+import { HostBar } from "../components/HostSwitcher.tsx";
 import { HostCards, NeedsAttention, hostsLine } from "../components/home/AllHosts.tsx";
 import { AllFavourites, HostFavourites } from "../components/home/Favourites.tsx";
 import { HostDownCard } from "../components/WakeHostButton.tsx";
@@ -41,7 +41,7 @@ import { FullHint } from "../components/storage/FullHint.tsx";
 import { BackupsHomeRow } from "../components/backup/BackupsHomeRow.tsx";
 import { findForecast, useStorageForecasts } from "../lib/forecast.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
-import { useHomeView, useOverview } from "../lib/overview.ts";
+import { setHomeView, useOverview } from "../lib/overview.ts";
 import {
   Card,
   ErrorState,
@@ -439,7 +439,13 @@ function AllHostsHome() {
   // changes data they do not show does not re-render this page (or its header links).
   const summary = useOverview({ select: hostsLine }).data;
   return (
-    <Page wide title={<HostSwitcher allHosts />} subtitle={summary ?? hostsLine(undefined)} actions={<PageActions />}>
+    <Page
+      wide
+      title="All hosts"
+      subtitle={summary ?? hostsLine(undefined)}
+      actions={<PageActions />}
+      toolbar={<HostBar allHosts />}
+    >
       <AllFavourites />
       <HostCards />
       <NeedsAttention />
@@ -447,18 +453,24 @@ function AllHostsHome() {
   );
 }
 
-// With several hosts Home opens on "All hosts"; a host card or the title's host menu
-// show one host. Only the chosen view is mounted, so the other one does not poll.
+// With several hosts Home opens on "All hosts" (/); opening a host pushes /?view=host so
+// Back returns to All hosts naturally. Only the chosen view is mounted, so the other one does not poll.
 export default function Home() {
   const me = useSession();
-  const view = useHomeView();
+  const [params] = useSearchParams();
   const several = (me?.hosts?.length ?? 0) > 1;
-  return several && view === "all" ? <AllHostsHome /> : <HostHome />;
+  const isHostView = !several || params.get("view") === "host";
+
+  useEffect(() => {
+    if (several) setHomeView(isHostView ? "host" : "all");
+  }, [several, isHostView]);
+
+  return isHostView ? <HostHome several={several} /> : <AllHostsHome />;
 }
 
 // HostHome re-renders when its header text changes. The sections subscribe to their own
 // queries, so they are memoised to skip those re-renders.
-function HostHome() {
+function HostHome({ several }: { several: boolean }) {
   const node = useNodeName();
   // The header text only (version, uptime): samples in the same answer do not
   // re-render the page and its header actions.
@@ -472,17 +484,27 @@ function HostHome() {
   return (
     <Page
       wide
-      title={<HostSwitcher leading={<StatusDot tone={s ? "ok" : status.isError ? "err" : "off"} status={s ? "online" : "unknown"} />} />}
+      back={several ? "/" : false}
+      inSidebar
+      quickSearch
+      title={
+        <span className="flex min-w-0 items-center gap-2">
+          <StatusDot tone={s ? "ok" : status.isError ? "err" : "off"} status={s ? "online" : "unknown"} />
+          <span className="truncate">{hostName ?? "PocketPVE"}</span>
+        </span>
+      }
       subtitle={
         s ? (
           <span className="num">
-            {node && node !== hostName ? `${node} · ` : ""}PVE {s.version} {"·"} up {s.uptime}
+            {node && node !== hostName ? `${node} · ` : ""}
+            <span className={several ? "max-desk:hidden" : undefined}>PVE {s.version} · </span>up {s.uptime}
           </span>
         ) : (
           "Connecting…"
         )
       }
       actions={<PageActions />}
+      toolbar={several ? <HostBar /> : undefined}
     >
       {hostId && <HostDownCard hostId={hostId} />}
       <HostFavourites />

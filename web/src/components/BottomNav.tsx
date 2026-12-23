@@ -1,8 +1,9 @@
 import { Boxes, Database, Gauge, ListChecks, Server } from "lucide-react";
 import type { ReactNode } from "react";
-import { NavLink } from "react-router";
+import { NavLink, useLocation } from "react-router";
 import { cx } from "../lib/cx.ts";
-import { POLL_MS, SLOW_POLL_MS, isConsoleTask, isRunningTask, qk, useClusterTasks, useShellPoll } from "../lib/queries.ts";
+import { setHomeView, useHomeView } from "../lib/overview.ts";
+import { POLL_MS, SLOW_POLL_MS, isConsoleTask, isRunningTask, qk, useClusterTasks, useSession, useShellPoll } from "../lib/queries.ts";
 import { useOpenAlertCount } from "../lib/alerts.ts";
 
 interface Dest {
@@ -41,6 +42,14 @@ export function SidebarFrame({ children }: { children?: ReactNode }) {
 export function BottomNav() {
   const running = useRunningTaskCount();
   const alerts = useOpenAlertCount();
+  const me = useSession();
+  const view = useHomeView();
+  const { pathname, search } = useLocation();
+  const several = (me?.hosts?.length ?? 0) > 1;
+  const onHostHome = several && pathname === "/" && new URLSearchParams(search).get("view") === "host";
+  // Returning to Home from another tab restores the host dashboard if one was open;
+  // tapping Home while already on a host dashboard pops back to All hosts (/).
+  const homeTo = several && view === "host" && pathname !== "/" ? "/?view=host" : "/";
   return (
     <nav
       aria-label="Main"
@@ -51,11 +60,21 @@ export function BottomNav() {
       )}
     >
       <ul className="mx-auto flex h-nav max-w-page items-stretch wide:h-auto wide:flex-col wide:gap-1">
-        {DESTS.map((d) => (
+        {DESTS.map((d) => {
+          const isHome = d.to === "/";
+          const target = isHome ? homeTo : d.to;
+          return (
           <li key={d.to} className="flex-1 wide:flex-none">
             <NavLink
-              to={d.to}
+              to={target}
               end={d.end ?? false}
+              onClick={
+                isHome && onHostHome
+                  ? () => {
+                      setHomeView("all");
+                    }
+                  : undefined
+              }
               className={({ isActive }) =>
                 cx(
                   "group relative flex h-full flex-col items-center justify-center gap-0.5 text-2xs font-medium transition-colors wide:h-16",
@@ -97,7 +116,8 @@ export function BottomNav() {
               )}
             </NavLink>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </nav>
   );

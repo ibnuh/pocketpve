@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { app, request } from "./api.ts";
 import { takeHostParam } from "./host.ts";
 import { useSession } from "./queries.ts";
+import { setHomeView } from "./overview.ts";
 import { switchHost } from "./switch-host.ts";
 
 export type Severity = "warning" | "critical";
@@ -282,7 +283,11 @@ export function openAlertUrl(url: string, navigate: (path: string) => void): voi
   if (!url.startsWith("/") || url.startsWith("//")) return;
   let path = url;
   const host = takeHostParam({ href: new URL(url, window.location.origin).href }, (rest) => (path = rest));
-  if (host) switchHost(host);
+  if (host) {
+    setHomeView("host");
+    switchHost(host);
+    if (path === "/") path = "/?view=host";
+  }
   navigate(path);
 }
 

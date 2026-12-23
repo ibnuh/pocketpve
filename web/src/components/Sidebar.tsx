@@ -6,6 +6,7 @@ import {
   Gauge,
   Hand,
   History,
+  LayoutGrid,
   ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { NavLink } from "react-router";
+import { Link, NavLink, useLocation } from "react-router";
 import { usePendingApprovals } from "../lib/agents.ts";
 import { useOpenAlertCount } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
@@ -24,11 +25,12 @@ import { favouriteKey, useFavourites } from "../lib/favourites.ts";
 import { GUEST_KIND, guestName, guestPath } from "../lib/guests.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
 import { useDesk } from "../lib/media.ts";
+import { setHomeView, useOverview } from "../lib/overview.ts";
 import { isGuest, isNode } from "../lib/pve-types.ts";
 import type { ClusterResource, GuestResource } from "../lib/pve-types.ts";
-import { useResources, useSession } from "../lib/queries.ts";
+import { SLOW_POLL_MS, useResources, useSession } from "../lib/queries.ts";
 import { SidebarFrame, useRunningTaskCount } from "./BottomNav.tsx";
-import { HostSwitcher } from "./HostSwitcher.tsx";
+import { HostAlertCount, HostSwitcher, MAX_INLINE_HOSTS, hostTone, useAllHostsView, useHosts } from "./HostSwitcher.tsx";
 import { StatusDot } from "./ui/index.ts";
 
 type Tone = "accent" | "warn" | "err";
@@ -60,6 +62,8 @@ function Item({
   label,
   icon,
   end,
+  active,
+  onClick,
   count,
   tone = "accent",
   what,
@@ -69,26 +73,28 @@ function Item({
   label: string;
   icon: ReactNode;
   end?: boolean;
+  /** Set for links that differ only in their query (the two views on "/"); else NavLink decides. */
+  active?: boolean | undefined;
+  onClick?: (() => void) | undefined;
   count?: number;
   tone?: Tone;
   what?: string;
   compact: boolean;
 }) {
-  return (
-    <li>
-      <NavLink
-        to={to}
-        end={end ?? false}
-        title={compact ? label : undefined}
-        aria-label={compact ? (count ? `${label}, ${count} ${what}` : label) : undefined}
-        className={({ isActive }) =>
-          cx(
-            "relative flex h-9 items-center rounded-control text-14 font-medium transition-colors",
-            compact ? "justify-center px-0" : "gap-3 px-2.5",
-            isActive ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
-          )
-        }
-      >
+  const className = (on: boolean) =>
+    cx(
+      "relative flex h-9 items-center rounded-control text-14 font-medium transition-colors",
+      compact ? "justify-center px-0" : "gap-3 px-2.5",
+      on ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
+    );
+  const props = {
+    to,
+    onClick,
+    title: compact ? label : undefined,
+    "aria-label": compact ? (count ? `${label}, ${count} ${what}` : label) : undefined,
+  };
+  const content = (
+    <>
         {icon}
         {!compact && <span className="min-w-0 flex-1 truncate">{label}</span>}
         {!!count &&
@@ -104,7 +110,20 @@ function Item({
               {count}
             </span>
           ))}
-      </NavLink>
+    </>
+  );
+  return (
+    <li>
+      {active === undefined ? (
+        <NavLink {...props} end={end ?? false} className={({ isActive }) => className(isActive)}>
+          {content}
+        </NavLink>
+      ) : (
+        // NavLink compares paths only, so it would call both "/" and "/?view=host" the current page.
+        <Link {...props} aria-current={active ? "page" : undefined} className={className(active)}>
+          {content}
+        </Link>
+      )}
     </li>
   );
 }
@@ -116,12 +135,20 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
   const desk = useDesk();
   const me = useSession();
   const hostId = useHostId();
+  const { hosts, choose } = useHosts();
+  const several = hosts.length > 1;
+  // The hosts are listed below, so the header needs no host menu. Collapsed there is no list.
+  const listed = several && !compact && hosts.length <= MAX_INLINE_HOSTS;
+  const allHome = useAllHostsView();
+  const onHostHome = useLocation().pathname === "/" && !allHome;
   const running = useRunningTaskCount();
   const alerts = useOpenAlertCount();
   const approvals = usePendingApprovals();
   const favourites = useFavourites();
   // No interval: the screens and TaskDock already poll this query.
   const resources = useResources<ClusterResource[]>(undefined, { interval: false });
+  const overview = useOverview({ enabled: several, interval: SLOW_POLL_MS }).data;
+  const overviewById = new Map((overview?.hosts ?? []).map((h) => [h.id, h]));
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -141,12 +168,11 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
   };
 
   const host = me ? currentHost(me, hostId) : undefined;
-  const hostName = host?.name ?? "PocketPVE";
   const data = resources.data ?? [];
   const nodes = data.filter(isNode);
   const activeNode = (me?.node ? nodes.find((n) => n.node === me.node) : undefined) ?? nodes[0];
-  const hostTone = resources.isError || activeNode?.status === "offline" ? "err" : activeNode?.status === "online" || resources.data ? "ok" : "off";
-  const hostStatus = hostTone === "ok" ? "online" : hostTone === "err" ? "offline" : "connecting";
+  const liveTone = resources.isError || activeNode?.status === "offline" ? "err" : activeNode?.status === "online" || resources.data ? "ok" : "off";
+  const liveStatus = liveTone === "ok" ? "online" : liveTone === "err" ? "offline" : "connecting";
 
   const hostFavs = host ? favourites.filter((f) => f.host === host.id).slice(0, MAX_SIDEBAR_FAVS) : [];
   const guestByKey = new Map<string, GuestResource>();
@@ -159,15 +185,24 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
   return (
     <SidebarFrame>
       <div className={cx("flex h-header shrink-0 items-center", compact ? "justify-center px-2" : "gap-2.5 px-4 text-15 font-semibold")}>
-        <div className="relative shrink-0" title={compact ? `${hostName} (${hostStatus})` : undefined}>
-          <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={28} height={28} className="rounded-[7px]" />
-          {compact && (
-            <span className="absolute -bottom-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full bg-surface">
-              <StatusDot tone={hostTone} status={hostStatus} size={8} />
-            </span>
-          )}
-        </div>
-        {!compact && <HostSwitcher sidebar leading={<StatusDot tone={hostTone} status={hostStatus} size={9} />} />}
+        {compact ? (
+          <HostSwitcher
+            compact
+            leading={
+              <span className="relative block shrink-0">
+                <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={28} height={28} className="rounded-[7px]" />
+                <span className="absolute -bottom-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full bg-surface">
+                  <StatusDot tone={liveTone} status={liveStatus} size={8} />
+                </span>
+              </span>
+            }
+          />
+        ) : (
+          <>
+            <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={28} height={28} className="shrink-0 rounded-[7px]" />
+            {listed ? <span className="truncate">PocketPVE</span> : <HostSwitcher leading={<StatusDot tone={liveTone} status={liveStatus} size={9} />} />}
+          </>
+        )}
       </div>
       <button
         type="button"
@@ -191,15 +226,63 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
         )}
       </button>
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
+        {several && (
+          <ul className="mb-3 space-y-0.5 border-b border-line pb-3" aria-label="Hosts">
+            <Item
+              to="/"
+              end
+              active={allHome}
+              onClick={() => setHomeView("all")}
+              label="All hosts"
+              icon={<LayoutGrid size={18} aria-hidden />}
+              compact={compact}
+            />
+            {listed &&
+              hosts.map((h) => {
+                const selected = !allHome && h.id === host?.id;
+                const summary = overviewById.get(h.id);
+                return (
+                  <li key={h.id}>
+                    <button
+                      type="button"
+                      onClick={() => choose(h.id)}
+                      aria-current={selected ? "true" : undefined}
+                      className={cx(
+                        "flex h-9 w-full items-center gap-3 rounded-control px-2.5 text-left text-14 font-medium transition-colors",
+                        selected ? "bg-surface-3 text-fg" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
+                      )}
+                    >
+                      <span aria-hidden className="flex w-[18px] justify-center">
+                        <StatusDot tone={hostTone(summary, h.id === host?.id ? liveTone : "off")} size={9} />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{h.name}</span>
+                      {summary && !summary.ok && <span className="sr-only">, down</span>}
+                      <HostAlertCount summary={summary} />
+                    </button>
+                  </li>
+                );
+              })}
+          </ul>
+        )}
+        {/* What these links show depends on the host, so the group carries its name. */}
+        {listed && host && <h2 className="mb-1 truncate px-2.5 text-xs font-medium text-fg-3">On {host.name}</h2>}
         <ul className="space-y-0.5">
-          <Item to="/" end label="Home" icon={<Gauge size={18} aria-hidden />} compact={compact} />
+          <Item
+            to={several ? "/?view=host" : "/"}
+            end
+            active={several ? onHostHome : undefined}
+            onClick={several ? () => setHomeView("host") : undefined}
+            label={several ? "Overview" : "Home"}
+            icon={<Gauge size={18} aria-hidden />}
+            compact={compact}
+          />
           <Item to="/guests" label="Guests" icon={<Boxes size={18} aria-hidden />} compact={compact} />
           <Item to="/storage" label="Storage" icon={<Database size={18} aria-hidden />} compact={compact} />
           <Item to="/backups" label="Backups" icon={<Archive size={18} aria-hidden />} compact={compact} />
           <Item to="/node" label="Node" icon={<Server size={18} aria-hidden />} compact={compact} />
+          <Item to="/tasks" label="Tasks" icon={<ListChecks size={18} aria-hidden />} count={running} what="running" compact={compact} />
         </ul>
         <ul className="mt-3 space-y-0.5 border-t border-line pt-3">
-          <Item to="/tasks" label="Tasks" icon={<ListChecks size={18} aria-hidden />} count={running} what="running" compact={compact} />
           <Item
             to="/alerts"
             label="Alerts"

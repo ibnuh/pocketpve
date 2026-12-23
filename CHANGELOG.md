@@ -17,9 +17,11 @@ on your network holds the API token and serves an installable app.
   with peaks). Proxmox keeps none, so PocketPVE samples the sensors over SSH once a minute
   and keeps RRD-style rings in `DATA_DIR/temps.json`.
 - Several Proxmox hosts from one install (`HOSTS_FILE`), each with its own token,
-  certificate trust, SSH target, protected guests and Wake-on-LAN, with a host switcher and
-  an all-hosts Home (CPU, memory, guests, alerts, reboot required, full and soon-full
-  storage, stopped guests set to start at boot). Single-host `.env` setups work unchanged.
+  certificate trust, SSH target, protected guests and Wake-on-LAN. Every host is one tap away:
+  a strip on Home, the header of each section on phones, the sidebar on desktop. Opening a
+  host from the all-hosts Home and going Back returns to it. That Home shows each host's CPU,
+  memory, guests, alerts, reboot required, full and soon-full storage, and the stopped guests
+  set to start at boot. Single-host `.env` setups work unchanged.
 - Favourite guests, starred per device.
 - A host that is switched off does not hold up the others: Home and the sign-in check wait
   for it once, then keep trying in the background.

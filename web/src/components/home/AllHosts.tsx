@@ -24,10 +24,11 @@ function Gauge({ label, value, detail }: { label: string; value: number | undefi
 
 const usage = (u: Usage | null) => (u ? ratio(u.used, u.total) : undefined);
 
-/** Opens one host's Home: the same switch as the host switcher, then the single-host view. */
-function openHost(id: string): void {
+/** Opens one host's Home: pushes /?view=host so Back returns straight to All hosts. */
+function openHost(id: string, navigate: ReturnType<typeof useNavigate>): void {
   setHomeView("host");
   switchHost(id);
+  void navigate("/?view=host");
   window.scrollTo({ top: 0 });
 }
 
@@ -78,6 +79,7 @@ function describeHostError(error: string): { headline: string; detail?: string }
 /** Memoised on the card's own view: React Query keeps a host's view object while nothing the
  *  card draws changed, so a quiet host re-renders nothing on a poll. */
 const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
+  const navigate = useNavigate();
   const top = h.alerts?.items[0];
   const open = h.alerts?.open ?? 0;
   const tone = hostCardTone(h);
@@ -90,7 +92,7 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
     >
       <button
         type="button"
-        onClick={() => openHost(h.id)}
+        onClick={() => openHost(h.id, navigate)}
         aria-label={`${h.name}: ${h.ok ? "reachable" : "down"}. Open this host`}
         className="group pressable block w-full px-4 py-3 text-left"
       >

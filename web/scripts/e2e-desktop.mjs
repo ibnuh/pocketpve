@@ -126,31 +126,28 @@ async function table() {
   await context.close();
 }
 
-// --- sidebar, host switcher, rail ---------------------------------------------------------
+// --- sidebar, host list, host menu, rail --------------------------------------------------
 async function hosts() {
   const { context, page } = await open();
-  const sidebarHost = () => hostSwitch(page).getAttribute("aria-label");
+  const list = page.getByRole("list", { name: "Hosts" });
+  const host = (name) => list.getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  const current = async () => (await list.locator("[aria-current]").allInnerTexts()).map((t) => t.split("\n")[0].split(",")[0].trim()).join("|");
   const guestsLink = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guests" });
   const activity = page.getByRole("link", { name: "Activity", exact: true });
   await page.goto(`${BASE}#/guests`);
 
-  await step(page, "hosts: one switcher, which ticks the host the sidebar names", async () => {
+  await step(page, "hosts: the sidebar lists them and marks the one on screen", async () => {
     await activity.waitFor();
     await guestRows(page).first().waitFor();
-    await expect("switchers on Guests", () => hostSwitch(page).count(), 1);
-    await expect("sidebar", sidebarHost, "home. Switch host");
-    await hostSwitch(page).click();
-    const ticked = dialog(page).getByRole("button").filter({ has: page.getByLabel("selected", { exact: true }) });
-    await expect("ticked rows", () => ticked.count(), 1);
-    await expect("ticked host is home", async () => /^home/.test(await ticked.innerText()), true);
+    await expect("hosts listed", () => list.getByRole("button").count(), 3);
+    await expect("current", current, "home");
+    await expect("host menus on Guests", () => hostSwitch(page).count(), 0);
   });
 
-  await step(page, "hosts: choosing lab stays on Guests and renames the switcher", async () => {
-    await dialog(page).getByRole("button", { name: /^lab/ }).click();
-    await expect("sidebar", sidebarHost, "lab. Switch host");
+  await step(page, "hosts: choosing lab stays on Guests and marks lab", async () => {
+    await host("lab").click();
+    await expect("current", current, "lab");
     await expect("stayed on Guests", () => hash(page), "#/guests");
-    await dialog(page).waitFor({ state: "detached" });
-    await expect("switchers on Guests", () => hostSwitch(page).count(), 1);
   });
 
   await step(page, "hosts: a cluster has a Node column and no guest name is cut off", async () => {
@@ -170,11 +167,30 @@ async function hosts() {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  await step(page, 'hosts: "All hosts" goes Home', async () => {
-    await hostSwitch(page).click();
-    await dialog(page).getByRole("button", { name: /^All hosts/ }).click();
+  await step(page, 'hosts: "All hosts" goes Home, a host opens from there and Back returns', async () => {
+    await list.getByRole("link", { name: "All hosts" }).click();
     await page.waitForURL((u) => u.hash === "#/");
-    await expect("sidebar", sidebarHost, "All hosts. Switch host");
+    await expect("current", current, "All hosts");
+    await host("home").click();
+    await page.waitForURL((u) => u.hash === "#/?view=host");
+    await expect("current", current, "home");
+    await page.goBack();
+    await page.waitForURL((u) => u.hash === "#/");
+    await expect("current after Back", current, "All hosts");
+  });
+
+  await step(page, "hosts: the collapsed sidebar opens the host sheet, which ticks the host", async () => {
+    await guestsLink.click();
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await hostSwitch(page).click();
+    const ticked = dialog(page).getByRole("button").filter({ has: page.getByLabel("selected", { exact: true }) });
+    await expect("ticked rows", () => ticked.count(), 1);
+    await expect("ticked host is home", async () => /^home/.test(await ticked.innerText()), true);
+    await dialog(page).getByRole("button", { name: /^lab/ }).click();
+    await dialog(page).waitFor({ state: "detached" });
+    await expect("menu names lab", () => hostSwitch(page).getAttribute("aria-label"), "lab. Switch host");
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect("current", current, "lab");
   });
 
   await step(page, "rail: back at 1000 px wide", async () => {

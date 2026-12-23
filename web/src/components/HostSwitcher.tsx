@@ -1,18 +1,25 @@
 import { Check, ChevronDown, LayoutGrid, Server } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { cx } from "../lib/cx.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
+import { setHomeView, useOverview, type HostSummary } from "../lib/overview.ts";
+import type { Tone } from "../lib/guests.ts";
 import type { HostInfo } from "../lib/pve-types.ts";
-import { useSession } from "../lib/queries.ts";
-import { setHomeView, useHomeView } from "../lib/overview.ts";
+import { POLL_MS, SLOW_POLL_MS, useSession } from "../lib/queries.ts";
 import { switchHost } from "../lib/switch-host.ts";
-import { useDesk } from "../lib/media.ts";
 import { useHostOnline, useWake } from "../lib/wake.ts";
-import { BottomSheet, Card, ListRow, SheetAction } from "./ui/index.ts";
+import { BottomSheet, SheetAction } from "./ui/BottomSheet.tsx";
+import { Card } from "./ui/Card.tsx";
+import { ListRow } from "./ui/ListRow.tsx";
+import { StatusDot } from "./ui/Status.tsx";
 import { WakeHostButton } from "./WakeHostButton.tsx";
 
 /** Top-level sections that exist on every host: switching hosts stays right here. */
 const SECTION_ROUTES = new Set(["/", "/guests", "/storage", "/backups", "/tasks", "/node", "/alerts", "/activity", "/settings", "/approvals"]);
+
+/** Up to this many hosts are listed one by one (Home strip, sidebar); above it, in a sheet. */
+export const MAX_INLINE_HOSTS = 6;
 
 /** Where to land after switching hosts from `pathname`, or undefined to stay put. */
 function hostSwitchTarget(pathname: string): string | undefined {
@@ -26,41 +33,151 @@ function hostSwitchTarget(pathname: string): string | undefined {
 }
 
 /** The server's hosts and the selected one; `hosts` is empty when there is only one. */
-export function useHosts(): { hosts: HostInfo[]; all: HostInfo[]; current: HostInfo | undefined; choose: (id: string) => void } {
+export function useHosts(): {
+  hosts: HostInfo[];
+  all: HostInfo[];
+  current: HostInfo | undefined;
+  choose: (id: string) => void;
+  openAllHosts: () => void;
+} {
   const me = useSession();
   const id = useHostId();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const all = me?.hosts ?? [];
   const current = me ? currentHost(me, id) : undefined;
+
   const choose = (next: string) => {
-    // Picking a host means looking at that host, also from the "All hosts" Home.
+    const alreadyHostView = pathname === "/" && new URLSearchParams(search).get("view") === "host";
     setHomeView("host");
-    if (next === current?.id) return;
-    switchHost(next);
+    if (next !== current?.id) {
+      switchHost(next);
+    }
+    if (pathname === "/") {
+      // Push from All hosts so Back returns there; replace when jumping between sibling hosts.
+      void navigate("/?view=host", { replace: alreadyHostView });
+      window.scrollTo({ top: 0 });
+      return;
+    }
     // Keep section-level pages; bounce host-specific detail routes back to their parent section.
     const target = hostSwitchTarget(pathname);
     if (target) void navigate(target);
   };
-  return { hosts: all.length > 1 ? all : [], all, current, choose };
+
+  const openAllHosts = () => {
+    setHomeView("all");
+    void navigate("/");
+    window.scrollTo({ top: 0 });
+  };
+
+  return { hosts: all.length > 1 ? all : [], all, current, choose, openAllHosts };
 }
 
-const hostDetail = (h: HostInfo) => [h.node, new URL(h.pve.url).host].filter(Boolean).join(" · ");
+/** True while the "All hosts" Home is on screen (not the dashboard of one host). */
+export function useAllHostsView(): boolean {
+  const several = (useSession()?.hosts?.length ?? 0) > 1;
+  const { pathname, search } = useLocation();
+  return several && pathname === "/" && new URLSearchParams(search).get("view") !== "host";
+}
 
-/** The page title as a host menu: the selected host (or "All hosts") with a chevron; tapping
- *  it opens a sheet with "All hosts" and every host. With a single host it is plain text, and
- *  at `desk:` too: there the `sidebar` one is the menu. */
-export function HostSwitcher({ leading, allHosts, sidebar }: { leading?: ReactNode; allHosts?: boolean; sidebar?: boolean }) {
-  const { hosts, current, choose } = useHosts();
-  const view = useHomeView();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
+/** Dot tone of a host: from the overview, else what the caller knows. */
+export const hostTone = (summary: HostSummary | undefined, fallback: Tone = "off"): Tone => (summary ? (summary.ok ? "ok" : "err") : fallback);
+
+/** Open alerts of a host as a small count; nothing at zero. */
+export function HostAlertCount({ summary, onFill }: { summary: HostSummary | undefined; /** On a filled (selected) pill. */ onFill?: boolean }) {
+  const open = summary?.alerts?.open ?? 0;
+  if (!open) return null;
+  const critical = (summary?.alerts?.critical ?? 0) > 0;
+  return (
+    <span
+      className={cx(
+        "num inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 text-11 font-semibold leading-none",
+        onFill ? "bg-bg/20 text-bg" : critical ? "bg-err-soft text-err" : "bg-warn-soft text-warn",
+      )}
+    >
+      {open}
+      <span className="sr-only">{open === 1 ? " open alert" : " open alerts"}</span>
+    </span>
+  );
+}
+
+const hostDetail = (h: HostInfo) => {
+  try {
+    return [h.node, new URL(h.pve.url).host].filter(Boolean).join(" · ");
+  } catch {
+    return h.node || h.id;
+  }
+};
+
+function hostOptionDescription(host: HostInfo, summary: HostSummary | undefined, wolOnline: boolean | undefined): string {
+  if (summary) {
+    if (!summary.ok) return `${hostDetail(host) || host.id} · unreachable`;
+    const parts = [
+      `${summary.guests.running}/${summary.guests.total} guests`,
+      summary.rebootRequired ? "reboot required" : undefined,
+      hostDetail(host) || undefined,
+    ].filter(Boolean);
+    return parts.join(" · ");
+  }
+  if (wolOnline === false) return `${hostDetail(host) || host.id} · not answering`;
+  return hostDetail(host);
+}
+
+/** Reusable host picker BottomSheet enriched with live overview status, guest counts, and alerts. */
+export function HostPickerSheet({
+  open,
+  onClose,
+  all,
+}: {
+  open: boolean;
+  onClose: () => void;
+  all: boolean;
+}) {
+  const { hosts, current, choose, openAllHosts } = useHosts();
+  const overview = useOverview({ enabled: open && hosts.length > 1, interval: POLL_MS }).data;
+  const byId = new Map((overview?.hosts ?? []).map((h) => [h.id, h]));
+  if (!hosts.length || !current) return null;
+
+  return (
+    <BottomSheet pad="none" open={open} onClose={onClose} title="Switch host" subtitle={`${hosts.length} hosts`}>
+      <SheetAction
+        icon={<LayoutGrid size={18} aria-hidden />}
+        label="All hosts"
+        description="Every host at a glance"
+        trailing={all ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
+        onClick={() => {
+          onClose();
+          openAllHosts();
+        }}
+      />
+      <div className="mx-gutter my-1 border-t border-line" />
+      {hosts.map((h) => (
+        <HostOption
+          key={h.id}
+          host={h}
+          summary={byId.get(h.id)}
+          selected={!all && h.id === current.id}
+          open={open}
+          onChoose={() => {
+            onClose();
+            choose(h.id);
+          }}
+        />
+      ))}
+    </BottomSheet>
+  );
+}
+
+/** The host menu at the top of the desktop sidebar: the host's name with a chevron, or only
+ *  `leading` when the sidebar is collapsed. Used where the sidebar does not list the hosts
+ *  themselves. With a single host it is plain text. */
+export function HostSwitcher({ leading, compact }: { leading?: ReactNode; compact?: boolean }) {
+  const { hosts, current } = useHosts();
+  const all = useAllHostsView();
   const [open, setOpen] = useState(false);
-  const desk = useDesk();
-  // The sidebar is on every page: it says "All hosts" only while that is what is on screen.
-  const all = allHosts ?? (sidebar && hosts.length > 0 && view === "all" && pathname === "/");
   const label = all ? "All hosts" : (current?.name ?? "PocketPVE");
-  if (!hosts.length || !current || (desk && !sidebar)) {
+  if (!hosts.length || !current) {
+    if (compact) return <>{leading}</>;
     return (
       <span className="flex min-w-0 items-center gap-2">
         {leading}
@@ -73,58 +190,160 @@ export function HostSwitcher({ leading, allHosts, sidebar }: { leading?: ReactNo
       <button
         type="button"
         onClick={() => setOpen(true)}
+        title={compact ? `${label}. Switch host` : undefined}
         aria-label={`${label}. Switch host`}
         aria-haspopup="dialog"
-        className="pressable relative -my-1 flex max-w-full min-w-0 items-center gap-2 rounded-control py-1 text-left before:absolute before:-inset-x-1 before:-inset-y-2"
+        className={cx(
+          "pressable relative flex items-center rounded-control",
+          compact
+            ? "size-10 justify-center"
+            : "-my-1 min-w-0 max-w-full gap-2 py-1 text-left before:absolute before:-inset-x-1 before:-inset-y-2",
+        )}
       >
         {leading}
-        <span className="truncate">{label}</span>
-        <ChevronDown size={18} strokeWidth={2.5} className="-ml-0.5 shrink-0 text-fg-2" aria-hidden />
+        {!compact && (
+          <>
+            <span className="truncate">{label}</span>
+            <ChevronDown size={18} strokeWidth={2.5} className="-ml-0.5 shrink-0 text-fg-2" aria-hidden />
+          </>
+        )}
       </button>
-      <BottomSheet pad="none" open={open} onClose={() => setOpen(false)} title="Show" subtitle={`${hosts.length} hosts`}>
-        <SheetAction
-          icon={<LayoutGrid size={18} aria-hidden />}
-          label="All hosts"
-          description="Every host at a glance"
-          trailing={all ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
-          onClick={() => {
-            setOpen(false);
-            setHomeView("all");
-            // From the desktop sidebar this is reachable on every page.
-            if (pathname !== "/") void navigate("/");
-          }}
-        />
-        {hosts.map((h) => (
-          <HostOption
-            key={h.id}
-            host={h}
-            selected={!all && h.id === current.id}
-            open={open}
-            onChoose={() => {
-              setOpen(false);
-              choose(h.id);
-            }}
-          />
-        ))}
-      </BottomSheet>
+      <HostPickerSheet open={open} onClose={() => setOpen(false)} all={all} />
     </>
   );
 }
 
-/** A host in the switcher sheet. A host with Wake-on-LAN is probed while the sheet is open,
- *  and offers "Wake host" when PVE does not answer. */
-function HostOption({ host, selected, open, onChoose }: { host: HostInfo; selected: boolean; open: boolean; onChoose: () => void }) {
+const PILL =
+  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0";
+const pillClass = (selected: boolean) =>
+  cx(PILL, selected ? "border-transparent bg-fg text-bg" : "border-line bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg");
+
+/** The host strip under the Home header on phones and tablets: All, then every host with its
+ *  state and open alerts, one tap each. Above MAX_INLINE_HOSTS the hosts move into a sheet. */
+export function HostBar({ allHosts }: { allHosts?: boolean }) {
+  const { hosts, current, choose, openAllHosts } = useHosts();
+  const overview = useOverview({ enabled: hosts.length > 1, interval: allHosts ? POLL_MS : SLOW_POLL_MS }).data;
+  const [open, setOpen] = useState(false);
+  const selected = useRef<HTMLButtonElement>(null);
+  const currentId = allHosts ? undefined : current?.id;
+
+  // Bring the selected host into view when the strip is wider than the screen.
+  useLayoutEffect(() => {
+    const el = selected.current;
+    const strip = el?.parentElement;
+    if (el && strip) strip.scrollLeft = el.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2;
+  }, [currentId]);
+
+  if (hosts.length < 2 || !current) return null;
+  const byId = new Map((overview?.hosts ?? []).map((h) => [h.id, h]));
+  const inline = hosts.length <= MAX_INLINE_HOSTS;
+
+  return (
+    <nav aria-label="Hosts" className="no-scrollbar relative flex items-center gap-1.5 overflow-x-auto px-gutter pb-2 pt-0.5 desk:hidden">
+      <button type="button" aria-current={allHosts ? "page" : undefined} onClick={openAllHosts} className={pillClass(!!allHosts)}>
+        <LayoutGrid size={14} aria-hidden />
+        All
+      </button>
+      {inline ? (
+        hosts.map((h) => {
+          const active = h.id === currentId;
+          const summary = byId.get(h.id);
+          return (
+            <button
+              key={h.id}
+              ref={active ? selected : undefined}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => choose(h.id)}
+              className={pillClass(active)}
+            >
+              <span aria-hidden className="flex">
+                <StatusDot tone={hostTone(summary)} size={9} />
+              </span>
+              <span className="max-w-[120px] truncate">{h.name}</span>
+              {summary && !summary.ok && <span className="sr-only">, down</span>}
+              <HostAlertCount summary={summary} onFill={active} />
+            </button>
+          );
+        })
+      ) : (
+        <>
+          <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" className={cx(pillClass(!allHosts), "min-w-0 shrink")}>
+            <span className="truncate">{current.name}</span>
+            <ChevronDown size={14} className="shrink-0 opacity-75" aria-hidden />
+          </button>
+          <HostPickerSheet open={open} onClose={() => setOpen(false)} all={!!allHosts} />
+        </>
+      )}
+    </nav>
+  );
+}
+
+/** Which host a phone or tablet screen shows, in front of its subtitle. On a section page
+ *  (Guests, Storage, ...) it is a menu that switches host in place; on the screen of one guest
+ *  or storage it is only the name, since that item exists on this host alone. */
+export function HostScope({ menu }: { menu: boolean }) {
+  const { hosts, current } = useHosts();
+  const [open, setOpen] = useState(false);
+  const overview = useOverview({ enabled: hosts.length > 1, interval: false }).data;
+  if (hosts.length < 2 || !current) return null;
+  if (!menu) return <span className="max-w-[40%] shrink-0 truncate font-medium text-fg">{current.name}</span>;
+  const summary = overview?.hosts.find((h) => h.id === current.id);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={`Host ${current.name}. Switch host`}
+        aria-haspopup="dialog"
+        className="pressable relative inline-flex h-5 max-w-[140px] shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2 text-11 font-medium text-fg before:absolute before:-inset-x-2 before:-inset-y-3 hover:border-line-strong"
+      >
+        <StatusDot tone={hostTone(summary, "ok")} size={7} />
+        <span className="truncate">{current.name}</span>
+        <ChevronDown size={12} className="-mr-0.5 shrink-0 text-fg-3" aria-hidden />
+      </button>
+      <HostPickerSheet open={open} onClose={() => setOpen(false)} all={false} />
+    </>
+  );
+}
+
+/** A host in the switcher sheet. Uses live overview data when available and probes Wake-on-LAN
+ *  hosts while the sheet is open, offering "Wake host" when PVE does not answer. */
+function HostOption({
+  host,
+  summary,
+  selected,
+  open,
+  onChoose,
+}: {
+  host: HostInfo;
+  summary: HostSummary | undefined;
+  selected: boolean;
+  open: boolean;
+  onChoose: () => void;
+}) {
   const wol = !!host.features.wol;
   const online = useHostOnline(host.id, open && wol).data;
   const wake = useWake(host.id);
-  const down = wol && (online === false || (wake !== undefined && wake.phase !== "online"));
+  const down = wol && (online === false || summary?.ok === false || (wake !== undefined && wake.phase !== "online"));
+  const tone = hostTone(summary, online === false ? "err" : online === true ? "ok" : "off");
   return (
     <div>
       <SheetAction
-        icon={<Server size={18} aria-hidden />}
+        icon={
+          // The description says it in words; the button is named after the host.
+          <span aria-hidden className="flex">
+            <StatusDot tone={tone} size={11} />
+          </span>
+        }
         label={host.name}
-        description={online === false ? `${hostDetail(host) || host.id} · not answering` : hostDetail(host)}
-        trailing={selected ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
+        description={hostOptionDescription(host, summary, online)}
+        trailing={
+          <span className="flex shrink-0 items-center gap-2">
+            <HostAlertCount summary={summary} />
+            {selected && <Check size={20} className="text-accent" aria-label="selected" />}
+          </span>
+        }
         onClick={onChoose}
       />
       {down && (

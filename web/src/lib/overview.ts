@@ -85,14 +85,14 @@ export const overviewQuery = {
 };
 
 export function useOverview<T = Overview>(
-  options: { enabled?: boolean; select?: (data: Overview) => T } = {},
+  options: { enabled?: boolean; interval?: number | false; select?: (data: Overview) => T } = {},
 ): UseQueryResult<T> {
   const me = useSession();
-  const { enabled = true, select } = options;
+  const { enabled = true, interval = POLL_MS, select } = options;
   return useQuery({
     ...overviewQuery,
     enabled: enabled && !!me,
-    refetchInterval: POLL_MS,
+    refetchInterval: interval,
     placeholderData: keepPreviousData,
     ...(select ? { select } : {}),
   });

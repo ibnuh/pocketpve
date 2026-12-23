@@ -22,7 +22,7 @@ were not all exercised with a least-privilege token.
   certificate pin, SSH target and protected guests. One sign-in covers all of them.
 - **All-hosts Home**: one card per host with CPU, memory, guests, open alerts, reboot
   required, full storages, the storage that fills up first and stopped guests that should
-  be running; a host switcher in the header and Settings; `?host=<id>` links.
+  be running; every host one tap away on Home, in section headers and in the sidebar; `?host=<id>` links.
 - **Favourite guests**, starred per device and shown first.
 - **Wake-on-LAN**: "Wake host" on a host that does not answer, sent from the PocketPVE
   machine or through an always-on relay on the host's LAN over SSH; the app waits up to 3

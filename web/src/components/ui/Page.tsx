@@ -1,10 +1,14 @@
 import { ChevronLeft, Search } from "lucide-react";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
 import { useDesk } from "../../lib/media.ts";
 import { openQuickSwitcher } from "../../lib/quick-open.ts";
+import { HostScope } from "../HostSwitcher.tsx";
 import { IconButton } from "./Button.tsx";
+
+/** Sections that show one host: their phone and tablet header names it (see HostScope). */
+const HOST_SECTIONS = ["/guests", "/storage", "/tasks", "/node", "/backups"];
 
 export interface PageProps {
   title: ReactNode;
@@ -43,8 +47,10 @@ const SAFE_X = "pl-[var(--page-sal,var(--sal))] pr-[var(--sar)]";
 
 export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, toolbar, wide, desk, fill, flush, children }: PageProps) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const isDesk = useDesk();
   const showSearch = !isDesk && (quickSearch ?? (!back && !fill));
+  const section = isDesk || fill ? undefined : HOST_SECTIONS.find((p) => pathname === p || pathname.startsWith(`${p}/`));
   const hasRight = showSearch || !!actions;
   const column = cx(wide ? "max-w-wide" : "max-w-page", (wide || desk) && "desk:max-w-desk");
 
@@ -61,7 +67,12 @@ export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, t
           {back && <IconButton label="Back" icon={<ChevronLeft size={24} />} onClick={goBack} {...(inSidebar ? { className: "desk:hidden" } : {})} />}
           <div className="min-w-0 flex-1 py-1">
             <h1 className="truncate text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
-            {subtitle && <div className="truncate text-xs leading-tight text-fg-2">{subtitle}</div>}
+            {(section || subtitle) && (
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-tight text-fg-2">
+                {section && <HostScope menu={pathname === section} />}
+                {subtitle && <div className="min-w-0 truncate">{subtitle}</div>}
+              </div>
+            )}
           </div>
           <div className="flex shrink-0 items-center">
             {showSearch && (
