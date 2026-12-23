@@ -15,6 +15,8 @@ export interface DemoSnapshot {
   snaptime: number;
   parent?: string;
   vmstate: 0 | 1;
+  /** Disk entries it still has from before they were moved. */
+  disks?: Record<string, string>;
 }
 
 export interface DemoGuest {
@@ -111,6 +113,7 @@ export type Effect =
   | { k: "destroy"; type: GuestType; vmid: number }
   | { k: "resize"; type: GuestType; vmid: number; disk: string; size: string }
   | { k: "migrate"; type: GuestType; vmid: number; target: string }
+  | { k: "move-disk"; type: GuestType; vmid: number; disk: string; storage: string; deleteOld: boolean }
   | { k: "download"; storage: string; volume: DemoVolume }
   | { k: "node"; node: string; what: string }
   | { k: "ext"; name: string; data: unknown };

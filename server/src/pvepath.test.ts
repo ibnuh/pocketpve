@@ -534,6 +534,11 @@ describe("guest editing requests", () => {
     ["PUT", "qemu/103/config", { delete: "net1,ipconfig1", digest: "a" }],
     ["PUT", "qemu/103/config", { startup: "order=2,up=30", digest: "a" }],
     ["PUT", "lxc/103/config", { delete: "startup", digest: "a" }],
+    ["POST", "qemu/103/move_disk", { disk: "scsi0", storage: "tank", delete: 1, digest: "a" }],
+    ["POST", "lxc/103/move_volume", { volume: "rootfs", storage: "tank", digest: "a" }],
+    ["PUT", "qemu/103/config", { delete: "unused0", digest: "a" }],
+    ["PUT", "lxc/103/config", { delete: "unused0", digest: "a" }],
+    ["PUT", "qemu/103/unlink", { idlist: "unused0" }],
   ];
   const check = (method: string, path: string, body: unknown, opts: { readOnly?: boolean } = {}) =>
     guardDecision({ method, segments: ["nodes", "pve", ...path.split("/")], body, readOnly: opts.readOnly ?? false, protectedVmids: [103] });

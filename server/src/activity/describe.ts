@@ -73,7 +73,10 @@ function classify(method: string, segments: readonly string[], params: Record<st
         return withFields(base("backup", "snapshot.edit", at), snap);
       }
       if (rest.length === 0 && m === "DELETE") return base("config", "guest.delete", at);
-      if (rest[0] === "config" || rest[0] === "pending") {
+      if (rest[0] === "config" || rest[0] === "pending" || rest[0] === "unlink") {
+        // Deleting an unusedN entry (or `unlink`) destroys the volume.
+        const gone = (rest[0] === "unlink" ? (params.idlist ?? "") : (params.delete ?? "")).split(/[,;\s]+/).filter((k) => rest[0] === "unlink" ? k : /^unused\d+$/.test(k));
+        if (gone.length) return withFields(base("config", "guest.delete-disk", at), { keys: gone.join(", ") });
         const net = touchedKeys(params).some((k) => NET_KEY.test(k));
         return withFields(base("config", net ? "guest.network" : "guest.config", at), { keys: changedKeys(params) });
       }
@@ -149,6 +152,7 @@ const VERBS: Record<string, [string, string]> = {
   "guest.network": ["change the network of", "Changed the network of"],
   "guest.resize": ["resize a disk of", "Resized a disk of"],
   "guest.move-disk": ["move a disk of", "Moved a disk of"],
+  "guest.delete-disk": ["delete a disk of", "Deleted a disk of"],
   "guest.migrate": ["migrate", "Migrated"],
   "guest.clone": ["clone", "Cloned"],
   "guest.template": ["convert to a template", "Converted to a template"],
@@ -250,6 +254,8 @@ function summariseCore(e: ActivityEvent): string {
     const extra =
       e.action.startsWith("snapshot.") && f.snapname ? quote(f.snapname)
       : (e.action === "guest.config" || e.action === "guest.network") && f.keys && verb !== STARTUP_VERB ? ` (${String(f.keys)})`
+      : e.action === "guest.delete-disk" && f.keys ? ` (${String(f.keys)})`
+      : e.action === "guest.move-disk" && f.storage ? ` (${String(f.disk ?? f.volume ?? "disk")} to ${String(f.storage)}${/^(1|true)$/.test(String(f.delete ?? "")) ? ", old copy deleted" : ""})`
       : e.action === "guest.migrate" && f.target ? ` to ${String(f.target)}`
       : "";
     return done(e, verb, guestLabel(e.guest), extra);

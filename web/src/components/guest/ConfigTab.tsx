@@ -11,10 +11,12 @@ import { buildConfigView, describeStartup, pendingChanges } from "./parse.ts";
 import type { ParsedDisk, ParsedNet } from "./parse.ts";
 import { PendingCard } from "./PendingCard.tsx";
 import { EditResourcesSheet, ResizeDiskSheet } from "./ResourceSheets.tsx";
+import { movableVolume, unusedVolume } from "./movedisk.ts";
 import { resizableDisks } from "./resources.ts";
 import { Notice, SectionButton } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
 
+const DiskSheet = lazy(() => import("./DiskSheets.tsx"));
 const NetworkSheet = lazy(() => import("./NetworkSheet.tsx"));
 const StartupSheet = lazy(() => import("./StartupSheet.tsx"));
 
@@ -79,7 +81,7 @@ function DeviceRow({
   );
 }
 
-function DiskRow({ d }: { d: ParsedDisk }) {
+function DiskRow({ d, onClick }: { d: ParsedDisk; onClick?: (() => void) | undefined }) {
   const empty = d.volume === "none";
   return (
     <DeviceRow
@@ -88,8 +90,9 @@ function DiskRow({ d }: { d: ParsedDisk }) {
       kind={d.bind ? "bind mount" : DISK_KIND[d.kind]}
       right={d.size}
       detail={empty ? "no media" : d.storage ? `${d.storage}:${d.volume}` : d.volume}
-      note={d.mountpoint && d.kind !== "rootfs" ? `mounted at ${d.mountpoint}` : undefined}
+      note={d.kind === "unused" ? "Not attached. It still takes up space." : d.mountpoint && d.kind !== "rootfs" ? `mounted at ${d.mountpoint}` : undefined}
       pills={d.flags}
+      {...(onClick ? { onClick } : {})}
     />
   );
 }
@@ -130,6 +133,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
   /** undefined until first opened (the sheet is loaded then). */
   const [startup, setStartup] = useState<boolean>();
   const [saving, setSaving] = useState(false);
+  const [disk, setDisk] = useState<{ key: string; open: boolean }>();
   /** `key` undefined adds an interface. */
   const [net, setNet] = useState<{ key: string | undefined; open: boolean }>();
   const kind = GUEST_KIND[g.type];
@@ -222,9 +226,10 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
               action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
             >
               <Card pad="none">
-                {view.disks.map((d) => (
-                  <DiskRow key={d.key} d={d} />
-                ))}
+                {view.disks.map((d) => {
+                  const actionable = movableVolume(g.type, d.key, cfg[d.key]) ?? unusedVolume(d.key, cfg[d.key]);
+                  return <DiskRow key={d.key} d={d} onClick={actionable ? () => setDisk({ key: d.key, open: true }) : undefined} />;
+                })}
               </Card>
             </Section>
           )}
@@ -282,12 +287,28 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
         </div>
       </div>
       <p className="px-1 text-xs leading-relaxed text-fg-3">
-        CPU, memory, disk size and network can be changed here. Other hardware changes are made in the Proxmox desktop UI.
+        CPU, memory, disks (size and storage) and network can be changed here. Other hardware changes are made in the Proxmox desktop UI.
       </p>
 
       {startup !== undefined && (
         <Suspense fallback={null}>
           <StartupSheet open={startup} onClose={() => setStartup(false)} gref={gref} cfg={cfg} name={name} subtitle={`${name} · ${idLabel}`} block={block} />
+        </Suspense>
+      )}
+      {disk && (
+        <Suspense fallback={null}>
+          <DiskSheet
+            key={disk.key}
+            open={disk.open}
+            onClose={() => setDisk((x) => x && { ...x, open: false })}
+            g={g}
+            gref={gref}
+            cfg={cfg}
+            diskKey={disk.key}
+            name={name}
+            idLabel={idLabel}
+            block={block}
+          />
         </Suspense>
       )}
       {net && (

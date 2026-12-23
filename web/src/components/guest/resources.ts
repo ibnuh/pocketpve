@@ -299,3 +299,5 @@ export function usageAfterGrow(s: StorageUse | undefined, addBytes: number): num
 }
 
 export const STORAGE_WARN_AT = 0.9;
+/** Storage types that only take the space a disk really uses. */
+export const THIN = new Set(["lvmthin", "zfspool", "rbd", "btrfs"]);

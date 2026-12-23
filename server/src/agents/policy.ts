@@ -87,6 +87,9 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "node.network-apply": admin("network"),
   "node.network-revert": admin("network"),
   "guest.network": admin("network", "config"),
+  // A move can delete its source (`delete=1`); a disk delete write may carry a netN too.
+  "guest.move-disk": admin("config", "delete"),
+  "guest.delete-disk": admin("delete", "config", "network"),
   "guest.firewall": admin("firewall"),
   "node.firewall": admin("firewall"),
   "cluster.firewall": admin("firewall"),

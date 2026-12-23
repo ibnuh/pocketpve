@@ -1,6 +1,6 @@
 import { ApiError, errorMessage, pve, pvePath } from "./api.ts";
 import { getHostId } from "./host.ts";
-import { parseDownloadProgress } from "./download-progress.ts";
+import { parseCopyProgress, parseDownloadProgress } from "./download-progress.ts";
 import type { TaskLogLine, TaskStatus } from "./pve-types.ts";
 import { queryClient } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
@@ -89,6 +89,7 @@ const TASK_NAMES: Record<string, string> = {
   prune: "Prune backups",
   resize: "Resize disk",
   move_volume: "Move volume",
+  qmmove: "Move disk",
 };
 
 /** "Shutdown CT 104" from a task type and id. */
@@ -126,18 +127,18 @@ export function clearTrackedTasks(): void {
   store.set([]);
 }
 
-/** Task types whose log shows wget progress, and how far each log has been read. */
-const PROGRESS_TYPES = new Set(["download"]);
+/** How to read the progress out of a task's log, and how far each log has been read. */
+const PROGRESS_PARSERS: Record<string, (lines: string[]) => number | undefined> = { download: parseDownloadProgress, qmmove: parseCopyProgress };
 const logRead = new Map<string, number>();
 
-/** Reads the new log lines of a download and updates its percentage. Best effort. */
+/** Reads the new log lines of a task and updates its percentage. Best effort. */
 async function readProgress(upid: string, node: string): Promise<void> {
   const start = logRead.get(upid) ?? 0;
   try {
     const rows = await pve.get<TaskLogLine[]>(pvePath("nodes", node, "tasks", upid, "log"), { start, limit: 500 });
     if (rows.length === 0) return;
     logRead.set(upid, Math.max(start, ...rows.map((r) => Number(r.n) || 0)));
-    const pct = parseDownloadProgress(rows.map((r) => String(r.t ?? "")));
+    const pct = PROGRESS_PARSERS[parseUpid(upid)?.type ?? ""]?.(rows.map((r) => String(r.t ?? "")));
     if (pct !== undefined) patch(upid, { progress: pct });
   } catch {
     // the status poll reports real trouble
@@ -160,7 +161,7 @@ async function poll(upid: string, node: string, failures = 0): Promise<void> {
       return;
     }
     failures = 0;
-    if (PROGRESS_TYPES.has(parseUpid(upid)?.type ?? "")) await readProgress(upid, node);
+    if (Object.hasOwn(PROGRESS_PARSERS, parseUpid(upid)?.type ?? "")) await readProgress(upid, node);
   } catch (e) {
     // A refusal (task unknown, session gone) will not change by asking again: stop.
     if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {

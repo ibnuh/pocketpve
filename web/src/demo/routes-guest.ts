@@ -237,6 +237,52 @@ function validateConfig(g: DemoGuest, key: string, value: string): string | unde
   return undefined;
 }
 
+/** The disks a snapshot's config holds (no unused entries, as in PVE). */
+function snapshotConfig(g: DemoGuest, s: DemoGuest["snapshots"][number]): Record<string, string | number> {
+  const cfg = Object.fromEntries(Object.entries(g.config).filter(([k]) => !/^unused\d+$/.test(k)));
+  return { ...cfg, ...s.disks };
+}
+
+const inSnapshot = (g: DemoGuest, volid: string) => g.snapshots.some((s) => Object.values(snapshotConfig(g, s)).some((v) => String(v).split(",")[0] === volid));
+
+function moveDisk(c: Ctx) {
+  const g = guestAt(c);
+  guardProtected(c, g.vmid);
+  guardLock(g);
+  checkDigest(c, g);
+  const qemu = g.type === "qemu";
+  const key = str(qemu ? c.body.disk : c.body.volume) ?? "";
+  if (!qemu && g.status !== "stopped") throw new HttpError(500, "cannot move volumes of a running container");
+  const cur = g.config[key];
+  if (typeof cur !== "string" || /^unused/.test(key)) throw new HttpError(500, `disk '${key}' does not exist`);
+  if (cur.includes("media=cdrom")) throw new HttpError(500, "you can't move a cdrom");
+  const volid = cur.split(",")[0]!;
+  const storage = str(c.body.storage) ?? "";
+  const st = storageOf(c, storage);
+  if (volid.startsWith(`${storage}:`)) throw new HttpError(500, "you can't move to the same storage with same format");
+  if (!st.content.split(",").includes(qemu ? "images" : "rootdir")) throw new HttpError(400, "Parameter verification failed.", { storage: `storage '${storage}' does not support this content` });
+  const deleteOld = bool(c.body.delete);
+  if (deleteOld && inSnapshot(g, volid)) throw new HttpError(500, `you can't move a ${qemu ? "disk" : "volume"} with snapshots and delete the source`);
+  if (!qemu) g.lock = "disk";
+  const size = /size=(\d+(?:\.\d+)?)([MG])/.exec(cur);
+  const total = size ? Number(size[1]) * (size[2] === "G" ? 1 : 1 / 1024) : 1;
+  const log = [
+    `copying volume '${volid}' to storage '${storage}'`,
+    ...(qemu
+      ? [9, 24, 41, 58, 76, 93, 100].map((p, i) => `drive-${key}: transferred ${((total * p) / 100).toFixed(1)} GiB of ${total.toFixed(1)} GiB (${p.toFixed(2)}%) in ${i + 1}s`)
+      : [`Number of files: 41,208`, `sent ${(total * 0.4).toFixed(2)}G bytes  received 1.2M bytes`]),
+    ...(deleteOld ? [`removing source volume '${volid}' after successful copy`] : []),
+  ];
+  return c.server.startTask(c.host, {
+    node: g.node,
+    type: qemu ? "qmmove" : "move_volume",
+    id: g.vmid,
+    duration: between(c, 4000, 6000),
+    log,
+    effect: { k: "move-disk", type: g.type, vmid: g.vmid, disk: key, storage, deleteOld },
+  });
+}
+
 function putConfig(c: Ctx) {
   const g = guestAt(c);
   guardProtected(c, g.vmid);
@@ -252,6 +298,10 @@ function putConfig(c: Ctx) {
     else set[k] = value;
   }
   if (Object.keys(errors).length) throw new HttpError(400, "Parameter verification failed.", errors);
+  for (const k of (str(c.body.delete) ?? "").split(",").filter((x) => /^unused\d+$/.test(x))) {
+    const volid = String(g.config[k] ?? "");
+    if (volid && inSnapshot(g, volid)) throw new HttpError(500, `unable to delete '${volid}' - volume is still in use (snapshot?)`);
+  }
   const running = g.status !== "stopped";
   const cold = (k: string) => g.type === "qemu" && running && COLD.test(k);
   for (const k of (str(c.body.revert) ?? "").split(",").filter(Boolean)) delete g.pending[k];
@@ -799,6 +849,8 @@ export function registerGuest(r: Router): void {
     putConfig(c);
     return c.server.startTask(c.host, { node: c.p.node!, type: c.p.type === "qemu" ? "qmconfig" : "vzconfig", id: c.p.vmid, duration: 600, log: [] });
   });
+  r.post("pve/nodes/:node/:type(qemu)/:vmid/move_disk", moveDisk);
+  r.post("pve/nodes/:node/:type(lxc)/:vmid/move_volume", moveDisk);
   r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/pending", (c) => pendingList(guestAt(c)));
   r.put("pve/nodes/:node/:type(qemu|lxc)/:vmid/resize", (c) => {
     const g = guestAt(c);
@@ -844,7 +896,7 @@ export function registerGuest(r: Router): void {
     const g = guestAt(c);
     const s = g.snapshots.find((x) => x.name === c.p.snap);
     if (!s) throw new HttpError(500, `snapshot '${c.p.snap}' does not exist`);
-    return { ...g.config, description: s.description, snaptime: s.snaptime };
+    return { ...snapshotConfig(g, s), description: s.description, snaptime: s.snaptime };
   });
   r.put("pve/nodes/:node/:type(qemu|lxc)/:vmid/snapshot/:snap/config", (c) => {
     const g = guestAt(c);

@@ -54,6 +54,8 @@ were not all exercised with a least-privilege token.
 | Delete a guest | `VM.Allocate` |
 | Options: start at boot, startup order and up and down delays, tags, notes | `VM.Config.Options`; Proxmox also wants `Sys.Modify` on `/` for the startup order |
 | CPU cores, memory and swap, disk size (grow only) from the Config tab | `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Disk`, `Datastore.AllocateSpace` |
+| Move a disk to another storage of the node (VMs also while running; container volumes only when stopped), with free space shown and the old copy kept unless asked otherwise. A disk a snapshot uses cannot be deleted by the move | `VM.Config.Disk`, `Datastore.AllocateSpace` |
+| Delete an unused disk of the guest, confirmed by typing its name (never one named for another guest, or one a snapshot uses) | `VM.Config.Disk`, `Datastore.AllocateSpace` |
 | Network interfaces: add, edit and remove (bridge, VLAN tag, firewall, MTU; containers: IPv4 and IPv6 addresses; VMs: model, link up or down, and cloud-init addresses where the VM has cloud-init). Only changed values are written, the MAC address stays, and a change made elsewhere meanwhile is refused | `VM.Config.Network`, `SDN.Use` on the bridge; cloud-init addresses also allow `VM.Config.Cloudinit` |
 
 ## Snapshots, backups and restore

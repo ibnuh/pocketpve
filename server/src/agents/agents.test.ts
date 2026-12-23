@@ -196,6 +196,15 @@ describe("policy", () => {
     expect(needsApproval(none, "guest.network")).toBe(false);
   });
 
+  it("holds disk moves and deletes at least as strictly as resize and delete", () => {
+    for (const a of ["guest.move-disk", "guest.delete-disk"]) {
+      expect(actionPolicy(a).scope, a).toBe("admin");
+      expect(needsApproval(DEFAULT_APPROVAL, a), a).toBe(true);
+      expect(needsApproval({ ...DEFAULT_APPROVAL, config: false }, a), a).toBe(true);
+    }
+    expect(needsApproval({ ...DEFAULT_APPROVAL, delete: false }, "guest.move-disk")).toBe(true);
+  });
+
   it("never lets a token near consoles, shells, command execution or Proxmox users", () => {
     for (const p of [
       "nodes/pve/termproxy",

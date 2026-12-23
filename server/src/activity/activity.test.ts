@@ -105,6 +105,20 @@ describe("summarise", () => {
       expect(summarise(event({ ...d }))).toBe("Changed the startup order of VM 101");
     }
   });
+  it("names disk moves and disk deletion", () => {
+    const move = describePve("POST", ["nodes", "pve", "lxc", "112", "move_volume"], { volume: "rootfs", storage: "tank", delete: "1", digest: "a" });
+    expect(summarise(event({ ...move }))).toBe("Moved a disk of CT 112 (rootfs to tank, old copy deleted)");
+    const qm = describePve("POST", ["nodes", "pve", "qemu", "101", "move_disk"], { disk: "scsi0", storage: "tank" });
+    expect(summarise(event({ ...qm }))).toBe("Moved a disk of VM 101 (scsi0 to tank)");
+    for (const [path, params] of [
+      ["config", { delete: "unused0", digest: "a" }],
+      ["unlink", { idlist: "unused0" }],
+    ] as [string, Record<string, string>][]) {
+      const d = describePve("PUT", ["nodes", "pve", "qemu", "101", path], params);
+      expect(d.action).toBe("guest.delete-disk");
+      expect(summarise(event({ ...d }))).toBe("Deleted a disk of VM 101 (unused0)");
+    }
+  });
   it("does not repeat a host named like its node", () => {
     expect(summarise(event({ action: "node.reboot", node: "proxmox", host: "proxmox", hostName: "proxmox" }))).toBe("Rebooted node proxmox");
     expect(summarise(event({ action: "node.reboot", node: "pve1", hostName: "office" }))).toBe("Rebooted node pve1 on office");
