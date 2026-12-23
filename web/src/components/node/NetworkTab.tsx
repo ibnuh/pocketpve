@@ -31,6 +31,10 @@ function Line({ label, value, mono = true }: { label: string; value: string | un
   );
 }
 
+function Property({ children }: { children: string }) {
+  return <span className="inline-flex h-6 items-center rounded-chip bg-surface-3 px-2 text-xs font-medium text-fg-2">{children}</span>;
+}
+
 function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() => void) | undefined }) {
   const v4 = i.cidr ?? (i.address ? `${i.address}${i.netmask ? `/${i.netmask}` : ""}` : undefined);
   const v6 = i.cidr6 ?? i.address6;
@@ -45,16 +49,19 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
       <div className="flex items-center gap-2">
         <StatusDot tone={i.active ? "ok" : "off"} status={i.active ? "active" : "inactive"} />
         <span className="min-w-0 truncate font-mono text-15 font-medium">{i.iface}</span>
-        <span className="ml-auto flex shrink-0 flex-wrap justify-end gap-1.5">
-          {mgmt && <StatusBadge tone="accent" label="management" />}
-          {pending && <StatusBadge tone="warn" label="pending change" />}
-          {i.bridge_vlan_aware === 1 && <StatusBadge tone="accent" label="VLAN aware" />}
-          <span className="inline-flex h-6 items-center text-xs text-fg-2">
-            {i.active ? "active" : "inactive"}
-            {i.autostart ? " · autostart" : ""}
-          </span>
+        <span className="ml-auto shrink-0 text-xs text-fg-2">
+          {i.active ? "active" : "inactive"}
+          {i.autostart ? " · autostart" : ""}
         </span>
       </div>
+      {/* Their own line, so they never squeeze the name. Properties, not states: neutral. */}
+      {(mgmt || pending || i.bridge_vlan_aware === 1) && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5 pl-5">
+          {pending && <StatusBadge tone="warn" label="pending change" />}
+          {mgmt && <Property>management</Property>}
+          {i.bridge_vlan_aware === 1 && <Property>VLAN aware</Property>}
+        </div>
+      )}
       {detail ? (
         <dl tabIndex={onEdit ? undefined : -1} className={cx("mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pl-5 text-13", !onEdit && "select-text")}>
           <Line label="Address" value={v4} />

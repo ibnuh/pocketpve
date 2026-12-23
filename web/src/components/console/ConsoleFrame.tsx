@@ -197,9 +197,13 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
       ) : (
         <StatusDot tone={state === "connected" ? "ok" : "off"} size={9} status={state} />
       )}
-      <span className={cx("num truncate", state === "closed" && "text-fg-2")}>
-        {detail ? <>{detail} · </> : null}
-        {STATE_WORD[state]}
+      {/* A long detail is what gets cut off on a phone, never the state. */}
+      <span className="num flex min-w-0 whitespace-pre">
+        {detail ? <span className="truncate">{detail}</span> : null}
+        <span className="shrink-0">
+          {detail ? " · " : ""}
+          {STATE_WORD[state]}
+        </span>
       </span>
     </div>
   );

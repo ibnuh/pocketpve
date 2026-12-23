@@ -201,14 +201,15 @@ export function UpdatesTab({ node }: { node: string }) {
                   <span>Includes a new kernel: the node has to reboot after upgrading to run it.</span>
                 </p>
               )}
-              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {/* One row; they only wrap when large text leaves no room. */}
+              <div className="mt-4 flex flex-wrap gap-2.5 [&>*]:w-auto [&>*]:grow">
                 <Button full icon={<RefreshCw size={17} aria-hidden />} loading={busy} disabled={!!block} onClick={() => void refresh()}>
-                  Refresh package lists
+                  Refresh lists
                 </Button>
                 {canUpgrade ? (
                   <Button
                     full
-                    variant="primary"
+                    variant={list && list.length > 0 ? "primary" : "secondary"}
                     icon={<SquareTerminal size={18} aria-hidden />}
                     disabled={!!block || !list || list.length === 0}
                     onClick={() => setConfirm(true)}
@@ -217,7 +218,7 @@ export function UpdatesTab({ node }: { node: string }) {
                   </Button>
                 ) : (
                   <Button full to={`/console/node${nodeQuery(node, local)}`} icon={<SquareTerminal size={18} aria-hidden />}>
-                    Upgrade in the shell
+                    Open shell
                   </Button>
                 )}
               </div>

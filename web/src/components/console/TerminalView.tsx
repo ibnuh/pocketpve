@@ -672,7 +672,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
                     <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
                     {retry && (
                       <p role="status" className="num mt-1.5 text-13 font-medium text-fg">
-                        Reconnecting in {retry.seconds}s... (attempt {retry.attempt} of {RECONNECT_DELAYS.length})
+                        Reconnecting in {retry.seconds} s (attempt {retry.attempt} of {RECONNECT_DELAYS.length})
                       </p>
                     )}
                     {!retry && autoExhausted && (
@@ -685,7 +685,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
                 {retry ? (
                   <div className="mt-3 grid grid-cols-2 gap-2">
                     <Button variant="secondary" full onClick={cancelAutoReconnect}>
-                      Cancel
+                      Stop retrying
                     </Button>
                     <Button variant="primary" full icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>
                       Reconnect now
@@ -778,7 +778,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           <SheetAction
             icon={<Unplug size={18} />}
             label="Disconnect"
-            description="Closes this console session; the guest keeps running"
+            description={target.kind === "node" ? "Closes this shell session" : "Closes this console session; the guest keeps running"}
             onClick={() => {
               userDisconnectedRef.current = true;
               setRetry(undefined);

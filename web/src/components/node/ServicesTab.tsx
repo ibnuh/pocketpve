@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
 import { serviceLevel, serviceName, serviceRisk, sortServices, useServices } from "../../lib/node-queries.ts";
 import type { NodeService, ServiceLevel } from "../../lib/node-queries.ts";
+import { useIsCluster } from "../../lib/cluster-queries.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import {
@@ -27,6 +28,7 @@ const LEVEL: Record<ServiceLevel, { tone: Tone; word: string }> = {
   failed: { tone: "err", word: "failed" },
   down: { tone: "warn", word: "not running" },
   running: { tone: "ok", word: "running" },
+  unused: { tone: "off", word: "not used" },
   off: { tone: "off", word: "disabled" },
   absent: { tone: "off", word: "not installed" },
 };
@@ -38,8 +40,8 @@ const COMMAND: Record<Command, { label: string; consequence: string }> = {
   stop: { label: "Stop", consequence: "The service stays down until someone starts it again (or the node reboots, if it is enabled)." },
 };
 
-const ServiceRow = memo(function ServiceRow({ s, onOpen }: { s: NodeService; onOpen: (service: string) => void }) {
-  const level = serviceLevel(s);
+const ServiceRow = memo(function ServiceRow({ s, standalone, onOpen }: { s: NodeService; standalone: boolean; onOpen: (service: string) => void }) {
+  const level = serviceLevel(s, standalone);
   const l = LEVEL[level];
   return (
     <ListRow
@@ -58,7 +60,8 @@ export function ServicesTab({ node }: { node: string }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState<string | undefined>();
   const [confirm, setConfirm] = useState<{ s: NodeService; cmd: Command } | undefined>();
-  const list = useMemo(() => (services.data ? sortServices(services.data) : undefined), [services.data]);
+  const standalone = !useIsCluster();
+  const list = useMemo(() => (services.data ? sortServices(services.data, standalone) : undefined), [services.data, standalone]);
 
   const current = list?.find((s) => s.service === open);
   const last = useRef<NodeService | undefined>(current);
@@ -79,11 +82,11 @@ export function ServicesTab({ node }: { node: string }) {
   }
   if (list.length === 0) return <EmptyState title="No services reported" />;
 
-  const count = (l: ServiceLevel) => list.filter((x) => serviceLevel(x) === l).length;
+  const count = (l: ServiceLevel) => list.filter((x) => serviceLevel(x, standalone) === l).length;
   const failed = count("failed");
   const down = count("down");
   const block = mutationBlock(me);
-  const level = s ? serviceLevel(s) : "off";
+  const level = s ? serviceLevel(s, standalone) : "off";
   const isUp = level === "running";
 
   const pick = (cmd: Command) => {
@@ -105,7 +108,7 @@ export function ServicesTab({ node }: { node: string }) {
     >
       <Card pad="none">
         {list.map((x) => (
-          <ServiceRow key={x.service} s={x} onOpen={setOpen} />
+          <ServiceRow key={x.service} s={x} standalone={standalone} onOpen={setOpen} />
         ))}
       </Card>
 
@@ -122,9 +125,9 @@ export function ServicesTab({ node }: { node: string }) {
               { label: "Unit file", value: s["unit-state"], mono: true },
             ]}
           />
-          {level === "down" && s.service === "corosync" && (
+          {level === "unused" && (
             <p className="px-gutter pt-3 text-13 leading-snug text-fg-2">
-              Corosync only runs on cluster members. On a single node it is expected to be stopped.
+              Not used without a cluster: on a standalone node it is expected to be stopped.
             </p>
           )}
           {block && <p className="mx-gutter mt-3 rounded-control bg-warn-soft p-3 text-13 leading-snug text-warn">{block}</p>}

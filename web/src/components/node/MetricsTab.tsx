@@ -19,21 +19,21 @@ const S = {
     { label: "CPU", color: 1, fill: true },
     { label: "IO wait", color: 2 },
   ],
-  load: [{ label: "Load average", color: 1, fill: true }],
+  load: [{ label: "1 min", color: 1, fill: true }],
   mem: [
     { label: "Used", color: 1, fill: true },
     { label: "Available", color: 3 },
-    { label: "Total", color: 4 },
+    { label: "Total", color: 4, limit: true },
   ],
   memArc: [
     { label: "Used", color: 1, fill: true },
     { label: "ZFS ARC", color: 2 },
     { label: "Available", color: 3 },
-    { label: "Total", color: 4 },
+    { label: "Total", color: 4, limit: true },
   ],
   usedTotal: [
     { label: "Used", color: 1, fill: true },
-    { label: "Total", color: 4 },
+    { label: "Total", color: 4, limit: true },
   ],
   net: [
     { label: "In", color: 1 },
@@ -53,13 +53,9 @@ const load = (v: number) => v.toFixed(v < 10 ? 2 : 1);
 const psi = (v: number) => `${v.toFixed(v < 10 ? 2 : 1)}%`;
 const bytes = (v: number) => formatBytes(v);
 
-function Chart({ title, unit, note, children }: { title: string; unit?: string; note?: ReactNode; children: ReactNode }) {
+function Chart({ note, children }: { note?: ReactNode; children: ReactNode }) {
   return (
     <Card pad="sm" className="pb-2">
-      <div className="mb-1.5 flex items-baseline justify-between gap-3 px-1">
-        <h2 className="text-sm font-semibold text-fg">{title}</h2>
-        {unit && <span className="text-xs text-fg-3">{unit}</span>}
-      </div>
       {children}
       {note && <p className="mt-2 px-1 text-xs leading-snug text-fg-3">{note}</p>}
     </Card>
@@ -139,25 +135,25 @@ export function MetricsTab({ node }: { node: string }) {
     <div className={rrd.isPlaceholderData ? "opacity-60 transition-opacity" : "transition-opacity"}>
       {picker}
       <div className="mb-5 space-y-3 wide:grid wide:grid-cols-2 wide:gap-4 wide:space-y-0">
-        <Chart title="CPU" unit="utilisation & IO wait">
-          <TimeChart syncKey={syncKey} label={`CPU usage and IO wait, ${long}`} x={d.x} y={d.cpu} series={S.cpu} format={pct} height={HEIGHT} />
+        <Chart>
+          <TimeChart title="CPU" syncKey={syncKey} label={`CPU usage and IO wait, ${long}`} x={d.x} y={d.cpu} series={S.cpu} format={pct} height={HEIGHT} />
         </Chart>
-        <Chart title="Load average" unit="1 min">
-          <TimeChart syncKey={syncKey} label={`Load average, ${long}`} x={d.x} y={d.load} series={S.load} format={load} height={HEIGHT} />
+        <Chart>
+          <TimeChart title="Load average" syncKey={syncKey} label={`Load average, ${long}`} x={d.x} y={d.load} series={S.load} format={load} height={HEIGHT} />
         </Chart>
-        <Chart title="Memory" unit="bytes" note={d.hasAvail ? "Available = what could be handed to new work without swapping (free + reclaimable cache)." : undefined}>
-          <TimeChart syncKey={syncKey} label={`Memory used, available and total, ${long}`} x={d.x} y={d.mem} series={d.arc ? S.memArc : S.mem} format={bytes} yUnit="bytes" height={HEIGHT} />
+        <Chart note={d.hasAvail ? "Available = what could be handed to new work without swapping (free + reclaimable cache)." : undefined}>
+          <TimeChart title="Memory" syncKey={syncKey} label={`Memory used, available and total, ${long}`} x={d.x} y={d.mem} series={d.arc ? S.memArc : S.mem} format={bytes} yUnit="bytes" height={HEIGHT} />
         </Chart>
         {d.swap && (
-          <Chart title="Swap" unit="bytes">
-            <TimeChart syncKey={syncKey} label={`Swap used and total, ${long}`} x={d.x} y={d.swap} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
+          <Chart>
+            <TimeChart title="Swap" syncKey={syncKey} label={`Swap used and total, ${long}`} x={d.x} y={d.swap} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
           </Chart>
         )}
-        <Chart title="Network" unit="per second">
-          <TimeChart syncKey={syncKey} label={`Network traffic in and out, ${long}`} x={d.x} y={d.net} series={S.net} format={formatRate} yUnit="bytes/s" height={HEIGHT} />
+        <Chart>
+          <TimeChart title="Network" syncKey={syncKey} label={`Network traffic in and out, ${long}`} x={d.x} y={d.net} series={S.net} format={formatRate} yUnit="bytes/s" height={HEIGHT} />
         </Chart>
-        <Chart title="Root filesystem" unit="bytes">
-          <TimeChart syncKey={syncKey} label={`Root filesystem used and total, ${long}`} x={d.x} y={d.root} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
+        <Chart>
+          <TimeChart title="Root filesystem" syncKey={syncKey} label={`Root filesystem used and total, ${long}`} x={d.x} y={d.root} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
         </Chart>
       </div>
       <TempCharts node={node} tf={tf} long={long} />
@@ -169,29 +165,17 @@ export function MetricsTab({ node }: { node: string }) {
           <div className="space-y-3 wide:grid wide:grid-cols-3 wide:gap-4 wide:space-y-0">
             {d.psiCpu && (
               <Card pad="sm" className="pb-2">
-                <div className="mb-1.5 flex items-baseline justify-between gap-3 px-1">
-                  <h3 className="text-sm font-semibold text-fg">CPU</h3>
-                  <span className="text-xs text-fg-3">% stalled</span>
-                </div>
-                <TimeChart syncKey={syncKey} label={`CPU pressure, ${long}`} x={d.x} y={d.psiCpu} series={S.some} format={psi} height={110} />
+                <TimeChart title="CPU" titleAs="h3" syncKey={syncKey} label={`CPU pressure, ${long}`} x={d.x} y={d.psiCpu} series={S.some} format={psi} height={110} />
               </Card>
             )}
             {d.psiIo && (
               <Card pad="sm" className="pb-2">
-                <div className="mb-1.5 flex items-baseline justify-between gap-3 px-1">
-                  <h3 className="text-sm font-semibold text-fg">IO</h3>
-                  <span className="text-xs text-fg-3">% stalled</span>
-                </div>
-                <TimeChart syncKey={syncKey} label={`IO pressure, ${long}`} x={d.x} y={d.psiIo} series={S.someFull} format={psi} height={110} />
+                <TimeChart title="IO" titleAs="h3" syncKey={syncKey} label={`IO pressure, ${long}`} x={d.x} y={d.psiIo} series={S.someFull} format={psi} height={110} />
               </Card>
             )}
             {d.psiMem && (
               <Card pad="sm" className="pb-2">
-                <div className="mb-1.5 flex items-baseline justify-between gap-3 px-1">
-                  <h3 className="text-sm font-semibold text-fg">Memory</h3>
-                  <span className="text-xs text-fg-3">% stalled</span>
-                </div>
-                <TimeChart syncKey={syncKey} label={`Memory pressure, ${long}`} x={d.x} y={d.psiMem} series={S.someFull} format={psi} height={110} />
+                <TimeChart title="Memory" titleAs="h3" syncKey={syncKey} label={`Memory pressure, ${long}`} x={d.x} y={d.psiMem} series={S.someFull} format={psi} height={110} />
               </Card>
             )}
           </div>

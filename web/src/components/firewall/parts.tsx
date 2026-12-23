@@ -36,11 +36,12 @@ export function ActionBadge({ action, className }: { action: string; className?:
   );
 }
 
-/** "DROP" with "(default)" when Proxmox falls back to it. */
+/** "DROP" with "(default)" when Proxmox falls back to it. Plain: dropping incoming traffic is
+ *  the normal policy, not something to act on. */
 export function PolicyValue({ value, isDefault }: { value: string; isDefault: boolean }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <ActionBadge action={value} />
+      <span className="font-mono">{value}</span>
       {isDefault && <span className="text-13 text-fg-3">default</span>}
     </span>
   );

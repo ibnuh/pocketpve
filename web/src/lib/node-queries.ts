@@ -544,26 +544,30 @@ export function flattenLvm(tree: LvmNode | undefined): VolumeGroupInfo[] {
 // Services
 // ---------------------------------------------------------------------------------------
 
-export type ServiceLevel = "failed" | "down" | "running" | "off" | "absent";
+export type ServiceLevel = "failed" | "down" | "running" | "unused" | "off" | "absent";
 
-/** failed: systemd says so. down: enabled but not running (worth a look; `corosync` is
- *  normal on a single node). off: disabled and stopped. absent: unit not installed. */
-export function serviceLevel(s: NodeService): ServiceLevel {
+/** Only have work to do in a cluster: stopped on a standalone node is how it should be. */
+const CLUSTER_ONLY = new Set(["corosync", "pve-ha-crm", "pve-ha-lrm"]);
+
+/** failed: systemd says so. down: enabled but not running (worth a look). unused: the same
+ *  for a cluster service on a standalone node, which is normal. off: disabled and stopped. absent: unit not installed. */
+export function serviceLevel(s: NodeService, standalone = false): ServiceLevel {
   const unit = s["unit-state"] ?? "";
   const active = s["active-state"] ?? "";
   if (active === "failed" || s.state === "failed") return "failed";
   if (unit === "not-found") return "absent";
   if (s.state === "running" || active === "active") return "running";
-  if (unit === "enabled" || unit === "enabled-runtime") return "down";
+  if (unit === "enabled" || unit === "enabled-runtime") return standalone && CLUSTER_ONLY.has(s.service) ? "unused" : "down";
   return "off";
 }
 
-const SERVICE_ORDER: Record<ServiceLevel, number> = { failed: 0, down: 1, running: 2, off: 3, absent: 4 };
+// "unused" sorts with the running ones, by name: nothing to look at.
+const SERVICE_ORDER: Record<ServiceLevel, number> = { failed: 0, down: 1, running: 2, unused: 2, off: 3, absent: 4 };
 export const serviceName = (s: NodeService): string => s.name || s.service;
 
-export function sortServices(list: NodeService[]): NodeService[] {
+export function sortServices(list: NodeService[], standalone = false): NodeService[] {
   return [...list].sort(
-    (a, b) => SERVICE_ORDER[serviceLevel(a)] - SERVICE_ORDER[serviceLevel(b)] || serviceName(a).localeCompare(serviceName(b)),
+    (a, b) => SERVICE_ORDER[serviceLevel(a, standalone)] - SERVICE_ORDER[serviceLevel(b, standalone)] || serviceName(a).localeCompare(serviceName(b)),
   );
 }
 
