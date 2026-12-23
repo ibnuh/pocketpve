@@ -77,10 +77,13 @@ export function hostScoped(url: string): boolean {
 
 /** Above the server's own limit for one Proxmox read (15 s), so its answer arrives first. */
 export const GET_TIMEOUT_MS = 20_000;
-/** Reads the server builds from many Proxmox requests made one after another. */
+/** Reads the server builds from many Proxmox requests made one after another, and reads
+ *  inside a container, which can wait for a running check (210 s) and then take 60 s. */
 const SLOW_GETS: readonly [prefix: string, ms: number][] = [
   ["/api/backups", 120_000],
+  ["/api/backup-tests/", 120_000],
   ["/api/forecast/", 60_000],
+  ["/api/host/updates/", 300_000],
 ];
 const timeoutFor = (url: string) => SLOW_GETS.find(([prefix]) => url.startsWith(prefix))?.[1] ?? GET_TIMEOUT_MS;
 

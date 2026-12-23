@@ -90,18 +90,29 @@ describe("GET time limit", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("gives the slow reads longer, and takes an override", async () => {
+  it.each([
+    ["backups?days=2", 120_000],
+    ["backup-tests/plan?node=n&volid=v", 120_000],
+    ["forecast/storage", 60_000],
+    // The server itself waits up to 210 s for a check, then 60 s for the read.
+    ["host/updates/101", 300_000],
+  ])("gives the slow read %s longer", async (path, ms) => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", stalledFetch("nothing"));
-    let backups = "waiting";
-    void settle(app.get("backups?days=2")).then(() => (backups = "done"));
+    let state = "waiting";
+    void settle(app.get(path)).then(() => (state = "done"));
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    expect(state).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state).toBe("done");
+  });
+
+  it("takes an override", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", stalledFetch("nothing"));
     const short = settle(app.get("alerts", undefined, { timeoutMs: 1000 }));
     await vi.advanceTimersByTimeAsync(1000);
     expect(await short).toBeInstanceOf(ApiError);
-    await vi.advanceTimersByTimeAsync(GET_TIMEOUT_MS);
-    expect(backups).toBe("waiting");
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(backups).toBe("done");
   });
 
   it("leaves a caller's abort an AbortError", async () => {
