@@ -427,7 +427,7 @@ export function LogViewer({ log, running, filename = "task-log.txt" }: LogViewer
         className="sticky top-[calc(var(--spacing-header)+var(--sat))] z-20 border-b border-line bg-bg/90 backdrop-blur-md"
       >
         <div className="flex h-11 items-center gap-0.5 pl-gutter pr-1">
-          <h2 className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">
+          <h2 className="min-w-0 flex-1 truncate text-14 font-semibold text-fg">
             Log
             <span className="num ml-2 font-medium normal-case tracking-normal text-fg-3">
               {log.loading ? "loading…" : `${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`}

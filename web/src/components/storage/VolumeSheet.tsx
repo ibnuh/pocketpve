@@ -118,7 +118,7 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
       >
         <div className="px-gutter pb-3">
           <div className="rounded-control border border-line bg-surface-2 p-3">
-            <div className="mb-1 text-2xs font-medium uppercase tracking-[0.08em] text-fg-3">Volume ID</div>
+            <div className="mb-1 text-xs font-medium text-fg-3">Volume ID</div>
             <div tabIndex={-1} className="select-all break-all font-mono text-13 leading-snug">{v.volid}</div>
           </div>
           {(locked || v.verification?.state) && (

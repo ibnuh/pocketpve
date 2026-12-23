@@ -48,7 +48,7 @@ function Group({ title, children, action }: { title: string; children: ReactNode
   return (
     <section className="px-gutter pt-4">
       <div className="mb-2 flex min-h-6 items-center justify-between gap-3 px-1">
-        <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{title}</h3>
+        <h3 className="text-14 font-semibold text-fg">{title}</h3>
         {action}
       </div>
       {children}

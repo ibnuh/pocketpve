@@ -200,7 +200,7 @@ function SmartBody({ disk, smart }: { disk: Disk; smart: Smart }) {
       )}
       {!!smart.attributes?.length && (
         <>
-          <h3 className="px-gutter pt-4 pb-1 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">Attributes</h3>
+          <h3 className="px-gutter pt-4 pb-1 text-14 font-semibold text-fg">Attributes</h3>
           <div className="divide-y divide-line">
             {smart.attributes.map((a, i) => (
               <AttributeRow key={`${a.id ?? i}-${a.name ?? ""}`} a={a} />
@@ -210,7 +210,7 @@ function SmartBody({ disk, smart }: { disk: Disk; smart: Smart }) {
       )}
       {rows.length > 0 && (
         <>
-          <h3 className="px-gutter pt-4 pb-1 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">Health log</h3>
+          <h3 className="px-gutter pt-4 pb-1 text-14 font-semibold text-fg">Health log</h3>
           <dl className="divide-y divide-line">
             {rows.map((r, i) => (
               <div key={`${r.label}-${i}`} className="flex items-baseline justify-between gap-4 px-gutter py-2">

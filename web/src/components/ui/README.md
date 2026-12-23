@@ -21,6 +21,7 @@ palette and fails when the CSS is stale. Never hardcode a colour that a palette 
 | Spacing | `px-gutter` 16 (page side padding), `h-touch`/`size-touch` 44 (min touch target), `h-header` 52 (64 at `desk:`), `h-nav` 56, `pt-sat`/`pb-sab` safe areas |
 | Widths | `max-w-page` 720 (default column), `max-w-wide` 1120 (dashboards), `max-w-desk` 1400 (`desk:` only) |
 | Breakpoints | `wide:` >= 900 px (nav becomes a left rail, Home goes two columns); `desk:` >= 1200 px (see Desktop below). Both are in px and Tailwind's `sm:`/`md:` in rem, which it sorts apart: `sm:` beats `wide:`/`desk:` on the same property, so write `sm:max-desk:` |
+| Headings | sentence case, never upper case: `Section` title `text-14 font-semibold text-fg`; day and group heads inside a list `text-13 font-semibold text-fg-2`; labels in menus `text-xs font-medium text-fg-3` |
 | Type | body `text-15` rows, `text-13` secondary, `text-2xs` 11 px labels. Use the named sizes (`text-10`..`text-26`, `text-xs`..`text-2xl`), never `text-[Npx]`: they follow the user's text size (`--text-scale`); **every number gets `num`** (tabular figures); ids/IPs/versions use `font-mono` |
 | Motion | `animate-sheet-in`, `animate-pop-in`, `animate-fade-in`, `animate-shimmer`, `pressable` (press feedback). Reduced motion is handled globally. |
 | Chart | `--chart-1..4` CSS variables (blue, orange, aqua, yellow), assigned in fixed order; never use status colours for a series |
@@ -52,7 +53,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `ConfirmSheet` | `<ConfirmSheet open onClose onConfirm={() => runTask(…)} title="Delete snapshot?" subject={name} subjectDetail="CT 104 on proxmox" message="…" confirmLabel="Delete" typeToConfirm={name} blocked={mutationBlock(me, vmid)} />` |
 | `toast()` | `toast("Saved", { tone: "ok" })`, `toast("Failed", { tone: "error", detail })` from `lib/toast.ts` (`Toaster` is mounted once by the shell) |
 | `Skeleton` | `<Skeleton className="h-4 w-24" />`; `<SkeletonRows count={6} />` inside `<Card pad="none">` |
-| `EmptyState` | `<EmptyState icon={<Camera size={22}/>} title="No snapshots" description="…" action={<Button>Create</Button>} />` |
+| `EmptyState` | `<EmptyState icon={<Camera size={22}/>} title="No snapshots" description="…" action={<Button>Create</Button>} />`; `compact` is one quiet row, for a section that is normally empty |
 | `ErrorState` | `<ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />` (only when there is no data at all) |
 | `KeyValue` | `<Card pad="none"><KeyValue items={[{ label: "Kernel", value: k, mono: true, wrap: true }, cond && {...}]} /></Card>` |
 | `SearchInput` | `<SearchInput value={q} onChange={setQ} placeholder="Name, ID or tag" />`; "/" focuses it from anywhere on the page; a filter kept in `?q=` uses `const [q, setQ, flushQ] = useDebouncedUrlParam("q")` (`components/node/url.ts`) with `onBlur={flushQ}` and filters on `useDeferredValue(q)`: never write the URL per keystroke |

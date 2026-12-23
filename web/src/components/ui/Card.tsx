@@ -44,7 +44,7 @@ export function Card({ pad = "md", tone = "default", elevated, className, childr
 }
 
 export interface SectionProps {
-  /** Small caps heading above the content. */
+  /** Heading above the content, in sentence case. */
   title?: ReactNode;
   /** Right side of the heading row: a count, a link or a small control. */
   action?: ReactNode;
@@ -61,7 +61,7 @@ export function Section({ title, action, to, toLabel = "See all", className, chi
     <section className={cx("mb-5", className)}>
       {(title || action || to) && (
         <div className="mb-2 flex min-h-6 items-center justify-between gap-3 px-1">
-          <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{title}</h2>
+          <h2 className="text-14 font-semibold text-fg">{title}</h2>
           {action}
           {to && (
             <Link to={to} className="-my-3 inline-flex min-h-touch items-center text-13 font-medium text-accent">

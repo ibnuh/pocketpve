@@ -300,7 +300,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
         {hostFavs.length > 0 && (
           <div className="mt-3 border-t border-line pt-3">
             {!compact && (
-              <div className="mb-1 flex items-center gap-1.5 px-2.5 text-2xs font-semibold uppercase tracking-wide text-fg-3">
+              <div className="mb-1 flex items-center gap-1.5 px-2.5 text-xs font-medium text-fg-3">
                 <Star size={11} aria-hidden />
                 <span>Favourites</span>
               </div>

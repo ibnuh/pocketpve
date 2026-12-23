@@ -99,7 +99,7 @@ function KindIcon({ event }: { event: ActivityEvent }) {
 
 function GroupHeader({ children }: { children: string }) {
   return (
-    <h2 className="px-gutter pb-1.5 pt-4 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{children}</h2>
+    <h2 className="px-gutter pb-1.5 pt-4 text-13 font-semibold text-fg-2">{children}</h2>
   );
 }
 

@@ -73,7 +73,7 @@ function MiniMetric({ label, value, warnAt, critAt }: { label: string; value: nu
   return (
     <div className="w-[58px] sm:w-[68px]">
       <div className="flex items-baseline justify-between gap-1 leading-none">
-        <span className="text-10 font-medium uppercase tracking-[0.03em] text-fg-3">{label}</span>
+        <span className="text-10 font-medium text-fg-3">{label}</span>
         <span className="num text-11 font-medium text-fg">{formatPercent(value)}</span>
       </div>
       <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className="mt-1 w-full" />

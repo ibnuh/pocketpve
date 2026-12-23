@@ -13,7 +13,7 @@ function Gauge({ label, value, detail }: { label: string; value: number | undefi
   return (
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-1">
-        <span className="text-2xs font-medium uppercase tracking-[0.06em] text-fg-2">{label}</span>
+        <span className="text-xs text-fg-2">{label}</span>
         <span className="num text-13 font-semibold">{formatPercent(value, 0)}</span>
       </div>
       <Meter value={value} label={label} className="mt-1" />

@@ -48,7 +48,7 @@ export interface TabsProps<T extends string> {
 export function Tabs<T extends string>({ items, value, onChange, label, className }: TabsProps<T>) {
   const roving = useRoving(items, value, onChange);
   const listRef = useRef<HTMLDivElement>(null);
-  const prevValue = useRef(value);
+  const shownRef = useRef<string>(undefined);
   const [overflow, setOverflow] = useState({ left: false, right: false });
   const [indicator, setIndicator] = useState<{ left: number; width: number; animate: boolean }>();
   const activeIndex = items.findIndex((it) => it.value === value);
@@ -80,13 +80,15 @@ export function Tabs<T extends string>({ items, value, onChange, label, classNam
       });
     };
 
-    if (prevValue.current !== value) {
-      prevValue.current = value;
+    // Centre the selected tab when it changes, on arrival (a link to a late tab) and when a
+    // count arrives that shifts it; a strip the user scrolled is otherwise left alone.
+    const shown = `${value}|${itemsKey}`;
+    if (shownRef.current !== shown) {
+      const first = shownRef.current === undefined;
+      shownRef.current = shown;
       const btn = el.querySelectorAll<HTMLButtonElement>(":scope > button")[activeIndex];
       if (btn && el.scrollWidth > el.clientWidth) {
-        const outLeft = btn.offsetLeft < el.scrollLeft + 12;
-        const outRight = btn.offsetLeft + btn.offsetWidth > el.scrollLeft + el.clientWidth - 12;
-        if (outLeft || outRight) btn.scrollIntoView?.({ behavior: "smooth", block: "nearest", inline: "nearest" });
+        el.scrollTo?.({ left: btn.offsetLeft - (el.clientWidth - btn.offsetWidth) / 2, behavior: first ? "instant" : "smooth" });
       }
     }
 

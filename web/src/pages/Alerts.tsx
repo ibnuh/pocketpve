@@ -249,7 +249,7 @@ function Group({ id, title, count, hint, children }: { id: string; title: string
         aria-controls={bodyId}
         className="pressable -mt-2 mb-0.5 flex min-h-touch w-full items-center gap-2 rounded-control px-1 text-left"
       >
-        <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{title}</h2>
+        <h2 className="text-14 font-semibold text-fg">{title}</h2>
         <span className="num rounded-chip bg-surface-3 px-1.5 text-2xs font-semibold text-fg-2">{count}</span>
         {hint && <span className="num min-w-0 flex-1 truncate text-13 text-fg-3">{hint}</span>}
         <ChevronDown size={18} className={cx("ml-auto shrink-0 text-fg-3 transition-transform duration-150", collapsed && "-rotate-90")} aria-hidden />

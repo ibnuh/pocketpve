@@ -523,7 +523,7 @@ function QuickSwitcherDialog({
         <div id={`${id}-list`} role="listbox" aria-label="Results">
           {groups.map(([group, members]) => (
             <div key={group} role="group" aria-labelledby={`${id}-group-${group}`}>
-              <div id={`${id}-group-${group}`} role="presentation" className="px-2.5 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wide text-fg-3">
+              <div id={`${id}-group-${group}`} role="presentation" className="px-2.5 pb-1 pt-2 text-xs font-medium text-fg-3">
                 {group === "guest" && start ? (start.guests === "favourites" ? "Favourites" : "Running") : GROUP_LABEL[group]}
               </div>
               {members.map(row)}

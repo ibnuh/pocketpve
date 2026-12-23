@@ -30,7 +30,7 @@ function dayKey(epochSeconds: number | undefined): string {
 
 function GroupHeader({ children, count, live }: { children: string; count?: number; live?: boolean }) {
   return (
-    <h2 className="flex items-center gap-2 px-gutter pb-1.5 pt-4 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">
+    <h2 className="flex items-center gap-2 px-gutter pb-1.5 pt-4 text-13 font-semibold text-fg-2">
       {live && (
         <span className="relative flex size-2" aria-hidden>
           <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
