@@ -1,6 +1,8 @@
 # Publishes the static landing site in site/ to GitHub Pages.
 #
 # Enable it once under Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# Skipped while the repository is private: a Pages site is public even then, and Pages may not
+# be available at all. CI builds the demo on every push either way.
 #
 # The landing pages are static, but the in-browser demo under site/demo/ is built from the
 # app (pnpm build:demo, see vite.config.ts) before site/ is uploaded, minus site/scripts
@@ -33,6 +35,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
