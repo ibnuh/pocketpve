@@ -622,7 +622,8 @@ const SCENARIOS = [
         state.fw.burst(50);
       });
       const domRows = await page.evaluate(() => document.querySelectorAll("main .pressable").length);
-      report("fw-log-burst", w, [`LogRow renders x${w.byName.LogRow ?? 0}; DOM rows ~${domRows}; log holds ${state.fw.length} lines`]);
+      const loading = await page.evaluate(() => window.__PP_OBS__.clsEvents.filter((e) => e.v > 0.001).map((e) => `${e.v.toFixed(3)} ${JSON.stringify(e.sources)}`));
+      report("fw-log-burst", w, [`LogRow renders x${w.byName.LogRow ?? 0}; DOM rows ~${domRows}; log holds ${state.fw.length} lines`, `shifts since load: ${loading.join(" | ") || "none"}`]);
       return w;
     },
   },
@@ -761,6 +762,23 @@ const SCENARIOS = [
         }
       });
       report("scroll-fw-600", w, [`LogRow renders x${w.byName.LogRow ?? 0} (scroll should render 0); rows in DOM ${await page.evaluate(() => document.querySelectorAll("main .pressable").length)}`]);
+      return w;
+    },
+  },
+  {
+    name: "guests-open-300",
+    desc: "tapping Guests with 300 rows from Home: the cost of mounting the long list",
+    async run({ page, cdp, state }) {
+      state.guests = fx.manyGuests(300);
+      await page.goto(`${BASE}/`);
+      await page.getByRole("heading", { name: "Top consumers" }).waitFor({ timeout: 15_000 });
+      await settle(page, 2500);
+      const w = await window(page, cdp, 0, async () => {
+        await page.getByRole("link", { name: "Guests", exact: true }).first().click();
+        await page.getByRole("button", { name: /^Actions for / }).first().waitFor({ timeout: 15_000 });
+        await settle(page, 1500);
+      });
+      report("guests-open-300", w);
       return w;
     },
   },
