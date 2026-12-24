@@ -1,16 +1,23 @@
-/** Loading ahead of need: the first screen's data at startup, and a screen's code on the
- *  press that precedes the tap. */
+/** Loading ahead of need: the first screen's data at startup, and a screen's code and data on
+ *  the press that precedes the tap. */
 import { isCancelledError } from "@tanstack/react-query";
 import type { QueryClient, QueryFunctionContext, QueryKey } from "@tanstack/react-query";
 import type { ComponentType } from "react";
-import { matchRoutes } from "react-router";
+import { matchRoutes, parsePath } from "react-router";
 import type { RouteObject } from "react-router";
+import type { PageReads } from "./ahead.ts";
 import { overviewQuery } from "./overview.ts";
+import { onTapStart } from "./press.ts";
 import { hostsHint, queryClient, resourcesQuery } from "./queries.ts";
 
 /** The app path in the address bar (the demo keeps it in the hash). */
 function appPath(url: { pathname: string; hash: string }, hashRouter: boolean): string {
   return (hashRouter ? url.hash.slice(1).split(/[?#]/)[0] : url.pathname) || "/";
+}
+
+/** The query of an app address, with its "?", or "". */
+function appSearch(url: { search: string; hash: string }, hashRouter: boolean): string {
+  return hashRouter ? (/\?[^#]*/.exec(url.hash)?.[0] ?? "") : url.search;
 }
 
 /**
@@ -33,20 +40,25 @@ export function startEarlyData(client: QueryClient = queryClient, path?: string)
   });
 }
 
-export type PageLoader = () => Promise<{ default: ComponentType }>;
+/** A module of pages/: the screen, and optionally what it asks for first (lib/ahead.ts). */
+export interface PageModule {
+  default: ComponentType;
+  reads?: PageReads;
+}
+export type PageLoader = () => Promise<PageModule>;
 
-/** The import behind `path` in a route table whose routes carry it as `handle`. None for the
- *  console (its terminal code is large) and for unknown paths. */
-export function loaderFor(routes: RouteObject[], path: string): PageLoader | undefined {
-  const route = matchRoutes(routes, path)?.at(-1)?.route;
-  if (!route || route.path === "*" || route.path?.startsWith("console")) return undefined;
-  return route.handle as PageLoader | undefined;
+/** The page at an app address, in a route table whose routes carry its import as `handle`. None
+ *  for the console (its terminal code is large) and for unknown paths. */
+export function pageAt(routes: RouteObject[], href: string): ({ load: PageLoader } & Parameters<PageReads>[0]) | undefined {
+  const match = matchRoutes(routes, href)?.at(-1);
+  if (!match || match.route.path === "*" || match.route.path?.startsWith("console")) return undefined;
+  return { load: match.route.handle as PageLoader, params: match.params, search: new URLSearchParams(parsePath(href).search) };
 }
 
 type Press = Pick<PointerEvent, "button" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
 
-/** The app path a plain press on this link would navigate to in this tab, or null. */
-export function linkPath(
+/** The app address (path and query) a plain press on this link would open in this tab, or null. */
+export function linkHref(
   press: Press,
   link: { href: string; target: string },
   here: { origin: string; pathname: string },
@@ -63,19 +75,22 @@ export function linkPath(
   if (url.origin !== here.origin) return null;
   // With the hash router only a change of hash stays inside the app.
   if (hashRouter && (url.pathname !== here.pathname || !url.hash.startsWith("#/"))) return null;
-  return appPath(url, hashRouter);
+  return appPath(url, hashRouter) + appSearch(url, hashRouter);
 }
 
-/** Calls `preload` as soon as a finger or button goes down on an in-app link. */
-export function preloadOnPointerDown(preload: (path: string) => void): void {
+/** On an in-app link, calls `code` as soon as a finger or button goes down, and `data` once the
+ *  press can be a tap: a finger that starts to scroll must not cause requests. */
+export function preloadOnPointerDown(code: (href: string) => void, data: (href: string) => void): void {
   document.addEventListener(
     "pointerdown",
     (event) => {
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
       // An SVG link's href is not a string.
       if (!link || typeof link.href !== "string") return;
-      const path = linkPath(event, link, window.location, !!import.meta.env.VITE_DEMO);
-      if (path) preload(path);
+      const href = linkHref(event, link, window.location, !!import.meta.env.VITE_DEMO);
+      if (!href) return;
+      code(href);
+      onTapStart(event, () => data(href));
     },
     { capture: true, passive: true },
   );

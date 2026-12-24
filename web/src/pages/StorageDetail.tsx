@@ -9,14 +9,15 @@ import { ContentTags, StorageState } from "../components/storage/StorageBits.tsx
 import { DownloadUrlSheet } from "../components/storage/DownloadUrlSheet.tsx";
 import { StorageBackups } from "../components/backup/StorageBackups.tsx";
 import { downloadContents } from "../lib/downloads.ts";
-import { findForecast, forecastLevel, forecastSentence, usageChart, useStorageForecasts } from "../lib/forecast.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { findForecast, forecastLevel, forecastQuery, forecastSentence, usageChart, useStorageForecasts } from "../lib/forecast.ts";
 import type { StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
-import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
+import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
 import type { RrdTimeframe } from "../lib/queries.ts";
 import { downsample } from "../lib/node-queries.ts";
 import type { RrdRow } from "../lib/node-queries.ts";
-import { useNodeStorages, useStorageRrd } from "../lib/storage-queries.ts";
+import { storageReads, useNodeStorages, useStorageRrd } from "../lib/storage-queries.ts";
 import {
   BottomSheet,
   Button,
@@ -102,6 +103,11 @@ function UsageHistory({ node, storage, forecast }: { node: string; storage: stri
   );
 }
 
+export const reads: PageReads = ({ params }) => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node, params.storage), forecastQuery] : [];
+};
+
 export default function StorageDetail() {
   const { storage = "" } = useParams();
   const navigate = useNavigate();
@@ -152,6 +158,9 @@ export default function StorageDetail() {
         ) : (
           <Skeleton className="mb-5 h-[118px] rounded-card" />
         )
+      ) : !st && list.isPlaceholderData ? (
+        // The shared poll leaves out disabled storages: only the full list can say it is not there.
+        <Skeleton className="mb-5 h-[118px] rounded-card" />
       ) : !st ? (
         <EmptyState
           icon={<HardDrive size={22} aria-hidden />}
@@ -190,7 +199,7 @@ export default function StorageDetail() {
             </Section>
             {node && (
               <>
-                <StorageBackups storage={storage} content={st.content} />
+                <StorageBackups storage={storage} type={st.type} content={st.content} />
                 {!offline && (
                   <Section title="Forecast">
                     <ForecastCard f={forecast} loading={forecasts.isPending} />

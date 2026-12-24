@@ -43,6 +43,8 @@ import {
   MeterRow,
   Section,
   Skeleton,
+  SkeletonKeyValue,
+  SkeletonMeters,
   SkeletonRows,
   StatusBadge,
 } from "../ui/index.ts";
@@ -66,11 +68,13 @@ function Live({ node }: { node: string }) {
           {status.isError ? (
             <ErrorState error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
           ) : (
-            <div className="space-y-5 p-4">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
+            <>
+              <SkeletonMeters count={4} />
+              {/* The load average. */}
+              <div className="flex h-[62px] items-center justify-center border-t border-line">
+                <Skeleton className="h-4 w-40" />
+              </div>
+            </>
           )}
         </Card>
       </Section>
@@ -432,7 +436,7 @@ function System({ node }: { node: string }) {
     <Section title="System">
       <Card pad="none">
         {!s ? (
-          <SkeletonRows count={5} />
+          <SkeletonKeyValue count={7} />
         ) : (
           <KeyValue
             items={[

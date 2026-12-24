@@ -22,11 +22,12 @@ import type { Bios, OsType } from "../components/guest/create.ts";
 import { formatMiB } from "../components/guest/resources.ts";
 import { Notice } from "../components/guest/shared.tsx";
 import { pve, pvePath } from "../lib/api.ts";
-import { useContentOnStorages } from "../lib/download-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { formatBytes } from "../lib/format.ts";
-import { useNetwork } from "../lib/node-queries.ts";
-import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
-import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { networkQuery, useNetwork } from "../lib/node-queries.ts";
+import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
+import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import { ErrorState, Page, Segmented, Select, Switch, TextField } from "../components/ui/index.ts";
 
 const NO_ISO = "";
@@ -45,6 +46,11 @@ const VM_PRESETS: readonly VmPreset[] = [
   { id: "docker-app", title: "Docker / App", spec: "4 cores · 8 GiB · 64 GiB", note: "UEFI", cores: 4, memory: 8192, diskGiB: 64, ostype: "l26", bios: "ovmf" },
   { id: "windows-11", title: "Windows 11", spec: "4 cores · 8 GiB · 64 GiB", note: "UEFI + TPM", cores: 4, memory: 8192, diskGiB: 64, ostype: "win11", bios: "ovmf" },
 ];
+
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), networkQuery(node), ...libraryReads(node, "iso")] : [];
+};
 
 /**
  * New virtual machine: one scrolling form in sections with PVE's wizard defaults (q35,
@@ -252,7 +258,7 @@ export default function NewVm() {
           sizeGiB={diskGiB}
           onSize={setDiskGiB}
           storageError={attempted ? errors.storage : undefined}
-          emptyHint={`No storage on ${node ?? "this node"} holds VM disks.`}
+          emptyHint={storagesQ.data ? `No storage on ${node ?? "this node"} holds VM disks.` : "Reading the storages…"}
           extraGiB={bios === "ovmf" ? 1 : 0}
         />
       </FormSection>

@@ -17,11 +17,15 @@ import { haTone, nodeQuery } from "../lib/cluster.ts";
 import { useIsCluster, useLocalNode } from "../lib/cluster-queries.ts";
 import { cx } from "../lib/cx.ts";
 import { formatUptime } from "../lib/format.ts";
-import { useGuestSnapshots, useGuestStatus } from "../lib/guest-queries.ts";
+import type { PageReads, Reads } from "../lib/ahead.ts";
+import { readNow } from "../lib/ahead.ts";
+import { firewallReads } from "../lib/firewall-queries.ts";
+import { guestReads, useGuestSnapshots, useGuestStatus } from "../lib/guest-queries.ts";
 import type { GuestRef } from "../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning, parseTags } from "../lib/guests.ts";
-import type { GuestResource, GuestType } from "../lib/pve-types.ts";
-import { mutationBlock, useGuest, useGuests, useSession } from "../lib/queries.ts";
+import { isGuest } from "../lib/pve-types.ts";
+import type { ClusterResource, GuestResource, GuestType } from "../lib/pve-types.ts";
+import { mutationBlock, qk, queryClient, useGuest, useGuests, useSession } from "../lib/queries.ts";
 import type { RrdTimeframe } from "../lib/queries.ts";
 import { Button, Card, EmptyState, ErrorState, IconButton, Page, Skeleton, SkeletonRows, StatusBadge, StatusDot, Tabs, TagList } from "../components/ui/index.ts";
 import { useTagStyle } from "../lib/tag-colors.ts";
@@ -40,6 +44,16 @@ const isTab = (v: string | null): v is Tab => TABS.some((t) => t.value === v);
 const isTimeframe = (v: string | null): v is RrdTimeframe => TIMEFRAMES.some((t) => t.value === v);
 const isGuestType = (v: string | undefined): v is GuestType => v === "qemu" || v === "lxc";
 
+const tabReads = (g: GuestResource, tab: string): Reads => {
+  const gref: GuestRef = { node: g.node, type: g.type, vmid: g.vmid };
+  return [...guestReads(gref, tab, isRunning(g)), ...(tab === "firewall" ? firewallReads({ kind: "guest", g: gref }) : [])];
+};
+
+export const reads: PageReads = ({ params, search }) => {
+  const g = queryClient.getQueryData<ClusterResource[]>(qk.resources)?.find((r) => isGuest(r) && r.type === params.type && String(r.vmid) === params.vmid);
+  return g && isGuest(g) ? tabReads(g, search.get("tab") ?? "summary") : [];
+};
+
 const CHIP =
   "pressable relative inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 font-mono text-xs text-fg-2 hover:border-line-strong hover:text-fg before:absolute before:-inset-y-2.5 before:inset-x-0";
 
@@ -50,9 +64,12 @@ function MetadataBar({ g, gref }: { g: GuestResource; gref: GuestRef }) {
   const cluster = useIsCluster();
   const tags = parseTags(g.tags);
   const tagStyle = useTagStyle();
-  const { wantIps, ifQ } = useGuestAddresses(g, gref);
+  const { paused, wantIps, ifQ, pending } = useGuestAddresses(g, gref);
   const address = wantIps ? mainAddress(normaliseInterfaces(ifQ.data)) : undefined;
-  if (!address && !cluster && !g.template && !g.lock && !g.hastate && tags.length === 0) return null;
+  // A running guest always has something here, so that the address does not push the page down
+  // when it arrives.
+  const up = isRunning(g) && !paused;
+  if (!up && !cluster && !g.template && !g.lock && !g.hastate && tags.length === 0) return null;
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1.5">
       {address && (
@@ -61,6 +78,13 @@ function MetadataBar({ g, gref }: { g: GuestResource; gref: GuestRef }) {
           <Copy size={12} className="shrink-0 text-fg-3" aria-hidden />
         </button>
       )}
+      {up &&
+        !address &&
+        (pending ? (
+          <Skeleton className="h-6 w-32 rounded-full" />
+        ) : (
+          <span className="inline-flex h-6 items-center px-1 text-xs text-fg-3">{ifQ.data !== undefined ? "No IP address" : "IP address unknown"}</span>
+        ))}
       {cluster && (
         <Link to={`/node${nodeQuery(g.node, local)}`} className={CHIP}>
           <Server size={12} className="shrink-0 text-fg-3" aria-hidden />
@@ -96,10 +120,10 @@ function GuestDetailSkeleton() {
         </div>
         <div className="space-y-5 desk:order-1">
           <div className="grid grid-cols-2 gap-2.5">
-            <Skeleton className="h-[116px] rounded-card" />
-            <Skeleton className="h-[116px] rounded-card" />
-            <Skeleton className="h-[116px] rounded-card" />
-            <Skeleton className="h-[116px] rounded-card" />
+            <Skeleton className="h-[130px] rounded-card" />
+            <Skeleton className="h-[130px] rounded-card" />
+            <Skeleton className="h-[114px] rounded-card" />
+            <Skeleton className="h-[114px] rounded-card" />
           </div>
           <Card pad="none">
             <SkeletonRows count={4} />
@@ -193,6 +217,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
           items={TABS.map((t) => (t.value === "snapshots" && snapCount ? { ...t, count: snapCount } : t))}
           value={tab}
           onChange={setTab}
+          onPress={(t) => readNow(tabReads(g, t))}
         />
       }
     >

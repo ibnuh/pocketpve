@@ -1,7 +1,7 @@
 /** "Test this backup" (`/api/backup-tests`, docs/app-api.md#backup-tests): the queries and
  *  what a test and its result say in words. */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import type { TestPlan, PublicRun } from "../../../server/src/restore-test-service.ts";
 import type { TestEnd, TestResult } from "../../../server/src/restore-test.ts";
 import { app } from "./api.ts";
@@ -22,11 +22,15 @@ export interface TestStatus {
 
 export const backupTestsKey = ["host", "backup-tests"] as const;
 
+export const backupTestsQuery = {
+  queryKey: backupTestsKey,
+  queryFn: ({ signal }: QueryFunctionContext) => app.get<TestStatus>("backup-tests", signal),
+};
+
 export function useBackupTests(): UseQueryResult<TestStatus> {
   const me = useSession();
   return useQuery({
-    queryKey: backupTestsKey,
-    queryFn: ({ signal }) => app.get<TestStatus>("backup-tests", signal),
+    ...backupTestsQuery,
     enabled: !!me,
     staleTime: 10_000,
     refetchInterval: (q) => (q.state.data?.active ? 2000 : 60_000),

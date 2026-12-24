@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLockedHandler, setUnauthorizedHandler } from "./api.ts";
-import { linkPath, loaderFor, startEarlyData } from "./early.ts";
+import { linkHref, pageAt, startEarlyData } from "./early.ts";
 import { getHostId, setHostId } from "./host.ts";
 import { overviewKey, overviewQuery } from "./overview.ts";
 import { clearSession, hostsHint, prefetchMe, qk, resourcesQuery } from "./queries.ts";
@@ -162,20 +162,21 @@ describe("preload matching", () => {
   const link = (href: string, target = "") => ({ href, target });
 
   it("takes a plain press on an in-app link", () => {
-    expect(linkPath(press, link("https://app.test/guests/qemu/1?host=b"), here, false)).toBe("/guests/qemu/1");
-    expect(linkPath(press, link("https://app.test/demo/#/guests?x=1"), { ...here, pathname: "/demo/" }, true)).toBe("/guests");
+    expect(linkHref(press, link("https://app.test/guests/qemu/1?host=b"), here, false)).toBe("/guests/qemu/1?host=b");
+    expect(linkHref(press, link("https://app.test/demo/#/guests?x=1"), { ...here, pathname: "/demo/" }, true)).toBe("/guests?x=1");
+    expect(linkHref(press, link("https://app.test/tasks?f=errors#top"), here, false)).toBe("/tasks?f=errors");
   });
 
   it("ignores everything that leaves this tab or the app", () => {
-    expect(linkPath({ ...press, button: 2 }, link("https://app.test/guests"), here, false)).toBeNull();
+    expect(linkHref({ ...press, button: 2 }, link("https://app.test/guests"), here, false)).toBeNull();
     for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"] as const)
-      expect(linkPath({ ...press, [key]: true }, link("https://app.test/guests"), here, false)).toBeNull();
-    expect(linkPath(press, link("https://app.test/guests", "_blank"), here, false)).toBeNull();
-    expect(linkPath(press, link("https://pve.test:8006/guests"), here, false)).toBeNull();
-    expect(linkPath(press, link("https://app.test/other/#/guests"), here, true)).toBeNull();
+      expect(linkHref({ ...press, [key]: true }, link("https://app.test/guests"), here, false)).toBeNull();
+    expect(linkHref(press, link("https://app.test/guests", "_blank"), here, false)).toBeNull();
+    expect(linkHref(press, link("https://pve.test:8006/guests"), here, false)).toBeNull();
+    expect(linkHref(press, link("https://app.test/other/#/guests"), here, true)).toBeNull();
   });
 
-  it("finds the page's import, never the console's", () => {
+  it("finds the page's import and address, never the console's", () => {
     const load = async () => ({ default: () => null });
     const routes = [
       {
@@ -184,9 +185,11 @@ describe("preload matching", () => {
         ),
       },
     ];
-    expect(loaderFor(routes, "/")).toBe(load);
-    expect(loaderFor(routes, "/guests/lxc/200")).toBe(load);
-    expect(loaderFor(routes, "/console/qemu/100")).toBeUndefined();
-    expect(loaderFor(routes, "/nowhere")).toBeUndefined();
+    expect(pageAt(routes, "/")?.load).toBe(load);
+    const guest = pageAt(routes, "/guests/lxc/200?tab=config");
+    expect(guest).toMatchObject({ load, params: { type: "lxc", vmid: "200" } });
+    expect(guest?.search.get("tab")).toBe("config");
+    expect(pageAt(routes, "/console/qemu/100")).toBeUndefined();
+    expect(pageAt(routes, "/nowhere")).toBeUndefined();
   });
 });

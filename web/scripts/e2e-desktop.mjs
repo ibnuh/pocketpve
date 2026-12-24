@@ -391,7 +391,7 @@ async function screens(width) {
       // screen up while the next one's chunk arrives, and it would be measured instead.
       await page.goto(`${BASE}?n=${i}#${route}`);
       await page.getByRole("heading", { level: 1 }).first().waitFor();
-      await page.waitForFunction(() => !document.querySelector(".animate-shimmer"));
+      await page.waitForFunction(() => !document.querySelector(".animate-skeleton"));
       const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       if (over > 0) {
         wide.push(`${route} by ${over}px`);

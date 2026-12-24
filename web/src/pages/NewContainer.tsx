@@ -37,11 +37,12 @@ import type { Ip4Mode, Ip6Mode, NetForm } from "../components/guest/create.ts";
 import { formatMiB } from "../components/guest/resources.ts";
 import { Notice } from "../components/guest/shared.tsx";
 import { pve, pvePath } from "../lib/api.ts";
-import { useContentOnStorages } from "../lib/download-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { formatBytes } from "../lib/format.ts";
-import { useNetwork } from "../lib/node-queries.ts";
-import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
-import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { networkQuery, useNetwork } from "../lib/node-queries.ts";
+import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
+import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import { Button, EmptyState, ErrorState, IconButton, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
 
 interface CtPreset extends CreatePreset {
@@ -56,6 +57,11 @@ const CT_PRESETS: readonly CtPreset[] = [
   { id: "service", title: "Service", spec: "2 cores · 2 GiB · 16 GiB", note: "512 MiB swap", cores: 2, memory: 2048, swap: 512, diskGiB: 16 },
   { id: "app-heavy", title: "App / Heavy", spec: "4 cores · 4 GiB · 32 GiB", note: "1 GiB swap", cores: 4, memory: 4096, swap: 1024, diskGiB: 32 },
 ];
+
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), networkQuery(node), ...libraryReads(node, "vztmpl")] : [];
+};
 
 /**
  * New container: one scrolling form in sections (template, identity, access, resources,
@@ -320,7 +326,7 @@ export default function NewContainer() {
           sizeGiB={diskGiB}
           onSize={setDiskGiB}
           storageError={attempted ? errors.storage : undefined}
-          emptyHint={`No storage on ${node ?? "this node"} holds container volumes.`}
+          emptyHint={storagesQ.data ? `No storage on ${node ?? "this node"} holds container volumes.` : "Reading the storages…"}
         />
       </FormSection>
 

@@ -8,6 +8,7 @@ import { registerServiceWorker } from "./lib/sw.ts";
 import { listenForNotificationClicks } from "./lib/alerts.ts";
 import "./lib/theme.ts";
 import { preloadPage, router } from "./router.tsx";
+import { keepScreensReady, readNow } from "./lib/ahead.ts";
 import { preloadOnPointerDown, startEarlyData } from "./lib/early.ts";
 import { preloadTimeChart } from "./components/ui/TimeChart.tsx";
 import "./styles.css";
@@ -36,26 +37,9 @@ const whenIdle = (fn: () => void) => ("requestIdleCallback" in window ? window.r
 // TimeChartImpl.tsx (uPlot) is a separate chunk.
 window.addEventListener("load", () => whenIdle(() => void preloadTimeChart()), { once: true });
 
-/** Runs `fn` once data is on screen and no request has moved for a moment. The `load` event is
- *  too early for more code: over HTTP/1.1 it would take the connections the data needs. */
-function afterFirstData(fn: () => void): void {
-  const cache = queryClient.getQueryCache();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stop = cache.subscribe(() => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (queryClient.isFetching() || !cache.getAll().some((q) => q.queryKey[0] !== "me" && q.state.data !== undefined)) return;
-      stop();
-      whenIdle(fn);
-    }, 500);
-  });
-}
-
-// The two screens most often opened from Home, unless the user asked to save data.
-afterFirstData(() => {
-  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
-  preloadPage("/guests");
-  preloadPage("/guests/qemu/0");
-});
-preloadOnPointerDown(preloadPage);
+keepScreensReady(preloadPage);
+preloadOnPointerDown(
+  (href) => void preloadPage(href, () => {}),
+  (href) => void preloadPage(href, readNow),
+);
 listenForNotificationClicks((url) => void router.navigate(url));

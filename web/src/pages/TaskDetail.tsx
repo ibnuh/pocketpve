@@ -9,8 +9,11 @@ import { formatDateTime, formatDuration } from "../lib/format.ts";
 import { useNow } from "../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
 import { taskInfo, taskOutcome } from "../lib/task-names.ts";
-import { useTaskEndTime, useTaskLog, useTaskStatus } from "../lib/task-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { taskReads, useTaskEndTime, useTaskLog, useTaskStatus } from "../lib/task-queries.ts";
 import { parseUpid, runTask } from "../lib/tasks.ts";
+
+export const reads: PageReads = ({ params }) => taskReads(params.upid ?? "");
 
 export default function TaskDetail() {
   const { upid = "" } = useParams();

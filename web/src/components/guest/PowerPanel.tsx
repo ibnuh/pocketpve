@@ -8,7 +8,7 @@ import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from 
 import type { PowerAction } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
-import { runTask } from "../../lib/tasks.ts";
+import { runTask, useStarting } from "../../lib/tasks.ts";
 import { BottomSheet, Button, ConfirmSheet, SheetAction } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
 
@@ -93,6 +93,7 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
   const kind = GUEST_KIND[g.type];
   const idLabel = `${kind.short} ${g.vmid}`;
   const running = isRunning(g) || paused;
+  const starting = useStarting(g.vmid);
   const off = !!block;
   // READ_ONLY refuses consoles too (protected guests still get one).
   const consoleBlock = mutationBlock(useSession(), g.vmid, "console");
@@ -160,8 +161,8 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
       {block && <Notice tone="blocked">{block}</Notice>}
       {!running ? (
         <>
-          <Button variant="primary" size="lg" full disabled={off} icon={ACTIONS.start.icon} onClick={() => ask("start")}>
-            Start
+          <Button variant="primary" size="lg" full disabled={off} loading={starting} icon={ACTIONS.start.icon} onClick={() => ask("start")}>
+            {starting ? "Starting…" : "Start"}
           </Button>
           {console_}
         </>

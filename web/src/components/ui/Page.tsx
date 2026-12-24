@@ -69,7 +69,7 @@ export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, t
             <h1 className="truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
             {(section || subtitle) && (
               <div className={cx("mt-0.5 flex min-w-0 items-center text-xs leading-tight text-fg-2", section === pathname ? "gap-1.5" : "gap-1")}>
-                {section && <HostScope menu={pathname === section} />}
+                {section && <HostScope menu={pathname === section} more={!!subtitle} />}
                 {subtitle && <div className="min-w-0 truncate">{subtitle}</div>}
               </div>
             )}

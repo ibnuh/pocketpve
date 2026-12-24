@@ -11,9 +11,12 @@ import { OverviewTab } from "../components/node/OverviewTab.tsx";
 import { ServicesTab } from "../components/node/ServicesTab.tsx";
 import { UpdatesTab } from "../components/node/UpdatesTab.tsx";
 import { useUrlParam } from "../components/node/url.ts";
-import { useAptUpdates } from "../lib/node-queries.ts";
+import { readNow } from "../lib/ahead.ts";
+import type { PageReads, Reads } from "../lib/ahead.ts";
+import { firewallReads } from "../lib/firewall-queries.ts";
+import { nodeReads, useAptUpdates } from "../lib/node-queries.ts";
 import { useSelectedNode } from "../lib/cluster-queries.ts";
-import { nodeHeadline, useNodeStatus, useResources } from "../lib/queries.ts";
+import { currentSession, nodeHeadline, selectedNodeName, useNodeStatus, useResources } from "../lib/queries.ts";
 import { Card, ErrorState, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
 import type { TabItem } from "../components/ui/index.ts";
 
@@ -32,6 +35,14 @@ const LABEL: Record<Tab, string> = {
 };
 /** Query parameters that belong to one tab and must not leak into the next. */
 const TAB_PARAMS = ["tf", "q", "service", "wrap", "follow"];
+
+const tabReads = (node: string, tab: string): Reads =>
+  tab === "firewall" ? firewallReads({ kind: "node", node }) : nodeReads(node, tab, !!currentSession()?.features.sensors);
+
+export const reads: PageReads = ({ search }) => {
+  const node = search.get("node") || selectedNodeName();
+  return node ? tabReads(node, search.get("tab") ?? "overview") : [];
+};
 
 /** Only while no node is known yet: the shared resources poll's loading/error state. */
 function NoNodeYet() {
@@ -172,7 +183,7 @@ export default function NodePage() {
       toolbar={
         <>
           <NodePicker nodes={nodes} value={node} local={local} onChange={pickNode} />
-          <Tabs label="Node sections" items={items} value={shownTab} onChange={setTab} />
+          <Tabs label="Node sections" items={items} value={shownTab} onChange={setTab} onPress={(t) => node && readNow(tabReads(node, t))} />
           <div ref={setSlot} />
         </>
       }

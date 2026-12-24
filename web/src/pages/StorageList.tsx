@@ -3,10 +3,11 @@ import { Link } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { ContentTags, StorageState } from "../components/storage/StorageBits.tsx";
 import { FullHint } from "../components/storage/FullHint.tsx";
-import { findForecast, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { findForecast, forecastQuery, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
-import { useNodeName, useStorages } from "../lib/queries.ts";
-import { storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
+import { selectedNodeName, useNodeName, useStorages } from "../lib/queries.ts";
+import { storageReads, storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
 import type { NodeStorage } from "../lib/storage-queries.ts";
 import { Card, EmptyState, ErrorState, Freshness, ListRow, Meter, MeterRow, Page, Section, Skeleton } from "../components/ui/index.ts";
 
@@ -49,28 +50,18 @@ function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForec
   );
 }
 
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), forecastQuery] : [];
+};
+
 export default function StorageList() {
   const node = useNodeName();
   const q = useNodeStorages(node);
   const forecasts = useStorageForecasts().data;
-  // The shared poll already knows the storages: show them while the detailed list loads. In a
-  // cluster it has those of every node.
-  const shared = useStorages().data?.filter((s) => s.node === node);
-  const list: NodeStorage[] | undefined =
-    q.data ??
-    shared?.map((s) => {
-      const st: NodeStorage = { storage: s.storage };
-      if (s.plugintype) st.type = s.plugintype;
-      if (s.content) st.content = s.content;
-      if (s.disk !== undefined) st.used = s.disk;
-      if (s.maxdisk !== undefined) {
-        st.total = s.maxdisk;
-        st.avail = Math.max(0, s.maxdisk - (s.disk ?? 0));
-      }
-      if (s.shared !== undefined) st.shared = s.shared;
-      st.active = s.status === undefined || s.status === "available" ? 1 : 0;
-      return st;
-    });
+  // While the list loads, the shared poll stands in for it (storagesSoFar): follow it.
+  useStorages();
+  const list = q.data;
 
   const totals = list ? storageTotals(list) : undefined;
   const used = totals ? ratio(totals.used, totals.total) : undefined;

@@ -8,7 +8,7 @@ import type { FwLogLine } from "../../lib/firewall-log.ts";
 import { pvePath } from "../../lib/api.ts";
 import { GUEST_KIND, guestName } from "../../lib/guests.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
-import { Card, EmptyState, ErrorState, Freshness, KeyValue, Section, Segmented, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { After, Card, EmptyState, ErrorState, Freshness, KeyValue, Section, Segmented, SkeletonKeyValue, SkeletonRows } from "../ui/index.ts";
 import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
 import type { BlockTarget } from "../firewall/BlockIpSheet.tsx";
 import { FirewallLog } from "../firewall/FirewallLog.tsx";
@@ -97,7 +97,9 @@ function NodeRules({ node }: { node: string }) {
           cluster.isError ? (
             <ErrorState error={cluster.error} onRetry={() => void cluster.refetch()} retrying={cluster.isFetching} />
           ) : (
-            <Skeleton className="h-36 rounded-card" />
+            <Card pad="none">
+              <SkeletonKeyValue count={4} />
+            </Card>
           )
         ) : (
           <Card pad="none">
@@ -123,7 +125,9 @@ function NodeRules({ node }: { node: string }) {
           options.isError ? (
             <ErrorState error={options.error} onRetry={() => void options.refetch()} retrying={options.isFetching} />
           ) : (
-            <Skeleton className="h-14 rounded-card" />
+            <Card pad="none">
+              <SkeletonKeyValue count={2} />
+            </Card>
           )
         ) : (
           <Card pad="none">
@@ -153,15 +157,17 @@ function NodeRules({ node }: { node: string }) {
         )}
       </Section>
 
-      {groupRows.length > 0 && (
-        <Section title="Security groups">
-          <GroupList groups={groupRows} />
-        </Section>
-      )}
+      <After ready={(!!rules.data || rules.isError) && !groups.isPending}>
+        {groupRows.length > 0 && (
+          <Section title="Security groups">
+            <GroupList groups={groupRows} />
+          </Section>
+        )}
 
-      <ReadOnlyRulesNote>
-        The datacenter and node firewall are read-only here. Options, rules and security groups are changed in the Proxmox web interface.
-      </ReadOnlyRulesNote>
+        <ReadOnlyRulesNote>
+          The datacenter and node firewall are read-only here. Options, rules and security groups are changed in the Proxmox web interface.
+        </ReadOnlyRulesNote>
+      </After>
 
       <RuleSheet rule={picked} onClose={() => setPicked(undefined)} subtitle={`Node ${node}`} />
     </div>

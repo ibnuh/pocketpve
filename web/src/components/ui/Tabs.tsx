@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
+import { onTapStart } from "../../lib/press.ts";
 import { rovingMove, rovingStop } from "../../lib/roving.ts";
 
 export interface TabItem<T extends string> {
@@ -45,7 +46,10 @@ export interface TabsProps<T extends string> {
 
 /** Underlined section tabs for detail pages (Summary / Snapshots / Backups ...).
  *  Scrolls horizontally when they do not fit. Put it in Page's `toolbar`. */
-export function Tabs<T extends string>({ items, value, onChange, label, className }: TabsProps<T>) {
+export function Tabs<T extends string>({ items, value, onChange, onPress, label, className }: TabsProps<T> & {
+  /** A press that will probably select this tab: time to read what it shows (lib/ahead.ts). */
+  onPress?: (value: T) => void;
+}) {
   const roving = useRoving(items, value, onChange);
   const listRef = useRef<HTMLDivElement>(null);
   const shownRef = useRef<string>(undefined);
@@ -142,6 +146,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, classNam
               role="tab"
               aria-selected={active}
               tabIndex={roving.tabIndex(i)}
+              onPointerDown={onPress && !active ? (e) => onTapStart(e, () => onPress(it.value)) : undefined}
               onClick={() => onChange(it.value)}
               className={cx(
                 "relative h-touch shrink-0 px-3 text-sm font-medium transition-colors",

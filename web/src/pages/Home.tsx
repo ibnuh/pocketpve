@@ -52,6 +52,7 @@ import {
   Section,
   Segmented,
   Skeleton,
+  SkeletonMeters,
   Sparkline,
   Stat,
   StatusDot,
@@ -101,7 +102,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
     return (
       <div className="grid grid-cols-2 gap-2.5 sm:max-wide:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-[124px] rounded-card" />
+          <Skeleton key={i} className="h-[130px] rounded-card" />
         ))}
       </div>
     );
@@ -280,11 +281,7 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
           storages.isError ? (
             <ErrorState error={storages.error} onRetry={() => void storages.refetch()} />
           ) : (
-            <div className="space-y-5 p-4">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
+            <SkeletonMeters count={HOME_STORAGES + 1} />
           )
         ) : (
           <>
@@ -376,9 +373,11 @@ const TopConsumers = memo(function TopConsumers() {
     >
       <Card pad="none">
         {!top ? (
-          <div className="space-y-4 p-4">
+          <div className="divide-y divide-line">
             {[0, 1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-4 w-full" />
+              <div key={i} className="flex h-12 items-center px-gutter">
+                <Skeleton className="h-4 w-full" />
+              </div>
             ))}
           </div>
         ) : top.length === 0 ? (
@@ -424,9 +423,8 @@ const TaskSection = memo(function TaskSection() {
           tasks.isError ? (
             <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />
           ) : (
-            <div className="space-y-4 p-4">
-              <Skeleton className="h-4 w-2/3" />
-              <Skeleton className="h-4 w-1/2" />
+            <div className="px-gutter py-4">
+              <Skeleton className="h-5 w-2/3" />
             </div>
           )
         ) : running.length + failed.length === 0 ? (

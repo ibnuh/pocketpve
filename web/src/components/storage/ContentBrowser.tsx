@@ -70,7 +70,7 @@ const VolumeRow = memo(function VolumeRow({ v, onOpen, indent, guest }: VolumeRo
     <button
       type="button"
       onClick={() => onOpen(v.volid)}
-      className={cx("row-cv pressable flex min-h-13 w-full items-center gap-3 py-2 pr-gutter text-left", indent ? "pl-11" : "pl-gutter")}
+      className={cx("row-cv pressable flex [--row-h:56.5px] min-h-13 w-full items-center gap-3 py-2 pr-gutter text-left", indent ? "pl-11" : "pl-gutter")}
     >
       <span className="min-w-0 flex-1">
         <span className={cx("block text-15 font-medium leading-snug", isBackup ? "num truncate" : "[overflow-wrap:anywhere]")}>{title}</span>
@@ -99,7 +99,7 @@ const GroupHeader = memo(function GroupHeader({
   const count = `${g.items.length} ${g.items.length === 1 ? noun : `${noun}s`}`;
   const locked = g.items.filter(isProtected).length;
   return (
-    <div className="row-cv flex items-stretch bg-surface-2/60">
+    <div className="row-cv flex items-stretch [--row-h:56px] bg-surface-2/60">
       <button
         type="button"
         aria-expanded={open}

@@ -1,7 +1,11 @@
 import { Download, Ellipsis, History, LogOut, RefreshCw, Share, SquarePlus } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { readNow } from "../lib/ahead.ts";
+import type { PageReads, Reads } from "../lib/ahead.ts";
+import { alertSettingsQuery, devicePushQuery } from "../lib/alerts.ts";
 import { app } from "../lib/api.ts";
+import { channelsQuery } from "../lib/channels.ts";
 import { clearSession, useSession } from "../lib/queries.ts";
 import { promptInstall, useInstallState } from "../lib/install.ts";
 import { checkForUpdate } from "../lib/sw.ts";
@@ -37,6 +41,11 @@ const HASH_TO_SECTION: Record<string, SettingsSection> = {
   terminal: "connection",
   connection: "connection",
 };
+
+const sectionReads = (section: string | undefined): Reads =>
+  section === "notifications" ? [alertSettingsQuery, channelsQuery, !import.meta.env.VITE_DEMO && devicePushQuery] : [];
+
+export const reads: PageReads = ({ search }) => sectionReads(search.get("section") ?? undefined);
 
 function Step({ n, children }: { n: number; children: React.ReactNode }) {
   return (
@@ -199,7 +208,7 @@ export default function Settings() {
       title="Settings"
       back="/"
       inSidebar
-      toolbar={<Tabs label="Settings sections" items={SECTION_TABS} value={section} onChange={setSection} />}
+      toolbar={<Tabs label="Settings sections" items={SECTION_TABS} value={section} onChange={setSection} onPress={(s) => readNow(sectionReads(s))} />}
     >
       {section === "general" && (
         <>
