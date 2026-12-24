@@ -245,7 +245,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
         open={!!picked}
         onClose={() => setPicked(undefined)}
         title={<span className="font-mono">{p?.name}</span>}
-        subtitle={p ? <Meta items={[formatDateTime(p.snaptime), p.vmstate && "includes RAM"]} /> : undefined}
+        subtitle={p ? <Meta items={[formatDateTime(p.snaptime), !!p.vmstate && "includes RAM"]} /> : undefined}
       >
         {p?.description?.trim() && <p tabIndex={-1} className="select-text whitespace-pre-wrap break-words px-gutter pb-2 text-sm text-fg-2">{p.description.trim()}</p>}
         {block && <Notice tone="blocked" className="mx-gutter mb-2">{block}</Notice>}

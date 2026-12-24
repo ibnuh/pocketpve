@@ -213,6 +213,16 @@ await step("7 reset brings back the initial state", async () => {
   await shot("7-reset");
 });
 
+// Everyday jobs: each step leaves the demo as it found it (step 7 reset it to the seed).
+await step("e1 a snapshot without RAM shows no stray 0", async () => {
+  await go("/guests/lxc/112?tab=snapshots");
+  await page.getByRole("button", { name: /pre-upgrade/ }).click();
+  const text = await dialog().innerText();
+  if (/· 0\b/.test(text)) throw new Error(text.split("\n").slice(0, 3).join(" | "));
+  await page.keyboard.press("Escape");
+  await dialog().waitFor({ state: "detached" });
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();
