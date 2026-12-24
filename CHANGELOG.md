@@ -68,9 +68,10 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 - `PROTECTED_VMIDS` now also covers pool changes, HA groups, bulk actions without a readable guest
   list, resizing or copying a protected guest's disk through another guest, switching on or
   rescheduling a stored backup job that would stop a protected guest or prune its backups, and
-  changing or deleting an HA rule that holds one.
+  changing or deleting an HA rule that holds one, and migrating a guest that an HA rule keeps
+  together with one. A token limited to some guests cannot move others that way either.
 - The network guard follows Open vSwitch ports and a host name in `PVE_URL`, and refuses to give
-  another interface an address inside the management network.
+  another interface, or a virtual network (SDN), an address inside the management network.
 - Agent tokens limited to some guests or hosts can no longer wake a whole host, reach another
   guest's attached disk, read other guests' task logs, or learn counts, ids and host names
   outside their limit, also from HA rules. A token revoked while its request is under way is refused.

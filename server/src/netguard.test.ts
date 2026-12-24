@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
-import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, netWriteDecision, prefixOf } from "./netguard.ts";
+import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, netWriteDecision, prefixOf } from "./netguard.ts";
 import type { NetIfaceConfig } from "./netguard.ts";
 import type { Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
@@ -253,6 +253,41 @@ describe("createNetGuard", () => {
   });
 });
 
+describe("SDN subnets", () => {
+  const make = (gateway: string | undefined, subnet = "10.20.0.0/24") => ({ path: "cluster/sdn/vnets/v1/subnets", params: { type: "subnet", subnet, ...(gateway ? { gateway } : {}) } });
+  const guard = (over?: Parameters<typeof fakePve>[0]) => createNetGuard(fakePve(over).pve, new URL("https://pve.test:8006"), Date.now, async () => []);
+  const ask = ({ path, params }: { path: string; params: Record<string, string> }, g = guard()) => g.checkSubnet(path.split("/"), params);
+
+  it("picks creating and editing one", () => {
+    const at = (p: string) => p.split("/");
+    expect(isSdnSubnetWrite("POST", at("cluster/sdn/vnets/v1/subnets"))).toBe(true);
+    expect(isSdnSubnetWrite("PUT", at("cluster/sdn/vnets/v1/subnets/z-10.20.0.0-24"))).toBe(true);
+    for (const [m, p] of [["DELETE", "cluster/sdn/vnets/v1/subnets/z-10.20.0.0-24"], ["POST", "cluster/sdn/vnets"], ["PUT", "cluster/sdn"]] as const)
+      expect(isSdnSubnetWrite(m, at(p))).toBe(false);
+  });
+
+  it("refuses a gateway inside the management network, and a route to one address in it", async () => {
+    expect(await ask(make("10.20.0.50"))).toMatch(/inside the management network/);
+    expect(await ask(make("10.20.0.179"))).toMatch(/is the management IP/);
+    expect(await ask(make(undefined, "10.20.0.1/32"))).toMatch(/inside the management network/);
+    expect(await ask({ path: "cluster/sdn/vnets/v1/subnets/z-10.20.0.0-24", params: { gateway: "10.20.0.50" } })).toMatch(/inside/);
+    expect(await ask({ path: "cluster/sdn/vnets/v1/subnets/z-10.20.0.1-32", params: { snat: "1" } })).toMatch(/inside/);
+  });
+
+  it("allows other networks, a wider one, and a subnet without a gateway", async () => {
+    expect(await ask(make("10.30.0.1", "10.30.0.0/24"))).toBeNull();
+    expect(await ask(make("10.20.0.50", "10.20.0.0/16"))).toBeNull();
+    expect(await ask(make(undefined))).toBeNull();
+    expect(await ask({ path: "cluster/sdn/vnets/v1/subnets/z-10.30.0.0-24", params: { gateway: "10.30.0.1" } })).toBeNull();
+  });
+
+  it("looks at every node, and fails closed when one cannot be read", async () => {
+    const two = () => [...STATUS, { type: "node", name: "other", ip: "10.40.0.2" }];
+    expect(await ask(make("10.30.0.1", "10.30.0.0/24"), guard({ status: two }))).toMatch(/every node/);
+    expect(await ask(make("10.30.0.1", "10.30.0.0/24"), guard({ status: () => [] }))).toMatch(/no node is known/);
+  });
+});
+
 describe("passthrough", () => {
   it("refuses at the API and never forwards the write", async () => {
     const config = loadConfig({
@@ -291,6 +326,9 @@ describe("passthrough", () => {
     expect((await send("PUT", "/api/pve/nodes/proxmox/network/vmbr0", { type: "bridge", cidr: "10.0.0.1/24" })).status).toBe(403);
     expect((await send("PUT", "/api/pve/nodes/proxmox/network/vmbr0?gateway=10.0.0.1", { type: "bridge", cidr: "10.20.0.179/24" })).status).toBe(403);
     expect(calls.some((c) => c.startsWith("DELETE") || c.startsWith("PUT"))).toBe(false);
+
+    expect((await send("POST", "/api/pve/cluster/sdn/vnets/v1/subnets", { subnet: "10.20.0.0/24", type: "subnet", gateway: "10.20.0.9" })).status).toBe(403);
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
 
     // Creating an isolated bridge, revert and apply pass.
     expect((await send("POST", "/api/pve/nodes/proxmox/network", { iface: "vmbr99", type: "bridge", autostart: true })).status).toBe(200);

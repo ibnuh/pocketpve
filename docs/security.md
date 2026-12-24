@@ -48,11 +48,12 @@ This page describes how PocketPVE protects that access and what it expects from 
   port of the same name, list that `host:port` in `APP_ALLOWED_HOSTS`, next to every other address you
   use.
 - **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
-  the app asks: protected guests also cannot be put into HA rules, replication or a
+  the app asks: protected guests also cannot be put into HA rules, moved along by one, put into replication or a
   pruning backup, their disks are not moved, copied or deleted through another guest they are attached to,
   and read-only mode also refuses reads that make the node connect to an
   address from the request. Network changes that would cut a host off its management
-  address are refused. An edit that enables or reschedules a stored backup job is judged by
+  address are refused; of the cluster's virtual networks (SDN) only the subnets are judged, so
+  leave the SDN privileges out of the token, as the default role does. An edit that enables or reschedules a stored backup job is judged by
   that job, so it cannot start one that stops or prunes a protected guest.
 - **Updates inside containers** (`SSH_TARGET`). Fixed `pct exec` commands as root on the
   host; the only variable is a container id taken from the host's own list of running

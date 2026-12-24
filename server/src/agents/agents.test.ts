@@ -51,12 +51,14 @@ const settings = (over: Partial<TokenSettings> = {}): TokenSettings => ({
 });
 
 function setup(extra: Record<string, string> = {}, alertList?: object, agentStore = AgentStore.memory(), temporary: number[] = []) {
+  const haRules: object[] = [];
   const config = loadConfig({ ...env, ...extra });
   const calls: string[] = [];
   const pve: Pve = {
     request: async (method, path, options) => {
       calls.push(`${method} ${path}${options?.form ? ` [${options.form}]` : ""}`);
       if (method === "GET" && path.startsWith("cluster/resources")) return { status: 200, data: RESOURCES };
+      if (method === "GET" && path === "cluster/ha/rules") return { status: 200, data: haRules };
       if (method === "GET" && path === "nodes") return { status: 200, data: [{ node: "pve", status: "online" }] };
       if (method === "GET") return { status: 200, data: { status: "running" } };
       return { status: 200, data: UPID };
@@ -118,7 +120,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
     return { ...made, call: as(made.secret) };
   };
   const writes = () => calls.filter((c) => !c.startsWith("GET"));
-  return { app, config, calls, writes, events, pushes, agentStore, owner, stale, lock, raw, as, token };
+  return { app, config, calls, haRules, writes, events, pushes, agentStore, owner, stale, lock, raw, as, token };
 }
 
 afterEach(() => {
@@ -646,6 +648,24 @@ describe("scopes and guards", () => {
     expect((await free.call("GET", config)).status).toBe(200);
     temporary.length = 0;
     for (const { call } of [byId, byTag]) expect((await call("GET", config)).status).toBe(200);
+  });
+
+  it("refuses a migration that an HA rule widens past the token's guests, or to a protected one", async () => {
+    const t = setup();
+    const token = await t.token({ scope: "admin", guests: { vmids: [112], tags: [] }, approval: {} as TokenSettings["approval"] });
+    const migrate = "/api/pve/nodes/pve/lxc/112/migrate";
+    const message = async (res: Response) => ((await res.json()) as { message: string }).message;
+    const rule = (resources: string) => t.haRules.splice(0, 1, { rule: "r", type: "resource-affinity", affinity: "positive", resources });
+    rule("ct:112,vm:113");
+    const res = await token.call("POST", migrate, { target: "b" });
+    expect(res.status).toBe(403);
+    expect(await message(res)).toMatch(/guest 113.*token's guests/);
+    expect((await t.owner("POST", migrate, { target: "b" })).status).toBe(200);
+    rule("ct:112,vm:103");
+    const own = await t.owner("POST", migrate, { target: "b" });
+    expect(own.status).toBe(403);
+    expect(await message(own)).toMatch(/guest 103.*PROTECTED_VMIDS/);
+    expect(t.calls.filter((c) => c.startsWith("POST"))).toHaveLength(1);
   });
 
   it("refuses a guest-limited token waking a host", async () => {

@@ -8,9 +8,10 @@ import { backupJobRefusal, canonicalQuery, encodePvePath, guardDecision, haRuleR
 import { describePve } from "../activity/describe.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { asUpid } from "../activity/redact.ts";
-import { createNetGuard, isNetIfaceWrite, type NetGuard } from "../netguard.ts";
+import { createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, type NetGuard } from "../netguard.ts";
 import type { Agents } from "../agents/service.ts";
 import { diskRefusal, haGroupRefusal } from "../diskguard.ts";
+import { affinityRefusal } from "../haguard.ts";
 
 const PREFIX = "/api/pve/";
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
@@ -175,12 +176,21 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
         const netRefusal = await netGuard(host).check(method, segments, params);
         if (netRefusal) return fail(c, 403, netRefusal);
       }
+      if (isSdnSubnetWrite(method, segments)) {
+        const sdnRefusal = await netGuard(host).checkSubnet(segments, params);
+        if (sdnRefusal) return fail(c, 403, sdnRefusal);
+      }
       const disk = await diskRefusal(pve, host.config.protectedVmids, method, segments, params);
       if (disk) return fail(c, 403, disk);
       const haGroup = await haGroupRefusal(pve, host.config.protectedVmids, method, segments);
       if (haGroup) return fail(c, 403, haGroup);
       const haRule = await haRuleRefusal(pve, host.config.protectedVmids, method, segments);
       if (haRule) return fail(c, 403, haRule);
+      const { protectedVmids } = host.config;
+      if (protectedVmids.length) {
+        const along = await affinityRefusal(pve, (id) => !protectedVmids.includes(id), method, segments, params, "PROTECTED_VMIDS");
+        if (along) return fail(c, 403, along);
+      }
       const job = await backupJobRefusal(pve, host.config.protectedVmids, method, segments, params);
       if (job) return fail(c, 403, job);
       // Every guard passed: a risky agent request now waits for the owner (202), and an approved

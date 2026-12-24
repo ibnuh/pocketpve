@@ -158,7 +158,8 @@ The server enforces it; the client sends nothing extra:
 | `POST /api/lock/settings` | Body `{ minutes: 0 \| 1 \| 5 \| 15 \| 60 }` (0 = off). Re-signs the cookie. Turning it off or making it longer needs a verification in the last 5 minutes (sign-in or unlock), else `403 { need: "verify" }`; `423` while locked. |
 | `GET /api/auth/oidc/start?purpose=unlock` | Unlock through the provider, or the fresh check of a session without an app lock: asks for a fresh login (`prompt=login`, `max_age=0`, `auth_time` checked) and, for a session that signed in with OIDC, the same subject. The session id and subject travel in the signed transaction cookie: the callback does not get the `SameSite=Strict` session cookie after a login form on the provider's site. |
 
-`Lock = { minutes: number | null, locked: boolean, unlockedUntil: number | null }` (ms).
+`Lock = { minutes: number | null, locked: boolean, unlockedUntil: number | null, verifiedAgo?: number }`
+(ms; `verifiedAgo` is how long ago a factor was verified, given while the lock is on and open).
 The app also remembers the timeout in `localStorage`, so signing in again on that device
 turns it back on. A browser whose site data was deleted, or that opens the app at another of its
 addresses, says nothing about a lock. So while any session of the last 30 days has the lock on
@@ -297,6 +298,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
         locked device in `bridge_ports`/`slaves`/`ovs_ports`/`ovs_bonds`/`ovs_bridge`, or use the
         management IP, or give it a new or changed address whose network equals or lies inside
         the network of a management interface (IPv6 link-local aside).
+      - `POST` and `PUT cluster/sdn/vnets/<vnet>/subnets[/<subnet>]` are refused when the gateway,
+        or a subnet of a single address, lies inside such a network of any node, or a node cannot
+        be read. Other SDN writes are not judged.
       - When the lookup fails (PVE unreachable, no interface holds the IP), all of the above
         writes are refused for that node (fail closed).
       Applying (`PUT nodes/<node>/network`) and reverting (`DELETE nodes/<node>/network`) the
@@ -349,7 +353,10 @@ on the request's host (its `url` in `HOSTS_FILE`).
       guest (`vm:<id>`, `ct:<id>` or `<id>`) are refused, and so are writes to `cluster/ha/rules`
       (PVE 9) whose `resources` names a protected guest or something that is not a guest id. `PUT`
       and `DELETE cluster/ha/rules/<rule>` are also refused when the stored rule holds such a
-      guest, whatever the request says, or cannot be read.
+      guest, whatever the request says, or cannot be read. A migration (of a guest, of several, or
+      `migrate` and `relocate` of an HA resource) and a rule change are refused too when a positive
+      affinity rule in `cluster/ha/rules` would take a protected guest along, or the rules cannot
+      be read (PVE 8 has none).
       `PUT` and `DELETE cluster/ha/groups/<group>` (PVE 8) are refused when a protected guest is
       a resource of that group, or `cluster/ha/resources` cannot be read.
     - pools: a write under `pools` whose `vms` names a protected guest is refused, whether it

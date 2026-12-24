@@ -233,6 +233,25 @@ export function isNetIfaceWrite(method: string, segments: string[]): boolean {
   return s.length === 4 && (m === "PUT" || m === "DELETE");
 }
 
+/** Whether a request gives an SDN virtual network a subnet, whose gateway becomes an address of every node. */
+export function isSdnSubnetWrite(method: string, segments: string[]): boolean {
+  const s = segments.map((x) => x.toLowerCase());
+  return /^(POST|PUT)$/i.test(method) && s[0] === "cluster" && s[1] === "sdn" && s[2] === "vnets" && s[4] === "subnets" && s.length <= 6;
+}
+
+/** The refusal for a subnet whose gateway, or whose route when it is a single address, lies in a management network. */
+export function subnetDecision(segments: string[], params: Record<string, string>, locks: NetLocks): string | null {
+  // Named in full when it is made ("10.0.0.0/24"), and by its id after that ("zone-10.0.0.0-24").
+  const [, net, bits] = /^(?:.*-)?([^/-]+)[/-](\d{1,3})$/.exec(segments[5] ?? params.subnet ?? "") ?? [];
+  const single = net !== undefined && Number(bits) === (isIP(net) === 6 ? 128 : 32);
+  for (const a of addressesOf({ cidr: params.gateway && `${params.gateway}/${bits ?? ""}`, cidr6: single ? `${net}/${bits}` : undefined }, "")) {
+    if (locks.ips.includes(a.ip)) return `Refused: ${a.ip} is the management IP of a host`;
+    const mgmt = insideNet(a, locks.nets);
+    if (mgmt) return `Refused: ${a.ip} is inside the management network of a host (${mgmt.ip}/${mgmt.prefix ?? "?"} on ${mgmt.iface})`;
+  }
+  return null;
+}
+
 const TTL_MS = 5 * 60_000;
 /** A host name in PVE_URL: how long its lookup may take, and how long the answer is used. */
 const RESOLVE_WAIT_MS = 2000;
@@ -246,6 +265,8 @@ export interface NetGuard {
   locks(node: string): Promise<NetLocks>;
   /** Decides a write that `isNetIfaceWrite` picked: the refusal message, or null. */
   check(method: string, segments: string[], params: Record<string, string>): Promise<string | null>;
+  /** The same for one that `isSdnSubnetWrite` picked: SDN reaches every node of the cluster. */
+  checkSubnet(segments: string[], params: Record<string, string>): Promise<string | null>;
 }
 
 /** One per host. `pveUrl` adds its IP, or what its name resolves to, as management addresses of the API's own node. */
@@ -316,6 +337,20 @@ export function createNetGuard(pve: Pve, pveUrl: URL, now: () => number = Date.n
         }
       }
       return netWriteDecision({ method, segments, params, locks: l, ...(current ? { current } : {}) });
+    },
+    async checkSubnet(segments, params) {
+      try {
+        const status = (await pve.request("GET", "cluster/status")).data;
+        const nodes = (Array.isArray(status) ? status.filter(isRecord) : []).filter((e) => e.type === "node" && typeof e.name === "string");
+        if (!nodes.length) throw new Error("no node is known");
+        for (const n of nodes) {
+          const refusal = subnetDecision(segments, params, await locks(n.name as string));
+          if (refusal) return refusal;
+        }
+        return null;
+      } catch (e) {
+        return `PocketPVE could not tell the management network of every node (${(e as Error).message}), so it refuses changes to SDN subnets`;
+      }
     },
   };
 }
