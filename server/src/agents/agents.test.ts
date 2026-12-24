@@ -17,6 +17,7 @@ import type { ActivityLog } from "../activity/log.ts";
 import type { RestoreTests } from "../restore-test-service.ts";
 import { AgentStore, emptyAgentsData, normalizeAgentsData, parseSettings, type TokenSettings } from "./tokens.ts";
 import { Approvals } from "./approvals.ts";
+import { describePve } from "../activity/describe.ts";
 import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal, taskGuest } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
 
@@ -211,9 +212,14 @@ describe("policy", () => {
     const free = { ...DEFAULT_APPROVAL, config: false, nodePower: false };
     const cases = [
       ["guest.migrate", { restart: "1" }, "stop"],
-      ["backup.job", { mode: "stop" }, "stop"],
-      ["backup.job", { mode: "suspend" }, "stop"],
-      ["backup.job", { "prune-backups": "keep-last=1" }, "delete"],
+      ["backup.job", { mode: "stop", remove: "0" }, "stop"],
+      ["backup.job", { mode: "suspend", remove: "0" }, "stop"],
+      ["backup.job", { remove: "0" }, "stop"],
+      ["backup.job", { mode: "snapshot", remove: "0", delete: "mode" }, "stop"],
+      ["backup.job", { mode: "snapshot" }, "delete"],
+      ["backup.job", { mode: "snapshot", remove: "1" }, "delete"],
+      ["backup.job", { mode: "snapshot", remove: "0", delete: "comment,remove" }, "delete"],
+      ["backup.job", { mode: "snapshot", remove: "0", "prune-backups": "keep-last=1" }, "delete"],
       ["storage.change", { maxfiles: "1" }, "delete"],
       ["pve.write", { "prune-backups": "keep-last=1" }, "delete"],
       ["backup.job-delete", {}, "delete"],
@@ -225,8 +231,18 @@ describe("policy", () => {
     }
     expect(needsApproval({ ...free, stop: false, delete: false, config: true }, "backup.job-delete")).toBe(true);
     expect(needsApproval(free, "guest.migrate", { restart: "0" })).toBe(false);
-    expect(needsApproval(free, "backup.job", { mode: "snapshot", "prune-backups": "" })).toBe(false);
+    for (const remove of ["0", "false", "no", "off"])
+      expect(needsApproval(free, "backup.job", { mode: "snapshot", remove, "prune-backups": "", delete: "comment" }), remove).toBe(false);
     expect(actionPolicy("node.migrateall")).toEqual(actionPolicy("node.stopall"));
+  });
+
+  it("holds a migration to another cluster while config, stop or delete waits", () => {
+    const at = (path: string) => describePve("POST", path.split("/"), { delete: "1" }).action;
+    for (const t of ["qemu", "lxc"]) expect(at(`nodes/pve/${t}/112/remote_migrate`)).toBe("guest.remote-migrate");
+    expect(actionPolicy("guest.remote-migrate").scope).toBe("admin");
+    const none = { ...DEFAULT_APPROVAL, config: false, stop: false, delete: false };
+    expect(needsApproval(none, "guest.remote-migrate")).toBe(false);
+    for (const key of ["config", "stop", "delete"] as const) expect(needsApproval({ ...none, [key]: true }, "guest.remote-migrate"), key).toBe(true);
   });
 
   it("holds disk moves and deletes at least as strictly as resize and delete", () => {
@@ -347,6 +363,9 @@ describe("policy", () => {
     for (const p of ["nodes/pve/vzdump/extractconfig", "nodes/pve/storage/local/import-metadata", "cluster/backup/job1/included_volumes", "cluster/replication", "nodes/pve/report"])
       expect(get(p), p).toEqual({ kind: "unknown" });
     for (const p of ["cluster/resources", "nodes", "nodes/pve/status", "pools/home", "version"]) expect(get(p), p).toEqual({ kind: "none" });
+    const rules = (resource: string) => guestTargets("GET", "cluster/ha/rules".split("/"), { resource });
+    for (const r of ["vm:113", "ct:113", "113"]) expect(rules(r), r).toEqual({ kind: "guests", vmids: [113] });
+    for (const r of ["", "vm:x", "vm:112,vm:113"]) expect(rules(r), r).toEqual({ kind: "guests", vmids: [Number.NaN] });
   });
 });
 
@@ -605,6 +624,12 @@ describe("scopes and guards", () => {
     expect(t.calls.filter((c) => c.includes("nextid"))).toEqual(["GET cluster/nextid", "GET cluster/nextid?vmid=112"]);
     const free = await t.token({ name: "free", scope: "read" });
     expect((await free.call("GET", `${nextid}?vmid=113`)).status).toBe(200);
+
+    // An HA rule answer for another guest would say that it shares a rule with one of the token's.
+    const rules = "/api/pve/cluster/ha/rules";
+    expect((await call("GET", `${rules}?resource=ct:112`)).status).toBe(200);
+    for (const q of ["resource=vm:113", "resource=ct:113", "resource=113", "resource="]) expect((await call("GET", `${rules}?${q}`)).status, q).toBe(403);
+    expect((await free.call("GET", `${rules}?resource=vm:113`)).status).toBe(200);
   });
 
   it("keeps the copy a backup test makes out of every guest limit", async () => {

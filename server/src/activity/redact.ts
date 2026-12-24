@@ -26,6 +26,7 @@ export const PVE_ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "guest.resize": ["disk", "size"],
   "guest.move-disk": ["disk", "volume", "storage", "target-vmid", "delete"],
   "guest.migrate": ["target", "online", "with-local-disks", "targetstorage", "target-storage", "restart", "timeout"],
+  "guest.remote-migrate": ["target-vmid", "target-storage", "target-bridge", "online", "restart", "delete", "timeout"],
   "guest.clone": ["newid", "name", "target", "full", "storage"],
   "guest.create": ["vmid", "storage", "unique", "start"],
   "guest.restore": ["vmid", "storage", "unique", "force", "start"],

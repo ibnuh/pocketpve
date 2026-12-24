@@ -58,7 +58,7 @@ describe("agents", () => {
   it("confirms risky approvals only", () => {
     expect(RISKY_ACTIONS.test("guest.reboot")).toBe(true);
     expect(RISKY_ACTIONS.test("snapshot.rollback")).toBe(true);
-    for (const a of ["cluster.ha", "node.disks", "pve.delete", "backup.job-delete"]) expect(RISKY_ACTIONS.test(a) && VAGUE_ACTIONS.test(a), a).toBe(true);
+    for (const a of ["cluster.ha", "node.disks", "pve.delete", "backup.job-delete", "guest.remote-migrate"]) expect(RISKY_ACTIONS.test(a) && VAGUE_ACTIONS.test(a), a).toBe(true);
     expect(RISKY_ACTIONS.test("guest.start")).toBe(false);
     expect(RISKY_ACTIONS.test("snapshot.create")).toBe(false);
   });

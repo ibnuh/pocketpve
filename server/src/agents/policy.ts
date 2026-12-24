@@ -108,6 +108,8 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "node.suspendall": admin("nodePower"),
   "node.migrateall": admin("nodePower"),
   "cluster.bulk": admin("nodePower"),
+  // To another cluster: it can stop the guest (restart, offline) and delete it here (delete=1).
+  "guest.remote-migrate": admin("config", "stop", "delete"),
   // HA stops a guest whose state is set to stopped, and restarts one it relocates.
   "cluster.ha": admin("config", "stop"),
   // The guests of a deleted job get no more backups from it.
@@ -189,8 +191,13 @@ export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: stri
   const keys = [key, ...also];
   // A container moves with `restart` by being stopped and started again.
   if (action === "guest.migrate" && truthy(params.restart)) keys.push("stop");
-  // A job in another mode stops or suspends its guests each time it runs.
-  if (action === "backup.job" && params.mode && params.mode !== "snapshot") keys.push("stop");
+  // The stored job is not read, so a write has to say both: in another mode a run stops or
+  // suspends the guests, and without remove=0 it prunes by the storage's retention.
+  if (action === "backup.job") {
+    const unset = (params.delete ?? "").split(/[,;\s]+/);
+    if (params.mode !== "snapshot" || unset.includes("mode")) keys.push("stop");
+    if (!NO.test(params.remove ?? "") || unset.includes("remove")) keys.push("delete");
+  }
   // Retention makes a later run remove old backups.
   if (params["prune-backups"] || params.maxfiles) keys.push("delete");
   if (action.startsWith("backup.")) {
@@ -368,15 +375,20 @@ const haGuest = (sid: unknown): number | null => {
 
 /**
  * The guests a Proxmox request touches. A GET on the read list, outside a guest path, touches
- * none (its listing is filtered instead) unless its query names a `vmid`; any other GET is `unknown` (the configuration inside
- * a backup, the volumes of a job), and so is a write that names no guest, or names them in a
- * way that cannot be listed (`all`, `pool`, `exclude`).
+ * none (its listing is filtered instead) unless its query names a `vmid` or `resource`; any other
+ * GET is `unknown` (the configuration inside a backup, the volumes of a job), and so is a write
+ * that names no guest, or names them in a way that cannot be listed (`all`, `pool`, `exclude`).
  */
 export function guestTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
   const targets = pathTargets(method, segments, params);
-  // A read can name a guest in its query too: `cluster/nextid?vmid=N` answers whether N is taken.
-  if (method.toUpperCase() !== "GET" || params.vmid === undefined || targets.kind === "unknown") return targets;
-  return { kind: "guests", vmids: unique([...(targets.kind === "guests" ? targets.vmids : []), ...idList(params.vmid)]) };
+  // A read can name a guest in its query too: `cluster/nextid?vmid=N` answers whether N is
+  // taken, and `cluster/ha/rules?resource=vm:N` whether N shares a rule with another guest.
+  const { vmid, resource } = params;
+  if (method.toUpperCase() !== "GET" || (vmid === undefined && resource === undefined) || targets.kind === "unknown") return targets;
+  const named = vmid === undefined ? [] : idList(vmid);
+  // One that names no guest becomes NaN, which no limit allows.
+  if (resource !== undefined) named.push(haGuest(resource) ?? Number.NaN);
+  return { kind: "guests", vmids: unique([...(targets.kind === "guests" ? targets.vmids : []), ...named]) };
 }
 
 function pathTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {

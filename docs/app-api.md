@@ -1141,6 +1141,11 @@ Approval keys: `start`, `stop` (also suspend; stop, suspend and reset need the a
 `firewall`, `nodePower` (host reboot/shutdown, start/stop all, Wake-on-LAN), `alerts`
 (acknowledge, snooze, dismiss) and `config` (anything else). By default all but `start`,
 `snapshot`, `backup` and `alerts` wait.
+Some actions wait when any of several keys does (the list is in [agents.md](agents.md#approvals)):
+a `remote_migrate` when `config`, `stop` or `delete` does, and a backup job write (`POST` or `PUT
+cluster/backup`) also when `stop` does, unless it says `mode=snapshot`, and when `delete` does,
+unless it says `remove=0` and sets no `prune-backups` or `maxfiles` (naming `mode` or `remove` in a
+`delete=` list does not count as saying it).
 
 **The agent's routes** (a token only; `403` to a session):
 

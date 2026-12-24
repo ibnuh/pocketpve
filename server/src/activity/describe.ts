@@ -94,6 +94,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
       if (rest[0] === "resize") return base("config", "guest.resize", at);
       if (rest[0] === "move_disk" || rest[0] === "move_volume") return base("config", "guest.move-disk", at);
       if (rest[0] === "migrate") return base("config", "guest.migrate", at);
+      if (rest[0] === "remote_migrate") return base("config", "guest.remote-migrate", at);
       if (rest[0] === "clone") return base("config", "guest.clone", at);
       if (rest[0] === "template") return base("config", "guest.template", at);
       if (rest[0] === "firewall") return base("config", "guest.firewall", at);
@@ -168,6 +169,7 @@ const VERBS: Record<string, [string, string]> = {
   "guest.move-disk": ["move a disk of", "Moved a disk of"],
   "guest.delete-disk": ["delete a disk of", "Deleted a disk of"],
   "guest.migrate": ["migrate", "Migrated"],
+  "guest.remote-migrate": ["migrate", "Migrated"],
   "guest.clone": ["clone", "Cloned"],
   "guest.template": ["convert to a template", "Converted to a template"],
   "guest.firewall": ["change the firewall of", "Changed the firewall of"],
@@ -303,6 +305,7 @@ function summariseCore(e: ActivityEvent): string {
       : e.action === "backup.risky" ? riskyBackup(f)
       : e.action === "guest.move-disk" && f.storage ? ` (${String(f.disk ?? f.volume ?? "disk")} to ${String(f.storage)}${/^(1|true)$/.test(String(f.delete ?? "")) ? ", old copy deleted" : ""})`
       : e.action === "guest.migrate" && f.target ? ` to ${String(f.target)}`
+      : e.action === "guest.remote-migrate" ? ` to another cluster${truthy(String(f.delete ?? "")) ? ", deleted here" : ""}`
       : "";
     return done(e, verb, guestLabel(e.guest), extra);
   }

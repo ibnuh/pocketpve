@@ -27,10 +27,11 @@ All notable changes to PocketPVE are listed here. The format follows
 - A passkey works only at the address it was added at. If you moved PocketPVE to another port of
   the same name, list that `host:port` in `APP_ALLOWED_HOSTS` with every other address you use, or
   add a new passkey there.
-- Agent tokens: HA changes, container migrations with a restart and backup jobs that are not in
-  snapshot mode now also wait for approval when stopping a guest does; disk changes, backup
-  retention and every other delete when deleting does. Migrating all guests off a node counts as
-  host power.
+- Agent tokens: HA changes, container migrations with a restart and migrations to another cluster
+  now also wait for approval when stopping a guest does, and so does creating or editing a backup
+  job unless the request says `mode=snapshot`. Disk changes, migrations to another cluster, backup
+  retention, every other delete and, unless the request says `remove=0`, creating or editing a
+  backup job also wait when deleting does. Migrating all guests off a node counts as host power.
 
 ### Added
 
