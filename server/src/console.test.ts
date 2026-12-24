@@ -187,6 +187,7 @@ describe("sessions ended early", () => {
 });
 
 describe("app lock timeout and sign-out", () => {
+  // Not much shorter than 200 ms: a busy machine would miss a pong, and the socket is dropped (1006).
   async function serve(heartbeatMs: number) {
     const lock = new AppLock();
     const consoles = createConsoles(config, mainHosts, { heartbeatMs }, null, lock);
@@ -199,7 +200,7 @@ describe("app lock timeout and sign-out", () => {
   }
 
   it("closes an idle console once the app lock's time runs out, without waiting for input", async () => {
-    const s = await serve(100);
+    const s = await serve(200);
     try {
       const sessionCookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "sidIdle", { lock: 1 })}`;
       // Last active almost a minute ago: unlocked at the upgrade, locked a second later.
@@ -217,7 +218,7 @@ describe("app lock timeout and sign-out", () => {
   });
 
   it("closes a console when its session's 30 days are over", async () => {
-    const s = await serve(50);
+    const s = await serve(200);
     try {
       const almost = Math.floor(Date.now() / 1000) - SESSION_TTL_S + 2;
       const ws = s.open(`pp_session=${signSession(config.sessionKey, almost, "password", "sidOld")}`);
@@ -230,7 +231,7 @@ describe("app lock timeout and sign-out", () => {
   });
 
   it("counts typing as activity, but not the page reporting what it has drawn", async () => {
-    const s = await serve(50);
+    const s = await serve(200);
     try {
       const run = async (sid: string, frame: string) => {
         s.lock.verify(sid, Date.now() - 60_000 + 400);
@@ -251,7 +252,7 @@ describe("app lock timeout and sign-out", () => {
   });
 
   it("does not count a resize or what the terminal answers by itself", async () => {
-    const s = await serve(50);
+    const s = await serve(200);
     const input = (data: string) => `0:${Buffer.byteLength(data)}:${data}`;
     try {
       const run = async (sid: string, frame: string) => {
@@ -287,7 +288,7 @@ describe("app lock timeout and sign-out", () => {
 
   it("counts VNC keys, pointer and paste as activity, not what the viewer sends by itself", async () => {
     const lock = new AppLock();
-    const consoles = createConsoles(config, mainHosts, { heartbeatMs: 50 }, null, lock);
+    const consoles = createConsoles(config, mainHosts, { heartbeatMs: 200 }, null, lock);
     const srv = createServer().on("upgrade", consoles.handleUpgrade);
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
     const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
@@ -335,7 +336,7 @@ describe("app lock timeout and sign-out", () => {
   });
 
   it("closes a console opened before the app lock was turned on, without waiting for input", async () => {
-    const s = await serve(100);
+    const s = await serve(200);
     try {
       const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", "sidLater")}`);
       const done = collect(ws);
