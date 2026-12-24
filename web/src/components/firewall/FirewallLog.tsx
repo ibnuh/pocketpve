@@ -17,6 +17,9 @@ const SHOW_STEP = 200;
  *  their text instead of inserting rows above them, so nothing on screen is pushed down.
  *  More than a phone screenful; the rows past it are keyed by line and move off screen. */
 const HEAD_SLOTS = 40;
+/** Enough placeholder rows to reach past the bottom of a tall screen, so that the line count
+ *  and whatever follows the log do not stand on screen and then get pushed out of it. */
+const LOADING_ROWS = 16;
 /** The list counts as "at the top" until its top edge is this far above the viewport. */
 const TOP_SLOP = 64;
 
@@ -38,6 +41,7 @@ const LogRow = memo(function LogRow({ l, today, onOpen, showGuest }: { l: FwLogL
   if (!l.action) {
     return (
       <ListRow
+        className="row-cv"
         onClick={() => onOpen(l)}
         leading={<span className="num w-16 shrink-0 font-mono text-2xs text-fg-3">{shortTime(l.time, today)}</span>}
         title={<span className="text-14 text-fg-2">{l.message ?? l.raw}</span>}
@@ -47,6 +51,7 @@ const LogRow = memo(function LogRow({ l, today, onOpen, showGuest }: { l: FwLogL
   const port = describePacket(l);
   return (
     <ListRow
+      className="row-cv"
       onClick={() => onOpen(l)}
       align="start"
       leading={
@@ -185,7 +190,7 @@ export function FirewallLog({
         <ErrorState error={log.error} onRetry={log.reload} retrying={log.busy} />
       ) : log.status === "loading" ? (
         <Card pad="none">
-          <SkeletonRows count={5} />
+          <SkeletonRows count={LOADING_ROWS} />
         </Card>
       ) : filtered.length === 0 ? (
         <EmptyState
