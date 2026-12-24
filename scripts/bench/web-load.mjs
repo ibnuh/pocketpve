@@ -110,6 +110,8 @@ const chartReady = () => [...document.querySelectorAll(".uplot canvas")].some((c
 const SCENARIOS = [
   { name: "home-cold", route: "", ready: homeReady },
   { name: "home-warm", route: "", ready: homeReady, warm: true },
+  // Cold cache on a device that was signed in before (after an update): the app asks early.
+  { name: "home-back", route: "", ready: homeReady, hosts: "many" },
   { name: "chart-cold", route: REAL ? "node?tab=metrics" : "#/node?tab=metrics", ready: chartReady },
 ].filter((s) => s.name.includes(ONLY));
 
@@ -144,6 +146,7 @@ async function measure(scenario, profile, withIdle = false) {
     await page.goto("about:blank");
   }
   backend?.reset();
+  if (scenario.hosts) await page.addInitScript(`localStorage.setItem("pocketpve.hosts", "${scenario.hosts}")`);
   await page.addInitScript(`(() => {
     const ready = ${scenario.ready.toString()};
     const tick = () => { try { if (ready()) { window.__READY__ = performance.now(); window.__READY_WALL__ = Date.now(); return; } } catch {} requestAnimationFrame(tick); };
