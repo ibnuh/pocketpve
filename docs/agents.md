@@ -204,7 +204,8 @@ You can change it per token in Settings > Agents. Then:
 2. It is answered `202 { approvalId, status: "pending", expiresAt, message }`, and your
    devices get a push: "Agent 'hermes' wants to reboot CT 112 jellyfin on proxmox". The
    Approvals screen (a badge on Home, and Settings > Agents) shows it with every parameter it
-   sends, in full (of a password or token only that it is set), and its method and path. A
+   sends, in full (of a password or token only that it is set; in a `target-endpoint` the other
+   cluster's API token reads `(hidden)`, the host stays readable), and its method and path. A
    value over 2,000 characters starts shortened, and Approve waits until you have shown all of
    it. The oldest
    request is on top, so a new one does not move the buttons under your thumb. When a card leaves
