@@ -223,6 +223,42 @@ await step("e1 a snapshot without RAM shows no stray 0", async () => {
   await dialog().waitFor({ state: "detached" });
 });
 
+await step("e2 a stepper value can be typed, in the unit shown", async () => {
+  await go("/guests/new/vm");
+  const disk = page.getByRole("group", { name: "Disk size" });
+  const field = disk.getByRole("textbox");
+  await field.tap();
+  if ((await field.inputValue()) !== "32") throw new Error(`editing shows ${await field.inputValue()}`);
+  await page.keyboard.type("100"); // replaces: the value is selected
+  await page.keyboard.press("Enter");
+  if ((await field.inputValue()) !== "100 GiB") throw new Error(`disk is ${await field.inputValue()}`);
+  const mem = page.getByRole("group", { name: "Memory" }).getByRole("textbox");
+  await mem.fill("6");
+  await page.getByRole("group", { name: "Cores" }).getByRole("textbox").tap(); // leaving applies it
+  if ((await mem.inputValue()) !== "6 GiB") throw new Error(`memory is ${await mem.inputValue()}`);
+  await go("/guests/lxc/112?tab=config");
+  await page.getByRole("button", { name: "Edit" }).first().tap();
+  const cores = dialog().getByRole("group", { name: "Cores" }).getByRole("textbox");
+  const before = await cores.inputValue();
+  await cores.fill("7");
+  await page.keyboard.press("Escape"); // the old value, the sheet stays
+  if ((await cores.inputValue()) !== before) throw new Error(`Escape left ${await cores.inputValue()}`);
+  await cores.press("Enter");
+  // Save directly from the field: the typed value counts.
+  await cores.fill("3");
+  // The button still reads "No changes": the tap on it applies the value first, then saves.
+  await page.waitForTimeout(400); // the sheet has stopped sliding in
+  const save = await dialog().getByRole("button", { name: "No changes" }).boundingBox();
+  await page.touchscreen.tap(save.x + save.width / 2, save.y + save.height / 2);
+  await dialog().waitFor({ state: "detached", timeout: 10_000 });
+  await page.getByRole("button", { name: "Edit" }).first().tap();
+  if ((await cores.inputValue()) !== "3") throw new Error(`saved ${await cores.inputValue()}`);
+  await cores.fill(before);
+  await cores.press("Enter");
+  await dialog().getByRole("button", { name: /^Save/ }).tap();
+  await dialog().waitFor({ state: "detached", timeout: 10_000 });
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();

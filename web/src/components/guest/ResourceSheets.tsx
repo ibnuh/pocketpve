@@ -19,6 +19,7 @@ import {
   formatMiB,
   growParam,
   memoryPresets,
+  memoryUnit,
   parseGrowGiB,
   resizableDisks,
   resourceChanges,
@@ -192,6 +193,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
           max={Math.min(128, cpuTotal)}
           step={0.5}
           format={(v) => (v === 0 ? "unlimited" : `${v} ${v === 1 ? "CPU" : "CPUs"}`)}
+          unit={{ suffix: "CPUs", decimal: true, round: 0.01 }}
           quick={[0, 0.5, 1, 2, 4].filter((v) => v <= cpuTotal).map((v) => ({ value: v, label: v === 0 ? "Unlimited" : String(v) }))}
           badge={badge("cpulimit")}
           hint="CPU time the guest may use, in whole host CPUs."
@@ -210,6 +212,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
           max={maxMem}
           step={(v, dir) => stepMemory(v, dir, MEM_MIN, maxMem)}
           format={formatMiB}
+          unit={memoryUnit(form.memory)}
           quick={memQuick}
           badge={badge("memory")}
           hint={limits.memMiB ? `The host has ${formatMiB(limits.memMiB)} of RAM.` : undefined}
@@ -225,6 +228,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
             max={form.memory}
             step={(v, dir) => stepMemory(v, dir, MEM_MIN, form.memory)}
             format={formatMiB}
+            unit={memoryUnit(form.balloon)}
             quick={[...memoryPresets(form.memory - 1, MEM_MIN), form.memory].map((m) => ({
               value: m,
               label: m === form.memory ? "= memory" : formatMiB(m),
@@ -244,6 +248,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
             max={maxMem}
             step={(v, dir) => stepMemory(v, dir, 0, maxMem)}
             format={(v) => (v === 0 ? "none" : formatMiB(v))}
+            unit={memoryUnit(form.swap)}
             quick={[0, 512, 1024, 2048, 4096].filter((v) => v <= maxMem).map((v) => ({ value: v, label: v === 0 ? "None" : formatMiB(v) }))}
             badge={badge("swap")}
             error={errors.swap}

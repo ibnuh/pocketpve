@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  fromTyped,
+  memoryUnit,
+  toTyped,
   applyTiming,
   describePendingValue,
   formFromConfig,
@@ -20,6 +23,23 @@ import {
 } from "./resources.ts";
 
 const GiB = 1024 ** 3;
+
+describe("typed values", () => {
+  it("reads a number in the unit shown", () => {
+    expect(fromTyped("6", memoryUnit(4096), 64, 65536)).toBe(6144);
+    expect(fromTyped("1,5", memoryUnit(2048), 64, 65536)).toBe(1536);
+    expect(fromTyped("768", memoryUnit(512), 64, 65536)).toBe(768);
+    expect(toTyped(1536, memoryUnit(1536))).toBe("1.5");
+  });
+  it("rounds and clamps, and ignores what is no number", () => {
+    expect(fromTyped("100.6", { suffix: "GiB" }, 1, 65536)).toBe(101);
+    expect(fromTyped("0.333", { round: 0.01 }, 0, 4)).toBe(0.33);
+    expect(fromTyped("999999", {}, 1, 16)).toBe(16);
+    expect(fromTyped("-3", {}, 1, 16)).toBe(1);
+    expect(fromTyped("", {}, 1, 16)).toBeUndefined();
+    expect(fromTyped("4 GiB", {}, 1, 16)).toBeUndefined();
+  });
+});
 
 describe("memory values", () => {
   it("parses the plain and the property-string forms", () => {

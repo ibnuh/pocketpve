@@ -142,6 +142,7 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
       const sheets = document.querySelectorAll("[data-sheet-panel]");
       if (sheets[sheets.length - 1] !== el) return;
       if (e.key === "Escape") {
+        if (e.target instanceof HTMLElement && e.target.dataset.keepsEscape) return;
         e.stopPropagation();
         requestClose();
         return;

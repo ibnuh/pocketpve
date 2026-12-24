@@ -16,7 +16,7 @@ import { setBarInset } from "../console/bar-inset.ts";
 import { BottomSheet, Button, Card, Gap, KeyValue, Meta, Section, Select, StatusDot, TextField } from "../ui/index.ts";
 import type { KeyValueItem, UsageLevel } from "../ui/index.ts";
 import { diskSizeError, fitsGiB } from "./create.ts";
-import { formatMiB, memoryPresets, stepMemory } from "./resources.ts";
+import { formatMiB, memoryPresets, memoryUnit, stepMemory } from "./resources.ts";
 import { vmidError } from "./restore.ts";
 import { Notice } from "./shared.tsx";
 import { Stepper } from "./Stepper.tsx";
@@ -423,6 +423,7 @@ export function MemoryStepper({ label = "Memory", value, onChange, max, min = ME
       max={max}
       step={(v, dir) => stepMemory(v, dir, min, max)}
       format={(v) => (v === 0 ? "none" : formatMiB(v))}
+      unit={memoryUnit(value)}
       quick={[...(min === 0 ? [0] : []), ...memoryPresets(Math.min(max, 16384), Math.max(min, 256))].map((m) => ({ value: m, label: m === 0 ? "None" : formatMiB(m) }))}
       hint={hint}
     />
@@ -475,9 +476,10 @@ export function DiskFields({
         value={sizeGiB}
         onChange={onSize}
         min={1}
-        max={4096}
+        max={65536}
         step={(v, dir) => (dir === 1 ? (v < 8 ? v + 1 : v < 64 ? v + 8 : v + 32) : v <= 8 ? v - 1 : v <= 64 ? v - 8 : v - 32)}
         format={(v) => `${v} GiB`}
+        unit={{ suffix: "GiB" }}
         quick={[2, 8, 16, 32, 64].map((v) => ({ value: v, label: `${v} GiB` }))}
         error={diskSizeError(sizeGiB)}
       />

@@ -62,6 +62,35 @@ export function memoryPresets(max: number, min = 0): number[] {
   return [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072].filter((m) => m <= max && m >= min);
 }
 
+// --- typed values ---------------------------------------------------------------------
+
+/** How a stepper's value is typed: in the unit it shows. */
+export interface TypedUnit {
+  /** Shown beside the field while typing. */
+  suffix?: string;
+  /** Value units in one typed unit: 1024 for GiB on a value in MiB. */
+  scale?: number;
+  /** Allow a fraction on the keyboard. */
+  decimal?: boolean;
+  /** The finest value Proxmox takes, in value units. */
+  round?: number;
+}
+
+export const memoryUnit = (mib: number): TypedUnit => (mib >= 1024 ? { suffix: "GiB", scale: 1024, decimal: true } : { suffix: "MiB" });
+
+/** The number in the field's unit: 4096 MiB reads "4". */
+export const toTyped = (value: number, { scale = 1 }: TypedUnit): string => String(Math.round((value / scale) * 100) / 100);
+
+/** The value for what was typed, rounded and held between `min` and `max`; undefined for no number. */
+export function fromTyped(text: string, { scale = 1, round = 1 }: TypedUnit, min: number, max: number): number | undefined {
+  const t = text.trim().replace(",", ".");
+  if (!t) return undefined;
+  const n = Number(t);
+  if (!Number.isFinite(n)) return undefined;
+  const rounded = Math.round((Math.round((n * scale) / round) * round) * 1000) / 1000;
+  return Math.min(max, Math.max(min, rounded));
+}
+
 // --- hotplug --------------------------------------------------------------------------
 
 /** QEMU `hotplug`: unset or "1" means network,disk,usb; "0" means none. */
