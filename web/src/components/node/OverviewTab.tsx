@@ -1,5 +1,5 @@
 import { ArchiveX, CalendarClock, Download, Power, RotateCw, ShieldAlert, SquareTerminal, TriangleAlert } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { app, errorMessage, pve, pvePath } from "../../lib/api.ts";
@@ -28,12 +28,14 @@ import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
 import { NotesSheet } from "../guest/EditSheets.tsx";
 import { RebootBanner } from "./RebootBanner.tsx";
+import { recallHeight, rememberHeight, useSettled } from "./layout-memory.ts";
 import { RemoteNodeNote } from "../cluster/RemoteNodeNote.tsx";
 import { nodeQuery } from "../../lib/cluster.ts";
 import { useLocalNode } from "../../lib/cluster-queries.ts";
 import { useUrlParam } from "./url.ts";
 import { SectionButton } from "../guest/shared.tsx";
 import {
+  After,
   Button,
   Card,
   ConfirmSheet,
@@ -279,6 +281,35 @@ function InstallSensors({ node }: { node: string }) {
   );
 }
 
+const LEGEND = (
+  <span className="flex items-center gap-3 text-2xs text-fg-2">
+    <span className="flex items-center gap-1">
+      <span aria-hidden className="h-2.5 w-0.5 rounded-full bg-warn" />
+      high
+    </span>
+    <span className="flex items-center gap-1">
+      <span aria-hidden className="h-2.5 w-0.5 rounded-full bg-err" />
+      critical
+    </span>
+  </span>
+);
+
+/** Three chips of the height of real ones: CPU, a drive and one more. */
+function TemperaturesSkeleton() {
+  return (
+    <Section title="Temperatures" action={LEGEND}>
+      <Card pad="none">
+        {[0, 1, 2].map((i) => (
+          <div key={i} role="status" aria-label="Loading" className="px-gutter py-3">
+            <Skeleton className="mb-2.5 h-[21px] w-40" />
+            <Skeleton className="h-[30px] w-full" />
+          </div>
+        ))}
+      </Card>
+    </Section>
+  );
+}
+
 function Temperatures({ node }: { node: string }) {
   const sensors = useSensors();
   const chips = useMemo(() => {
@@ -293,10 +324,14 @@ function Temperatures({ node }: { node: string }) {
   }, [sensors.data]);
 
   if (!sensors.data) {
-    return (
+    return sensors.isError ? (
       <Section title="Temperatures">
-        <Card pad="none">{sensors.isError ? <ErrorState error={sensors.error} onRetry={() => void sensors.refetch()} /> : <SkeletonRows count={3} />}</Card>
+        <Card pad="none">
+          <ErrorState error={sensors.error} onRetry={() => void sensors.refetch()} />
+        </Card>
       </Section>
+    ) : (
+      <TemperaturesSkeleton />
     );
   }
   if (sensors.data.reason === "not-installed") return <InstallSensors node={node} />;
@@ -320,18 +355,7 @@ function Temperatures({ node }: { node: string }) {
   return (
     <Section
       title="Temperatures"
-      action={
-        <span className="flex items-center gap-3 text-2xs text-fg-2">
-          <span className="flex items-center gap-1">
-            <span aria-hidden className="h-2.5 w-0.5 rounded-full bg-warn" />
-            high
-          </span>
-          <span className="flex items-center gap-1">
-            <span aria-hidden className="h-2.5 w-0.5 rounded-full bg-err" />
-            critical
-          </span>
-        </span>
-      }
+      action={LEGEND}
     >
       <Card pad="none">
         {chips.map(([chip, list]) => {
@@ -360,7 +384,12 @@ function Temperatures({ node }: { node: string }) {
 // Things that need attention
 // ---------------------------------------------------------------------------------------
 
-function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
+/** Longest the screen waits for "Needs attention": the reboot check goes over SSH. */
+const ATTENTION_MS = 1500;
+
+/** What `Attention` will say. It stands above everything else, so the answers are shown all at
+ *  once and, the first time, what follows waits for them. */
+function useAttention(node: string, isLocal: boolean) {
   const missing = useNotBackedUp();
   const certs = useCertificates(node);
   const now = useNow(60_000);
@@ -370,8 +399,13 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
   const guests = missing.data ?? [];
   const local = useLocalNode();
   // The reboot check runs on the node behind SSH_TARGET (or PVE_URL): it says nothing about others.
-  const rebootQ = useRebootRequired().data;
+  const { data: rebootQ, isPending: rebootPending } = useRebootRequired();
   const reboot = isLocal ? rebootQ : undefined;
+  const pending = missing.isPending || certs.isPending || (isLocal && rebootPending);
+  return { guests, expiring, reboot, local, settled: useSettled(!pending, ATTENTION_MS) };
+}
+
+function Attention({ node, data: { guests, expiring, reboot, local } }: { node: string; data: ReturnType<typeof useAttention> }) {
   const hasExpiredCert = expiring.some(({ days }) => days !== undefined && days < 0);
   if (guests.length === 0 && expiring.length === 0 && !reboot?.required) return null;
   return (
@@ -425,6 +459,33 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
         </Card>
       )}
     </Section>
+  );
+}
+
+/** `Attention` and everything under it. A height remembered from the last visit holds its place
+ *  while it loads; without one, what is below is not drawn until it is known. */
+function AttentionAbove({ node, isLocal, children }: { node: string; isLocal: boolean; children: ReactNode }) {
+  const data = useAttention(node, isLocal);
+  const name = isLocal ? "attention" : "attention-other";
+  const [height] = useState(() => recallHeight(name));
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // A section's margin stays inside a flow-root box, so it is measured with it.
+    if (data.settled && box.current) rememberHeight(name, box.current.offsetHeight);
+  });
+  return (
+    <>
+      <div ref={box} className="flow-root">
+        {data.settled ? (
+          <Attention node={node} data={data} />
+        ) : height ? (
+          <div aria-hidden style={{ height }}>
+            <Skeleton className="h-[calc(100%-1.25rem)] rounded-card" />
+          </div>
+        ) : null}
+      </div>
+      <After ready={data.settled || height !== undefined}>{children}</After>
+    </>
   );
 }
 
@@ -529,6 +590,13 @@ function BackupJobs() {
       </Card>
     </Section>
   );
+}
+
+/** What follows the backup jobs, whose number is not known, and the subscription card. */
+function AfterJobs({ node, children }: { node: string; children: ReactNode }) {
+  const jobs = useBackupJobs();
+  const sub = useSubscription(node);
+  return <After ready={!jobs.isPending && !sub.isPending}>{children}</After>;
 }
 
 function SubscriptionCard({ node }: { node: string }) {
@@ -665,7 +733,7 @@ function NodeNotes({ node }: { node: string }) {
         q.isError ? (
           <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         ) : (
-          <Skeleton className="h-16 w-full rounded-card" />
+          <Skeleton className="h-[54px] w-full rounded-card" />
         )
       ) : (
         <Card>
@@ -694,42 +762,44 @@ export function OverviewTab({ node }: { node: string }) {
   // Before /me and cluster/status say which node is local, assume the one being shown is.
   const isLocal = !local || node === local;
   const desk = useDesk();
-  const top = (
-    <>
-      {!isLocal && <RemoteNodeNote node={node} local={local} />}
-      <Attention node={node} isLocal={isLocal} />
-    </>
-  );
   const temperatures = me?.features.sensors && isLocal && <Temperatures node={node} />;
-  if (desk)
-    return (
-      <>
-        {top}
-        <div className="grid grid-cols-2 items-start gap-x-6">
-          <div>
-            <Live node={node} />
-            {temperatures}
-          </div>
-          <div>
-            <System node={node} />
-            <PowerSection node={node} isLocal={isLocal} />
-            <NodeNotes node={node} />
-            <BackupJobs />
-            <SubscriptionCard node={node} />
-          </div>
-        </div>
-      </>
-    );
-  return (
+  const notes = <NodeNotes node={node} />;
+  const power = <PowerSection node={node} isLocal={isLocal} />;
+  const body = desk ? (
+    <div className="grid grid-cols-2 items-start gap-x-6">
+      <div>
+        <Live node={node} />
+        {temperatures}
+      </div>
+      <div>
+        <System node={node} />
+        {power}
+        {notes}
+        <BackupJobs />
+        <AfterJobs node={node}>
+          <SubscriptionCard node={node} />
+        </AfterJobs>
+      </div>
+    </div>
+  ) : (
     <>
-      {top}
       <Live node={node} />
       {temperatures}
       <System node={node} />
-      <NodeNotes node={node} />
+      {notes}
       <BackupJobs />
-      <SubscriptionCard node={node} />
-      <PowerSection node={node} isLocal={isLocal} />
+      <AfterJobs node={node}>
+        <SubscriptionCard node={node} />
+        {power}
+      </AfterJobs>
+    </>
+  );
+  return (
+    <>
+      {!isLocal && <RemoteNodeNote node={node} local={local} />}
+      <AttentionAbove node={node} isLocal={isLocal}>
+        {body}
+      </AttentionAbove>
     </>
   );
 }
