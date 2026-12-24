@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RISKY_ACTIONS, approvalTimeLeft, mcpSnippets, parseGuestLimit } from "./agents.ts";
+import { RISKY_ACTIONS, approvalTimeLeft, approvalsPollMs, mcpSnippets, parseGuestLimit, type AgentToken } from "./agents.ts";
 
 describe("agents", () => {
   it("says how long an approval still waits", () => {
@@ -11,6 +11,15 @@ describe("agents", () => {
     expect(approvalTimeLeft(3600_000)).toBe("1 h left");
     expect(approvalTimeLeft(3660_000)).toBe("1 h 1 min left");
     expect(approvalTimeLeft(48 * 3600_000)).toBe("2 d left");
+  });
+  it("asks for approvals less often while no token could ask for one", () => {
+    const tokens = (...status: ("active" | "expired" | "revoked")[]) => ({ tokens: status.map((s) => ({ status: s }) as AgentToken) });
+    expect(approvalsPollMs(tokens(), 0)).toBe(60_000);
+    expect(approvalsPollMs(tokens("revoked", "expired"), 0)).toBe(60_000);
+    expect(approvalsPollMs(tokens("revoked", "active"), 0)).toBe(10_000);
+    // Not known yet, or something still waits.
+    expect(approvalsPollMs(undefined, 0)).toBe(10_000);
+    expect(approvalsPollMs(tokens(), 1)).toBe(10_000);
   });
   it("parses guest limits", () => {
     expect(parseGuestLimit("", " ")).toBeNull();

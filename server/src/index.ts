@@ -155,6 +155,7 @@ const app = createApp({
 });
 
 app.agents.start();
+app.warm();
 
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`PocketPVE on http://${info.address}:${info.port}${config.readOnly ? " (read-only)" : ""}`);

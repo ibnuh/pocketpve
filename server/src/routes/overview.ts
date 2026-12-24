@@ -14,5 +14,7 @@ export function overviewRoutes({ hosts, alerts, forecasts }: Deps, options: Omit
     handledGuests: () => (alerts && !("unavailable" in alerts) ? alerts.handledGuests() : new Set<string>()),
   });
   app.get("/", async (c) => c.json(await overview.read()));
-  return app;
+  /** Reads once ahead of the first request, which then knows which hosts are down. */
+  const warm = () => void (hosts.list.length > 1 && overview.read().catch((e: Error) => console.warn(`overview: ${e.message}`)));
+  return Object.assign(app, { warm });
 }

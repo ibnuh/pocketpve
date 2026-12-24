@@ -66,7 +66,8 @@ function csp(host: string | undefined): string {
 /** Browser features the app never uses. Passkeys, the clipboard (consoles) and fullscreen stay allowed. */
 export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), midi=(), display-capture=()";
 
-export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
+/** `warm` asks the hosts for what the first screen needs, ahead of anyone asking. It waits for none. */
+export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: () => void } {
   const { config } = deps;
   const app = new Hono<AppEnv>();
   const auth = createAuthKit(config, deps.auth ?? AuthStore.memory(), deps.lock);
@@ -133,7 +134,8 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
   if (deps.activity) app.use("/api/*", activityMiddleware(deps.activity, deps));
 
   app.route("/api/auth/oidc", oidcRoutes(deps, auth));
-  app.route("/api/auth", authRoutes(deps, auth));
+  const signIn = authRoutes(deps, auth);
+  app.route("/api/auth", signIn);
   // Answers a locked session too: it is how one unlocks.
   app.route("/api/lock", lockRoutes(auth));
 
@@ -170,7 +172,8 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
   app.route("/api/host/updates", ctUpdateRoutes(deps));
   app.route("/api/hosts", wolRoutes(deps));
   if (deps.alerts) app.route("/api/alerts", alertRoutes(deps.alerts));
-  app.route("/api/overview", overviewRoutes(deps));
+  const overview = overviewRoutes(deps);
+  app.route("/api/overview", overview);
   if (deps.forecasts) app.route("/api/forecast", forecastRoutes(deps.forecasts));
   if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups));
   // Not on the agent allowlist (agents/service.ts), so no token reaches it.
@@ -179,5 +182,9 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents } {
 
   app.all("*", serveSpa(deps.distDir));
   agents.setDispatch((req, env) => app.fetch(req, env));
-  return Object.assign(app, { agents });
+  const warm = () => {
+    signIn.warm();
+    overview.warm();
+  };
+  return Object.assign(app, { agents, warm });
 }

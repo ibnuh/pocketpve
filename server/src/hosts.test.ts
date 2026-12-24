@@ -230,10 +230,10 @@ describe("per-host requests", () => {
         await vi.advanceTimersByTimeAsync(ms);
         return nodes;
       };
-      expect(await nodesAfter(2900)).toBeUndefined();
+      expect(await nodesAfter(700)).toBeUndefined();
       await vi.advanceTimersByTimeAsync(100);
-      expect(await nodesAfter(500)).toEqual(["node-home", null]);
-      expect(await nodesAfter(500)).toEqual(["node-home", null]);
+      expect(await nodesAfter(0)).toEqual(["node-home", null]);
+      expect(await nodesAfter(0)).toEqual(["node-home", null]);
       expect(lookups).toBe(1); // still the first one, not one more per call
       answer("node-office");
       expect(await nodesAfter(0)).toEqual(["node-home", "node-office"]);

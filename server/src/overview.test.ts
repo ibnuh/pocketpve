@@ -5,7 +5,7 @@ import { createHostRegistry, makeHost } from "./hosts.ts";
 import { signSession } from "./session.ts";
 import { PveError, type Pve, type PveResult } from "./pve.ts";
 import { unavailable, type RebootStatus } from "./reboot.ts";
-import { createOverview, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
+import { createOverview, DOWN_GRACE_MS, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
 
 const GiB = 1024 ** 3;
 const RESOURCES = [
@@ -362,6 +362,34 @@ describe("createOverview with a host that is down", () => {
     b.state.handler = async (path) => (await new Promise((r) => setTimeout(r, 20)), healthy(path));
     t += STALE_DOWN_MS + 1;
     expect((await ov.read()).hosts[0]).toMatchObject({ ok: true });
+  });
+
+  it("waits to the end for an old down host that answers within the grace", async () => {
+    let up = false;
+    // Alive at once, but the rest of the card takes longer than the grace.
+    const back = host("b", async (path) => {
+      if (!up) throw new PveError(502, "Proxmox is unreachable");
+      if (path !== "cluster/resources") await new Promise((r) => setTimeout(r, 100));
+      return healthy(path);
+    });
+    let t = 0;
+    const ov = createOverview({ hosts: [back, host("a", healthy)], now: () => t, graceMs: 30 });
+    await ov.read();
+    up = true;
+    t += STALE_DOWN_MS + 1;
+    expect((await ov.read()).hosts.map((h) => h.ok)).toEqual([true, true]);
+  });
+
+  it("holds a read after the first one up only briefly for a host that hangs", async () => {
+    let t = 0;
+    const ov = createOverview({ hosts: [host("b", never), host("a", healthy)], now: () => t, timeoutMs: 400 });
+    await ov.read();
+    // The retry is still running when the next build starts.
+    t += STALE_DOWN_MS + 1;
+    const started = performance.now();
+    const { hosts } = await ov.read();
+    expect(hosts.map((h) => h.ok)).toEqual([false, true]);
+    expect(performance.now() - started).toBeLessThan(DOWN_GRACE_MS + 150);
   });
 
   it("gives up on an old down host after the grace", async () => {
