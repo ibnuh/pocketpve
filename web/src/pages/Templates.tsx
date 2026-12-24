@@ -148,7 +148,7 @@ export default function Templates() {
       desk
       back="/storage"
       title="CT templates"
-      subtitle={tab === "oci" ? `Docker/OCI images on ${node}` : apl.data ? <span className="num">{total} available on {node}</span> : undefined}
+      subtitle={tab === "oci" ? `Docker/OCI images on ${node}` : apl.data ? <span className="num">{total} available on {node}</span> : apl.isError ? undefined : ""}
       toolbar={
         <>
           <Tabs label="Template sources" items={[...TABS]} value={tab} onChange={setTab} />
@@ -175,7 +175,10 @@ export default function Templates() {
           }))}
           disabled={targets.length === 0}
           hint={
-            storages.data && targets.length === 0
+            // A blank line while the storages load: the hint would push the list down.
+            !storages.data && !storages.isError
+              ? "\u00a0"
+              : storages.data && targets.length === 0
               ? `No active storage on ${node} holds container templates.`
               : target
                 ? `${present.size} ${present.size === 1 ? "template" : "templates"} on ${storage}`
