@@ -1,6 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
-import { Link } from "react-router";
 import { cx } from "../../lib/cx.ts";
+import { FastLink } from "./FastLink.tsx";
 
 export type CardTone = "default" | "warn" | "err" | "ok" | "accent";
 
@@ -64,9 +64,9 @@ export function Section({ title, action, to, toLabel = "See all", className, chi
           <h2 className="text-14 font-semibold text-fg">{title}</h2>
           {action}
           {to && (
-            <Link to={to} className="-my-3 inline-flex min-h-touch items-center text-13 font-medium text-accent">
+            <FastLink to={to} className="-my-3 inline-flex min-h-touch items-center text-13 font-medium text-accent">
               {toLabel}
-            </Link>
+            </FastLink>
           )}
         </div>
       )}
