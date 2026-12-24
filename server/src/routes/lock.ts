@@ -18,7 +18,7 @@ import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@si
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
-import { ownerRefusal } from "../auth/oidc.ts";
+import { passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty } from "../auth/policy.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
@@ -88,7 +88,7 @@ export function lockRoutes(kit: AuthKit) {
       return fail(c, 403, "The passkey could not be verified");
     }
     if (!verified.verified) return fail(c, 403, "The passkey could not be verified");
-    const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? ownerRefusal(config.oidc, passkey.owner);
+    const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? passkeyOwnerRefusal(config.oidc, passkey, kit.sessions.othersSignedOutAt());
     if (refusal) return fail(c, 403, refusal);
     limiter.forgive(ip, counted);
     passkey.counter = verified.authenticationInfo.newCounter;

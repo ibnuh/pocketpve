@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api.ts";
-import { loginError, logout, passkeyError, takeOidcError, unlockError } from "./auth.ts";
+import { loginError, logout, passkeyError, signOutOthers, takeOidcError, unlockError } from "./auth.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -39,5 +39,21 @@ describe("logout", () => {
       throw new TypeError("offline");
     });
     await expect(logout()).rejects.toMatchObject({ status: 0 });
+  });
+});
+
+describe("sign out other devices", () => {
+  it("names this browser's push endpoint, so that its notifications stay", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response("{}", { status: 200 });
+    });
+    const getSubscription = async () => ({ endpoint: "https://push.example.lan/this" });
+    vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription } }) } });
+    await signOutOthers("pw");
+    vi.stubGlobal("navigator", {});
+    await signOutOthers("pw");
+    expect(sent).toEqual([{ password: "pw", endpoint: "https://push.example.lan/this" }, { password: "pw" }]);
   });
 });

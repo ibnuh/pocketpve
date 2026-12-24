@@ -4,7 +4,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { logSafe } from "../activity/redact.ts";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
-import { ownerRefusal } from "../auth/oidc.ts";
+import { ownerConfirmedAt, passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty, requestRpId } from "../auth/policy.ts";
 import type { Host } from "../hosts.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
@@ -89,7 +89,7 @@ export function startSession(
   c: Ctx,
   kit: AuthKit,
   method: AuthMethod,
-  extra: Pick<Session, "sub" | "email" | "owner"> = {},
+  extra: Pick<Session, "sub" | "email" | "owner" | "ownerAt"> = {},
   knownLock?: number,
   verified = true,
 ): string {
@@ -155,7 +155,7 @@ function tooMany(c: Ctx, wait: number, message = "Too many failed sign-ins, try 
 export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
   const app = new Hono<AppEnv>();
   const { limiter, optionsLimiter, store, challenges } = kit;
-  const signIn = (c: Ctx, method: AuthMethod, extra: Pick<Session, "owner"> = {}) => startSession(c, kit, method, extra);
+  const signIn = (c: Ctx, method: AuthMethod, extra: Pick<Session, "owner" | "ownerAt"> = {}) => startSession(c, kit, method, extra);
   const nodeOf = nodeNames();
 
   app.post("/login", async (c) => {
@@ -222,14 +222,14 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     }
     if (!verified.verified) return fail(c, 401, "The passkey could not be verified");
     if (!challenges.useLogin(challenge)) return fail(c, 401, "The passkey request expired. Try again.");
-    const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? ownerRefusal(config.oidc, passkey.owner);
+    const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? passkeyOwnerRefusal(config.oidc, passkey, kit.sessions.othersSignedOutAt());
     if (refusal) return fail(c, 401, refusal);
     limiter.forgive(ip, counted);
     passkey.counter = verified.authenticationInfo.newCounter;
     passkey.backedUp = verified.authenticationInfo.credentialBackedUp;
     passkey.lastUsedAt = Date.now();
     saveQuietly(store);
-    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner } : {});
+    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner, ownerAt: ownerConfirmedAt(passkey) } : {});
     return c.json({ ok: true });
   });
 

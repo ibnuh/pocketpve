@@ -155,8 +155,21 @@ export const renamePasskey = (id: string, name: string) => app.post(`security/pa
 export const removePasskey = (id: string, password?: string) =>
   app.post(`security/passkeys/${encodeURIComponent(id)}/delete`, password !== undefined ? { password } : undefined);
 
-/** Every other phone and browser has to sign in again; this one gets a new session cookie. */
-export const signOutOthers = (password: string) => app.post("security/sign-out-others", { password });
+/** This browser's push endpoint, when it has notifications on. */
+async function pushEndpoint(): Promise<string | undefined> {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration("/");
+    return (await reg?.pushManager.getSubscription())?.endpoint;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Every other phone and browser has to sign in again, and loses its notifications; this one gets
+ * a new session cookie and names its push endpoint to keep its own.
+ */
+export const signOutOthers = async (password: string) => app.post("security/sign-out-others", { password, endpoint: await pushEndpoint() });
 
 export const startTotp = (password: string) => app.post<{ secret: string; uri: string }>("security/totp/setup", { password });
 export const enableTotp = (code: string) => app.post<{ recoveryCodes: string[] }>("security/totp/enable", { code });

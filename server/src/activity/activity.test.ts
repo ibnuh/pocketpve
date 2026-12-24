@@ -12,6 +12,7 @@ import { describePve, formatDuration, summarise } from "./describe.ts";
 import { sessionTag, uaFamily } from "./device.ts";
 import { ACTIVITY_FILE, ActivityLog } from "./log.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
+import { AuthStore } from "../auth/store.ts";
 import { AgentStore, approvalPolicy } from "../agents/tokens.ts";
 import { REFUSALS_MAX, REFUSALS_WINDOW_MS, RefusalBudget } from "./refusals.ts";
 import { MAX_VALUE, asUpid, capValue, changedKeys, pickFields, PVE_FIELDS } from "./redact.ts";
@@ -370,7 +371,7 @@ describe("activity through the app", () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   });
 
-  async function setup(extra: Record<string, string> = {}, alerts?: AlertsDep, agentStore?: AgentStore) {
+  async function setup(extra: Record<string, string> = {}, alerts?: AlertsDep, agentStore?: AgentStore, auth?: AuthStore) {
     const config = loadConfig({
       ...extra,
       PVE_URL: "https://pve.test:8006",
@@ -400,6 +401,7 @@ describe("activity through the app", () => {
       activity,
       ...(alerts ? { alerts } : {}),
       ...(agentStore ? { agentStore } : {}),
+      ...(auth ? { auth } : {}),
     });
     const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "dev1")}`;
     const ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
@@ -528,12 +530,29 @@ describe("activity through the app", () => {
     expect((await send("POST", "/api/security/passkeys/options", { password: "nope" })).status).toBe(403);
     expect((await send("POST", "/api/security/totp/setup", { password: "nope" })).status).toBe(403);
     expect((await send("POST", "/api/security/totp/setup", { password: "correct horse battery" })).status).toBe(200);
-    await settle(2);
+    await settle(3);
     const { events } = await activity.query({});
     expect(events.map((e) => [e.action, e.ok, e.error])).toEqual([
+      ["password.check", true, undefined],
       ["totp.enable", false, "Wrong password"],
       ["passkey.add", false, "Wrong password"],
     ]);
+  });
+
+  it("records a right password that only led to \"verify first\" or a refusal", async () => {
+    const auth = AuthStore.memory();
+    auth.data.totp = { secret: "JBSWY3DPEHPK3PXP", enabledAt: 1, lastCounter: null };
+    const { send, activity, settle } = await setup({ AUTH_REQUIRE_2FA: "1" }, undefined, undefined, auth);
+    const password = "correct horse battery";
+    const paths = ["passkeys/options", "totp/setup", "totp/disable", "totp/recovery-codes", "sign-out-others"];
+    for (const path of paths) expect((await send("POST", `/api/security/${path}`, { password })).status).toBe(403);
+    // Nothing checked, nothing to say.
+    expect((await send("POST", "/api/security/sign-out-others", {})).status).toBe(403);
+    await settle(paths.length + 1);
+    const { events } = await activity.query({});
+    expect(events.map((e) => e.action)).toEqual(["signout.others", ...paths.map(() => "password.check")]);
+    expect(events.at(-1)).toMatchObject({ kind: "auth", ok: true, summary: "Password entered in Settings" });
+    expect(JSON.stringify(events)).not.toContain(password);
   });
 
   it("records sign-in with the new session, and sign-out", async () => {
@@ -612,6 +631,15 @@ describe("activity through the app", () => {
     await activity.flush();
     const events = (await activity.query({ limit: 200 })).events;
     expect(events.map((e) => e.action)).toEqual(Array(REFUSALS_MAX).fill("signout"));
+  });
+
+  it("says how many devices lost their notifications with them", async () => {
+    const alerts = { removeOtherDevices: async () => 2 } as unknown as AlertsDep;
+    const { send, activity, settle } = await setup({}, alerts);
+    expect((await send("POST", "/api/security/sign-out-others", { password: "correct horse battery" })).status).toBe(200);
+    await settle(1);
+    const [e] = (await activity.query({})).events;
+    expect(e!.summary).toBe("Signed out all other devices, notifications off on 2 devices");
   });
 
   it("records signing out the other devices", async () => {

@@ -18,7 +18,7 @@ import type { RefusalBudget } from "../activity/refusals.ts";
 import { whoFromHeaders, whoFromSetCookie } from "../activity/device.ts";
 import { REVERIFY_MS } from "../auth/applock.ts";
 import type { AuthKit } from "../auth/kit.ts";
-import { requestIp } from "../auth/kit.ts";
+import { confirmOwner, requestIp } from "../auth/kit.ts";
 import { OidcError, TX_COOKIE, accessRefusal, identityOf, signTx, txCookie, verifyTx, type OidcTx, type OidcUser } from "../auth/oidc.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
@@ -120,6 +120,9 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
       user = await oidc.finish(tx, query, tx.fresh === true);
       const refusal = accessRefusal(cfg, user);
       if (refusal) throw new OidcError("denied", refusal, user);
+      const owner = identityOf(cfg, user);
+      const ownerAt = kit.sessions.stamp();
+      confirmOwner(kit, owner, ownerAt);
       if (tx.purpose === "unlock") {
         // The session cookie does not come with this request (see auth/oidc.ts): the signed
         // transaction says which session asked, and which subject it signed in as.
@@ -136,7 +139,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
       if (!tx.fresh && !loggedIn && (kit.sessions.lockInUse() || signedOutLock(c, config.sessionKey)))
         throw new OidcError("expired", "The app lock was turned on meanwhile: sign in again", user);
       const recent = tx.fresh === true || loggedIn || user.authTime === undefined;
-      const extra = { sub: user.sub, ...(user.email ? { email: user.email } : {}), owner: identityOf(cfg, user) };
+      const extra = { sub: user.sub, ...(user.email ? { email: user.email } : {}), owner, ownerAt };
       const cookie = startSession(c, kit, "oidc", extra, tx.lock, recent);
       record(c, "signin", true, user, undefined, cookie);
       return back(c);

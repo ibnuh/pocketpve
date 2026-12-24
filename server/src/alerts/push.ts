@@ -123,6 +123,8 @@ export function createPusher(store: AlertStore, subject: string, send: Send = we
     unsubscribe: async (endpoint: string) => (await removeWhere((s) => s.endpoint === endpoint)) > 0,
     remove: async (id: string) => (await removeWhere((s) => s.id === id)) > 0,
     removeAll: () => removeWhere(() => true),
+    /** Every device but the one with this endpoint; without one, all. */
+    removeOthers: (endpoint?: string) => removeWhere((s) => s.endpoint !== endpoint),
     /** Newest first. */
     list: (endpoint?: string): PushDevice[] =>
       store.data.subscriptions

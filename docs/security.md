@@ -19,18 +19,24 @@ This page describes how PocketPVE protects that access and what it expects from 
   remove passkeys or codes alone either: a fresh passkey, code or provider check is needed. An
   optional app lock, enforced by the server, locks idle sessions.
 - **Ending sessions.** Signing out ends that session on the server, so a copy of its cookie
-  stops working too. **Sign out other devices** (Settings > Security) ends every other one,
-  for a lost phone or a removed passkey.
+  stops working too. **Sign out other devices** (Settings > Security) ends every other one and
+  its push notifications, for a lost phone or a removed passkey. Signing out on one device keeps
+  its notifications until you remove it in Settings.
 - **Removing someone.** After taking someone off the OIDC rules, restart PocketPVE: that ends
   their session, their passkeys, their notifications and the agent tokens they made (shown as
   blocked). Tokens made before that was kept, or in a password session, stay: revoke them in
-  Settings, and look at the notification channels there too. Someone removed only at the provider (from a group there) keeps their session until
-  you use **Sign out other devices** or change `SESSION_SECRET`.
+  Settings, and look at the notification channels there too. Someone removed only at the provider
+  (from a group there, or disabled) keeps their session until you use **Sign out other devices**
+  or change `SESSION_SECRET`. After **Sign out other devices** the passkeys they added work only
+  once they sign in through the provider again. Their agent tokens, and passkeys added in a
+  password session or before owners were kept, you have to remove yourself.
 - **If the password leaked.** Changing `APP_PASSWORD` and `SESSION_SECRET` ends every session, but
   passkeys and agent tokens keep working: remove the ones you do not know in Settings, and look
-  at the notification channels there too.
-- **Push notifications.** Settings lists the subscribed devices so you can remove them, and
-  changing `APP_PASSWORD`, `SESSION_SECRET` or a sign-in setting drops them all at the next start.
+  at the notification channels there too. The activity log shows each time the password was
+  entered in Settings.
+- **Push notifications.** Settings lists the subscribed devices so you can remove them. **Sign
+  out other devices** removes all but the one you use, and changing `APP_PASSWORD`,
+  `SESSION_SECRET` or a sign-in setting drops them all at the next start.
 - **Request hygiene.** A CSRF header on every write, same-origin websockets, a strict
   Content-Security-Policy, a Permissions-Policy, HSTS over HTTPS, and `APP_ALLOWED_HOSTS`
   against DNS rebinding. A Proxmox parameter may be sent only once, so the guards check the
@@ -79,8 +85,9 @@ This page describes how PocketPVE protects that access and what it expects from 
 - **TLS pinning.** The Proxmox certificate is checked against `PVE_FINGERPRINT` or
   `PVE_CA_FILE`.
 - **Least privilege.** The default token from `pve-setup.sh` cannot touch the host's power,
-  users or guest hardware; add privileges only for the features you use. On PVE 8 the default
-  role includes `VM.Monitor`, which also allows guest agent commands; `--strict` leaves it out.
+  users or guest hardware; add privileges only for the features you use. On PVE 8 the role has
+  `VM.Monitor` only with `--vm-monitor`: it lets the token run commands in VMs and, with
+  `Sys.Modify`, on the host.
   PocketPVE itself passes on only the agent's reports (such as a VM's addresses), never its
   commands or the raw QEMU monitor; the API token can still use them outside PocketPVE. `SSH_TARGET`
   gives anyone with the sign-in a shell as that user, whatever the token allows. After you take its

@@ -329,8 +329,12 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, ["change the app lock", f.minutes ? `Set the app lock to ${String(f.minutes)} min` : "Turned the app lock off"], "");
     case "signout":
       return "Signed out";
-    case "signout.others":
-      return done(e, ["sign out other devices", "Signed out all other devices"], "");
+    case "signout.others": {
+      const removed = f.count ? `, notifications off on ${String(f.count)} ${f.count === 1 ? "device" : "devices"}` : "";
+      return done(e, ["sign out other devices", "Signed out all other devices"], "") + removed;
+    }
+    case "password.check":
+      return "Password entered in Settings";
     case "passkey.add":
       return done(e, ["add a passkey", "Added a passkey"], "", quote(f.name));
     case "passkey.rename":

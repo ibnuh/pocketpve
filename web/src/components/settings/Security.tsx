@@ -783,7 +783,7 @@ function OtherDevices({ state }: { state: SecurityState }) {
         open={open}
         onClose={() => setOpen(false)}
         title="Sign out other devices?"
-        message="Every other phone and browser has to sign in again. Agent tokens and notifications are not affected."
+        message={`Every other phone and browser has to sign in again, and turn notifications on again. ${state.oidc ? `Passkeys added with ${state.oidc.name} work again after a sign-in with it. ` : ""}Agent tokens are not affected.`}
         confirmLabel="Sign out other devices"
         danger
         action={async (password) => {

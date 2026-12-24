@@ -23,7 +23,10 @@ import type { ActivityInput, FieldValue } from "./types.ts";
 import type { AgentPrincipal } from "../agents/service.ts";
 
 /** What a route adds to its own event (`c.set("audit", …)`). */
-export type AuditNote = Partial<ActivityInput>;
+export type AuditNote = Partial<ActivityInput> & {
+  /** A re-entered password was checked and was right. Never the password itself. */
+  passwordAccepted?: true;
+};
 
 export function addAudit(c: Ctx, note: AuditNote): void {
   const current = c.get("audit") as AuditNote | undefined;
@@ -125,17 +128,22 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
       return { kind: "auth", action, ...base, ...who, ...(note?.fields ? { fields: note.fields } : {}) };
     }
 
-    // The first step of adding a factor asks for the password: a wrong one is recorded.
+    // A right password that led to nothing else worth a line: still what someone testing guesses
+    // with a stolen session would learn, so it is recorded.
+    const accepted: ActivityInput | null = note?.passwordAccepted ? { kind: "auth", action: "password.check", ok: true, status, ...who } : null;
+
+    // The first step of adding a factor asks for the password: a wrong one (or a wrong code) is
+    // recorded as that attempt, a right one as such.
     const enrol = /^\/api\/security\/(passkeys\/options|totp\/setup)$/.exec(path);
     if (enrol) {
-      if (status !== 403 || answer?.need) return null;
+      if (status !== 403 || answer?.need) return accepted;
       return { kind: "auth", action: enrol[1] === "totp/setup" ? "totp.enable" : "passkey.add", ...base, ...who };
     }
 
     const security = /^\/api\/security\/(passkeys(?:\/[^/]+\/(rename|delete))?|totp\/(enable|disable|recovery-codes))$/.exec(path);
     if (security) {
       // "Verify it is you first" is a step on the way, not an answer yet.
-      if (answer?.need) return null;
+      if (answer?.need) return accepted;
       const action = security[3]
         ? security[3] === "recovery-codes"
           ? "totp.recovery"
@@ -147,7 +155,8 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
       return { kind: "auth", action, ...base, ...who, ...(fields ? { fields } : {}) };
     }
 
-    if (path === "/api/security/sign-out-others") return answer?.need ? null : { kind: "auth", action: "signout.others", ...base, ...who };
+    if (path === "/api/security/sign-out-others")
+      return answer?.need ? accepted : { kind: "auth", action: "signout.others", ...base, ...who, ...(note?.fields ? { fields: note.fields } : {}) };
 
     // Notification channels: the channel and the names of the fields that changed (set by the
     // route), never a value; secrets are only ever named ("token").

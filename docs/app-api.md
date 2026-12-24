@@ -100,7 +100,11 @@ and similar), set up with `OIDC_*` ([install guide](install.md#openid-connect-si
   that recent; an ordinary sign-in sends a very large `max_age` to get it. A provider that sends
   no `auth_time` is trusted at every sign-in.
 - A passkey added from an OIDC session remembers that user (subject, verified e-mail, allowed
-  groups) and is refused once the rules no longer let them in.
+  groups) and is refused once the rules no longer let them in. After
+  `POST /api/security/sign-out-others` it also needs a sign-in or unlock through the provider by
+  the same subject since (`"Sign in with <name> once to use this passkey again"`); that sign-in
+  updates what the passkey remembers. A passkey sign-in, or adding a passkey from one, does not
+  count. Agent tokens are not affected by this.
 - `OIDC_ONLY=1` turns password sign-in (and password unlock) off; passkeys still work. Settings actions that ask for the password again (adding a passkey, TOTP) ask for a verification in the last 5 minutes instead (`403 { need: "verify" }`).
 
 ### App lock
@@ -173,7 +177,7 @@ a passkey) then also need a sign-in or unlock with every factor in the last 5 mi
 | `POST /api/security/passkeys` | Body `{ response: RegistrationResponseJSON, name?: string }`. Verifies against the challenge, origin and rpId and stores the passkey; answers the new `Passkey`. `400` when it does not verify, `409` when it is already registered. |
 | `POST /api/security/passkeys/:id/rename` | Body `{ name }`, 1 to 64 printable characters. |
 | `POST /api/security/passkeys/:id/delete` | Removes it. Sessions stay signed in. |
-| `POST /api/security/sign-out-others` | Body `{ password }`, checked like the other changes here. Every session issued up to now is refused and its consoles close; this one gets a new cookie (its old one still passes for 30 seconds, for requests already sent). Agent tokens and push devices are not affected. |
+| `POST /api/security/sign-out-others` | Body `{ password, endpoint? }`, the password checked like the other changes here. Every session issued up to now is refused and its consoles close; this one gets a new cookie (its old one still passes for 30 seconds, for requests already sent). Every push subscription is removed except the one with `endpoint` (this device's). OIDC users' passkeys need a new sign-in at the provider (see [OpenID Connect](#openid-connect)). Agent tokens are not affected. |
 | `POST /api/security/totp/setup` | Body `{ password }`. `{ secret, uri, period }`: a new base32 secret (160 bits) and its `otpauth://totp/PocketPVE:<host>?...` URI, which the app draws as a QR code locally. Kept in memory for 10 minutes until confirmed; `409` when TOTP is already on. |
 | `POST /api/security/totp/enable` | Body `{ code }` from the new secret. `{ recoveryCodes: string[] }`: 10 one-time codes (`xxxx-xxxx-xxxx`, about 60 bits each), shown this once; the server keeps only scrypt hashes. `400` on a wrong code (counted), `409` when the setup expired. |
 | `POST /api/security/totp/disable` | Body `{ password }`. Turns TOTP off and drops the recovery codes. |
@@ -283,7 +287,8 @@ on the request's host (its `url` in `HOSTS_FILE`).
         any other key, and a `delete` of anything but the comments.
       - `POST nodes/<node>/network` and `PUT` on any other interface are refused when they put a
         locked device in `bridge_ports`/`slaves`/`ovs_ports`/`ovs_bonds`/`ovs_bridge`, or use the
-        management IP.
+        management IP, or give it a new or changed address whose network equals or lies inside
+        the network of a management interface (IPv6 link-local aside).
       - When the lookup fails (PVE unreachable, no interface holds the IP), all of the above
         writes are refused for that node (fail closed).
       Applying (`PUT nodes/<node>/network`) and reverting (`DELETE nodes/<node>/network`) the
@@ -334,9 +339,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
       protected.
     - HA: writes to `cluster/ha/resources/<sid>` and `POST cluster/ha/resources` for a protected
       guest (`vm:<id>`, `ct:<id>` or `<id>`) are refused, and so are writes to `cluster/ha/rules`
-      (PVE 9) whose `resources` names a protected guest or something that is not a guest id. A
-      rule edit that leaves `resources` out is let through (its current list is not looked up);
-      a protected guest cannot become an HA resource through PocketPVE in the first place.
+      (PVE 9) whose `resources` names a protected guest or something that is not a guest id. `PUT`
+      and `DELETE cluster/ha/rules/<rule>` are also refused when the stored rule holds such a
+      guest, whatever the request says, or cannot be read.
       `PUT` and `DELETE cluster/ha/groups/<group>` (PVE 8) are refused when a protected guest is
       a resource of that group, or `cluster/ha/resources` cannot be read.
     - pools: a write under `pools` whose `vms` names a protected guest is refused, whether it
@@ -1056,6 +1061,9 @@ Recorded:
   needed" answers are not recorded. Sign-out, and signing out all other devices;
 - passkeys added, renamed and removed (with the passkey's name), TOTP turned on or off,
   new recovery codes;
+- a right password entered in Settings where nothing above records it: the first step of adding a
+  passkey or codes (also when it answers `409`), and any change that then asks to verify first
+  (`password.check`; never the password);
 - app lock: `lock` (lock now), `unlock` (with its method; failures too) and
   `lock.settings` (with `minutes`);
 - alert actions (`ack`, `unack`, `snooze` with its duration, `unsnooze`, `dismiss`, `mute`),

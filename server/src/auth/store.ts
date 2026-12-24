@@ -35,6 +35,8 @@ export interface StoredPasskey {
   backedUp: boolean;
   /** Who added it, when that was an OpenID Connect user: it works only while the rules let them in. */
   owner?: OidcIdentity;
+  /** When the provider last vouched for the owner (epoch s). Without it, `createdAt` counts. */
+  ownerConfirmedAt?: number;
 }
 
 export interface StoredTotp {
@@ -89,6 +91,7 @@ export function normalizeAuthData(raw: unknown, file: string): AuthData {
     if (owner === null) throw bad(`passkey ${i + 1} has a damaged owner`);
     return {
       ...(owner ? { owner } : {}),
+      ...(num(p.ownerConfirmedAt) ? { ownerConfirmedAt: p.ownerConfirmedAt } : {}),
       id: p.id,
       publicKey: p.publicKey,
       counter: p.counter,

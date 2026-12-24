@@ -41,10 +41,13 @@ export interface Session {
   /** The OIDC user behind this session: set by an OIDC sign-in, and by a sign-in with a passkey
    *  that user added. A passkey added from this session remembers it. */
   owner?: OidcIdentity;
+  /** When the provider last vouched for that user (epoch s): the OIDC sign-in, or for a passkey
+   *  sign-in what the passkey keeps. Renewing the cookie does not move it. */
+  ownerAt?: number;
 }
 
 /** What a session carries besides its times: everything `signSession` writes. */
-export type SessionClaims = Pick<Session, "method" | "sid" | "sub" | "email" | "lock" | "owner">;
+export type SessionClaims = Pick<Session, "method" | "sid" | "sub" | "email" | "lock" | "owner" | "ownerAt">;
 
 /** The claims of a session, to sign it again (cookie renewal, a changed app lock). */
 export const claimsOf = (s: Session): SessionClaims => ({
@@ -54,6 +57,7 @@ export const claimsOf = (s: Session): SessionClaims => ({
   ...(s.email ? { email: s.email } : {}),
   ...(s.lock ? { lock: s.lock } : {}),
   ...(s.owner ? { owner: s.owner } : {}),
+  ...(s.ownerAt ? { ownerAt: s.ownerAt } : {}),
 });
 
 /** A fresh session id: 9 random bytes, 12 base64url characters. */
@@ -91,19 +95,19 @@ export function signSession(
   now = nowS(),
   method: AuthMethod = "password",
   sid: string = newSid(),
-  extra: Pick<Session, "sub" | "email" | "lock" | "owner"> = {},
+  extra: Pick<Session, "sub" | "email" | "lock" | "owner" | "ownerAt"> = {},
 ): string {
   const sub = capClaim(extra.sub, SUB_MAX);
   const email = capClaim(extra.email);
   const lock = extra.lock && LOCK_MINUTES.includes(extra.lock) ? extra.lock : undefined;
-  const body = { iat: now, exp: now + SESSION_TTL_S, m: method, sid, ...(sub ? { sub } : {}), ...(email ? { em: email } : {}), ...(lock ? { lk: lock } : {}), ...(extra.owner ? { own: capIdentity(extra.owner) } : {}) };
+  const body = { iat: now, exp: now + SESSION_TTL_S, m: method, sid, ...(sub ? { sub } : {}), ...(email ? { em: email } : {}), ...(lock ? { lk: lock } : {}), ...(extra.owner ? { own: capIdentity(extra.owner) } : {}), ...(extra.ownerAt ? { oat: extra.ownerAt } : {}) };
   const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
   return `${payload}.${mac(secret, payload).toString("base64url")}`;
 }
 
 /** `signSession` from a set of claims (keeps the sid; a session without one gets a new one). */
 export const signClaims = (secret: string, claims: SessionClaims, now = nowS()): string =>
-  signSession(secret, now, claims.method, claims.sid ?? newSid(), { sub: claims.sub, email: claims.email, lock: claims.lock, owner: claims.owner });
+  signSession(secret, now, claims.method, claims.sid ?? newSid(), { sub: claims.sub, email: claims.email, lock: claims.lock, owner: claims.owner, ownerAt: claims.ownerAt });
 
 export function verifySession(secret: string, token: string | undefined, now = nowS()): Session | null {
   if (!token) return null;
@@ -127,6 +131,7 @@ export function verifySession(secret: string, token: string | undefined, now = n
       em?: unknown;
       lk?: unknown;
       own?: unknown;
+      oat?: unknown;
     };
     if (typeof s.iat !== "number" || typeof s.exp !== "number") return null;
     // A small allowance for clock steps; anything further in the future is not ours.
@@ -139,6 +144,7 @@ export function verifySession(secret: string, token: string | undefined, now = n
     if (typeof s.lk === "number" && LOCK_MINUTES.includes(s.lk)) session.lock = s.lk;
     const owner = parseIdentity(s.own);
     if (owner) session.owner = owner;
+    if (typeof s.oat === "number") session.ownerAt = s.oat;
     return session;
   } catch {
     return null;

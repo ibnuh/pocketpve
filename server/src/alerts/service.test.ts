@@ -219,6 +219,21 @@ describe("service and routes", () => {
     expect(store.data.subscriptions).toEqual([]);
   });
 
+  it("ends the other devices' notifications with their sessions", async () => {
+    const { call, store } = await setup(() => [], [], { APP_PASSWORD: "correct horse battery" });
+    const config = loadConfig({ ...env, APP_PASSWORD: "correct horse battery" });
+    const endpoints = () => store.data.subscriptions.map((s) => s.endpoint);
+    const other = { ...SUB, endpoint: "https://fcm.googleapis.com/fcm/send/def" };
+    const headers = () => ({ cookie: `pp_session=${signSession(config.sessionKey, Math.floor(Date.now() / 1000) + 1)}`, "x-requested-with": "pocketpve" });
+    await call("POST", "/api/alerts/push/subscription", SUB, headers());
+    await call("POST", "/api/alerts/push/subscription", other, headers());
+    const out = (body: object) => call("POST", "/api/security/sign-out-others", { password: "correct horse battery", ...body }, headers());
+    expect((await out({ endpoint: SUB.endpoint })).status).toBe(200);
+    expect(endpoints()).toEqual([SUB.endpoint]);
+    expect((await out({})).status).toBe(200);
+    expect(endpoints()).toEqual([]);
+  });
+
   it("loads older subscriptions, and drops all when the sign-in credentials change", async () => {
     const old = { endpoint: SUB.endpoint, keys: SUB.keys, createdAt: 5 };
     await writeFile(join(dir, STORE_FILE), JSON.stringify({ version: 1, vapid: keys(), subscriptions: [old] }));

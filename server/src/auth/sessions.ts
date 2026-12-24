@@ -123,8 +123,18 @@ export class Sessions {
 
   /** A new cookie value, always issued after the last "Sign out other devices". */
   sign(claims: SessionClaims, now = nowS()): string {
+    return signClaims(this.secret, claims, this.stamp(now));
+  }
+
+  /** The time to note for something that happens now: after the last "Sign out other devices". */
+  stamp(now = nowS()): number {
     // The times are whole seconds: one signed in that same second must not fall under it.
-    return signClaims(this.secret, claims, Math.max(now, this.cutoff(now) + 1));
+    return Math.max(now, this.cutoff(now) + 1);
+  }
+
+  /** When "Sign out other devices" was last used (epoch s); 0 when never. */
+  othersSignedOutAt(now = nowS()): number {
+    return this.cutoff(now);
   }
 
   /** Signs this session out for good. In effect at once; the promise is the save. */
