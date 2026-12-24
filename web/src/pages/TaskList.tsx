@@ -23,6 +23,8 @@ const isFilter = (v: string | null): v is TaskFilter => FILTERS.some((f) => f.va
 /** Stop paging automatically after this many rows when console sessions hide everything. */
 const AUTO_LOAD_ROWS = 400;
 const MIN_VISIBLE = 12;
+/** More rows than the first screen of a tall window holds. */
+const EAGER_ROWS = 30;
 
 function dayKey(epochSeconds: number | undefined): string {
   const d = new Date((epochSeconds ?? 0) * 1000);
@@ -127,6 +129,7 @@ export default function TaskList() {
       loadMore();
   }, [all, hasMore, loadingMore, loadMoreError, visible, loaded, loadMore, filter]);
 
+  const eager = new Set([...running, ...days.flatMap((d) => d.tasks)].slice(0, EAGER_ROWS));
   const guestOfFilter = vmid !== undefined ? guests?.find((g) => g.vmid === vmid) : undefined;
   const filtered = filter !== "all" || vmid !== undefined || !!typefilter;
   const clear = () => setParams(showConsoles ? { consoles: "1" } : {}, { replace: true, preventScrollReset: true });
@@ -147,16 +150,25 @@ export default function TaskList() {
       actions={<IconButton label="Activity log" icon={<History size={20} aria-hidden />} to="/activity" />}
       toolbar={
         <div className="no-scrollbar -mt-0.5 flex items-center gap-2 overflow-x-auto px-gutter pb-2 pt-1">
-          {FILTERS.map((f) => (
-            <Chip
-              key={f.value}
-              selected={filter === f.value}
-              count={f.value === "running" && all && filter !== "errors" ? running.length : undefined}
-              onClick={() => setParam("f", f.value === "all" ? undefined : f.value)}
-            >
-              {f.label}
-            </Chip>
-          ))}
+          {FILTERS.map((f) => {
+            const counted = f.value === "running" && filter !== "errors";
+            return (
+              <Chip
+                key={f.value}
+                selected={filter === f.value}
+                count={counted && all ? running.length : undefined}
+                onClick={() => setParam("f", f.value === "all" ? undefined : f.value)}
+              >
+                {f.label}
+                {/* Room for the count, so the chips beside it stay put when it arrives. */}
+                {counted && !all && (
+                  <span className="num invisible" aria-hidden>
+                    0
+                  </span>
+                )}
+              </Chip>
+            );
+          })}
           <span className="h-5 w-px shrink-0 bg-line-strong" aria-hidden />
           <Chip
             selected={showConsoles}
@@ -183,9 +195,13 @@ export default function TaskList() {
         history.isError ? (
           <ErrorState error={history.error} onRetry={history.refetch} retrying={history.isFetching} />
         ) : (
-          <Card pad="none" className="mx-gutter mt-3">
-            <SkeletonRows count={8} />
-          </Card>
+          // Under a heading, as the loaded list is.
+          <section>
+            <GroupHeader>{"\u00a0"}</GroupHeader>
+            <Card pad="none" className={LIST_CARD}>
+              <SkeletonRows count={8} />
+            </Card>
+          </section>
         )
       ) : visible === 0 && !(hasMore && (loadingMore || loaded < AUTO_LOAD_ROWS) && filter !== "running") ? (
         <EmptyState
@@ -215,7 +231,7 @@ export default function TaskList() {
               </GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {running.map((t) => (
-                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} now={now} ownUser={ownUser} />
+                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} now={now} ownUser={ownUser} eager={eager.has(t)} />
                 ))}
               </Card>
             </section>
@@ -225,7 +241,7 @@ export default function TaskList() {
               <GroupHeader>{(day.first ? dayLabel(day.first * 1000, nowMs) : "Unknown date")}</GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {day.tasks.map((t) => (
-                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} ownUser={ownUser} />
+                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} ownUser={ownUser} eager={eager.has(t)} />
                 ))}
               </Card>
             </section>

@@ -26,6 +26,7 @@ import {
   type StorageCoverage,
 } from "../lib/backups.ts";
 import { formatBytes, formatDateTime, formatDuration, formatRelative } from "../lib/format.ts";
+import { rememberCount, rememberedCount } from "../lib/remembered.ts";
 import { GUEST_KIND } from "../lib/guests.ts";
 import type { PageReads } from "../lib/ahead.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
@@ -33,6 +34,7 @@ import { volumePath } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
 import { sameSession } from "../lib/host-memory.ts";
 import {
+  After,
   BottomSheet,
   Button,
   Card,
@@ -250,7 +252,15 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
   }, [filter]);
   const [open, setOpen] = useState<GuestCoverage | null>(null);
   const [test, setTest] = useState<TestTarget | null>(null);
-  const results = useBackupTests().data?.results;
+  const tests = useBackupTests();
+  const results = tests.data?.results;
+  // A test result adds a line to its guest's row: the rows wait for them, or they would move.
+  // Not where there were none last time, the usual case: nothing would be added.
+  const known = !tests.isPending || rememberedCount("testResults", 1) === 0;
+  const resultCount = results?.length;
+  useEffect(() => {
+    if (resultCount !== undefined) rememberCount("testResults", resultCount);
+  }, [resultCount]);
   const testOf = (g: Pick<GuestCoverage, "type" | "vmid">) => results?.find((r) => r.vmid === g.vmid && r.type === g.type);
   const list = filterGuests(c.guests, filter);
   const counts = {
@@ -279,7 +289,9 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
         </Chip>
       </div>
       <Card pad="none">
-        {list.length === 0 ? (
+        {!known ? (
+          <SkeletonRows count={list.length} />
+        ) : list.length === 0 ? (
           <EmptyState icon={<CircleCheck size={22} aria-hidden />} title="Nothing here" description="No guest matches this filter." />
         ) : (
           list.map((g) => {
@@ -563,6 +575,7 @@ export default function Backups() {
   const [filter, setFilter] = useUrlParam<GuestFilter>("show", "all", ["all", "attention", "stale", "nojob", "single"]);
   const q = useCoverage(Number(days));
   const client = useQueryClient();
+  const tests = useBackupTests();
   const c = q.data;
   const [refreshing, setRefreshing] = useState(false);
   const counts = useMemo(() => (c ? filterGuests(c.guests, "attention").length : undefined), [c]);
@@ -592,7 +605,21 @@ export default function Backups() {
         <Tabs
           label="Backup sections"
           items={[
-            { value: "coverage", label: "Coverage", ...(counts ? { count: counts } : {}) },
+            {
+              value: "coverage",
+              // Room for the count, so the tabs beside it stay put when it arrives.
+              label: c ? (
+                "Coverage"
+              ) : (
+                <>
+                  Coverage
+                  <span className="num invisible ml-1.5" aria-hidden>
+                    0
+                  </span>
+                </>
+              ),
+              ...(counts ? { count: counts } : {}),
+            },
             { value: "jobs", label: "Jobs" },
             { value: "runs", label: "Runs", ...(c?.failStreak ? { count: c.failStreak } : {}) },
           ]}
@@ -633,9 +660,11 @@ export default function Backups() {
               }
             />
           </div>
-          <Orphans c={c} />
-          <Storages c={c} />
-          <Freshness className="px-1 text-13" updatedAt={q.dataUpdatedAt} stale={q.isError} />
+          <After ready={!tests.isPending || rememberedCount("testResults", 1) === 0}>
+            <Orphans c={c} />
+            <Storages c={c} />
+            <Freshness className="px-1 text-13" updatedAt={q.dataUpdatedAt} stale={q.isError} />
+          </After>
         </>
       )}
       <DockSpacer />

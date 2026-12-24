@@ -20,6 +20,9 @@ export interface TaskRowProps {
   now?: number | undefined;
   /** PocketPVE's own API token: its tasks do not name a user. */
   ownUser?: string | undefined;
+  /** On or near the first screen: laid out at once. Other rows are skipped until scrolled to
+   *  (`row-cv`) and guess their height meanwhile, which would move what is on screen. */
+  eager?: boolean | undefined;
 }
 
 /** One task: status glyph, human title, guest and another user, start and duration. A word
@@ -28,6 +31,7 @@ export const TaskRow = memo(TaskRowImpl, (a, b) =>
   // `info` is rebuilt on every poll; compare what is rendered.
   a.now === b.now &&
   a.ownUser === b.ownUser &&
+  a.eager === b.eager &&
   a.task.upid === b.task.upid &&
   a.task.status === b.task.status &&
   a.task.endtime === b.task.endtime &&
@@ -35,7 +39,7 @@ export const TaskRow = memo(TaskRowImpl, (a, b) =>
   a.info.guestLabel === b.info.guestLabel,
 );
 
-function TaskRowImpl({ task, info, now, ownUser }: TaskRowProps) {
+function TaskRowImpl({ task, info, now, ownUser, eager }: TaskRowProps) {
   const outcome = taskOutcome(task.status);
   const running = outcome === "running";
   const start = task.starttime;
@@ -47,7 +51,7 @@ function TaskRowImpl({ task, info, now, ownUser }: TaskRowProps) {
 
   return (
     <ListRow
-      className="row-cv desk:[--row-h:50px]"
+      {...(eager ? {} : { className: "row-cv desk:[--row-h:50px]" })}
       to={`/tasks/${encodeURIComponent(task.upid)}`}
       leading={<TaskStatusIcon status={task.status} />}
       title={info.title}
