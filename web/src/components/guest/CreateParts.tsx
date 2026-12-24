@@ -202,11 +202,11 @@ export function HostHeadroom({
             <MemoryStick size={14} className="shrink-0 self-center text-fg-2" aria-hidden />
             <span className="text-14 font-medium">Host RAM</span>
             <span className="num text-xs text-fg-3">+{formatMiB(memoryMiB)}</span>
-            <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-14 font-semibold", HEADROOM_TEXT[memLevel])}>
+            <span className={cx("num ml-auto flex min-w-[4ch] shrink-0 items-center justify-end gap-1 text-14 font-semibold", HEADROOM_TEXT[memLevel])}>
               {memLevel !== "normal" && (
                 <TriangleAlert size={13} className="self-center" aria-label={memLevel === "crit" ? "exceeds host memory" : "high memory usage"} />
               )}
-              {memProjRatio !== undefined ? formatPercent(memProjRatio, 0) : "..."}
+              {memProjRatio !== undefined ? <span key="known">{formatPercent(memProjRatio, 0)}</span> : "..."}
             </span>
           </div>
           <StackedBar label="Host RAM with planned guest" currentRatio={memCurRatio} plannedRatio={memProjRatio} level={memLevel} />
@@ -230,12 +230,13 @@ export function HostHeadroom({
             <HardDrive size={14} className="shrink-0 self-center text-fg-2" aria-hidden />
             <span className="min-w-0 truncate text-14 font-medium">{storage?.storage ?? "Storage"}</span>
             {storage?.type && <span className="shrink-0 text-xs text-fg-3">{storage.type}</span>}
-            <span className="num shrink-0 text-xs text-fg-3">+{totalDiskGiB} GiB</span>
-            <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-14 font-semibold", HEADROOM_TEXT[stLevel])}>
+            {/* Once the storage is named: before it, this would move when the name arrives. */}
+            {storage && <span className="num shrink-0 text-xs text-fg-3">+{totalDiskGiB} GiB</span>}
+            <span className={cx("num ml-auto flex min-w-[4ch] shrink-0 items-center justify-end gap-1 text-14 font-semibold", HEADROOM_TEXT[stLevel])}>
               {stLevel !== "normal" && (
                 <TriangleAlert size={13} className="self-center" aria-label={stLevel === "crit" ? "not enough storage space" : "low storage space"} />
               )}
-              {stProjRatio !== undefined ? formatPercent(stProjRatio, 0) : "..."}
+              {stProjRatio !== undefined ? <span key="known">{formatPercent(stProjRatio, 0)}</span> : "..."}
             </span>
           </div>
           {storage && stTotal !== undefined ? (
@@ -253,7 +254,11 @@ export function HostHeadroom({
               </div>
             </>
           ) : (
-            <p className="text-xs text-fg-3">Pick a storage to preview remaining disk space.</p>
+            <>
+              {/* The height of the bar and the line under it. */}
+              <div className="h-2" aria-hidden />
+              <p className="mt-1.5 text-xs text-fg-3">Pick a storage to preview remaining disk space.</p>
+            </>
           )}
         </div>
 
@@ -266,7 +271,13 @@ export function HostHeadroom({
           <span className={cx("num inline-flex items-center gap-1 font-medium", cpuTight ? "text-warn" : "text-fg")}>
             {cpuTight && <TriangleAlert size={13} aria-label="uses all host threads" />}
             {cores} {cores === 1 ? "core" : "cores"}
-            {hostCpus !== undefined ? ` of ${hostCpus} ${hostCpus === 1 ? "thread" : "threads"}` : ""}
+            {hostCpus !== undefined ? (
+              ` of ${hostCpus} ${hostCpus === 1 ? "thread" : "threads"}`
+            ) : (
+              <span className="invisible -ml-1" aria-hidden>
+                &nbsp;of 16 threads
+              </span>
+            )}
           </span>
         </div>
       </Card>
@@ -366,6 +377,8 @@ export function useNewVmid(form: DraftForm) {
   const error = vmidError(text, used);
   return {
     text,
+    /** The suggestion is still on its way: the field is empty only until it comes. */
+    loading: !touched && next.isPending,
     set: (v: string) => {
       setTouched(true);
       keepText(v);
