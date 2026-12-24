@@ -111,14 +111,14 @@ type HeaderValue = string | string[] | undefined;
  * DNS-rebinding guard (`APP_ALLOWED_HOSTS`). `Host` must be listed, and so must
  * `X-Forwarded-Host` when it is present: a rebinding page is same-origin with us and could
  * add that header itself, so it can never stand in for `Host`. An entry without a port
- * matches every port, and one with 443 also a host sent without a port (browsers leave that
- * one out). An empty list allows everything.
+ * matches every port, and one with 443 or 80 also a host sent without a port (browsers leave
+ * those out on https and http). An empty list allows everything.
  */
 export function hostAllowed(allowed: readonly string[], host: HeaderValue, forwardedHost?: HeaderValue): boolean {
   if (allowed.length === 0) return true;
   const listed = (value: string) => {
     const name = value.trim().toLowerCase();
-    return name !== "" && (allowed.includes(name) || allowed.includes(name.replace(/:\d+$/, "")) || allowed.includes(`${name}:443`));
+    return name !== "" && (allowed.includes(name) || allowed.includes(name.replace(/:\d+$/, "")) || allowed.includes(`${name}:443`) || allowed.includes(`${name}:80`));
   };
   const hostValue = first(host);
   if (hostValue === undefined || !listed(hostValue)) return false;
