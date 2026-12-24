@@ -1,5 +1,5 @@
 import { inspect } from "node:util";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import type { AppEnv, Deps } from "./http.ts";
@@ -39,9 +39,17 @@ export const MAX_LOGIN_BODY = 4 * 1024;
 /** A passkey assertion: a signature, authenticator data and client data, all small. */
 export const MAX_PASSKEY_BODY = 16 * 1024;
 
-const tooLarge = bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ message: "Request body too large" }, 413) });
-const loginTooLarge = bodyLimit({ maxSize: MAX_LOGIN_BODY, onError: (c) => c.json({ message: "Request body too large" }, 413) });
-const passkeyTooLarge = bodyLimit({ maxSize: MAX_PASSKEY_BODY, onError: (c) => c.json({ message: "Request body too large" }, 413) });
+/**
+ * `bodyLimit`, except for reads: they have no body, and looking for one makes the Node server
+ * build a whole `Request` (with its abort signal) for every one of them.
+ */
+const limitBody = (maxSize: number): MiddlewareHandler => {
+  const limit = bodyLimit({ maxSize, onError: (c) => c.json({ message: "Request body too large" }, 413) });
+  return (c, next) => (c.req.method === "GET" || c.req.method === "HEAD" ? next() : limit(c, next));
+};
+const tooLarge = limitBody(MAX_BODY);
+const loginTooLarge = limitBody(MAX_LOGIN_BODY);
+const passkeyTooLarge = limitBody(MAX_PASSKEY_BODY);
 
 /**
  * `'self'` in connect-src covers same-origin websockets in current browsers, but older
@@ -85,15 +93,17 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.use(async (c, next) => {
     const started = Date.now();
     await next();
-    c.header("Content-Security-Policy", csp(requestHost(c.req.header(), c.env?.incoming, config.trustedProxies)));
-    c.header("X-Content-Type-Options", "nosniff");
-    c.header("X-Frame-Options", "DENY");
-    c.header("Referrer-Policy", "no-referrer");
-    c.header("Cross-Origin-Opener-Policy", "same-origin");
-    c.header("Permissions-Policy", PERMISSIONS_POLICY);
+    // Set on the answer's own headers: `c.header` copies a finished response each time.
+    const headers = c.res.headers;
+    headers.set("Content-Security-Policy", csp(requestHost({ host: c.req.header("host"), "x-forwarded-host": c.req.header("x-forwarded-host") }, c.env?.incoming, config.trustedProxies)));
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("X-Frame-Options", "DENY");
+    headers.set("Referrer-Policy", "no-referrer");
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    headers.set("Permissions-Policy", PERMISSIONS_POLICY);
     // Only on a response that came over HTTPS (directly or through the proxy): browsers ignore it on http.
-    if (isHttps(c.env?.incoming, config.trustedProxies)) c.header("Strict-Transport-Security", "max-age=31536000");
-    if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
+    if (isHttps(c.env?.incoming, config.trustedProxies)) headers.set("Strict-Transport-Security", "max-age=31536000");
+    if (c.req.path.startsWith("/api/")) headers.set("Cache-Control", "no-store");
     // Path only: query strings and bodies never reach the log. It arrives percent-decoded.
     if (c.res.status >= 400) console.warn(`${c.req.method} ${logSafe(c.req.path)} ${c.res.status} ${Date.now() - started}ms`);
   });
@@ -127,7 +137,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     // Defence in depth next to the header: a browser that names a foreign Origin is refused.
     // X-Forwarded-Host counts only from a trusted proxy. The scheme is not compared here: the
     // CSRF header already forces a preflight that a page on another scheme cannot pass.
-    const fwd = forwardedHost(c.req.header(), c.env?.incoming, config.trustedProxies);
+    const fwd = forwardedHost({ "x-forwarded-host": c.req.header("x-forwarded-host") }, c.env?.incoming, config.trustedProxies);
     if (!safe && c.req.header("origin") !== undefined && !sameOrigin({ origin: c.req.header("origin"), host: c.req.header("host"), ...(fwd ? { "x-forwarded-host": fwd } : {}) }))
       return fail(c, 403, "Cross-origin request refused");
     await next();
