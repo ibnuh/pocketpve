@@ -14,37 +14,6 @@ const api = `http://127.0.0.1:${process.env.PORT ?? 8600}`;
  *  route. Every demo-only branch is guarded by `import.meta.env.VITE_DEMO`, a literal
  *  `false` in the normal build, so none of it reaches dist/. */
 
-/** Home is where the app (and the installed PWA) opens: preload its route chunk and the chunks
- *  it imports next to the entry's, instead of discovering them only after the entry ran. The
- *  service worker precaches every /assets/ URL in index.html, so this also covers offline starts. */
-function preloadRoute(page: string, base: string): Plugin {
-  return {
-    name: "pocketpve:preload-route",
-    apply: "build",
-    transformIndexHtml: {
-      order: "post",
-      handler(html, ctx) {
-        const bundle = ctx.bundle;
-        if (!bundle) return html;
-        const chunks = Object.values(bundle).filter((c) => c.type === "chunk");
-        const route = chunks.find((c) => c.facadeModuleId?.endsWith(page));
-        if (!route) throw new Error(`preloadRoute: no chunk for ${page}`);
-        const seen = new Set<string>();
-        const walk = (file: string) => {
-          if (seen.has(file)) return;
-          seen.add(file);
-          const c = bundle[file];
-          if (c?.type === "chunk") c.imports.forEach(walk);
-        };
-        walk(route.fileName);
-        return [...seen]
-          .filter((f) => !html.includes(`${f}"`))
-          .map((f) => ({ tag: "link", attrs: { rel: "modulepreload", crossorigin: true, href: `${base}${f}` }, injectTo: "head" as const }));
-      },
-    },
-  };
-}
-
 /** The demo's copies of the root-relative public files (manifest, service worker). */
 function demoPublicFiles(): Plugin {
   return {
@@ -73,22 +42,30 @@ export default defineConfig(({ mode }) => {
   root: "web",
   base,
   define: { __APP_VERSION__: JSON.stringify(pkg.version), "import.meta.env.VITE_DEMO": JSON.stringify(demo) },
-  plugins: [react(), tailwindcss(), preloadRoute("/src/pages/Home.tsx", base), ...(demo ? [demoPublicFiles()] : [])],
+  plugins: [react(), tailwindcss(), ...(demo ? [demoPublicFiles()] : [])],
   build: {
     outDir: demo ? "../site/demo" : "../dist",
     emptyOutDir: true,
     target: "es2022",
     rolldownOptions: {
+      // Without this every module behind the ui/index.ts barrel counts as needed at startup,
+      // though only some lazy screen uses it. They do nothing on import.
+      treeshake: { moduleSideEffects: [{ test: /web[\\/]src[\\/]components[\\/]ui[\\/].*\.tsx?$/, sideEffects: false }] },
       output: {
         codeSplitting: {
           groups: [
             // Libraries change far less often than the app: their own chunk stays cached
             // across deploys.
-            { name: "vendor", test: /node_modules[\\/](react|react-dom|scheduler|react-router|@tanstack)[\\/]/, priority: 2 },
-            // Icons shared by several chunks would otherwise become one tiny chunk each.
+            { name: "vendor", test: /node_modules[\\/](react|react-dom|scheduler|react-router|@tanstack)[\\/]/, priority: 3 },
+            // Everything the app needs to start and to show Home, icons included, in one file:
+            // the server speaks HTTP/1.1, where every extra file waits for a connection.
+            { name: "app", tags: ["$initial"], priority: 2 },
+            // Icons shared by several lazy chunks would otherwise become one tiny chunk each.
             // minShareCount keeps an icon used by a single (lazy) page in that page's chunk
-            // instead of the startup-preloaded icons chunk.
+            // instead of the shared icons chunk.
             { name: "icons", test: /node_modules[\\/]lucide-react/, minShareCount: 2 },
+            // The same for the small parts of components/ui that lazy screens share.
+            { name: "ui", test: /web[\\/]src[\\/]components[\\/]ui[\\/].*\.tsx$/, minShareCount: 2 },
           ],
         },
       },
