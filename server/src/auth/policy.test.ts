@@ -29,7 +29,7 @@ describe("passkeyAddressRefusal", () => {
   it("wants the address the passkey was added at, or a host:port the owner listed", () => {
     expect(passkeyAddressRefusal(added, at("https://pve.example.com"), [])).toBeNull();
     for (const allowed of [[], ["pve.example.com"], ["pve.example.com:443"]])
-      expect(passkeyAddressRefusal(added, at("https://pve.example.com:8443"), allowed)).toMatch(/added at https:\/\/pve\.example\.com\. .* add pve\.example\.com:8443 to APP_ALLOWED_HOSTS/);
+      expect(passkeyAddressRefusal(added, at("https://pve.example.com:8443"), allowed)).toMatch(/added at https:\/\/pve\.example\.com\. .* APP_ALLOWED_HOSTS on the server has to name pve\.example\.com:8443, next to every other address you use/);
     expect(passkeyAddressRefusal(added, at("https://pve.example.com:8443"), ["pve.example.com", "pve.example.com:8443"])).toBeNull();
     const old = { origin: "https://pve.example.com:8443" };
     expect(passkeyAddressRefusal(old, at("https://pve.example.com"), ["pve.example.com"])).toMatch(/pve\.example\.com:443/);

@@ -207,6 +207,28 @@ describe("policy", () => {
     }
   });
 
+  it("holds whatever else stops guests or removes backups like a stop or a delete", () => {
+    const free = { ...DEFAULT_APPROVAL, config: false, nodePower: false };
+    const cases = [
+      ["guest.migrate", { restart: "1" }, "stop"],
+      ["backup.job", { mode: "stop" }, "stop"],
+      ["backup.job", { mode: "suspend" }, "stop"],
+      ["backup.job", { "prune-backups": "keep-last=1" }, "delete"],
+      ["storage.change", { maxfiles: "1" }, "delete"],
+      ["pve.write", { "prune-backups": "keep-last=1" }, "delete"],
+      ["backup.job-delete", {}, "delete"],
+    ] as const;
+    for (const [action, params, key] of cases) {
+      expect(actionPolicy(action).scope, action).toBe("admin");
+      expect(needsApproval(free, action, params), action).toBe(true);
+      expect(needsApproval({ ...free, [key]: false }, action, params), action).toBe(false);
+    }
+    expect(needsApproval({ ...free, stop: false, delete: false, config: true }, "backup.job-delete")).toBe(true);
+    expect(needsApproval(free, "guest.migrate", { restart: "0" })).toBe(false);
+    expect(needsApproval(free, "backup.job", { mode: "snapshot", "prune-backups": "" })).toBe(false);
+    expect(actionPolicy("node.migrateall")).toEqual(actionPolicy("node.stopall"));
+  });
+
   it("holds disk moves and deletes at least as strictly as resize and delete", () => {
     for (const a of ["guest.move-disk", "guest.delete-disk"]) {
       expect(actionPolicy(a).scope, a).toBe("admin");
@@ -309,6 +331,12 @@ describe("policy", () => {
     const ha = [{ sid: "ct:112" }, { sid: "vm:113", state: "started" }, { id: "quorum", type: "quorum" }];
     expect(filterListing(["cluster", "ha", "resources"], ha, allowed)).toEqual([ha[0], ha[2]]);
     expect(filterListing(["cluster", "ha", "status", "current"], ha, allowed)).toEqual([ha[0], ha[2]]);
+    const rules = [
+      { rule: "mixed", resources: "ct:112,vm:113", comment: "keep 113 away", errors: { resources: ["vm:113 conflicts"] } },
+      { rule: "others", resources: "vm:113,ct:114" },
+      { rule: "mine", resources: "ct:112", comment: "pinned" },
+    ];
+    expect(filterListing(["cluster", "ha", "rules"], rules, allowed)).toEqual([{ rule: "mixed", resources: "ct:112" }, rules[2]]);
   });
 
   it("holds a guest limit on reads outside the guest paths", () => {

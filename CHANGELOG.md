@@ -25,9 +25,12 @@ All notable changes to PocketPVE are listed here. The format follows
 - While any device has the app lock on, every OpenID Connect sign-in asks the provider for a
   fresh login.
 - A passkey works only at the address it was added at. If you moved PocketPVE to another port of
-  the same name, list that `host:port` in `APP_ALLOWED_HOSTS`, or add a new passkey there.
-- Agent tokens: HA changes wait for approval when stopping a guest does, and disk changes and other
-  deletes when deleting does, not only when "Any other change" does.
+  the same name, list that `host:port` in `APP_ALLOWED_HOSTS` with every other address you use, or
+  add a new passkey there.
+- Agent tokens: HA changes, container migrations with a restart and backup jobs that are not in
+  snapshot mode now also wait for approval when stopping a guest does; disk changes, backup
+  retention and every other delete when deleting does. Migrating all guests off a node counts as
+  host power.
 
 ### Added
 
@@ -56,7 +59,7 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 - The network guard follows Open vSwitch ports and a host name in `PVE_URL`.
 - Agent tokens limited to some guests or hosts can no longer wake a whole host, reach another
   guest's attached disk, read other guests' task logs, or learn counts, ids and host names
-  outside their limit. A token revoked while its request is under way is refused.
+  outside their limit, also from HA rules. A token revoked while its request is under way is refused.
 - Approvals show paths as they read and values in full, spell out invisible characters, and
   ignore a tap on Approve right after the list moved.
 - A guest can no longer stall the server or the app: with crafted backup log lines, endless or

@@ -39,7 +39,8 @@ This page describes how PocketPVE protects that access and what it expects from 
 - **Its own host name.** Browsers send a cookie to every port of a host name, so another service
   on the same name (or IP address) receives PocketPVE's session cookie when you open it. Give
   PocketPVE a name of its own. A passkey works only at the address it was added at: for another
-  port of the same name, list that `host:port` in `APP_ALLOWED_HOSTS`.
+  port of the same name, list that `host:port` in `APP_ALLOWED_HOSTS`, next to every other address you
+  use.
 - **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
   the app asks: protected guests also cannot be put into HA rules, replication or a
   pruning backup, their disks are not moved, copied or deleted through another guest they are attached to,

@@ -89,7 +89,7 @@ describe("/api/backup-tests", () => {
     ]);
     // Who started it: the route records that, the job knows no device.
     expect(events[0]).toMatchObject({ node: "pve", fields: { temp: 104 } });
-    expect(events[0]!.session).toMatch(/^\w{6}$/);
+    expect(events[0]!.session).toMatch(/^[\w-]{6}$/);
     const words = events.map((e) => summarise({ id: 0, ts: 0, ...e }));
     expect(words[0]).toMatch(/^Started a test of a backup of/);
     expect(words[1]).toMatch(/passed/);

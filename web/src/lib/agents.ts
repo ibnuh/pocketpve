@@ -33,13 +33,13 @@ export type ApprovalKey =
 
 export const APPROVAL_TEXT: Record<ApprovalKey, { label: string; description?: string }> = {
   start: { label: "Start" },
-  stop: { label: "Stop", description: "Hard stop and suspend" },
+  stop: { label: "Stop", description: "Hard stop, suspend and HA changes" },
   shutdown: { label: "Shut down" },
   reboot: { label: "Reboot", description: "Also reset" },
   snapshot: { label: "Create snapshot" },
   backup: { label: "Back up now" },
   rollback: { label: "Roll back a snapshot" },
-  delete: { label: "Delete", description: "Guests, snapshots and volumes" },
+  delete: { label: "Delete", description: "Any delete, and changes to node disks" },
   restore: { label: "Restore a backup" },
   network: { label: "Network changes", description: "Edit, apply and revert" },
   firewall: { label: "Firewall changes" },
@@ -234,10 +234,10 @@ export function cardSettler(now: () => number = () => performance.now()) {
 }
 
 /** Actions whose title does not say what exactly changes: their request line is shown from the start. */
-export const VAGUE_ACTIONS = /^(pve\.(write|delete)|guest\.(change|firewall|agent)|node\.(status|network|firewall|disks|config)|storage\.change|backup\.(job|prune)|cluster\.(firewall|ha))$/;
+export const VAGUE_ACTIONS = /^(pve\.(write|delete)|guest\.(change|firewall|agent)|node\.(status|network|firewall|disks|config)|storage\.change|backup\.(job|job-delete|prune)|cluster\.(firewall|ha))$/;
 
 /** Actions whose approval goes through a confirm step (they take something down or undo work). */
-export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|backup\.(risky|prune)|(volume|pve)\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;
+export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|backup\.(risky|prune|job-delete)|(volume|pve)\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;
 
 /** "/api/pve/..." -> the MCP endpoint and config snippets for this origin. */
 export function mcpSnippets(origin: string, token: string) {

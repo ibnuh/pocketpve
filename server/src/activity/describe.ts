@@ -116,7 +116,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
       const command = typeof params.command === "string" ? params.command.toLowerCase() : "";
       return base("power", command === "reboot" || command === "shutdown" ? `node.${command}` : "node.status", { node });
     }
-    if (s[2] === "startall" || s[2] === "stopall" || s[2] === "suspendall") return base("power", `node.${s[2]}`, { node });
+    if (s[2] === "startall" || s[2] === "stopall" || s[2] === "suspendall" || s[2] === "migrateall") return base("power", `node.${s[2]}`, { node });
     if (s[2] === "wakeonlan") return base("power", "node.wake", { node });
     if (s[2] === "services" && segments[3] && s[4])
       return withFields(base("config", `service.${s[4]}`, { node }), { service: segments[3] });
@@ -143,7 +143,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
     return base("config", other, { node });
   }
   if (s[0] === "cluster" && s[1] === "bulk-action") return withFields(base("power", "cluster.bulk"), { command: s[3], vms: params.vms });
-  if (s[0] === "cluster" && s[1] === "backup") return base("backup", "backup.job");
+  if (s[0] === "cluster" && s[1] === "backup") return base("backup", m === "DELETE" ? "backup.job-delete" : "backup.job");
   if (s[0] === "cluster" && s[1] === "firewall") return base("config", "cluster.firewall");
   if (s[0] === "cluster" && s[1] === "ha") return withFields(base("config", "cluster.ha"), { sid: segments[3] ?? params.sid, state: params.state });
   return base("config", other);
@@ -407,6 +407,8 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, ["stop all guests on", "Stopped all guests on"], node);
     case "node.suspendall":
       return done(e, ["suspend all guests on", "Suspended all guests on"], node);
+    case "node.migrateall":
+      return done(e, ["migrate all guests off", "Migrated all guests off"], node);
     case "node.wake":
       return done(e, ["wake a node from", "Woke a node from"], node);
     case "node.apt-update":
@@ -445,6 +447,8 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, [`${String(f.command ?? "change")} several guests`, `Asked several guests to ${String(f.command ?? "change")}`], "", f.vms ? ` (${String(f.vms)})` : "");
     case "backup.job":
       return done(e, ["change a backup job", "Changed a backup job"], "");
+    case "backup.job-delete":
+      return done(e, ["delete a backup job", "Deleted a backup job"], "");
     case "cluster.ha":
       return done(e, ["change the HA settings", "Changed the HA settings"], f.sid ? `of ${String(f.sid)}` : "", f.state ? ` (${String(f.state)})` : "");
     case "cluster.firewall":

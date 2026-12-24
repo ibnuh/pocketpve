@@ -71,6 +71,13 @@ describe("describePve", () => {
     expect(describePve("PUT", ["cluster", "options"], {})).toMatchObject({ kind: "config", action: "pve.write" });
     expect(describePve("DELETE", ["storage", "nas"], {})).toMatchObject({ kind: "config", action: "pve.delete" });
     expect(describePve("DELETE", ["nodes", "pve", "certificates", "custom"], {})).toMatchObject({ action: "pve.delete", node: "pve" });
+    const away = describePve("POST", ["nodes", "pve", "migrateall"], { target: "pve2" });
+    expect(away).toMatchObject({ kind: "power", action: "node.migrateall", node: "pve" });
+    expect(summarise(event({ ...away, hostName: "home" }))).toBe("Migrated all guests off pve on home");
+    expect(describePve("PUT", ["cluster", "backup", "backup-1"], {})).toMatchObject({ kind: "backup", action: "backup.job" });
+    const gone = describePve("DELETE", ["cluster", "backup", "backup-1"], {});
+    expect(gone).toMatchObject({ kind: "backup", action: "backup.job-delete" });
+    expect(summarise(event({ ...gone, hostName: "home" }))).toBe("Deleted a backup job on home");
     const ha = describePve("PUT", ["cluster", "ha", "resources", "vm:101"], { state: "stopped" });
     expect(ha).toMatchObject({ kind: "config", action: "cluster.ha", fields: { sid: "vm:101", state: "stopped" } });
     expect(summarise(event({ ...ha, hostName: "home" }))).toBe("Changed the HA settings of vm:101 (stopped) on home");

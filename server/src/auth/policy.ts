@@ -75,7 +75,7 @@ export function passkeyAddressRefusal(passkey: Pick<StoredPasskey, "origin">, rp
   const url = new URL(rp.origin);
   const here = `${rp.rpId}:${url.port || (url.protocol === "https:" ? "443" : "80")}`;
   if (allowedHosts.includes(here)) return null;
-  return `This passkey was added at ${passkey.origin}. To use it here too, add ${here} to APP_ALLOWED_HOSTS on the server`;
+  return `This passkey was added at ${passkey.origin}. To use it here too, APP_ALLOWED_HOSTS on the server has to name ${here}, next to every other address you use`;
 }
 
 /** The host name the page was loaded from, for display only (GET requests carry no Origin). */

@@ -556,7 +556,7 @@ describe("a passkey added by an OIDC user", () => {
     const answer = authenticator(t.store, { owner });
     const res = await t.signIn(answer, other);
     expect(res.status).toBe(401);
-    expect(((await res.json()) as { message: string }).message).toMatch(/pocket\.example\.dev:8443 to APP_ALLOWED_HOSTS/);
+    expect(((await res.json()) as { message: string }).message).toMatch(/APP_ALLOWED_HOSTS on the server has to name pocket\.example\.dev:8443, next to every other address/);
     expect((await t.unlock(answer, t.session, other)).status).toBe(403);
     const listed = app({ APP_ALLOWED_HOSTS: "pocket.example.dev,pocket.example.dev:8443" });
     const mine = authenticator(listed.store, { owner });
