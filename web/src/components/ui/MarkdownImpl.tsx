@@ -1,48 +1,15 @@
 import DOMPurify from "dompurify";
-import { Marked } from "marked";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cx } from "../../lib/cx.ts";
+import { plainHtml } from "../../lib/note-text.ts";
 import { noteLink, noteResource } from "../../lib/note-urls.ts";
+import { Skeleton } from "./Skeleton.tsx";
 
-/** The longest HTML shown for a note, which Proxmox keeps under 64 KB. A long link used by many
- *  short references makes far more. */
-const MAX_HTML = 500_000;
-
-/** Characters of link addresses and titles in the note being parsed. */
-let linked = 0;
-
-// Proxmox renders guest and node notes as Markdown (with inline HTML). Notes are written by
-// anyone with config rights on the host, so the HTML is always sanitised before it is shown.
-const marked = new Marked({
-  gfm: true,
-  breaks: false,
-  async: false,
-  // Stops before the HTML is built: it could run to hundreds of megabytes.
-  walkTokens(token) {
-    if (token.type !== "link" && token.type !== "image") return;
-    linked += (token.href?.length ?? 0) + (token.title?.length ?? 0);
-    if (linked > MAX_HTML) throw new Error("Too much HTML");
-  },
-  tokenizer: {
-    /** Rows are padded to the width of the header, so a few KB could become millions of cells. A
-     *  table someone filled in has fewer cells than characters: any other stays plain text. */
-    table(src) {
-      // This runs at every block, so what cannot become a wide table leaves early: the rest of
-      // the note is only gone through under a header and delimiter row.
-      const head = this.rules.other.tableHeader.exec(src);
-      if (!head || !this.rules.other.tableDelimiter.test(head[2]!)) return false;
-      // Never fewer than marked's columns, which are the same in both rows.
-      const columns = Math.min(head[1]!.split("|").length, head[2]!.split("|").length);
-      if (columns <= 2) return false;
-      // marked ends a table at a line of spaces (a tab does not end it), or sooner.
-      const end = src.search(/\n *\n/);
-      const length = end < 0 ? src.length : end;
-      let lines = 1;
-      for (let i = src.indexOf("\n"); i >= 0 && i < length; i = src.indexOf("\n", i + 1)) lines++;
-      return columns * lines > 2 * length + 200 ? undefined : false;
-    },
-  },
-});
+/** How long the worker gets to parse a note, and to load before that (a slow link). */
+const PARSE_MS = 1500;
+const LOAD_MS = 15_000;
+/** Notes remembered, so going back to a tab does not show the placeholder again. */
+const KEPT = 8;
 
 let hooked = false;
 function purifier() {
@@ -68,20 +35,8 @@ function purifier() {
   return DOMPurify;
 }
 
-/** Plain text when it cannot be parsed (thousands of nested quotes overflow the stack) or grows too long. */
-function toHtml(text: string): string {
-  linked = 0;
-  try {
-    const html = marked.parse(text) as string;
-    if (html.length <= MAX_HTML) return html;
-  } catch {
-    // Shown as it is.
-  }
-  return `<pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
-}
-
-export function renderMarkdown(text: string): string {
-  return purifier().sanitize(toHtml(text), {
+export function sanitizeNote(html: string): string {
+  return purifier().sanitize(html, {
     // Also everything else that loads or links by URL: see lib/note-urls.ts.
     // `id` and `name` would let a note stand in for a global of the page (window.CloseWatcher).
     // A note stays text inside its card: nothing that floats over the app (dialog, popover), poses
@@ -97,10 +52,70 @@ export function renderMarkdown(text: string): string {
   });
 }
 
-/** Sanitised Markdown (loaded on demand through `Markdown.tsx`, with marked and DOMPurify).
+const results = new Map<string, string>();
+
+/** Sanitised HTML of a note parsed before. */
+export const recalled = (text: string): string | undefined => results.get(text);
+
+function remember(text: string, html: string): string {
+  results.delete(text);
+  results.set(text, html);
+  if (results.size > KEPT) results.delete(results.keys().next().value!);
+  return html;
+}
+
+/** Parses a note in a worker of its own and hands `done` the sanitised HTML: plain text when that
+ *  takes too long or there is no worker, never parsed here. Returns what ends the worker and drops
+ *  the result. */
+export function parseNote(text: string, done: (html: string) => void): () => void {
+  const known = recalled(text);
+  if (known !== undefined) {
+    done(remember(text, known));
+    return () => {};
+  }
+  let worker: Worker | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let over = false;
+  const end = () => {
+    over = true;
+    clearTimeout(timer);
+    worker?.terminate();
+  };
+  const finish = (html: string, keep = true) => {
+    if (over) return;
+    end();
+    const safe = sanitizeNote(html);
+    done(keep ? remember(text, safe) : safe);
+  };
+  // Not remembered: a worker that did not load may load next time.
+  const fail = () => finish(plainHtml(text), false);
+  try {
+    worker = new Worker(new URL("../../lib/note-worker.ts", import.meta.url), { type: "module" });
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = ({ data }: MessageEvent<string | null>) => {
+      if (over) return;
+      if (data !== null) return finish(data);
+      // Loaded: the time to parse counts from here.
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(plainHtml(text)), PARSE_MS);
+      worker!.postMessage(text);
+    };
+    timer = setTimeout(fail, LOAD_MS);
+  } catch {
+    fail();
+  }
+  return end;
+}
+
+/** Sanitised Markdown (loaded on demand through `Markdown.tsx`, with DOMPurify; marked loads
+ *  in the worker).
  *  `collapsedHeight` (px) clips long text behind a "Show all" toggle. */
 export default function MarkdownImpl({ text, className, collapsedHeight }: { text: string; className?: string; collapsedHeight?: number }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
+  // The last result stays while a changed text is parsed, so nothing flickers.
+  const [last, setLast] = useState<string>();
+  const html = recalled(text) ?? last;
+  useEffect(() => parseNote(text, setLast), [text]);
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
@@ -116,6 +131,7 @@ export default function MarkdownImpl({ text, className, collapsedHeight }: { tex
   }, [html, collapsedHeight]);
 
   const clipped = !!collapsedHeight && long && !open;
+  if (html === undefined) return <Skeleton className="h-4 w-2/3" />;
   return (
     <>
       <div
