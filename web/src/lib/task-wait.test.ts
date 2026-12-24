@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const get = vi.hoisted(() => vi.fn());
 vi.mock("./api.ts", async (original) => ({ ...(await original<typeof import("./api.ts")>()), pve: { get } }));
 
+import { qk, queryClient } from "./queries.ts";
 import { waitForTask } from "./task-wait.ts";
 
 const UPID = "UPID:pve:000A1B2C:0123ABCD:6566A1B2:qmclone:112:root@pam!pocketpve:";
@@ -40,6 +41,16 @@ describe("waitForTask and the app lock", () => {
     show();
     expect(await done).toBe(true);
     expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("also waits when only the session says a lock is on (nothing could be stored)", async () => {
+    queryClient.setQueryData(qk.me, { authenticated: true, locked: false, lock: { minutes: 5 } });
+    const done = waitForTask(UPID, async () => {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect(get).not.toHaveBeenCalled();
+    show();
+    expect(await done).toBe(true);
+    queryClient.clear();
   });
 
   it("goes on in the background without a lock", async () => {

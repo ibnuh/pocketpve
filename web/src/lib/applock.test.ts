@@ -1,9 +1,9 @@
 import { QueryObserver } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { lockNow, showLocked, watchIdle } from "./applock.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lockNow, showLocked, unlockWithPassword, watchIdle } from "./applock.ts";
 import { lockPending, settleLock } from "./lock-pending.ts";
 import type { Me } from "./pve-types.ts";
-import { prefetchMe, qk, queryClient } from "./queries.ts";
+import { clearSession, prefetchMe, qk, queryClient } from "./queries.ts";
 
 afterEach(async () => {
   // Whatever a test left waiting to be sent.
@@ -23,6 +23,35 @@ describe("showLocked", () => {
     showLocked({ refetch: false });
     expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey)).toEqual([qk.me]);
     expect(queryClient.getQueryData<Me>(qk.me)).toMatchObject({ authenticated: true, locked: true });
+  });
+});
+
+describe("showLocked and a session check under way", () => {
+  it("is not undone by the older answer", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    vi.stubGlobal("fetch", () => new Promise<Response>((r) => answers.push(r)));
+    queryClient.setQueryData(qk.me, unlockedMe);
+    const queryFn = ({ signal }: { signal: AbortSignal }) => fetch("/api/auth/me", { signal }).then((r) => r.json() as Promise<Me>);
+    const observer = new QueryObserver(queryClient, { queryKey: qk.me, queryFn, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+    void queryClient.invalidateQueries({ queryKey: qk.me });
+    await new Promise((r) => setTimeout(r, 5));
+
+    showLocked({ refetch: false });
+    const me = () => queryClient.getQueryData<Me>(qk.me);
+    expect(me()).toMatchObject({ locked: true });
+    answers[0]!(new Response(JSON.stringify(unlockedMe)));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(me()).toMatchObject({ locked: true });
+    expect(queryClient.getQueryState(qk.me)).toMatchObject({ status: "success", fetchStatus: "idle" });
+
+    // Asking again still works.
+    const again = queryClient.invalidateQueries({ queryKey: qk.me });
+    await new Promise((r) => setTimeout(r, 5));
+    answers[1]!(new Response(JSON.stringify({ ...unlockedMe, locked: true, fresh: true })));
+    await again;
+    expect(me()).toMatchObject({ fresh: true });
+    unsubscribe();
   });
 });
 
@@ -157,5 +186,99 @@ describe("watchIdle", () => {
     stop(); // the lock screen takes the shell away
     expect(send("click")).toBe(true);
     expect(send("click")).toBe(false);
+  });
+});
+
+describe("the idle time across a reload", () => {
+  const KEY = "pocketpve.lastTouch";
+  const store = new Map<string, string>();
+  let win: EventTarget;
+  let doc: EventTarget & { visibilityState: string };
+
+  beforeEach(() => {
+    store.clear();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    win = new EventTarget();
+    doc = Object.assign(new EventTarget(), { visibilityState: "visible", documentElement: { dataset: {} } });
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    queryClient.setQueryData(qk.me, unlockedMe);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const locked = () => (queryClient.getQueryData<Me>(qk.me) as { locked?: boolean }).locked;
+  const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+  const key = () => win.dispatchEvent(new Event("keydown", { cancelable: true }));
+  const stored = () => Number(store.get(KEY));
+
+  it("goes on from the last touch, and locks at once past the limit", () => {
+    watchIdle(1)();
+    later(40);
+    const again = watchIdle(1);
+    expect(locked()).toBe(false);
+    again();
+    later(30); // 70 s since the last input, two reloads
+    watchIdle(1)();
+    expect(locked()).toBe(true);
+    expect(store.has(KEY)).toBe(false);
+  });
+
+  it("is written every few seconds and when the page is hidden", () => {
+    const stop = watchIdle(5);
+    later(1);
+    key();
+    const first = stored();
+    expect(first).toBe(Date.now());
+    later(2);
+    key();
+    expect(stored()).toBe(first);
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(stored()).toBe(Date.now());
+    later(2);
+    key();
+    win.dispatchEvent(new Event("pagehide"));
+    expect(stored()).toBe(Date.now());
+    stop();
+  });
+
+  it("takes a future or nonsense time as now", () => {
+    for (const bad of [String(Date.now() + 3_600_000), "soon", "-5"]) {
+      store.set(KEY, bad);
+      watchIdle(1)();
+      expect(locked()).toBe(false);
+      expect(stored()).toBe(Date.now());
+    }
+  });
+
+  it("is gone after a lock, a sign-out and an unlock, so that the next one starts from now", async () => {
+    store.set(KEY, "1000");
+    showLocked({ refetch: false });
+    expect(store.has(KEY)).toBe(false);
+    store.set(KEY, "1000");
+    clearSession();
+    expect(store.has(KEY)).toBe(false);
+    store.set(KEY, "1000");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true })));
+    await unlockWithPassword("x");
+    expect(store.has(KEY)).toBe(false);
+  });
+
+  it("counts a touch in another tab, and does not bring back a time another tab removed", () => {
+    const stop = watchIdle(1);
+    later(50);
+    store.set(KEY, String(Date.now())); // the other tab
+    later(20);
+    key();
+    expect(locked()).toBe(false);
+    store.delete(KEY); // the other tab locked
+    later(10);
+    key();
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(store.has(KEY)).toBe(false);
+    stop();
   });
 });

@@ -49,3 +49,37 @@ export async function sendLock(): Promise<void> {
 
 /** Sends a lock the server has not heard of yet; before every look at the session. */
 export const settleLock = (): Promise<void> => (lockPending() ? sendLock() : Promise.resolve());
+
+// The last touch or key, kept so that a reload (or a phone that threw the hidden app away)
+// does not start the idle time over. Removed on every lock and sign-out: an unlock or a new
+// sign-in, also one that comes back by a page load, starts from then.
+const TOUCH_KEY = "pocketpve.lastTouch";
+
+/** Null when there is none, or it is nonsense or in the future. */
+export function lastTouch(): number | null {
+  try {
+    const at = Number(localStorage.getItem(TOUCH_KEY));
+    return at > 0 && at <= Date.now() ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Only ever moves forward (another tab may be ahead). Without `create` nothing is written
+ *  where there is none: another tab has locked, and an older time must not come back. */
+export function saveTouch(at: number, create = false): void {
+  try {
+    if (!create && localStorage.getItem(TOUCH_KEY) === null) return;
+    if ((lastTouch() ?? 0) < at) localStorage.setItem(TOUCH_KEY, String(at));
+  } catch {
+    /* private mode: a reload starts the idle time over */
+  }
+}
+
+export function forgetTouch(): void {
+  try {
+    localStorage.removeItem(TOUCH_KEY);
+  } catch {
+    /* nothing was kept */
+  }
+}
