@@ -67,7 +67,8 @@ of yours, or to `0` to skip those steps.
 `node web/scripts/term-bench.mjs` (after `pnpm build`) measures the terminal on a slow phone and
 a slow link, with a local bash and no host: opening, typing, Ctrl+C in a flood, a full-screen
 program, a flood of output and scrolling. `--root=<other checkout>` measures another build, to
-compare before and after.
+compare before and after. `node web/scripts/perf.mjs` does the same for the other screens, with
+invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 
 ## Project layout
 
@@ -79,8 +80,8 @@ compare before and after.
   installer and the one-command install on the Proxmox host (a new LXC container running
   `install.sh`) (bash, shellcheck clean).
 - `site/`: the static project page, published to GitHub Pages.
-- `docs/`: installation guide, configuration reference, feature list, the install guide
-  for AI agents and the API reference.
+- `docs/`: installation guide, configuration reference, feature list, API reference, and
+  [what the property tests check](docs/invariants.md).
 
 ## Code conventions
 
@@ -97,9 +98,9 @@ compare before and after.
   explain a new one in the pull request.
 - **Docs**: when you add or change a setting, update `.env.example`,
   [docs/configuration.md](docs/configuration.md) and `config.ts` together; a new feature
-  also goes into [docs/features.md](docs/features.md) with the privileges it needs. Use repository-relative paths and placeholder hosts
-  (`pve.example.lan`, `192.0.2.x`, `10.20.0.x`) in docs, tests and fixtures, never data
-  from your own network.
+  also goes into [docs/features.md](docs/features.md) with the privileges it needs. Keep them
+  short. Use repository-relative paths and placeholder hosts (`pve.example.lan`, `192.0.2.x`,
+  `10.20.0.x`) in docs, tests and fixtures, never data from your own network.
 
 ## Screenshots and mocked data
 

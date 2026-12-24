@@ -1,4 +1,4 @@
-// Invariants of the terminal websocket framing (docs/invariants.md, rows W1-W3).
+// Invariants of the terminal websocket framing (docs/invariants.md).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parseTermFrame } from "./shell.ts";

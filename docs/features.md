@@ -11,7 +11,7 @@ were not all exercised with a least-privilege token.
 - [Snapshots, backups and restore](#snapshots-backups-and-restore) · [Firewall](#firewall)
 - [Storage](#storage) · [Node](#node) · [Clusters](#clusters) · [Consoles](#consoles)
 - [Alerts](#alerts) · [Tasks and activity](#tasks-and-activity) · [Sign-in and security](#sign-in-and-security)
-- [AI agents](#ai-agents) · [The app](#the-app)
+- [The app](#the-app) · [Bots and AI agents](#bots-and-ai-agents)
 
 ## Hosts and Home
 
@@ -23,12 +23,8 @@ were not all exercised with a least-privilege token.
 - **All-hosts Home**: one card per host with CPU, memory, guests, open alerts, reboot
   required, full storages, the storage that fills up first and stopped guests that should
   be running; every host one tap away on Home, in section headers and in the sidebar; `?host=<id>` links.
-- **Switching without a blink**: a host opens on the numbers it last showed (kept in memory for
-  ten minutes, gone on sign-out and app lock) and refreshes right away. The Home of the other
-  hosts is loaded ahead in the background; a host that is down is not.
-- **Screens open filled in**: Guests, Storage, Tasks and Node are read in the background, any
-  other screen from the press on its link; a guest opens on the usage the list already knows.
-  Placeholders appear only after a tenth of a second and are as high as what replaces them.
+- **Quick to switch**: a host opens on the numbers it last showed (kept in memory for ten
+  minutes, gone on sign-out and app lock) and refreshes right away.
 - **When a host does not answer**, every screen of that host says so, with Wake (if set up),
   Retry and one tap to another host. Data already loaded stays on screen, marked as old. When
   PocketPVE itself cannot be reached, the app says that and keeps trying while it is in view.
@@ -255,22 +251,6 @@ containers never create it).
 - **App lock**: locks the app after 1 to 60 minutes in the background or idle, enforced by
   the server; unlock with a passkey, the password or OIDC.
 
-## AI agents
-
-Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
-
-- **Agent tokens** for Claude Code, Claude Desktop, n8n or a homelab bot instead of a
-  Proxmox token: read, operate or admin, optionally limited to some hosts, some guests (ids
-  or tags), an expiry and a rate limit. Shown once; making or widening one needs a passkey
-  or the password again; the owner is notified when one is made, raised or revoked.
-- **MCP endpoint** (`/api/mcp`, Streamable HTTP) with 21 tools (guests, power, snapshots,
-  backups, alerts, tasks, storage with the forecast, nodes, approvals) and the REST API with
-  the same token. No shell or command tool, no consoles.
-- **Approvals**: stop, shutdown, reboot, delete, restore, rollback, network and firewall
-  changes wait for the owner by default (push and notification channels, 15 minutes); once
-  approved the server runs exactly that request, once. Adjustable per token.
-- **Audit**: everything an agent does is in the activity log with the token's name.
-
 ## The app
 
 - Installs to the home screen on iOS and Android (Settings has an Install app section).
@@ -290,3 +270,19 @@ Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
   reboot, stop or back up several guests at once. The dialog lists every guest it acts on
   and every one it skips, with the reason; protected guests are only ever backed up, in
   snapshot mode. Backups run one after another per node and prune nothing.
+
+## Bots and AI agents
+
+Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
+
+- **Agent tokens** for Claude Code, Claude Desktop, n8n or a homelab bot instead of a
+  Proxmox token: read, operate or admin, optionally limited to some hosts, some guests (ids
+  or tags), an expiry and a rate limit. Shown once; making or widening one needs a passkey
+  or the password again; the owner is notified when one is made, raised or revoked.
+- **MCP endpoint** (`/api/mcp`, Streamable HTTP) with 21 tools (guests, power, snapshots,
+  backups, alerts, tasks, storage with the forecast, nodes, approvals) and the REST API with
+  the same token. No shell or command tool, no consoles.
+- **Approvals**: stop, shutdown, reboot, delete, restore, rollback, network and firewall
+  changes wait for the owner by default (push and notification channels, 15 minutes); once
+  approved the server runs exactly that request, once. Adjustable per token.
+- **Audit**: everything an agent does is in the activity log with the token's name.

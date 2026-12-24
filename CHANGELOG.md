@@ -6,6 +6,12 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A shorter README and installation guide. The separate guide for installing with an AI agent is
+  gone: the [website's guide](https://ibnuh.github.io/pocketpve/install/#agent) has a prompt that
+  follows the normal one.
+
 ## [0.1.1] - 2026-12-24
 
 Security fixes from two reviews of 0.1.0. Upgrade if you rely on `PROTECTED_VMIDS`, use agent
@@ -272,5 +278,5 @@ on your network holds the API token and serves an installable app.
 - `install.sh` for Debian and Ubuntu (a hardened systemd service or Docker Compose), a
   container image, `docker-compose.yml` and a systemd user unit.
 - Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
-  [features](docs/features.md), [installing with an AI agent](docs/install-with-agent.md),
-  [AI agents and bots](docs/agents.md) and the [app API](docs/app-api.md).
+  [features](docs/features.md), [AI agents and bots](docs/agents.md) and the
+  [app API](docs/app-api.md).

@@ -1,4 +1,4 @@
-// Exhaustive model check of the approvals lifecycle (docs/invariants.md, rows M1-M6).
+// Exhaustive model check of the approvals lifecycle (docs/invariants.md).
 //
 // Breadth-first search over every reachable abstract state of the real `Approvals` class with
 // up to N = 3 requests from 2 tokens, a 1-minute timeout and a clock that moves in 30 s steps.
@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 import { Approvals, MAX_PENDING_PER_TOKEN, type ApprovalStatus, type NewApproval, type StoredRequest } from "./approvals.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
-// The committed run uses N = 2 (fast); MODEL_N=3 was run during the audit (see docs/invariants.md).
+// The committed run uses N = 2 (fast); MODEL_N=3 checks three requests.
 const N = Number(process.env.MODEL_N) || 2;
 const TOKEN = (slot: number) => (slot % 2 === 0 ? "A" : "B");
 const STEP_MS = 30_000;

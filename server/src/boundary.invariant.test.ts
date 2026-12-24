@@ -1,5 +1,5 @@
-// The credential boundary and the response framing of the passthrough (docs/invariants.md,
-// rows B1-B3): the browser never receives the Proxmox API token, whatever Proxmox answers.
+// The credential boundary and the response framing of the passthrough (docs/invariants.md): the
+// browser never receives the Proxmox API token, whatever Proxmox answers.
 import type { IncomingMessage } from "node:http";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";

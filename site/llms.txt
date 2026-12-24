@@ -5,14 +5,11 @@
 > credential. It must run on a private network (LAN, VPN or tailnet), never on the public internet,
 > and not on the Proxmox host itself. MIT licensed.
 
-To install PocketPVE for a person, follow docs/install-with-agent.md step by step: it lists the
-questions to ask first, the exact commands, how to verify the install and how to roll it back.
-Never paste secrets (API token secret, APP_PASSWORD, SESSION_SECRET, .env) into a chat, and stop to
-ask before anything destructive.
+To install PocketPVE for a person, follow docs/install.md. Never paste secrets (API token secret,
+APP_PASSWORD, SESSION_SECRET, .env) into a chat, and stop to ask before anything destructive.
 
 ## Install
 
-- [Install with an AI agent](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/install-with-agent.md): the procedure for agents, with decisions, commands, verification and rollback
 - [Installation guide](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/install.md): API token, Docker, install script, systemd, HTTPS, reverse proxies, Tailscale, upgrades, backups, troubleshooting
 - [Configuration reference](https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/configuration.md): every environment variable, the hosts file and the data directory
 - [.env.example](https://raw.githubusercontent.com/ibnuh/pocketpve/main/.env.example): commented settings template

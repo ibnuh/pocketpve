@@ -285,12 +285,6 @@ h3 { font-size: 1.3rem; line-height: 1.2; letter-spacing: -0.015em; font-weight:
 .code.prompt pre { order: 2; max-height: 26rem; padding-right: 16px; overflow-y: auto; }
 .code.prompt .copy { position: static; order: 1; align-self: stretch; height: 44px; color: var(--fg-2); font-size: 13px; border-radius: var(--r-control) var(--r-control) 0 0; }
 .code.prompt .copy span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-#agents .code { margin-top: 24px; }
-.approval { display: grid; gap: 16px; max-width: 360px; margin-top: 12px; padding: 18px; border-radius: var(--r-card); background: var(--surface); }
-.approval-title { line-height: 1.4; }
-.approval-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.approval-btn { display: grid; place-items: center; min-height: 44px; border-radius: var(--r-control); font-weight: 600; font-size: 14.5px; color: var(--fg); background: var(--surface-2); }
-.approval-btn.primary { background: var(--accent); color: var(--accent-fg); }
 
 /* ---------- install ---------- */
 #install .split-body { display: grid; gap: 56px; }

@@ -1,4 +1,4 @@
-// Invariants of agent token storage and settings (docs/invariants.md, rows T1-T6).
+// Invariants of agent token storage and settings (docs/invariants.md).
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -1,4 +1,4 @@
-// Invariants of the temperature history rings (docs/invariants.md, rows H1-H5).
+// Invariants of the temperature history rings (docs/invariants.md).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Reading } from "./sensors.ts";

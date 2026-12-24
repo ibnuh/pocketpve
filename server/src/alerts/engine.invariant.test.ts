@@ -1,4 +1,4 @@
-// Invariants of the alert engine (docs/invariants.md, rows E1-E7).
+// Invariants of the alert engine (docs/invariants.md).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { applyAction, evaluate, formatSize, needsAttention, type AlertAction } from "./engine.ts";

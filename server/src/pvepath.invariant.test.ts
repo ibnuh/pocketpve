@@ -1,4 +1,4 @@
-// Invariants of the PVE passthrough helpers (docs/invariants.md, rows P1-P8 and P11).
+// Invariants of the PVE passthrough helpers (docs/invariants.md).
 // FC_RUNS sets the fast-check run count (exploration ran with FC_RUNS=2000).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";

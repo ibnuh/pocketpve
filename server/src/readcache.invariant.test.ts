@@ -1,4 +1,4 @@
-// Invariants of the shared read cache (docs/invariants.md, rows C1-C4).
+// Invariants of the shared read cache (docs/invariants.md).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createReadCache } from "./readcache.ts";

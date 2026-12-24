@@ -1,4 +1,4 @@
-// Invariants of agent-token policy (docs/invariants.md, rows A1-A8).
+// Invariants of agent-token policy (docs/invariants.md).
 import type { IncomingMessage } from "node:http";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
