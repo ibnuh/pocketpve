@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluate } from "../engine.ts";
 import { DEFAULT_SETTINGS, emptyState, type Alert, type Snapshot } from "../types.ts";
-import { applyChannelPatch, applyGlobalPatch, defaultChannel, normalizeChannelsData, publicChannels, defaultChannelsData, type StoredChannel } from "./config.ts";
+import { applyChannelPatch, applyGlobalPatch, defaultChannel, normalizeChannelsData, publicChannels, defaultChannelsData, type ChannelKind, type StoredChannel } from "./config.ts";
 import { batchFor, CHANNELS_FILE, Notifier, wants } from "./notifier.ts";
 import {
   buildEmail,
@@ -178,6 +178,26 @@ describe("validation", () => {
     });
     expect(applyGlobalPatch(d, { summary: { time: "25:00" } })).toHaveProperty(["errors", "summary.time"]);
     expect(applyGlobalPatch(d, { summary: { channels: ["sms"] } })).toHaveProperty(["errors", "summary.channels"]);
+  });
+
+  it("secrets: never go to another server than the one they were entered for", () => {
+    const patch = <K extends ChannelKind>(kind: K, c: StoredChannel<K>, p: unknown) => applyChannelPatch(kind, c, p) as { channel: StoredChannel; changed: string[]; errors?: Record<string, string> };
+    const ntfy = ch("ntfy", { server: "https://ntfy.example.com/a", topic: "t", auth: "token", secrets: { token: "tk", password: "pw" } });
+    // Turned on: refused until the token is given again. Off: saved without it.
+    expect(patch("ntfy", { ...ntfy, enabled: true }, { server: "https://evil.example" }).errors).toEqual({ "secrets.token": expect.stringContaining("another server") });
+    expect(patch("ntfy", { ...ntfy, enabled: true }, { server: "https://evil.example", secrets: { token: "new" } }).channel.secrets).toEqual({ token: "new" });
+    expect(patch("ntfy", { ...ntfy, enabled: false }, { server: "https://evil.example" })).toMatchObject({ channel: { secrets: {} }, changed: expect.arrayContaining(["server", "token"]) });
+    for (const server of ["https://ntfy.example.com:8443", "http://ntfy.example.com"]) expect(patch("ntfy", { ...ntfy, enabled: false }, { server, lan: true }).channel.secrets, server).toEqual({});
+    // The same server, whatever the path or the letter case.
+    expect(patch("ntfy", ntfy, { server: "https://NTFY.example.com/b", topic: "u" }).channel.secrets).toEqual({ token: "tk", password: "pw" });
+    const gotify = ch("gotify", { enabled: false, url: "https://gotify.example.com", secrets: { appToken: "a" } });
+    expect(patch("gotify", gotify, { url: "https://evil.example" }).channel.secrets).toEqual({});
+    const email = ch("email", { enabled: false, host: "smtp.example.com", username: "u", from: "a@example.com", to: "b@example.com", secrets: { password: "pw" } });
+    expect(patch("email", email, { host: "smtp.evil.example" }).channel.secrets).toEqual({});
+    expect(patch("email", email, { port: 465, security: "tls", host: "SMTP.example.com" }).channel.secrets).toEqual({ password: "pw" });
+    // The signing key is never sent, only used.
+    const hook = ch("webhook", { enabled: false, url: "https://hooks.example.com/x", headerName: "X-Key", secrets: { headerValue: "hv", hmacKey: "hk" } });
+    expect(patch("webhook", hook, { url: "https://evil.example/x" }).channel.secrets).toEqual({ hmacKey: "hk" });
   });
 
   it("normalises stored data field by field and keeps a channel with a lost secret off", () => {
