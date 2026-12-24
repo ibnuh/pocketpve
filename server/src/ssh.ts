@@ -15,10 +15,16 @@ import { isAbsolute, join } from "node:path";
  */
 export const MUX_PERSIST = "60s";
 /**
- * A Unix socket path holds at most 104-108 bytes, and ssh binds the master to
- * `<ControlPath>.<16 random characters>` first; `%C` is 40 hex characters.
+ * How long a shared connection takes new runs. sshd checks the key when a connection opens, so
+ * one kept alive by regular use would go on working after the key was taken off the host.
  */
-export const MAX_MUX_DIR = 45;
+export const MUX_MAX_AGE_MS = 10 * 60_000;
+/**
+ * A Unix socket path holds at most 104-108 bytes, and ssh binds the master to
+ * `<ControlPath>.<16 random characters>` first; `%C` is 40 hex characters, and one more says
+ * which period of MUX_MAX_AGE_MS it is from.
+ */
+export const MAX_MUX_DIR = 44;
 
 /** The control socket directory, created when missing; null when it is not safe or too long. */
 export function prepareMuxDir(base: string, uid: number | null = process.getuid?.() ?? null): string | null {
@@ -56,11 +62,13 @@ export function sshMuxDir(): string | null {
  * (no prompts), a connect timeout, connection sharing when `muxDir` is set, then `--`, the
  * validated target and the command.
  */
-export function sshArgs(target: string, port: number | null, command: readonly string[], muxDir: string | null = sshMuxDir()): string[] {
+export function sshArgs(target: string, port: number | null, command: readonly string[], muxDir: string | null = sshMuxDir(), now = Date.now()): string[] {
+  // The next period has another path, so its first run connects anew and the old master ends idle.
+  const period = (Math.floor(now / MUX_MAX_AGE_MS) % 36).toString(36);
   const mux = muxDir
     ? [
         "-o", "ControlMaster=auto",
-        "-o", `ControlPath=${join(muxDir, "%C")}`,
+        "-o", `ControlPath=${join(muxDir, `%C${period}`)}`,
         "-o", `ControlPersist=${MUX_PERSIST}`,
         // A master on a link that died goes away instead of hanging every later run.
         "-o", "ServerAliveInterval=15",

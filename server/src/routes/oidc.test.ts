@@ -85,7 +85,7 @@ const cookieOf = (res: Response, name: string) => {
 };
 
 /** The whole browser round trip: start, the provider's authorize, the callback. */
-async function flow(s: ReturnType<typeof setup>, { cookie = "", purpose = "" } = {}) {
+async function flow(s: ReturnType<typeof setup>, { cookie = "", purpose = "", meanwhile = async () => {} } = {}) {
   const start = await s.get(`/api/auth/oidc/start${purpose ? `?purpose=${purpose}` : ""}`, cookie);
   expect(start.status).toBe(302);
   const tx = cookieOf(start, TX_COOKIE);
@@ -94,6 +94,7 @@ async function flow(s: ReturnType<typeof setup>, { cookie = "", purpose = "" } =
   expect(authorize.origin).toBe(provider.issuer);
   expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
   expect(authorize.searchParams.get("redirect_uri")).toBe(`http://${HOST}/api/auth/oidc/callback`);
+  await meanwhile();
   const approved = await fetch(authorize, { redirect: "manual" });
   const back = new URL(approved.headers.get("location")!);
   // Only the transaction cookie: after a login form on the provider's site, the browser
@@ -328,6 +329,25 @@ describe("OIDC sign-in from a locked device whose cookies were deleted", () => {
   });
 });
 
+describe("OIDC sign-in started before the app lock was turned on", () => {
+  it("starts over unless the login at the provider is recent", async () => {
+    const s = setup(oidcEnv());
+    const cookie = `${COOKIE_NAME}=${(await flow(s)).session}`;
+    const meanwhile = async () => void (await s.post("/api/lock/settings", { minutes: 5 }, cookie));
+    const off = () => s.post("/api/lock/settings", { minutes: 0 }, cookie);
+    provider.tamper = { authTimeIn: -600 };
+    const old = await flow(s, { meanwhile });
+    expect(old.location).toBe("/?oidc_error=expired");
+    expect(old.session).toBeUndefined();
+    await off();
+    provider.tamper = { omit: ["auth_time"] };
+    expect((await flow(s, { meanwhile })).location).toBe("/?oidc_error=expired");
+    await off();
+    provider.tamper = { authTimeIn: -60 };
+    expect((await flow(s, { meanwhile })).location).toBe("/");
+  });
+});
+
 describe("OIDC sign-in after signing out of a locked device", () => {
   it("still asks for a fresh login and keeps the lock: signing out is no way around it", async () => {
     const s = setup(oidcEnv());
@@ -485,8 +505,8 @@ describe("a passkey added by an OIDC user", () => {
     const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
     const id = randomBytes(16).toString("base64url");
     store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: 1, lastUsedAt: null, backedUp: false, ...extra });
-    return (challenge: string) => {
-      const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
+    return (challenge: string, at = origin) => {
+      const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin: at }));
       // rpIdHash, flags (present and verified), counter 0.
       const data = Buffer.concat([createHash("sha256").update("pocket.example.dev").digest(), Buffer.from([0x05, 0, 0, 0, 0])]);
       const signature = sign("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), privateKey);
@@ -503,19 +523,19 @@ describe("a passkey added by an OIDC user", () => {
   const app = (extra: Record<string, string>) => {
     const store = AuthStore.memory();
     const s = setup(oidcEnv({ APP_ALLOWED_HOSTS: "pocket.example.dev", ...extra }), new AppLock(), store);
-    const send = (path: string, body: unknown, cookie = "") =>
+    const send = (path: string, body: unknown, cookie = "", at = origin) =>
       s.app.request(path, {
         method: "POST",
-        headers: { host: "pocket.example.dev", origin, cookie, "x-requested-with": "pocketpve", "content-type": "application/json" },
+        headers: { host: new URL(at).host, origin: at, cookie, "x-requested-with": "pocketpve", "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-    const signIn = async (answer: ReturnType<typeof authenticator>) => {
-      const { challenge } = (await (await send("/api/auth/passkey/options", {})).json()) as { challenge: string };
-      return send("/api/auth/passkey/login", { response: answer(challenge) });
+    const signIn = async (answer: ReturnType<typeof authenticator>, at = origin) => {
+      const { challenge } = (await (await send("/api/auth/passkey/options", {}, "", at)).json()) as { challenge: string };
+      return send("/api/auth/passkey/login", { response: answer(challenge, at) }, "", at);
     };
-    const unlock = async (answer: ReturnType<typeof authenticator>, cookie: string) => {
-      const { challenge } = (await (await send("/api/lock/passkey/options", {}, cookie)).json()) as { challenge: string };
-      return send("/api/lock/unlock", { response: answer(challenge) }, cookie);
+    const unlock = async (answer: ReturnType<typeof authenticator>, cookie: string, at = origin) => {
+      const { challenge } = (await (await send("/api/lock/passkey/options", {}, cookie, at)).json()) as { challenge: string };
+      return send("/api/lock/unlock", { response: answer(challenge, at) }, cookie, at);
     };
     const session = `${COOKIE_NAME}=${signSession(s.config.sessionKey)}`;
     return { ...s, store, signIn, unlock, session };
@@ -528,6 +548,20 @@ describe("a passkey added by an OIDC user", () => {
     expect(res.status).toBe(200);
     expect(verifySession(t.config.sessionKey, cookieOf(res, COOKIE_NAME))?.owner).toEqual(owner);
     expect((await t.unlock(answer, t.session)).status).toBe(200);
+  });
+
+  it("is refused on another port of its host name, unless APP_ALLOWED_HOSTS names it", async () => {
+    const other = `${origin}:8443`;
+    const t = app({});
+    const answer = authenticator(t.store, { owner });
+    const res = await t.signIn(answer, other);
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { message: string }).message).toMatch(/APP_ALLOWED_HOSTS on the server has to name pocket\.example\.dev:8443, next to every other address/);
+    expect((await t.unlock(answer, t.session, other)).status).toBe(403);
+    const listed = app({ APP_ALLOWED_HOSTS: "pocket.example.dev,pocket.example.dev:8443" });
+    const mine = authenticator(listed.store, { owner });
+    expect((await listed.signIn(mine, other)).status).toBe(200);
+    expect((await listed.unlock(mine, listed.session, other)).status).toBe(200);
   });
 
   it("is refused at sign-in and unlock once they do not, unlike one without an owner", async () => {

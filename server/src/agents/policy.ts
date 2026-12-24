@@ -106,7 +106,18 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "node.startall": admin("nodePower"),
   "node.stopall": admin("nodePower"),
   "node.suspendall": admin("nodePower"),
+  "node.migrateall": admin("nodePower"),
   "cluster.bulk": admin("nodePower"),
+  // To another cluster: it can stop the guest (restart, offline) and delete it here (delete=1).
+  "guest.remote-migrate": admin("config", "stop", "delete"),
+  // HA stops a guest whose state is set to stopped, and restarts one it relocates.
+  "cluster.ha": admin("config", "stop"),
+  // The guests of a deleted job get no more backups from it.
+  "backup.job-delete": admin("config", "delete"),
+  // Wiping a disk, or removing a pool on it.
+  "node.disks": admin("config", "delete"),
+  // Any other DELETE.
+  "pve.delete": admin("config", "delete"),
   "node.wake": admin("nodePower"),
   "wol.send": admin("nodePower"),
 };
@@ -172,11 +183,23 @@ export const actionPolicy = (action: string): ActionPolicy => (Object.hasOwn(ACT
 /**
  * Whether a token's policy makes this action wait for the owner. A protected backup always
  * does: retention never removes it. `stop` on a backup aborts the backups running on the node,
- * so it also waits like stopping a task.
+ * so it also waits like stopping a task. Parameters can also make any action stop a guest or
+ * remove something later.
  */
 export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: string, params: Record<string, string> = {}): boolean => {
   const { key, also = [] } = actionPolicy(action);
   const keys = [key, ...also];
+  // A container moves with `restart` by being stopped and started again.
+  if (action === "guest.migrate" && truthy(params.restart)) keys.push("stop");
+  // The stored job is not read, so a write has to say both: in another mode a run stops or
+  // suspends the guests, and without remove=0 it prunes by the storage's retention.
+  if (action === "backup.job") {
+    const unset = (params.delete ?? "").split(/[,;\s]+/);
+    if (params.mode !== "snapshot" || unset.includes("mode")) keys.push("stop");
+    if (!NO.test(params.remove ?? "") || unset.includes("remove")) keys.push("delete");
+  }
+  // Retention makes a later run remove old backups.
+  if (params["prune-backups"] || params.maxfiles) keys.push("delete");
   if (action.startsWith("backup.")) {
     if (truthy(params.protected)) return true;
     if (truthy(params.stop)) keys.push("config");
@@ -352,15 +375,20 @@ const haGuest = (sid: unknown): number | null => {
 
 /**
  * The guests a Proxmox request touches. A GET on the read list, outside a guest path, touches
- * none (its listing is filtered instead) unless its query names a `vmid`; any other GET is `unknown` (the configuration inside
- * a backup, the volumes of a job), and so is a write that names no guest, or names them in a
- * way that cannot be listed (`all`, `pool`, `exclude`).
+ * none (its listing is filtered instead) unless its query names a `vmid` or `resource`; any other
+ * GET is `unknown` (the configuration inside a backup, the volumes of a job), and so is a write
+ * that names no guest, or names them in a way that cannot be listed (`all`, `pool`, `exclude`).
  */
 export function guestTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
   const targets = pathTargets(method, segments, params);
-  // A read can name a guest in its query too: `cluster/nextid?vmid=N` answers whether N is taken.
-  if (method.toUpperCase() !== "GET" || params.vmid === undefined || targets.kind === "unknown") return targets;
-  return { kind: "guests", vmids: unique([...(targets.kind === "guests" ? targets.vmids : []), ...idList(params.vmid)]) };
+  // A read can name a guest in its query too: `cluster/nextid?vmid=N` answers whether N is
+  // taken, and `cluster/ha/rules?resource=vm:N` whether N shares a rule with another guest.
+  const { vmid, resource } = params;
+  if (method.toUpperCase() !== "GET" || (vmid === undefined && resource === undefined) || targets.kind === "unknown") return targets;
+  const named = vmid === undefined ? [] : idList(vmid);
+  // One that names no guest becomes NaN, which no limit allows.
+  if (resource !== undefined) named.push(haGuest(resource) ?? Number.NaN);
+  return { kind: "guests", vmids: unique([...(targets.kind === "guests" ? targets.vmids : []), ...named]) };
 }
 
 function pathTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
@@ -442,8 +470,8 @@ export type GuestCheck = (vmid: number, tags?: string) => boolean;
 
 /**
  * Drops guests outside the limit from listings: `cluster/resources`, `nodes/<n>/(qemu|lxc)`,
- * pool members, guests without a backup, HA resources, network counters, storage contents and
- * task lists (a task of another guest). Other answers are returned as they are.
+ * pool members, guests without a backup, HA resources and rules, network counters, storage
+ * contents and task lists (a task of another guest). Other answers are returned as they are.
  */
 export function filterListing(segments: readonly string[], data: unknown, allowed: GuestCheck): unknown {
   const p = segments.map((x) => x.toLowerCase()).join("/");
@@ -463,6 +491,21 @@ export function filterListing(segments: readonly string[], data: unknown, allowe
     return data.filter((r) => {
       const id = isRecord(r) ? haGuest(r.sid) : null;
       return id === null || allowed(id);
+    });
+  if (p === "cluster/ha/rules")
+    return data.flatMap((r) => {
+      if (!isRecord(r)) return [];
+      const services = typeof r.resources === "string" ? r.resources.split(/[,;\s]+/).filter(Boolean) : [];
+      const mine = services.filter((sid) => {
+        const id = haGuest(sid);
+        return id !== null && allowed(id);
+      });
+      if (!mine.length) return [];
+      if (mine.length === services.length) return [r];
+      // The comment is free text and Proxmox's conflict messages name services: either can name
+      // the guests just dropped.
+      const { comment: _, errors: __, ...rest } = r;
+      return [{ ...rest, resources: mine.join(",") }];
     });
   // Volumes of a storage: a guest's disks and backups carry its vmid.
   if (/^nodes\/[^/]+\/storage\/[^/]+\/content$/.test(p))

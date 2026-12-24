@@ -203,7 +203,7 @@ export function createConsoles(
   // A phone that drops off the network never sends a close; without this its console (and
   // one of the few SSH shells) would stay open until TCP gives up, which can take hours.
   const alive = new WeakSet<WebSocket>();
-  // The session behind each open console: the heartbeat closes the ones whose app lock ran out.
+  // The session behind each open console: the heartbeat closes the ones that locked or ran out.
   const sessions = new WeakMap<WebSocket, Session>();
   const pausedBeats = new WeakMap<WebSocket, number>();
   /** Closes a console of a session that locked or signed out, soon also when the browser does not answer. */
@@ -218,7 +218,7 @@ export function createConsoles(
     for (const ws of wss.clients) {
       const session = sessions.get(ws);
       // Asked of every session: the lock may have been turned on after the console opened.
-      if (lock && session && lock.state(session).locked) {
+      if (session && (lock?.state(session).locked || session.exp * 1000 <= Date.now())) {
         shut(ws);
         continue;
       }

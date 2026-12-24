@@ -131,7 +131,11 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
       }
       // Without this, the provider's live session would count as a fresh check. A provider
       // that sends no auth_time cannot be asked.
-      const recent = tx.fresh === true || user.authTime === undefined || Date.now() - user.authTime * 1000 < REVERIFY_MS;
+      const loggedIn = user.authTime !== undefined && Date.now() - user.authTime * 1000 < REVERIFY_MS;
+      // Started before the app lock was turned on, so nothing asked for a fresh login. The next try does.
+      if (!tx.fresh && !loggedIn && (kit.sessions.lockInUse() || signedOutLock(c, config.sessionKey)))
+        throw new OidcError("expired", "The app lock was turned on meanwhile: sign in again", user);
+      const recent = tx.fresh === true || loggedIn || user.authTime === undefined;
       const extra = { sub: user.sub, ...(user.email ? { email: user.email } : {}), owner: identityOf(cfg, user) };
       const cookie = startSession(c, kit, "oidc", extra, tx.lock, recent);
       record(c, "signin", true, user, undefined, cookie);

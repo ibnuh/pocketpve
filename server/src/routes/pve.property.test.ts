@@ -65,6 +65,33 @@ describe("PVE passthrough HA groups", () => {
 });
 
 describe("PVE passthrough (property)", () => {
+  // pvepath.ts: the guest agent is an allowlist of reports, "so that a command not named here ... is refused".
+  it("never forwards an unlisted guest agent command, by GET or POST, however the path is spelled", async () => {
+    const reports = /^(ping|info|network-get-interfaces|get-(fsinfo|host-name|memory-block-info|memory-blocks|osinfo|time|timezone|users|vcpus))$/;
+    const command = fc.oneof(fc.constantFrom("exec", "file-read", "file-write", "get-anything"), fc.stringMatching(/^[a-z-]{1,20}$/)).filter((c) => !reports.test(c));
+    // Some letters upper case, some percent-encoded.
+    const spell = (s: string) =>
+      fc
+        .array(fc.constantFrom("plain", "upper", "encoded"), { minLength: s.length, maxLength: s.length })
+        .map((how) => [...s].map((ch, i) => (how[i] === "upper" ? ch.toUpperCase() : how[i] === "encoded" ? `%${ch.charCodeAt(0).toString(16).padStart(2, "0")}` : ch)).join(""));
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("GET", "POST"),
+        fc.constantFrom("103", "104"),
+        command.chain((c) => fc.tuple(spell("agent"), spell(c), fc.constant(c))),
+        fc.boolean(),
+        async (method, id, [agent, spelled, plain], asParameter) => {
+          calls.length = 0;
+          // A GET has no command parameter: `GET .../agent` is the index.
+          const path = asParameter && method === "POST" ? `${agent}?command=${plain}` : `${agent}/${spelled}`;
+          const r = await send(method, `/api/pve/nodes/proxmox/qemu/${id}/${path}`);
+          expect(r.status).toBe(403);
+          expect(calls).toEqual([]);
+        },
+      ),
+    );
+  });
+
   // routes/pve.ts: 'No ";": PVE splits parameters on it as well as on "&", which URLSearchParams
   // (and so the guard below) does not.'
   it("never forwards a request whose query string holds a raw ';', whatever the method or position", async () => {

@@ -60,6 +60,9 @@ bash pve-install.sh --ip 192.0.2.50/24 --gateway 192.0.2.1 --storage local-zfs
   shell. The script asks about it (default no), because **anyone with the PocketPVE password
   then has a root shell on the host** ([SSH features](#ssh-features-root-shell-and-temperatures)).
 - **`--root`** and **`--strict`** choose another [kind of token](#what-each-kind-of-token-can-do).
+  An upgrade keeps the token it has: to narrow it later, run
+  `pve-setup.sh --strict --token-name pocketpve-<ctid>` on the host (this does nothing for a root
+  token).
 - **Running it again** offers to upgrade the container it made and keeps `.env`, the password
   and the token. It finds the container by its `pocketpve` tag, and checks that it is the one it
   made: the `pocketpve-<ctid>` token and the container's notes carry the same random id (the
@@ -420,8 +423,8 @@ Once HTTPS works, set `APP_ALLOWED_HOSTS=pocketpve.example.lan` so the server on
 that name; any other gets `421` (except the health check `/api/health`).
 
 **Two addresses**, say a proxy name on the LAN and the Tailscale name: list both in
-`APP_ALLOWED_HOSTS`. Passkeys belong to one name, so add a passkey on each, and register an
-OpenID Connect redirect URI for each.
+`APP_ALLOWED_HOSTS`. Passkeys belong to one name, so add a passkey on each name, and register an
+OpenID Connect redirect URI for each address.
 
 ### Add it to the home screen
 
@@ -703,12 +706,13 @@ page you.
 Both are optional and set up in Settings > Security.
 
 - **Passkeys** sign you in with face, fingerprint or the screen lock. They need `https://` and
-  a host name, not an IP address, and belong to the name they were made on: with two addresses,
-  add one on each.
+  a host name, not an IP address, and belong to the address they were made on: with two host names,
+  add one on each. A browser keeps one passkey per name, so for another port of the same name (also
+  after moving ports), list every address you use in `APP_ALLOWED_HOSTS`, with that `host:port`.
 - **Authenticator app (TOTP).** Scan the QR code and confirm one code. You get 10 recovery
   codes, shown once. From then on a password sign-in also needs a code; a passkey does not.
 - **`AUTH_REQUIRE_2FA=1`** turns off signing in with the password alone once a passkey or TOTP
-  exists. It counts for every address, so set up TOTP, or a passkey on each address, first.
+  exists. It counts for every address, so set up TOTP, or a passkey that works on each address, first.
 - Once the password alone no longer signs in, changing passkeys or codes also asks you to
   verify it is you (passkey, code or recovery code, or your identity provider).
 

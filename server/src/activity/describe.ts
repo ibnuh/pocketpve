@@ -58,6 +58,8 @@ function classify(method: string, segments: readonly string[], params: Record<st
     ...extra,
   });
 
+  const other = m === "DELETE" ? "pve.delete" : "pve.write";
+
   if (s[0] === "nodes" && segments[1]) {
     const node = segments[1];
     const type = s[2];
@@ -92,6 +94,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
       if (rest[0] === "resize") return base("config", "guest.resize", at);
       if (rest[0] === "move_disk" || rest[0] === "move_volume") return base("config", "guest.move-disk", at);
       if (rest[0] === "migrate") return base("config", "guest.migrate", at);
+      if (rest[0] === "remote_migrate") return base("config", "guest.remote-migrate", at);
       if (rest[0] === "clone") return base("config", "guest.clone", at);
       if (rest[0] === "template") return base("config", "guest.template", at);
       if (rest[0] === "firewall") return base("config", "guest.firewall", at);
@@ -114,7 +117,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
       const command = typeof params.command === "string" ? params.command.toLowerCase() : "";
       return base("power", command === "reboot" || command === "shutdown" ? `node.${command}` : "node.status", { node });
     }
-    if (s[2] === "startall" || s[2] === "stopall" || s[2] === "suspendall") return base("power", `node.${s[2]}`, { node });
+    if (s[2] === "startall" || s[2] === "stopall" || s[2] === "suspendall" || s[2] === "migrateall") return base("power", `node.${s[2]}`, { node });
     if (s[2] === "wakeonlan") return base("power", "node.wake", { node });
     if (s[2] === "services" && segments[3] && s[4])
       return withFields(base("config", `service.${s[4]}`, { node }), { service: segments[3] });
@@ -138,12 +141,13 @@ function classify(method: string, segments: readonly string[], params: Record<st
     if (s[2] === "disks") return base("config", "node.disks", { node });
     if (s[2] === "config" || s[2] === "dns" || s[2] === "hosts" || s[2] === "time")
       return withFields(base("config", "node.config", { node }), { keys: changedKeys(params) });
-    return withFields(base("config", "pve.write", { node }), {});
+    return base("config", other, { node });
   }
   if (s[0] === "cluster" && s[1] === "bulk-action") return withFields(base("power", "cluster.bulk"), { command: s[3], vms: params.vms });
-  if (s[0] === "cluster" && s[1] === "backup") return base("backup", "backup.job");
+  if (s[0] === "cluster" && s[1] === "backup") return base("backup", m === "DELETE" ? "backup.job-delete" : "backup.job");
   if (s[0] === "cluster" && s[1] === "firewall") return base("config", "cluster.firewall");
-  return base("config", "pve.write");
+  if (s[0] === "cluster" && s[1] === "ha") return withFields(base("config", "cluster.ha"), { sid: segments[3] ?? params.sid, state: params.state });
+  return base("config", other);
 }
 
 /* ---------------------------------------------------------------- summary */
@@ -165,6 +169,7 @@ const VERBS: Record<string, [string, string]> = {
   "guest.move-disk": ["move a disk of", "Moved a disk of"],
   "guest.delete-disk": ["delete a disk of", "Deleted a disk of"],
   "guest.migrate": ["migrate", "Migrated"],
+  "guest.remote-migrate": ["migrate", "Migrated"],
   "guest.clone": ["clone", "Cloned"],
   "guest.template": ["convert to a template", "Converted to a template"],
   "guest.firewall": ["change the firewall of", "Changed the firewall of"],
@@ -300,6 +305,7 @@ function summariseCore(e: ActivityEvent): string {
       : e.action === "backup.risky" ? riskyBackup(f)
       : e.action === "guest.move-disk" && f.storage ? ` (${String(f.disk ?? f.volume ?? "disk")} to ${String(f.storage)}${/^(1|true)$/.test(String(f.delete ?? "")) ? ", old copy deleted" : ""})`
       : e.action === "guest.migrate" && f.target ? ` to ${String(f.target)}`
+      : e.action === "guest.remote-migrate" ? ` to another cluster${truthy(String(f.delete ?? "")) ? ", deleted here" : ""}`
       : "";
     return done(e, verb, guestLabel(e.guest), extra);
   }
@@ -404,6 +410,8 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, ["stop all guests on", "Stopped all guests on"], node);
     case "node.suspendall":
       return done(e, ["suspend all guests on", "Suspended all guests on"], node);
+    case "node.migrateall":
+      return done(e, ["migrate all guests off", "Migrated all guests off"], node);
     case "node.wake":
       return done(e, ["wake a node from", "Woke a node from"], node);
     case "node.apt-update":
@@ -442,6 +450,10 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, [`${String(f.command ?? "change")} several guests`, `Asked several guests to ${String(f.command ?? "change")}`], "", f.vms ? ` (${String(f.vms)})` : "");
     case "backup.job":
       return done(e, ["change a backup job", "Changed a backup job"], "");
+    case "backup.job-delete":
+      return done(e, ["delete a backup job", "Deleted a backup job"], "");
+    case "cluster.ha":
+      return done(e, ["change the HA settings", "Changed the HA settings"], f.sid ? `of ${String(f.sid)}` : "", f.state ? ` (${String(f.state)})` : "");
     case "cluster.firewall":
       return done(e, ["change the cluster firewall", "Changed the cluster firewall"], "");
   }

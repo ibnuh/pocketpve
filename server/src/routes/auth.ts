@@ -5,7 +5,7 @@ import { logSafe } from "../activity/redact.ts";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
 import { ownerRefusal } from "../auth/oidc.ts";
-import { relyingParty, requestRpId } from "../auth/policy.ts";
+import { passkeyAddressRefusal, relyingParty, requestRpId } from "../auth/policy.ts";
 import type { Host } from "../hosts.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
 import { fail, isHttps, requestHost } from "../http.ts";
@@ -222,7 +222,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     }
     if (!verified.verified) return fail(c, 401, "The passkey could not be verified");
     if (!challenges.useLogin(challenge)) return fail(c, 401, "The passkey request expired. Try again.");
-    const refusal = ownerRefusal(config.oidc, passkey.owner);
+    const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? ownerRefusal(config.oidc, passkey.owner);
     if (refusal) return fail(c, 401, refusal);
     limiter.forgive(ip, counted);
     passkey.counter = verified.authenticationInfo.newCounter;

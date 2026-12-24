@@ -83,6 +83,8 @@ export interface AgentsDeps {
   /** Push (and any other notification channel) to the owner. */
   notify?: ((note: PushNote) => void) | undefined;
   now?: () => number;
+  /** Guests of a host that are temporary copies made by a backup test. */
+  temporary?: ((hostId: string) => readonly number[]) | undefined;
 }
 
 /** Internal requests are addressed here; the host-name guard skips them (they never left the process). */
@@ -264,7 +266,9 @@ export function createAgents(deps: AgentsDeps) {
     const limit = t.guests;
     if (!limit) return () => true;
     const tags = limit.tags.length ? await guestTags(host) : new Map<number, string>();
-    return (vmid, rowTags) => rowAllowed(limit, vmid, rowTags ?? tags.get(vmid));
+    // A backup test's copy may get a listed id, and has its original's tags at first: it is
+    // still another guest's data.
+    return (vmid, rowTags) => !deps.temporary?.(host.id).includes(vmid) && rowAllowed(limit, vmid, rowTags ?? tags.get(vmid));
   }
 
   /** Approves: runs the stored request once, as the token that asked, through every guard again. */

@@ -109,6 +109,8 @@ export const guestKeys = {
   all: base,
   status: (g: GuestRef) => [...base(g), "status"] as const,
   config: (g: GuestRef) => [...base(g), "config"] as const,
+  // Under `config`, so that what refreshes the configuration refreshes this too.
+  configNow: (g: GuestRef) => [...base(g), "config", "current"] as const,
   pending: (g: GuestRef) => [...base(g), "pending"] as const,
   interfaces: (g: GuestRef) => [...base(g), "interfaces"] as const,
   rrd: (g: GuestRef, timeframe: string) => [...base(g), "rrd", timeframe] as const,
@@ -134,6 +136,11 @@ const guestQuery = {
   config: (g: GuestRef) => ({
     queryKey: guestKeys.config(g),
     queryFn: ({ signal }: QueryFunctionContext) => pve.get<GuestConfig>(guestApi(g, "config"), undefined, signal),
+  }),
+  // `config` answers with the pending changes applied; this is what the guest has now.
+  configNow: (g: GuestRef) => ({
+    queryKey: guestKeys.configNow(g),
+    queryFn: ({ signal }: QueryFunctionContext) => pve.get<GuestConfig>(guestApi(g, "config"), { current: 1 }, signal),
   }),
   pending: (g: GuestRef) => ({
     queryKey: guestKeys.pending(g),
@@ -175,6 +182,7 @@ export function guestReads(g: GuestRef, tab: string, running: boolean): Reads {
     summary: () => [guestQuery.rrd(g, "hour"), !running && guestQuery.tasks(g, TASKS_SHOWN)],
     metrics: () => [guestQuery.rrd(g, "hour")],
     config: () => [guestQuery.pending(g)],
+    firewall: () => [guestQuery.configNow(g)],
     backups: () => backupStorages(storagesSoFar(g.node))?.map((s) => guestQuery.backups(g, s.storage)) ?? [],
     tasks: () => [guestQuery.tasks(g, TASKS_SHOWN)],
   };
@@ -199,6 +207,16 @@ export function useGuestStatus(g: Opt): UseQueryResult<GuestStatus> {
 export function useGuestConfig(g: Opt): UseQueryResult<GuestConfig> {
   return useQuery({
     ...guestQuery.config(ref(g)),
+    enabled: !!g,
+    staleTime: 10_000,
+    refetchInterval: 60_000,
+  });
+}
+
+/** The configuration without pending changes: what the firewall filters by. */
+export function useGuestConfigNow(g: Opt): UseQueryResult<GuestConfig> {
+  return useQuery({
+    ...guestQuery.configNow(ref(g)),
     enabled: !!g,
     staleTime: 10_000,
     refetchInterval: 60_000,

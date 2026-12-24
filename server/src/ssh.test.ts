@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { MAX_MUX_DIR, prepareMuxDir, sshArgs } from "./ssh.ts";
+import { MAX_MUX_DIR, MUX_MAX_AGE_MS, prepareMuxDir, sshArgs } from "./ssh.ts";
 
 // Short on purpose: the control socket path has to fit a Unix socket address.
 const base = mkdtempSync(join("/tmp", "pp-"));
@@ -46,17 +46,24 @@ describe("prepareMuxDir", () => {
 
 describe("sshArgs", () => {
   it("keeps batch mode and the fixed command after --, and shares the connection when it can", () => {
-    expect(sshArgs("root@pve", 2222, ["sensors", "-j"], "/run/user/1000/pocketpve-ssh-1000")).toEqual([
+    expect(sshArgs("root@pve", 2222, ["sensors", "-j"], "/run/user/1000/pocketpve-ssh-1000", 11 * MUX_MAX_AGE_MS)).toEqual([
       "-o", "BatchMode=yes",
       "-o", "ConnectTimeout=5",
       "-o", "ControlMaster=auto",
-      "-o", "ControlPath=/run/user/1000/pocketpve-ssh-1000/%C",
+      "-o", "ControlPath=/run/user/1000/pocketpve-ssh-1000/%Cb",
       "-o", "ControlPersist=60s",
       "-o", "ServerAliveInterval=15",
       "-o", "ServerAliveCountMax=2",
       "-p", "2222",
       "--", "root@pve", "sensors", "-j",
     ]);
+  });
+
+  it("opens a new connection every ten minutes, however busy the old one is", () => {
+    const at = (ms: number) => sshArgs("root@pve", null, ["uname"], "/run/x", ms).find((a) => a.startsWith("ControlPath="));
+    expect(at(MUX_MAX_AGE_MS - 1)).toBe(at(0));
+    expect(at(MUX_MAX_AGE_MS)).not.toBe(at(0));
+    expect(at(37 * MUX_MAX_AGE_MS)).toMatch(/^ControlPath=\/run\/x\/%C[0-9a-z]$/);
   });
 
   it("runs without sharing when there is no private directory", () => {

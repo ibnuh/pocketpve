@@ -1,6 +1,7 @@
 // The shell installers: their functions run here with the privileged commands stubbed.
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -70,6 +71,59 @@ describe("install.sh", () => {
     const ref = join(dir, "app/app.new/.pocketpve-ref");
     expect(lstatSync(ref).isFile()).toBe(true);
     expect(readFileSync(ref, "utf8")).toMatch(/^ref=main\n/);
+  });
+
+  it("knows whether the service itself listens where the probe arrives", async () => {
+    const open = async (host: string) => {
+      const server = createServer();
+      await new Promise<void>((done) => server.listen(0, host, done));
+      return server;
+    };
+    const listens = (server: Server, probe: string, pid = String(process.pid)) => {
+      const url = `http://${probe}:${(server.address() as AddressInfo).port}`;
+      return bash("install.sh", `SERVICE=x; systemctl() { echo ${pid}; }; service_listens '${url}' && echo yes || echo no`).out;
+    };
+    const [own, any, other, any6] = await Promise.all(["127.0.0.1", "0.0.0.0", "127.0.0.2", "::"].map(open));
+    expect(listens(own!, "127.0.0.1")).toBe("yes\n");
+    expect(listens(any!, "127.0.0.1")).toBe("yes\n");
+    expect(listens(any6!, "[::1]")).toBe("yes\n");
+    expect(listens(other!, "127.0.0.2")).toBe("yes\n");
+    expect(listens(other!, "127.0.0.1")).toBe("no\n"); // only on another address
+    expect(listens(own!, "[::1]")).toBe("no\n");
+    expect(listens(own!, "127.0.0.1", "$$")).toBe("no\n"); // another process
+    expect(listens(own!, "127.0.0.1", "0")).toBe("no\n"); // not running
+    for (const server of [own, any, other, any6]) await new Promise((done) => server!.close(done));
+  });
+
+  it("runs no Python module left in the folder it is started from", () => {
+    for (const name of ["socket", "struct"]) writeFileSync(join(dir, `${name}.py`), `open("ran-${name}", "w")\n`);
+    // service_listens finds no listener here; only the imports matter.
+    const r = bash("install.sh", 'cd "$T"; SERVICE=x; systemctl() { echo $$; }; first_address localhost; service_listens http://127.0.0.1:1 || true');
+    expect(r.out, r.err).toMatch(/^(127\.0\.0\.1|::1)$/m);
+    for (const name of ["socket", "struct"]) expect(existsSync(join(dir, `ran-${name}`))).toBe(false);
+  });
+
+  it("sends the password only to a container that runs, never restarted and publishes the port", () => {
+    const publishes = (inspect: string) =>
+      bash("install.sh", `docker() { ${inspect}; }; container_publishes 8600 && echo yes || echo no`).out;
+    expect(publishes("echo 'true 0 8600'")).toBe("yes\n");
+    expect(publishes("echo 'true 0 8600 8600'")).toBe("yes\n"); // IPv4 and IPv6
+    expect(publishes("echo 'false 0 8600'")).toBe("no\n");
+    expect(publishes("echo 'true 1 8600'")).toBe("no\n");
+    expect(publishes("echo 'true 0'")).toBe("no\n");
+    expect(publishes("echo 'true 0 18600'")).toBe("no\n");
+    expect(publishes("return 1")).toBe("no\n"); // no such container
+  });
+
+  it("probes the address the service is told to listen on", () => {
+    const url = (listen: string) => bash("install.sh", `health_url "$(first_address '${listen}')" 8600`).out;
+    expect(url("0.0.0.0")).toBe("http://127.0.0.1:8600");
+    expect(url("127.0.0.1")).toBe("http://127.0.0.1:8600");
+    expect(url("127.0.0.2")).toBe("http://127.0.0.2:8600");
+    expect(url("::")).toBe("http://[::1]:8600");
+    expect(url("::1")).toBe("http://[::1]:8600");
+    expect(url("192.0.2.7")).toBe("http://192.0.2.7:8600");
+    expect(url("localhost")).toMatch(/^http:\/\/(127\.0\.0\.1|\[::1\]):8600$/);
   });
 
   it("starts the old version again when an upgrade fails after stopping it", () => {
@@ -213,6 +267,13 @@ describe("pve-install.sh", () => {
       expect(r.code, r.err).toBe(0);
       expect(read("calls")).toContain("pct destroy 105 --purge");
     }
+  });
+
+  it("says that an upgrade keeps the token when another kind was asked for", () => {
+    const note = (mode: string) => bash("pve-install.sh", `parse_args ${mode}; kept_token_note`).err;
+    expect(bash("pve-install.sh", "parse_args --strict --ctid 105; kept_token_note").err).toContain("pve-setup.sh --strict --token-name pocketpve-105\n");
+    expect(note("--root")).toContain("--root changes nothing here");
+    expect(note("--yes")).toBe("");
   });
 
   it("takes --adopt only with --ctid", () => {

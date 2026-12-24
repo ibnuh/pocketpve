@@ -47,7 +47,10 @@ export const MAX_SHOWN_PARAMS = 200;
 /** Once decided there is nothing left to judge: long values go, so old requests stay small. */
 const MAX_DONE_VALUE = 500;
 /** Values the owner does not need to read. SSH keys are public, and the point of a request that sets them. */
-const SECRET = /pass|secret|token|ticket|private|encryption-key/i;
+const SECRET = /pass|secret|token|ticket|private|encryption-key|keyring/i;
+
+/** Another cluster's API token, one key of the `target-endpoint` property string; its host must stay readable. */
+const ENDPOINT_TOKEN = /(apitoken\s*=\s*)[^,]+/gi;
 
 const asText = (v: unknown): string => (typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
 
@@ -58,11 +61,14 @@ export const tooLongToShow = (params: Record<string, unknown>, path: string): bo
 /**
  * Every parameter of a request, none left out and none cut: the owner decides about all of it,
  * not about what a bot puts first. A secret says only that it is set.
+ * Only what is shown changes: the stored request runs as it was sent.
  */
 export function shownParams(params: Record<string, unknown>): ShownParam[] {
   return Object.entries(params).map(([name, v]) => {
     if (SECRET.test(name)) return { name, value: null };
-    return { name, value: asText(v) };
+    const value = asText(v);
+    // Only there: elsewhere "apitoken=" is just text, and hiding it would hide part of what runs.
+    return { name, value: name === "target-endpoint" ? value.replace(ENDPOINT_TOKEN, "$1(hidden)") : value };
   });
 }
 

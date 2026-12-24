@@ -39,7 +39,7 @@ export function restoreTestRoutes(tests: RestoreTests) {
       c,
       async () => {
         const run = await tests.start(c.var.host, planId);
-        addAudit(c, { node: run.node, guest: { type: run.type, vmid: run.sourceVmid }, fields: { temp: run.vmid } });
+        addAudit(c, { node: run.node, guest: { type: run.type, vmid: run.sourceVmid, ...(run.sourceName ? { name: run.sourceName } : {}) }, fields: { temp: run.vmid } });
         return run;
       },
       201,

@@ -211,13 +211,35 @@ function diskOfProtected(p: Record<string, unknown>, isProtected: (id: number) =
   return diskVolumeOwners(p).some(isProtected);
 }
 
+/**
+ * Guest agent commands that only report something and take no input. An allowlist, so that a
+ * command not named here (also one a later Proxmox adds) is refused.
+ */
+const AGENT_REPORTS = new Set([
+  "ping", "info", "get-fsinfo", "get-host-name", "get-memory-block-info", "get-memory-blocks", "get-osinfo",
+  "get-time", "get-timezone", "get-users", "get-vcpus", "network-get-interfaces",
+]);
+
+/** Whether a request (lower-case segments) reaches into a VM: the raw QEMU monitor, or the guest agent. */
+function reachesIntoGuest(method: string, s: readonly string[], body: unknown): boolean {
+  if (s[0] !== "nodes" || s[2] !== "qemu") return false;
+  if (s[4] === "monitor") return true;
+  if (s[4] !== "agent") return false;
+  // `POST .../agent` names the command in a parameter; a GET there only lists the commands.
+  if (s.length === 5) return method !== "GET" && !AGENT_REPORTS.has(String(params(body).command ?? ""));
+  return s.length !== 6 || !AGENT_REPORTS.has(s[5]!);
+}
+
 /** Returns the refusal message, or null when the request may go to PVE. */
 export function guardDecision(input: GuardInput): string | null {
   const method = input.method.toUpperCase();
+  const s = input.segments.map((x) => x.toLowerCase());
+  // Commands and files as root inside a VM, with no guest login. Judged before the method and the
+  // settings: `file-read` is a GET, and no setting turns this off.
+  if (reachesIntoGuest(method, s, input.body)) return "Guest agent commands are not available through PocketPVE";
+
   if (method === "GET") return null;
   if (input.readOnly) return "PocketPVE is in read-only mode";
-
-  const s = input.segments.map((x) => x.toLowerCase());
 
   // A stolen session must not be able to mint lasting credentials (users, API tokens, ACLs,
   // passwords, TFA, realms) or log in to PVE as someone else.

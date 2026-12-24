@@ -5,7 +5,7 @@
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { forwardedHost, hostAllowed, requestHost } from "../http.ts";
-import type { AuthData } from "./store.ts";
+import type { AuthData, StoredPasskey } from "./store.ts";
 
 /**
  * What a password sign-in needs:
@@ -63,6 +63,19 @@ export function relyingParty(
   if (first(headers.host) !== url.host && forwardedHost(headers, req, trustedProxies) !== url.host)
     return "The Origin does not match the host the request was sent to";
   return { origin: url.origin, rpId: name };
+}
+
+/**
+ * Why a passkey may not be used from this page, or null. A browser offers it to every port of its
+ * host name, so another service on that name could ask for it and hand the answer to us. It works
+ * at the address it was added at, and at a `host:port` that APP_ALLOWED_HOSTS names.
+ */
+export function passkeyAddressRefusal(passkey: Pick<StoredPasskey, "origin">, rp: RelyingParty, allowedHosts: readonly string[]): string | null {
+  if (rp.origin === passkey.origin) return null;
+  const url = new URL(rp.origin);
+  const here = `${rp.rpId}:${url.port || (url.protocol === "https:" ? "443" : "80")}`;
+  if (allowedHosts.includes(here)) return null;
+  return `This passkey was added at ${passkey.origin}. To use it here too, APP_ALLOWED_HOSTS on the server has to name ${here}, next to every other address you use`;
 }
 
 /** The host name the page was loaded from, for display only (GET requests carry no Origin). */

@@ -174,15 +174,17 @@ An action PocketPVE does not know is treated as `admin`, and needs approval.
 - **Guests**: every guest, or a list of VMIDs and/or Proxmox tags (a guest with any listed
   tag is in). Guest paths of other guests are refused, guest listings
   (`cluster/resources`, `nodes/<node>/qemu|lxc`, task lists, storage contents, pool members,
-  HA resources, guests without a backup, network counters) leave them out, reads outside the read list are
+  HA resources and rules, guests without a backup, network counters) leave them out, reads outside the read list are
   refused even to an `admin` token (the configuration inside a backup, for one), and a write that cannot be shown to touch only allowed guests (a node-wide action,
   `vzdump --all`, a `vzdump` with `stop`, `dumpdir` or `tmpdir`, a pool, waking a host) is refused. So is a read whose query names another
-  guest's `vmid` (`cluster/nextid?vmid=…`). `/api/overview` is refused to it; `GET /api/alerts`
+  guest (`cluster/nextid?vmid=…`, `cluster/ha/rules?resource=vm:…`) or a `resource` that names no guest. `/api/overview` is refused to it; `GET /api/alerts`
   leaves out alerts about other guests (stopped, without a backup, a failed task) and task
   alerts whose guest cannot be told, and it cannot acknowledge, snooze or dismiss
   alerts (which guest an alert action is about is not known before it runs). What the node
   says as a whole is not filtered and can name other guests: syslog, the cluster log, the log
-  of a backup job, backup job settings, HA rules and groups.
+  of a backup job, backup job settings, HA groups and the comment of an HA rule that keeps all its guests. The temporary copy a backup test
+  makes is outside every such limit, whatever its id and tags, while PocketPVE keeps track of it
+  (not once you dismiss a left-over copy).
 - **Rate limit**: requests a minute (default 60; an MCP call counts once, whatever the
   tool does inside). Over it: `429` with `Retry-After`.
 
@@ -192,7 +194,7 @@ Each token has a policy of which kinds of action wait for the owner. The default
 
 | Waits for approval | Runs at once |
 |---|---|
-| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting one (an unused disk, or any with `force`; these wait when either delete or config changes do), removing old backups, a backup that may stop its guest, remove old ones or reach past the named guests (anything but `mode=snapshot` with `remove=0` and harmless options; waits when any of backup, delete or stop does; with `stop`, which aborts the node's running backups, also when config changes do), a protected backup (`protected=1`, for every token whatever its policy, since retention never removes it), host power (reboot/shutdown, stop all, bulk actions, Wake-on-LAN), any other change | start, snapshot create, back up now (snapshot mode, old backups kept), alert acknowledge/snooze, every read |
+| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting one (an unused disk, or any with `force`; these wait when either delete or config changes do), HA changes (also when stop does), changing a node's disks and any other delete (both also when delete does), removing old backups, a backup that may stop its guest, remove old ones or reach past the named guests (anything but `mode=snapshot` with `remove=0` and harmless options; waits when any of backup, delete or stop does; with `stop`, which aborts the node's running backups, also when config changes do), a protected backup (`protected=1`, for every token whatever its policy, since retention never removes it), host power (reboot/shutdown, stop all, migrate all, bulk actions, Wake-on-LAN), a container migration with restart (also when stop does), a migration to another cluster (`remote_migrate`; waits when any of config, stop or delete does), creating or editing a backup job (also when stop does, unless the request says `mode=snapshot`, and also when delete does, unless it says `remove=0`; the stored job is not read, and naming `mode` or `remove` in `delete=` does not count), setting backup retention (`prune-backups`, `maxfiles`) and deleting a backup job (also when delete does), any other change | start, snapshot create, back up now (snapshot mode, old backups kept), alert acknowledge/snooze, every read |
 
 You can change it per token in Settings > Agents. Then:
 
@@ -202,7 +204,8 @@ You can change it per token in Settings > Agents. Then:
 2. It is answered `202 { approvalId, status: "pending", expiresAt, message }`, and your
    devices get a push: "Agent 'hermes' wants to reboot CT 112 jellyfin on proxmox". The
    Approvals screen (a badge on Home, and Settings > Agents) shows it with every parameter it
-   sends, in full (of a password or token only that it is set), and its method and path. A
+   sends, in full (of a password or token only that it is set; in a `target-endpoint` the other
+   cluster's API token reads `(hidden)`, the host stays readable), and its method and path. A
    value over 2,000 characters starts shortened, and Approve waits until you have shown all of
    it. The oldest
    request is on top, so a new one does not move the buttons under your thumb. When a card leaves

@@ -854,10 +854,18 @@ WantedBy=multi-user.target
 UNIT
 }
 
+# The address behind a name such as localhost: the first one the system gives, which is the
+# one node listens on. An address comes back as it is. python3 -I, here and below: without it
+# a socket.py in the current folder would be imported, and run as root.
+first_address() {
+  python3 -I -c 'import socket, sys
+print(socket.getaddrinfo(sys.argv[1], None, type=socket.SOCK_STREAM)[0][4][0])' "$1" 2>/dev/null || printf '%s' "$1"
+}
+
 health_url() {
   local listen="$1" port="$2"
   case "$listen" in
-    ""|0.0.0.0|127.*|localhost) printf 'http://127.0.0.1:%s' "$port" ;;
+    ""|0.0.0.0|localhost) printf 'http://127.0.0.1:%s' "$port" ;;
     ::|::1) printf 'http://[::1]:%s' "$port" ;;
     *:*) printf 'http://[%s]:%s' "$listen" "$port" ;;
     *) printf 'http://%s:%s' "$listen" "$port" ;;
@@ -872,9 +880,10 @@ set_probe_host() {
   local allowed
   allowed="$(env_get "$DIR/.env" APP_ALLOWED_HOSTS)"
   allowed="${allowed%%,*}"
-  PROBE_HOST=()
+  # Never through a proxy from the environment: the probes are for this machine's service.
+  PROBE_HOST=(--noproxy '*')
   if [ -n "$allowed" ]; then
-    PROBE_HOST=(-H "Host: $allowed")
+    PROBE_HOST+=(-H "Host: $allowed")
   fi
 }
 
@@ -888,6 +897,41 @@ wait_healthy() {
     sleep 1
   done
   return 1
+}
+
+# Whether the service itself listens where the probes of $1 (from health_url) arrive: on that
+# address or on every address of its family. While it was stopped, anyone on this machine
+# could have taken the port, and would get the password that verify_pve sends.
+service_listens() {
+  local host="${1#http://}" port pid addr fd inodes
+  port="$(printf '%04X' "${host##*:}")"
+  host="${host%:*}"
+  host="${host#\[}"
+  host="${host%\]}"
+  pid="$(systemctl show -p MainPID --value "$SERVICE" 2>/dev/null)"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  # As /proc/net/tcp and tcp6 write it: hex, each 32-bit word in the machine's byte order.
+  addr="$(python3 -I -c 'import socket, struct, sys
+a = sys.argv[1]
+b = socket.inet_pton(socket.AF_INET6 if ":" in a else socket.AF_INET, a)
+print("".join("%08X" % w for w in struct.unpack("=%dI" % (len(b) // 4), b)))' "$host")" || return 1
+  inodes=" $(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+    awk -v addr="$addr:$port" -v any="${addr//?/0}:$port" \
+      '$4 == "0A" && ($2 == addr || $2 == any) { printf "%s ", $10 }')"
+  for fd in "/proc/$pid/fd/"*; do
+    fd="$(readlink "$fd" 2>/dev/null || true)"
+    fd="${fd#socket:[}"
+    case "$inodes" in *" ${fd%]} "*) return 0 ;; esac
+  done
+  return 1
+}
+
+# The Docker form of service_listens: the container still runs, never restarted and publishes
+# port $1. If it had exited, anyone on this machine could hold the port.
+container_publishes() {
+  local state
+  state="$(docker inspect pocketpve -f '{{.State.Running}} {{.RestartCount}}{{range .NetworkSettings.Ports}}{{range .}} {{.HostPort}}{{end}}{{end}}' 2>/dev/null)" || return 1
+  [[ "$state " == "true 0 "* && "$state " == *" $1 "* ]]
 }
 
 # Logs in with the app password and asks Proxmox for its version through PocketPVE.
@@ -1002,7 +1046,7 @@ install_native() {
   port="$(env_get "$DIR/.env" PORT)"
   listen="${listen:-127.0.0.1}"
   port="${port:-8600}"
-  base="$(health_url "$listen" "$port")"
+  base="$(health_url "$(first_address "$listen")" "$port")"
 
   if [ "$SYSTEMD" -eq 1 ]; then
     step "Service"
@@ -1014,8 +1058,13 @@ install_native() {
     SVC_STOPPED=0
     systemctl restart "$SERVICE" || true
     if wait_healthy "$base"; then
-      ok "Service $SERVICE is running and healthy"
-      verify_pve "$base" || health_ok=0
+      if service_listens "$base"; then
+        ok "Service $SERVICE is running and healthy"
+        verify_pve "$base" || health_ok=0
+      else
+        warn "Something else than the service $SERVICE answers at $base. See: systemctl status $SERVICE"
+        health_ok=0
+      fi
     else
       printf '\n%sThe service did not become healthy. Recent log:%s\n' "$C_RED" "$C_OFF" >&2
       journalctl -u "$SERVICE" -n 25 --no-pager >&2 || true
@@ -1144,8 +1193,13 @@ install_docker() {
   port="${port:-8600}"
   base="$(health_url "$listen" "$port")"
   if wait_healthy "$base"; then
-    ok "Container pocketpve is running and healthy"
-    verify_pve "$base" || health_ok=0
+    if container_publishes "$port"; then
+      ok "Container pocketpve is running and healthy"
+      verify_pve "$base" || health_ok=0
+    else
+      warn "Something else than the container pocketpve may answer at $base. See: docker ps -a, docker logs pocketpve"
+      health_ok=0
+    fi
   else
     printf '\n%sThe container did not become healthy. Recent log:%s\n' "$C_RED" "$C_OFF" >&2
     ( cd "$DIR" && docker compose logs --tail 25 ) >&2 || true

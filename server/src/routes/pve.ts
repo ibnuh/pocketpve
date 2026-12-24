@@ -125,6 +125,9 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
           if (data !== result.data) return c.json(data as object, result.status as ContentfulStatusCode);
           return reply(c, result);
         }
+        // Some GETs are refused too (the guest agent's `file-read`).
+        const refusal = guardDecision({ method, segments, readOnly: config.readOnly, protectedVmids: host.config.protectedVmids });
+        if (refusal) return fail(c, 403, refusal);
         return reply(c, await get(host, target, path === "cluster/resources"));
       }
 

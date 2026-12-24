@@ -153,6 +153,22 @@ describe("security settings", () => {
     expect((await t.login({ password: "correct horse", code })).status).toBe(401);
   });
 
+  it("does not accept a recovery code it cannot save as used", async () => {
+    const t = setup();
+    const { recoveryCodes } = await enrol(t);
+    const save = t.store.save;
+    t.store.save = async () => {
+      throw new Error("ENOSPC");
+    };
+    const refused = await t.login({ password: "correct horse", code: recoveryCodes[0] });
+    expect(refused.status).toBe(500);
+    expect(((await refused.json()) as { message: string }).message).toMatch(/DATA_DIR/);
+    expect(t.sessionOf(refused)).toBeNull();
+    t.store.save = save;
+    const both = await Promise.all([0, 0].map((i) => t.login({ password: "correct horse", code: recoveryCodes[i] })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 401]);
+  });
+
   it("turns TOTP off with the password, and new recovery codes replace the old", async () => {
     const t = setup();
     const { recoveryCodes } = await enrol(t);

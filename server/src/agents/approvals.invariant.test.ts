@@ -165,6 +165,18 @@ describe("what an approval shows", () => {
       { numRuns },
     );
   });
+
+  it("hides another cluster's API token in target-endpoint and leaves the rest readable", () => {
+    const token = "PVEAPIToken=root@pam!move=0f1e2d3c-secret";
+    const shown = (endpoint: string) => shownParams({ "target-endpoint": endpoint })[0]!.value;
+    expect(shown(`apitoken=${token},host=192.0.2.7,fingerprint=AA:BB`)).toBe("apitoken=(hidden),host=192.0.2.7,fingerprint=AA:BB");
+    expect(shown(`host=192.0.2.7, ApiToken = ${token} ,port=8006`)).toBe("host=192.0.2.7, ApiToken = (hidden),port=8006");
+    expect(shown(`host=192.0.2.7,APITOKEN=${token}`)).toBe("host=192.0.2.7,APITOKEN=(hidden)");
+    // A Ceph storage's secret goes by another name.
+    expect(shownParams({ keyring: "key = AQ==" })[0]!.value).toBeNull();
+    // Elsewhere it is text the owner must read in full.
+    expect(shownParams({ description: `apitoken=${token}` })[0]!.value).toBe(`apitoken=${token}`);
+  });
 });
 
 describe("approvals lifecycle (exhaustive, N requests, 2 tokens)", () => {

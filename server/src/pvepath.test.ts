@@ -108,8 +108,6 @@ describe("guardDecision", () => {
     ["PUT", "nodes/proxmox/qemu/103/snapshot/before/config"],
     ["PUT", "nodes/proxmox/qemu/103/snapshot"],
     ["DELETE", "nodes/proxmox/qemu/103/termproxy"],
-    ["POST", "nodes/proxmox/qemu/103/agent/exec"],
-    ["POST", "nodes/proxmox/qemu/103/monitor"],
     ["POST", "nodes/proxmox/lxc/103/status/stop"],
     ["POST", "nodes/proxmox/lxc/103/migrate"],
     ["POST", "nodes/pve2/qemu/103/migrate"],
@@ -178,6 +176,48 @@ describe("guardDecision", () => {
     expect(check("POST", "nodes/proxmox/execute", { commands: "[]" })).toMatch(/execute/);
     expect(check("POST", "nodes/proxmox/execute", undefined, { protectedVmids: [] })).toMatch(/execute/);
     expect(check("POST", "nodes/proxmox/execute", undefined, { protectedVmids: [], allowAccessWrites: true })).toMatch(/execute/);
+  });
+
+  const REPORTS = [
+    "ping", "info", "get-fsinfo", "get-host-name", "get-memory-block-info", "get-memory-blocks", "get-osinfo",
+    "get-time", "get-timezone", "get-users", "get-vcpus", "network-get-interfaces",
+  ];
+  const OTHERS = [
+    "exec", "exec-status", "file-read", "file-write", "set-user-password", "fsfreeze-freeze", "fsfreeze-status",
+    "fsfreeze-thaw", "fstrim", "shutdown", "suspend-disk", "suspend-hybrid", "suspend-ram", "some-new-command", "constructor",
+  ];
+  const settings = [103, 104].flatMap((id) => [false, true].map((readOnly) => ({ id, readOnly })));
+
+  it("refuses the raw monitor and every guest agent command that does more than report, whatever the settings", () => {
+    const refused = /Guest agent commands are not available/;
+    for (const { id, readOnly } of settings)
+      for (const method of ["GET", "POST", "PUT", "DELETE", "post"]) {
+        const vm = `nodes/proxmox/qemu/${id}`;
+        const over = { readOnly, allowAccessWrites: true };
+        for (const path of [`${vm}/monitor`, `${vm}/MONITOR`, `${vm}/agent/ping/x`, ...OTHERS.map((c) => `${vm}/agent/${c}`)])
+          expect(check(method, path, undefined, over), `${method} ${path}`).toMatch(refused);
+        expect(check(method, `NODES/proxmox/QEMU/${id}/Agent/Exec`, undefined, over)).toMatch(refused);
+        if (method === "GET") continue;
+        // The command as a parameter, which PVE takes in lower case only.
+        for (const command of [...OTHERS, "PING", "ping ", "ping,exec", "", undefined])
+          expect(check(method, `${vm}/agent`, { command }, over), `${method} agent command=${command}`).toMatch(refused);
+        expect(check(method, `${vm}/agent`, undefined, over)).toMatch(refused);
+      }
+    expect(check("GET", "nodes/proxmox/qemu/104/agent/file-read", undefined, { protectedVmids: [] })).toMatch(refused);
+  });
+
+  it("lets the guest agent reports and the index through", () => {
+    for (const id of [103, 104]) {
+      const agent = `nodes/proxmox/qemu/${id}/agent`;
+      expect(check("GET", agent)).toBeNull();
+      for (const command of REPORTS) expect(check("GET", `${agent}/${command}`, undefined, { readOnly: true }), command).toBeNull();
+    }
+    for (const command of REPORTS) {
+      expect(check("POST", `nodes/proxmox/qemu/104/agent/${command}`), command).toBeNull();
+      expect(check("POST", "nodes/proxmox/qemu/104/agent", { command }), command).toBeNull();
+    }
+    // Names are not commands: a snapshot called "monitor" or a node called "agent".
+    expect(check("POST", "nodes/agent/qemu/104/snapshot/monitor/rollback")).toBeNull();
   });
 
   it("refuses writes under access/ unless ALLOW_ACCESS_WRITES is set", () => {

@@ -222,6 +222,35 @@ describe("app guards", () => {
     expect((await send("PUT", "/api/pve/nodes/proxmox/qemu/100/config", { cdrom: "local:iso/debian.iso" })).status).toBe(200);
   });
 
+  it("refuses the guest agent's commands and the QEMU monitor to a session, reads and writes alike", async () => {
+    const message = "Guest agent commands are not available through PocketPVE";
+    for (const extra of [{}, { READ_ONLY: "1" }, { PROTECTED_VMIDS: "", ALLOW_ACCESS_WRITES: "1" }] as Record<string, string>[]) {
+      const { calls, send } = setup(extra);
+      for (const id of [103, 104]) {
+        const vm = `/api/pve/nodes/proxmox/qemu/${id}`;
+        for (const path of [`${vm}/agent/file-read?file=%2Fetc%2Fshadow`, `${vm}/agent/exec-status?pid=1`, `${vm}/%61gent/File%2Dread?file=a`, `${vm}/monitor`]) {
+          const res = await send("GET", path);
+          expect([path, res.status, await res.json()]).toEqual([path, 403, { message }]);
+        }
+        for (const [path, body] of [
+          [`${vm}/agent/exec`, { command: ["id"] }],
+          [`${vm}/agent/set-user-password`, { username: "root", password: "x" }],
+          [`${vm}/agent`, { command: "shutdown" }],
+          [`${vm}/agent?command=fsfreeze-freeze`, undefined],
+          [`${vm}/%41GENT?c%6Fmmand=%66strim`, undefined],
+          [`${vm}/monitor`, { command: "info status" }],
+        ] as const) {
+          const res = await send("POST", path, body);
+          expect([path, res.status, await res.json()]).toEqual([path, 403, { message }]);
+        }
+      }
+      expect(calls).toEqual([]);
+      expect((await send("GET", "/api/pve/nodes/proxmox/qemu/103/agent/network-get-interfaces")).status).toBe(200);
+      expect((await send("GET", "/api/pve/nodes/proxmox/qemu/104/agent")).status).toBe(200);
+      if (!("READ_ONLY" in extra)) expect((await send("POST", "/api/pve/nodes/proxmox/qemu/104/agent", { command: "ping" })).status).toBe(200);
+    }
+  });
+
   it("fuzz: no spelling of a protected or blocked write reaches PVE", async () => {
     const { calls, send } = setup();
     // Deterministic pseudo-random choices, so a failure can be replayed.
@@ -558,6 +587,11 @@ describe("request helpers", () => {
     expect(hostAllowed(allowed, "127.0.0.1:8600")).toBe(true);
     expect(hostAllowed(allowed, "127.0.0.1")).toBe(false);
     expect(hostAllowed(allowed, "127.0.0.1:1")).toBe(false);
+    // A browser leaves the default port out.
+    expect(hostAllowed(["pve.example.com:443"], "pve.example.com")).toBe(true);
+    expect(hostAllowed(["pve.example.com:443"], "pve.example.com:8443")).toBe(false);
+    expect(hostAllowed(["localhost:80"], "localhost")).toBe(true);
+    expect(hostAllowed(["localhost:80"], "localhost:8600")).toBe(false);
     expect(hostAllowed(allowed, "pve.tail.ts.net.evil.example")).toBe(false);
     expect(hostAllowed(allowed, undefined)).toBe(false);
     expect(hostAllowed(allowed, "")).toBe(false);

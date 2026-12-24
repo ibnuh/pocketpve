@@ -26,6 +26,9 @@ This page describes how PocketPVE protects that access and what it expects from 
   blocked). Tokens made before that was kept, or in a password session, stay: revoke them in
   Settings, and look at the notification channels there too. Someone removed only at the provider (from a group there) keeps their session until
   you use **Sign out other devices** or change `SESSION_SECRET`.
+- **If the password leaked.** Changing `APP_PASSWORD` and `SESSION_SECRET` ends every session, but
+  passkeys and agent tokens keep working: remove the ones you do not know in Settings, and look
+  at the notification channels there too.
 - **Push notifications.** Settings lists the subscribed devices so you can remove them, and
   changing `APP_PASSWORD`, `SESSION_SECRET` or a sign-in setting drops them all at the next start.
 - **Request hygiene.** A CSRF header on every write, same-origin websockets, a strict
@@ -35,7 +38,9 @@ This page describes how PocketPVE protects that access and what it expects from 
   believed only from loopback and `TRUSTED_PROXIES`.
 - **Its own host name.** Browsers send a cookie to every port of a host name, so another service
   on the same name (or IP address) receives PocketPVE's session cookie when you open it. Give
-  PocketPVE a name of its own.
+  PocketPVE a name of its own. A passkey works only at the address it was added at: for another
+  port of the same name, list that `host:port` in `APP_ALLOWED_HOSTS`, next to every other address you
+  use.
 - **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
   the app asks: protected guests also cannot be put into HA rules, replication or a
   pruning backup, their disks are not moved, copied or deleted through another guest they are attached to,
@@ -75,8 +80,12 @@ This page describes how PocketPVE protects that access and what it expects from 
   `PVE_CA_FILE`.
 - **Least privilege.** The default token from `pve-setup.sh` cannot touch the host's power,
   users or guest hardware; add privileges only for the features you use. On PVE 8 the default
-  role includes `VM.Monitor`, which also allows guest agent commands; `--strict` leaves it out. `SSH_TARGET`
-  gives anyone with the sign-in a shell as that user, whatever the token allows.
+  role includes `VM.Monitor`, which also allows guest agent commands; `--strict` leaves it out.
+  PocketPVE itself passes on only the agent's reports (such as a VM's addresses), never its
+  commands or the raw QEMU monitor; the API token can still use them outside PocketPVE. `SSH_TARGET`
+  gives anyone with the sign-in a shell as that user, whatever the token allows. After you take its
+  key off the host, a connection already open can be used for up to 10 minutes more: restart
+  PocketPVE to end it at once.
 - **Accountability.** The activity log records every action, sign-in and console with the
   device and address, never request bodies or secrets. Refused sign-ins are capped per hour, so
   a flood cannot push the history out.

@@ -14,8 +14,10 @@ import { signSession } from "../session.ts";
 import { AppLock } from "../auth/applock.ts";
 import type { ActivityInput } from "../activity/types.ts";
 import type { ActivityLog } from "../activity/log.ts";
+import type { RestoreTests } from "../restore-test-service.ts";
 import { AgentStore, emptyAgentsData, normalizeAgentsData, parseSettings, type TokenSettings } from "./tokens.ts";
 import { Approvals } from "./approvals.ts";
+import { describePve } from "../activity/describe.ts";
 import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal, taskGuest } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
 
@@ -48,7 +50,7 @@ const settings = (over: Partial<TokenSettings> = {}): TokenSettings => ({
   ...over,
 });
 
-function setup(extra: Record<string, string> = {}, alertList?: object, agentStore = AgentStore.memory()) {
+function setup(extra: Record<string, string> = {}, alertList?: object, agentStore = AgentStore.memory(), temporary: number[] = []) {
   const config = loadConfig({ ...env, ...extra });
   const calls: string[] = [];
   const pve: Pve = {
@@ -91,6 +93,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
     agentStore,
     alerts,
     lock,
+    restoreTests: { temporary: () => temporary } as unknown as RestoreTests,
     activity: { record: (e: ActivityInput) => events.push(e), query: async () => ({ events: [], nextBefore: null }) } as unknown as ActivityLog,
   });
   const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "owner-sid")}`;
@@ -195,6 +198,53 @@ describe("policy", () => {
     expect(needsApproval(none, "guest.network")).toBe(false);
   });
 
+  it("holds HA changes like a stop, and disk changes and other deletes like a delete", () => {
+    const free = { ...DEFAULT_APPROVAL, config: false };
+    for (const [action, key] of [["cluster.ha", "stop"], ["node.disks", "delete"], ["pve.delete", "delete"]] as const) {
+      expect(actionPolicy(action).scope, action).toBe("admin");
+      expect(needsApproval(free, action), action).toBe(true);
+      expect(needsApproval({ ...DEFAULT_APPROVAL, [key]: false }, action), action).toBe(true);
+      expect(needsApproval({ ...free, [key]: false }, action), action).toBe(false);
+    }
+  });
+
+  it("holds whatever else stops guests or removes backups like a stop or a delete", () => {
+    const free = { ...DEFAULT_APPROVAL, config: false, nodePower: false };
+    const cases = [
+      ["guest.migrate", { restart: "1" }, "stop"],
+      ["backup.job", { mode: "stop", remove: "0" }, "stop"],
+      ["backup.job", { mode: "suspend", remove: "0" }, "stop"],
+      ["backup.job", { remove: "0" }, "stop"],
+      ["backup.job", { mode: "snapshot", remove: "0", delete: "mode" }, "stop"],
+      ["backup.job", { mode: "snapshot" }, "delete"],
+      ["backup.job", { mode: "snapshot", remove: "1" }, "delete"],
+      ["backup.job", { mode: "snapshot", remove: "0", delete: "comment,remove" }, "delete"],
+      ["backup.job", { mode: "snapshot", remove: "0", "prune-backups": "keep-last=1" }, "delete"],
+      ["storage.change", { maxfiles: "1" }, "delete"],
+      ["pve.write", { "prune-backups": "keep-last=1" }, "delete"],
+      ["backup.job-delete", {}, "delete"],
+    ] as const;
+    for (const [action, params, key] of cases) {
+      expect(actionPolicy(action).scope, action).toBe("admin");
+      expect(needsApproval(free, action, params), action).toBe(true);
+      expect(needsApproval({ ...free, [key]: false }, action, params), action).toBe(false);
+    }
+    expect(needsApproval({ ...free, stop: false, delete: false, config: true }, "backup.job-delete")).toBe(true);
+    expect(needsApproval(free, "guest.migrate", { restart: "0" })).toBe(false);
+    for (const remove of ["0", "false", "no", "off"])
+      expect(needsApproval(free, "backup.job", { mode: "snapshot", remove, "prune-backups": "", delete: "comment" }), remove).toBe(false);
+    expect(actionPolicy("node.migrateall")).toEqual(actionPolicy("node.stopall"));
+  });
+
+  it("holds a migration to another cluster while config, stop or delete waits", () => {
+    const at = (path: string) => describePve("POST", path.split("/"), { delete: "1" }).action;
+    for (const t of ["qemu", "lxc"]) expect(at(`nodes/pve/${t}/112/remote_migrate`)).toBe("guest.remote-migrate");
+    expect(actionPolicy("guest.remote-migrate").scope).toBe("admin");
+    const none = { ...DEFAULT_APPROVAL, config: false, stop: false, delete: false };
+    expect(needsApproval(none, "guest.remote-migrate")).toBe(false);
+    for (const key of ["config", "stop", "delete"] as const) expect(needsApproval({ ...none, [key]: true }, "guest.remote-migrate"), key).toBe(true);
+  });
+
   it("holds disk moves and deletes at least as strictly as resize and delete", () => {
     for (const a of ["guest.move-disk", "guest.delete-disk"]) {
       expect(actionPolicy(a).scope, a).toBe("admin");
@@ -297,6 +347,12 @@ describe("policy", () => {
     const ha = [{ sid: "ct:112" }, { sid: "vm:113", state: "started" }, { id: "quorum", type: "quorum" }];
     expect(filterListing(["cluster", "ha", "resources"], ha, allowed)).toEqual([ha[0], ha[2]]);
     expect(filterListing(["cluster", "ha", "status", "current"], ha, allowed)).toEqual([ha[0], ha[2]]);
+    const rules = [
+      { rule: "mixed", resources: "ct:112,vm:113", comment: "keep 113 away", errors: { resources: ["vm:113 conflicts"] } },
+      { rule: "others", resources: "vm:113,ct:114" },
+      { rule: "mine", resources: "ct:112", comment: "pinned" },
+    ];
+    expect(filterListing(["cluster", "ha", "rules"], rules, allowed)).toEqual([{ rule: "mixed", resources: "ct:112" }, rules[2]]);
   });
 
   it("holds a guest limit on reads outside the guest paths", () => {
@@ -307,6 +363,9 @@ describe("policy", () => {
     for (const p of ["nodes/pve/vzdump/extractconfig", "nodes/pve/storage/local/import-metadata", "cluster/backup/job1/included_volumes", "cluster/replication", "nodes/pve/report"])
       expect(get(p), p).toEqual({ kind: "unknown" });
     for (const p of ["cluster/resources", "nodes", "nodes/pve/status", "pools/home", "version"]) expect(get(p), p).toEqual({ kind: "none" });
+    const rules = (resource: string) => guestTargets("GET", "cluster/ha/rules".split("/"), { resource });
+    for (const r of ["vm:113", "ct:113", "113"]) expect(rules(r), r).toEqual({ kind: "guests", vmids: [113] });
+    for (const r of ["", "vm:x", "vm:112,vm:113"]) expect(rules(r), r).toEqual({ kind: "guests", vmids: [Number.NaN] });
   });
 });
 
@@ -565,6 +624,28 @@ describe("scopes and guards", () => {
     expect(t.calls.filter((c) => c.includes("nextid"))).toEqual(["GET cluster/nextid", "GET cluster/nextid?vmid=112"]);
     const free = await t.token({ name: "free", scope: "read" });
     expect((await free.call("GET", `${nextid}?vmid=113`)).status).toBe(200);
+
+    // An HA rule answer for another guest would say that it shares a rule with one of the token's.
+    const rules = "/api/pve/cluster/ha/rules";
+    expect((await call("GET", `${rules}?resource=ct:112`)).status).toBe(200);
+    for (const q of ["resource=vm:113", "resource=ct:113", "resource=113", "resource="]) expect((await call("GET", `${rules}?${q}`)).status, q).toBe(403);
+    expect((await free.call("GET", `${rules}?resource=vm:113`)).status).toBe(200);
+  });
+
+  it("keeps the copy a backup test makes out of every guest limit", async () => {
+    const temporary = [112];
+    const t = setup({}, undefined, undefined, temporary);
+    const config = "/api/pve/nodes/pve/lxc/112/config";
+    const byId = await t.token({ name: "id", guests: { vmids: [112], tags: [] } });
+    const byTag = await t.token({ name: "tag", guests: { vmids: [], tags: ["media"] } });
+    const free = await t.token({ name: "free" });
+    for (const { call } of [byId, byTag]) {
+      expect((await call("GET", config)).status).toBe(403);
+      expect(await (await call("GET", "/api/pve/cluster/resources")).text()).not.toContain("jellyfin");
+    }
+    expect((await free.call("GET", config)).status).toBe(200);
+    temporary.length = 0;
+    for (const { call } of [byId, byTag]) expect((await call("GET", config)).status).toBe(200);
   });
 
   it("refuses a guest-limited token waking a host", async () => {
