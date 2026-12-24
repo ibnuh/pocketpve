@@ -11,23 +11,23 @@ import { PveError, type Pve } from "./pve.ts";
 import { signSession } from "./session.ts";
 import { RELAY_SCRIPT, createWaker, magicPacket, normalizeMac, relayCommand, sendLocal, wolFromEnv, wolFromFile } from "./wol.ts";
 
-const MAC = "74:56:3C:3D:36:74";
+const MAC = "00:00:5E:00:53:AF";
 
 describe("normalizeMac", () => {
   it("accepts the usual spellings", () => {
-    expect(normalizeMac("74:56:3c:3d:36:74")).toBe(MAC);
-    expect(normalizeMac("74-56-3C-3D-36-74")).toBe(MAC);
-    expect(normalizeMac(" 74563c3d3674 ")).toBe(MAC);
+    expect(normalizeMac("00:00:5e:00:53:af")).toBe(MAC);
+    expect(normalizeMac("00-00-5E-00-53-AF")).toBe(MAC);
+    expect(normalizeMac(" 00005e0053af ")).toBe(MAC);
   });
   it("refuses anything else", () => {
     for (const bad of [
       "",
-      "74:56:3c:3d:36",
-      "74:56:3c:3d:36:74:00",
-      "74:56-3c:3d:36:74", // mixed separators
-      "7456.3c3d.3674",
-      "74:56:3c:3d:36:7g",
-      "74:56:3c:3d:36:74; reboot",
+      "00:00:5e:00:53",
+      "00:00:5e:00:53:af:00",
+      "00:00-5e:00:53:af", // mixed separators
+      "0000.5e00.53af",
+      "00:00:5e:00:53:ag",
+      "00:00:5e:00:53:af; reboot",
       "-o ProxyCommand=x",
       "00:00:00:00:00:00",
       "FF:FF:FF:FF:FF:FF", // broadcast
@@ -39,10 +39,10 @@ describe("normalizeMac", () => {
 
 describe("magicPacket", () => {
   it("is 6 x 0xFF and the MAC 16 times", () => {
-    const p = magicPacket("74:56:3c:3d:36:74");
+    const p = magicPacket("00:00:5e:00:53:af");
     expect(p.length).toBe(102);
     expect(p.subarray(0, 6).equals(Buffer.alloc(6, 0xff))).toBe(true);
-    const mac = Buffer.from("74563c3d3674", "hex");
+    const mac = Buffer.from("00005e0053af", "hex");
     for (let i = 0; i < 16; i++) expect(p.subarray(6 + i * 6, 12 + i * 6).equals(mac)).toBe(true);
   });
   it("refuses a bad MAC", () => {
@@ -56,7 +56,7 @@ describe("wol config", () => {
     return { wol: wolFromFile(v, 'host "a"', problems), problems };
   };
   it("reads a local and a relay setup with defaults", () => {
-    expect(file({ mac: "74:56:3c:3d:36:74" })).toEqual({
+    expect(file({ mac: "00:00:5e:00:53:af" })).toEqual({
       wol: { mac: MAC, broadcast: "255.255.255.255", port: 9, via: null, interface: null },
       problems: [],
     });
@@ -127,7 +127,7 @@ describe("relay command", () => {
   afterAll(() => rmSync(dir, { recursive: true }));
 
   it("is fixed but for the MAC and interface", () => {
-    const argv = relayCommand({ mac: "74-56-3c-3d-36-74", interface: null });
+    const argv = relayCommand({ mac: "00-00-5e-00-53-af", interface: null });
     expect(argv).toEqual(["sh", "-c", `'${RELAY_SCRIPT}'`, "pocketpve-wol", MAC]);
     expect(relayCommand({ mac: MAC, interface: "vmbr0" }).at(-1)).toBe("vmbr0");
     expect(RELAY_SCRIPT).not.toContain("'");
@@ -150,13 +150,13 @@ describe("relay command", () => {
   }
 
   it("prefers etherwake with an interface, wakeonlan without, python3 otherwise", () => {
-    expect(runOnFakeRelay(["etherwake", "wakeonlan", "python3"], "eth0")).toMatch(/^etherwake\n.*etherwake -i eth0 74:56:3C:3D:36:74\n$/);
+    expect(runOnFakeRelay(["etherwake", "wakeonlan", "python3"], "eth0")).toMatch(/^etherwake\n.*etherwake -i eth0 00:00:5E:00:53:AF\n$/);
     expect(runOnFakeRelay(["etherwake", "wakeonlan", "python3"], null)).toMatch(/^wakeonlan\n$/);
     const py = runOnFakeRelay(["python3"], null);
-    expect(py).toMatch(/^python3\n.*python3 - 74:56:3C:3D:36:74 \n/);
+    expect(py).toMatch(/^python3\n.*python3 - 00:00:5E:00:53:AF \n/);
     // The heredoc reaches python intact.
     expect(py).toContain('s.sendto(b"\\xff" * 6 + mac * 16, ("255.255.255.255", 9))');
-    expect(runOnFakeRelay(["python3"], "vmbr0")).toMatch(/python3 - 74:56:3C:3D:36:74 vmbr0\n/);
+    expect(runOnFakeRelay(["python3"], "vmbr0")).toMatch(/python3 - 00:00:5E:00:53:AF vmbr0\n/);
   });
 
   it("fails with 127 when no tool is there", () => {

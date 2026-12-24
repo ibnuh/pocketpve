@@ -72,10 +72,10 @@ describe("parseDisk", () => {
 
 describe("parseNet", () => {
   it("parses a qemu nic", () => {
-    expect(parseNet("net0", "virtio=BC:24:11:E4:4C:61,bridge=vmbr0,firewall=0,tag=20,queues=8")).toEqual({
+    expect(parseNet("net0", "virtio=BC:24:11:00:53:AF,bridge=vmbr0,firewall=0,tag=20,queues=8")).toEqual({
       key: "net0",
       model: "virtio",
-      mac: "BC:24:11:E4:4C:61",
+      mac: "BC:24:11:00:53:AF",
       bridge: "vmbr0",
       vlan: "20",
       firewall: false,
@@ -190,19 +190,19 @@ describe("normaliseInterfaces", () => {
         { name: "lo", "hardware-address": "00:00:00:00:00:00", "ip-addresses": [{ "ip-address": "127.0.0.1", "ip-address-type": "ipv4", prefix: 8 }] },
         {
           name: "eth0",
-          "hardware-address": "bc:24:11:e4:4c:61",
+          "hardware-address": "bc:24:11:00:53:af",
           "ip-addresses": [
-            { "ip-address": "fe80::be24:11ff:fee4:4c61", "ip-address-type": "ipv6", prefix: 64 },
+            { "ip-address": "fe80::be24:11ff:fe00:53af", "ip-address-type": "ipv6", prefix: 64 },
             { "ip-address": "10.20.0.42", "ip-address-type": "ipv4", prefix: 24 },
           ],
         },
       ],
     });
     expect(list[0]).toEqual({ name: "lo", addresses: [{ address: "127.0.0.1", family: 4, minor: true, prefix: 8 }] });
-    expect(list[1]?.mac).toBe("BC:24:11:E4:4C:61");
+    expect(list[1]?.mac).toBe("BC:24:11:00:53:AF");
     expect(list[1]?.addresses).toEqual([
       { address: "10.20.0.42", family: 4, minor: false, prefix: 24 },
-      { address: "fe80::be24:11ff:fee4:4c61", family: 6, minor: true, prefix: 64 },
+      { address: "fe80::be24:11ff:fe00:53af", family: 6, minor: true, prefix: 64 },
     ]);
   });
   it("reads the lxc shape (string prefix, inet types) without duplicates", () => {
@@ -235,7 +235,7 @@ describe("config view", () => {
     scsi0: "local-lvm:vm-106-disk-1,discard=on,size=280G",
     ide2: "local-lvm:vm-106-cloudinit,media=cdrom",
     efidisk0: "local-lvm:vm-106-disk-0,size=4M",
-    net0: "virtio=BC:24:11:E4:4C:61,bridge=vmbr0,firewall=0",
+    net0: "virtio=BC:24:11:00:53:AF,bridge=vmbr0,firewall=0",
     boot: "order=scsi0;net0",
     startup: "order=8,up=30",
     agent: "enabled=1,fstrim_cloned_disks=1",

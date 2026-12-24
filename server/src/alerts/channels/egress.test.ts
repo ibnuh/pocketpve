@@ -40,7 +40,7 @@ describe("address classes", () => {
     ["10.1.2.3", "private"],
     ["172.20.0.1", "private"],
     ["10.20.0.165", "private"],
-    ["100.79.232.109", "private"],
+    ["100.64.0.7", "private"],
     ["fd7a:115c:a1e0::1", "private"],
     ["::ffff:192.168.1.1", "private"],
     ["1.1.1.1", "public"],

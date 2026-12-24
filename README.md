@@ -119,8 +119,8 @@ privileges or a root token (`-s -- --root`). See
   ```
 
   Port 8600 is published on `127.0.0.1` only (`POCKETPVE_BIND=0.0.0.0` in `.env` opens it to
-  your network). Until a release is tagged, use the `ghcr.io/ibnuh/pocketpve:edge` image or
-  build one from a checkout ([Option A](docs/install.md#option-a-docker-compose)).
+  your network). `latest` is the newest release and `:edge` follows `main`
+  ([Option A](docs/install.md#option-a-docker-compose)).
 - **The install script**, as root on a fresh Debian 12/13 or Ubuntu 22.04+ container or VM:
 
   ```sh

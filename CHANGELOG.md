@@ -4,7 +4,9 @@ All notable changes to PocketPVE are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - unreleased
+## [Unreleased]
+
+## [0.1.0] - 2026-12-24
 
 The first release. PocketPVE is a phone-first web app for Proxmox VE: a small Node server
 on your network holds the API token and serves an installable app.

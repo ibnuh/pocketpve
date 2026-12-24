@@ -315,8 +315,7 @@ Things to know:
 
 - **Image tags.** `ghcr.io/ibnuh/pocketpve` is published by a GitHub workflow: `edge`
   follows `main`; a version tag `v1.2.3` publishes `1.2.3`, `1.2` and `latest` (and `1`
-  from 1.0 on). `latest` only exists once a release has been tagged: until then use
-  `:edge`, or build the image from a checkout under the same name:
+  from 1.0 on). To build the image yourself, run this in a checkout:
   `docker build -t ghcr.io/ibnuh/pocketpve:latest .`
 - **`/data`** (`DATA_DIR` in the image) is where the server keeps its state:
   `alerts.json` (alerts, push subscriptions, the VAPID key pair), `channels.json`
