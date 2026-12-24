@@ -105,15 +105,20 @@ function GroupHeader({ children }: { children: string }) {
   );
 }
 
+/** More rows than the first screen of a tall window holds: these are laid out at once. */
+const EAGER_ROWS = 30;
+
 const LIST_CARD = "rounded-none border-x-0 sm:mx-gutter sm:rounded-card sm:border-x";
 
 /** The session id is left to the detail sheet. */
 const who = (e: ActivityEvent) => (e.agent ? `Agent “${e.agent}”` : e.device);
 
-function ActivityRow({ event, onOpen }: { event: ActivityEvent; onOpen: (e: ActivityEvent) => void }) {
+/** Rows further down are skipped until scrolled to (`row-cv`) and guess their height meanwhile,
+ *  which would move what is on screen: a summary takes one or two lines. */
+function ActivityRow({ event, eager, onOpen }: { event: ActivityEvent; eager: boolean; onOpen: (e: ActivityEvent) => void }) {
   return (
     <ListRow
-      className="row-cv"
+      {...(eager ? {} : { className: "row-cv" })}
       onClick={() => onOpen(event)}
       leading={<KindIcon event={event} />}
       title={<span className="whitespace-normal [overflow-wrap:anywhere] line-clamp-2">{event.summary}</span>}
@@ -236,6 +241,7 @@ export default function Activity() {
   const enabled = pages?.[0]?.enabled ?? true;
   const events = useMemo(() => pages?.flatMap((p) => p.events) ?? [], [pages]);
   const days = useMemo(() => groupByDay(events), [events]);
+  const eager = new Set(events.slice(0, EAGER_ROWS).map((e) => e.id));
   const filtered = !!kind || !!host || !!q;
 
   return (
@@ -286,9 +292,13 @@ export default function Activity() {
         query.isError ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
         ) : (
-          <Card pad="none" className="mx-gutter mt-3">
-            <SkeletonRows count={8} />
-          </Card>
+          // Under a heading, as the loaded list is.
+          <section>
+            <GroupHeader>{"\u00a0"}</GroupHeader>
+            <Card pad="none" className={LIST_CARD}>
+              <SkeletonRows count={8} />
+            </Card>
+          </section>
         )
       ) : !enabled ? (
         <EmptyState
@@ -321,7 +331,7 @@ export default function Activity() {
               <GroupHeader>{dayLabel(day.first, nowMs)}</GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {day.events.map((e) => (
-                  <ActivityRow key={e.id} event={e} onOpen={openEvent} />
+                  <ActivityRow key={e.id} event={e} eager={eager.has(e.id)} onOpen={openEvent} />
                 ))}
               </Card>
             </section>
