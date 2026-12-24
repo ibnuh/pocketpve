@@ -150,6 +150,14 @@ describe("loading a host ahead", () => {
     expect(calls).toContain("nodes/n-b/status @b");
   });
 
+  it("reads the cluster's state only where there is a cluster", async () => {
+    setHostId("a");
+    const plain = answer;
+    answer = (path, host) => (path === "cluster/resources" ? new Response('[{"type":"node","node":"n1"},{"type":"node","node":"n2"}]') : plain(path, host));
+    await warmHost("b");
+    expect(calls).toContain("cluster/status @b");
+  });
+
   it("fills the cache of the selected host, for All hosts", async () => {
     setHostId("a");
     await warmHost("a");

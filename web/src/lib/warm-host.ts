@@ -6,12 +6,13 @@
  *  server and the screen in use comes first. */
 import { focusManager } from "@tanstack/react-query";
 import type { QueryFunctionContext, QueryKey } from "@tanstack/react-query";
+import { pve } from "./api.ts";
 import { forecastQuery } from "./forecast.ts";
 import { answerTime, forgetHost, keepAnswer, memoryGeneration, putOutdated } from "./host-memory.ts";
 import { hostKnownDown, overviewKey } from "./overview.ts";
 import { isNode } from "./pve-types.ts";
-import type { HostInfo, Me } from "./pve-types.ts";
-import { clusterTasksQuery, nodeRrdQuery, nodeStatusQuery, qk, queryClient, resourcesQuery, selectedHostId, sensorsQuery } from "./queries.ts";
+import type { ClusterResource, HostInfo, Me } from "./pve-types.ts";
+import { clusterTasksQuery, nodeRrdQuery, nodeStatusQuery, qk, queryClient, readAhead, resourcesQuery, selectedHostId, sensorsQuery } from "./queries.ts";
 
 interface Read {
   queryKey: QueryKey;
@@ -61,9 +62,8 @@ export async function warmHost(id: string, { maxAge = FRESH_MS, lanes = Infinity
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   try {
     // First and alone: it names the node when the server does not, and tells whether the host answers.
-    const resources = (await readFor(id, resourcesQuery, abort.signal)) as Awaited<ReturnType<typeof resourcesQuery.queryFn>> | undefined;
-    const node = host.node ?? resources?.find(isNode)?.node;
-    const queue = resources ? homeReads(host, node) : [];
+    const resources = (await readFor(id, resourcesQuery, abort.signal)) as ClusterResource[] | undefined;
+    const queue = resources ? homeReads(host, resources) : [];
     const lane = async () => {
       for (let read = queue.shift(); read; read = queue.shift()) await readFor(id, read, abort.signal).catch(() => {});
     };
@@ -77,20 +77,31 @@ export async function warmHost(id: string, { maxAge = FRESH_MS, lanes = Infinity
   }
 }
 
+/** The cluster's name and quorum: the same entry as `useClusterStatus` (node-queries.ts, which
+ *  is too large to load at startup for this). */
+const clusterStatusQuery: Read = {
+  queryKey: ["pve", "cluster", "status"],
+  queryFn: ({ signal, meta }) => pve.get("cluster/status", undefined, signal, readAhead(meta)),
+};
+
 /** Everything on Home besides the resources. */
-const homeReads = (host: HostInfo, node: string | undefined): Read[] => [
-  ...(node ? [nodeStatusQuery(node), nodeRrdQuery(node, "hour")] : []),
-  clusterTasksQuery,
-  ...(host.features.sensors ? [sensorsQuery] : []),
-  forecastQuery,
-];
+function homeReads(host: HostInfo, resources: ClusterResource[]): Read[] {
+  const nodes = resources.filter(isNode);
+  const node = host.node ?? nodes[0]?.node;
+  return [
+    ...(node ? [nodeStatusQuery(node), nodeRrdQuery(node, "hour")] : []),
+    ...(nodes.length > 1 ? [clusterStatusQuery] : []),
+    clusterTasksQuery,
+    ...(host.features.sensors ? [sensorsQuery] : []),
+    forecastQuery,
+  ];
+}
 
 /** The selected host, seen from "All hosts": its answers go straight into the cache. */
 async function warmSelected(host: HostInfo, maxAge: number): Promise<void> {
   const ahead = (read: Read) => queryClient.prefetchQuery({ ...read, staleTime: maxAge, retry: false });
   await ahead(resourcesQuery);
-  const node = host.node ?? queryClient.getQueryData<Awaited<ReturnType<typeof resourcesQuery.queryFn>>>(qk.resources)?.find(isNode)?.node;
-  await Promise.all(homeReads(host, node).map(ahead));
+  await Promise.all(homeReads(host, queryClient.getQueryData<ClusterResource[]>(qk.resources) ?? []).map(ahead));
 }
 
 /** Keeps every host's Home loaded while the app is visible. Returns the function that stops it. */
