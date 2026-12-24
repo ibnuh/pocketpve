@@ -17,6 +17,7 @@ import { sameOrigin } from "./console.ts";
 import { consoleRoutes } from "./routes/console.ts";
 import { ctUpdateRoutes } from "./routes/ct-updates.ts";
 import { overviewRoutes } from "./routes/overview.ts";
+import { guestRoutes } from "./routes/guest-find.ts";
 import { forecastRoutes } from "./routes/forecast.ts";
 import { backupRoutes } from "./routes/backups.ts";
 import { restoreTestRoutes } from "./routes/restore-tests.ts";
@@ -157,6 +158,9 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.route("/api/mcp", mcpRoutes(deps, agents));
   // Not tied to one host: a stale X-PocketPVE-Host must not hide the log.
   app.route("/api/activity", activityRoutes(deps.activity));
+  // Every host at once, like the overview, which says which ones are down.
+  const overview = overviewRoutes(deps);
+  app.route("/api/guests", guestRoutes(deps, overview.downSince));
   // Every route below works on one Proxmox host: the one the request names, or the first.
   app.use("/api/*", async (c, next) => {
     const host = deps.hosts.pick(c.req.header(HOST_HEADER));
@@ -172,7 +176,6 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.route("/api/host/updates", ctUpdateRoutes(deps));
   app.route("/api/hosts", wolRoutes(deps));
   if (deps.alerts) app.route("/api/alerts", alertRoutes(deps.alerts));
-  const overview = overviewRoutes(deps);
   app.route("/api/overview", overview);
   if (deps.forecasts) app.route("/api/forecast", forecastRoutes(deps.forecasts));
   if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups));

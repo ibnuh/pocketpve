@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_RESULTS, defaultEntries, groupEntries, rankEntry, searchEntries } from "./quick-search.ts";
+import { MAX_RESULTS, defaultEntries, groupEntries, rankEntry, searchEntries, matchingAddress, wantsAddresses } from "./quick-search.ts";
 import type { Searchable } from "./quick-search.ts";
 
 type E = Searchable & { favourite?: boolean; main?: boolean };
@@ -140,5 +140,22 @@ describe("action entries", () => {
       { group: "action", names: ["Theme: system"] },
     ];
     expect(searchEntries(actions, "theme").map((e) => e.names[0])).toEqual(["Theme: dark", "Theme: light", "Theme: system"]);
+  });
+});
+
+describe("searching by address", () => {
+  const guest = (name: string, addresses: string[], tags: string[] = []) => ({ group: "guest" as const, names: [name], ids: ["112"], tags, addresses });
+
+  it("asks for addresses only for what looks like part of one", () => {
+    for (const q of ["10.20", "10.", "192.168.1.5", "fd00:", "fe80::1", "web 10.0"]) expect(wantsAddresses(q), q).toBe(true);
+    for (const q of ["web", "112", "1.", "k3s", "ct:", "v1.2b", "...x"]) expect(wantsAddresses(q), q).toBe(false);
+  });
+
+  it("finds a guest by part of its address, below what matches by name or tag", () => {
+    const tagged = guest("tagged", [], ["10.20.0.96"]);
+    const addressed = guest("addressed", ["10.20.0.96", "fd00::60"]);
+    expect(searchEntries([addressed, tagged, guest("other", ["10.20.0.5"])], "10.20.0.96")).toEqual([tagged, addressed]);
+    expect(matchingAddress(addressed.addresses, "FD00::")).toBe("fd00::60");
+    expect(matchingAddress(addressed.addresses, "addressed")).toBeUndefined();
   });
 });

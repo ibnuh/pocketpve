@@ -10,6 +10,7 @@ import { forecast, guestNow, nodeNow, storageUsed } from "./metrics.ts";
 import type { DemoHost, DemoState } from "./model.ts";
 import { HttpError, Reply } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
+import { demoAddresses } from "./routes-cluster.ts";
 import type { DemoServer } from "./server.ts";
 
 const NOT_IN_DEMO = "Not available in the demo: there is no server behind it.";
@@ -59,6 +60,31 @@ function me(c: Ctx): Me {
     session: { method: "password" },
   };
   return out;
+}
+
+function guestFind(c: Ctx) {
+  const addresses = c.q.get("addresses") === "1";
+  // No request leaves the page: e2e-demo counts these to see what was asked.
+  performance.mark(addresses ? "guest-find:addresses" : "guest-find");
+  const unanswered = c.state.hosts.filter((h) => !h.online).map((h) => h.id);
+  return {
+    ...(unanswered.length ? { unanswered } : {}),
+    guests: c.state.hosts
+      .filter((h) => h.online)
+      .flatMap((h) =>
+        h.guests.map((g) => ({
+          host: h.id,
+          type: g.type,
+          vmid: g.vmid,
+          name: String((g.type === "qemu" ? g.config.name : g.config.hostname) ?? ""),
+          status: g.status,
+          node: g.node,
+          tags: String(g.config.tags ?? ""),
+          template: !!g.config.template,
+          ...(addresses && g.status === "running" && !g.config.template ? { addresses: demoAddresses(g) } : {}),
+        })),
+      ),
+  };
 }
 
 function overview(c: Ctx) {
@@ -278,6 +304,7 @@ export function registerCore(r: Router): void {
   r.post("security/*rest", notInDemo);
 
   r.get("overview", overview);
+  r.get("guests/find", guestFind);
 
   // --- alerts -------------------------------------------------------------------------------
   r.get("alerts", (c) => alertList(c.state, c.now));

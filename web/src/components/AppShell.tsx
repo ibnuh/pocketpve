@@ -1,8 +1,9 @@
-import { Fragment, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
-import { Outlet, ScrollRestoration, useBlocker, useLocation, useNavigation } from "react-router";
+import { Outlet, ScrollRestoration, useBlocker, useLocation, useNavigation, useNavigationType } from "react-router";
 import { ApiError } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
+import { followHost } from "../lib/guest-find.ts";
 import { useHostId } from "../lib/host.ts";
 import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
@@ -80,6 +81,15 @@ function AppLockWatcher({ minutes }: { minutes: number | null }) {
 /** Loads the other hosts' Home in the background, so that switching to one shows it at once. */
 function HostWarmer() {
   useEffect(() => keepHostsWarm(), []);
+  return null;
+}
+
+/** Back across a jump to another host's guest (the search) returns to the host it came from. */
+function HostHistory() {
+  const { key } = useLocation();
+  const type = useNavigationType();
+  // Before the screen's own effects, so that nothing of it is read from the other host.
+  useLayoutEffect(() => followHost(key, type), [key, type]);
   return null;
 }
 
@@ -249,6 +259,7 @@ export function AppShell() {
     <>
       <NavProgress />
       <SheetBack />
+      {(me.data.hosts?.length ?? 0) > 1 && <HostHistory />}
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <StartOnAnsweringHost />}

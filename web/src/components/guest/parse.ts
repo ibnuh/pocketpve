@@ -1,6 +1,7 @@
 /** Pure parsers and shaping helpers for the guest screen (no React, no fetch): PVE
  *  property strings, the snapshot tree, RRD downsampling, guest interfaces. Tested in
  *  parse.test.ts. */
+import { isMinorAddress } from "../../../../server/src/addresses.ts";
 import type { GuestType, PveTask } from "../../lib/pve-types.ts";
 
 // --- property strings -----------------------------------------------------------------
@@ -627,11 +628,7 @@ export interface GuestInterface {
   addresses: GuestAddress[];
 }
 
-export function isMinorAddress(address: string): boolean {
-  const a = address.toLowerCase();
-  if (a.includes(":")) return a === "::1" || /^fe[89ab][0-9a-f]:/.test(a);
-  return a.startsWith("127.") || a.startsWith("169.254.");
-}
+export { isMinorAddress };
 
 /** Normalise `lxc/{id}/interfaces` (array; types inet/inet6, string prefix) and
  *  `qemu/{id}/agent/network-get-interfaces` ({result: [...]}; types ipv4/ipv6). */

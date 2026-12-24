@@ -436,6 +436,8 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   const outdated = (value: Overview): boolean => value.hosts.some((h) => !h.ok && down.get(h.id) === null);
 
   return {
+    /** When a host last did not answer, while it is still held to be down. */
+    downSince: (id: string): number | undefined => down.get(id)?.at,
     read(): Promise<Overview> {
       if (cached && now() - cached.at < ttlMs && !outdated(cached.value)) return Promise.resolve(cached.value);
       inflight ??= build()

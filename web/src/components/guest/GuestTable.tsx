@@ -93,11 +93,12 @@ interface RowProps {
   tagStyle: TagStyle;
   selected: boolean;
   onSelect: (id: string, checked: boolean, shift: boolean) => void;
+  address?: string;
 }
 
 // The whole row is one real link (the name's `after:` layer covers it), so middle click and
 // "open in new tab" work; the buttons sit above that layer.
-const Row = memo(function Row({ g, isProtected, showNode, noConsole, noStart, onMore, tagStyle, selected, onSelect }: RowProps) {
+const Row = memo(function Row({ g, isProtected, showNode, noConsole, noStart, onMore, tagStyle, selected, onSelect, address }: RowProps) {
   const running = isRunning(g);
   const name = guestName(g);
   return (
@@ -111,6 +112,7 @@ const Row = memo(function Row({ g, isProtected, showNode, noConsole, noStart, on
           <Link to={guestPath(g)} className="truncate text-14 font-medium after:absolute after:inset-0">
             {name}
           </Link>
+          {address && <span className="num shrink-0 text-fg-2">{address}</span>}
           {isProtected && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
           {g.lock && <Lock size={13} className="shrink-0 text-warn" aria-label={`locked: ${g.lock}`} />}
         </span>
@@ -172,12 +174,14 @@ export interface GuestTableProps {
   /** Ids of the selected rows. */
   selected: ReadonlySet<string>;
   onSelect: (id: string, checked: boolean, shift: boolean) => void;
+  /** Row id to the address the search found it by. */
+  addresses?: ReadonlyMap<string, string>;
   /** The header checkbox: every selectable row shown, or none. */
   onSelectAll: (checked: boolean) => void;
 }
 
 /** The guest list at the `desk:` breakpoint: every guest on one line, sorted by its headers. */
-export function GuestTable({ guests, protectedIds, showNode, noConsole, me, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll }: GuestTableProps) {
+export function GuestTable({ guests, protectedIds, showNode, noConsole, me, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll, addresses }: GuestTableProps) {
   const head = { sort, dir, onSort };
   const order = guests.filter(selectable).map((g) => g.id);
   const all = headerState(order, selected);
@@ -202,7 +206,7 @@ export function GuestTable({ guests, protectedIds, showNode, noConsole, me, sort
         </thead>
         <tbody>
           {guests.map((g) => (
-            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} />
+            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} address={addresses?.get(g.id)} />
           ))}
         </tbody>
       </table>

@@ -39,6 +39,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useOpenAlertCount } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
 import { useFavourites } from "../lib/favourites.ts";
+import { openOnHost, unsearchedNote, useGuestFind } from "../lib/guest-find.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, parseTags, runPowerAction } from "../lib/guests.ts";
 import type { PowerAction, PowerActionDef } from "../lib/guests.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
@@ -47,7 +48,7 @@ import { isGuest, isNode, isStorage } from "../lib/pve-types.ts";
 import type { AuthedMe, ClusterResource, GuestResource, StorageResource } from "../lib/pve-types.ts";
 import { mutationBlock, queryClient, useResources, useSession } from "../lib/queries.ts";
 import { openShortcuts } from "../lib/quick-open.ts";
-import { defaultEntries, groupEntries, searchEntries } from "../lib/quick-search.ts";
+import { defaultEntries, groupEntries, matchingAddress, searchEntries } from "../lib/quick-search.ts";
 import type { QuickGroup, Searchable } from "../lib/quick-search.ts";
 import { setTheme, useAppearance } from "../lib/theme.ts";
 import { toast } from "../lib/toast.ts";
@@ -71,6 +72,8 @@ interface Entry extends Searchable {
   run?: () => void;
   /** Shift+Enter. */
   console?: string;
+  /** The address the query found it by, under the name. */
+  note?: string;
   favourite?: boolean;
   main?: boolean;
 }
@@ -160,7 +163,10 @@ function pageEntries(me: AuthedMe, cluster: boolean, alerts: { count: number; cr
 }
 
 /** Everything that can be jumped to or run, from the latest answer of the shared resources poll. */
-function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void): { entries: Entry[]; loading: boolean } {
+function useEntries(
+  query: string,
+  onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void,
+): { entries: Entry[]; others: Entry[]; loading: boolean; finding: boolean; unsearched?: string } {
   const me = useSession();
   // No interval: the screens and the shell poll this query already.
   const resources = useResources<ClusterResource[]>(undefined, { interval: false });
@@ -170,10 +176,15 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
   const hostId = useHostId();
   const { hosts, current, choose } = useHosts();
   const allHosts = useAllHostsView();
-  if (!me) return { entries: [], loading: true };
+  const navigate = useNavigate();
+  const found = useGuestFind(query);
+  if (!me) return { entries: [], others: [], loading: true, finding: false };
   const data = resources.data ?? [];
   const cluster = data.filter(isNode).length > 1;
   const host = currentHost(me, hostId)?.id;
+  const addresses = new Map(found.guests.filter((g) => g.host === host).map((g) => [`${g.type}/${g.vmid}`, g.addresses]));
+  // On All hosts no host is the one at hand, so every row names its own.
+  const hostName = new Map(hosts.map((h) => [h.id, h.name]));
 
   const guestList = data.filter(isGuest);
   const guests = guestList.map((g): Entry => {
@@ -189,14 +200,35 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
       ids: [String(g.vmid), `${kind} ${g.vmid}`, `${kind}${g.vmid}`],
       tags: parseTags(g.tags),
       ...(cluster ? { node: g.node } : {}),
+      addresses: addresses.get(`${g.type}/${g.vmid}`) ?? [],
       running,
       favourite: favourites.some((f) => f.host === host && f.type === g.type && f.vmid === g.vmid),
-      detail: [`${kind} ${g.vmid}`, cluster && g.node, g.template && "template"].filter(Boolean).join(" · "),
+      detail: [allHosts && host && hostName.get(host), `${kind} ${g.vmid}`, cluster && g.node, g.template && "template"].filter(Boolean).join(" · "),
       icon: <StatusDot status={g.status ?? "unknown"} />,
       to: guestPath(g),
       ...(running && !g.template && !mutationBlock(me, g.vmid, "console") ? { console: console_ } : {}),
     };
   });
+
+  const others = found.guests
+    .filter((g) => host !== undefined && g.host !== host && hostName.has(g.host))
+    .map((g): Entry => {
+      const kind = GUEST_KIND[g.type].short;
+      const name = guestName(g);
+      return {
+        key: `guest:${g.host}:${g.type}/${g.vmid}`,
+        group: allHosts ? "guest" : "other",
+        label: name,
+        names: [name],
+        ids: [String(g.vmid), `${kind} ${g.vmid}`, `${kind}${g.vmid}`],
+        tags: parseTags(g.tags),
+        addresses: g.addresses ?? [],
+        running: g.status === "running",
+        detail: [hostName.get(g.host), `${kind} ${g.vmid}`, g.template && "template"].filter(Boolean).join(" · "),
+        icon: <StatusDot status={g.status} />,
+        run: () => openOnHost({ host: g.host, path: guestPath(g) }, host!, navigate),
+      };
+    });
 
   // Global commands: theme, refresh, keyboard shortcuts.
   const globalActions: Entry[] = [
@@ -327,7 +359,7 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
     };
   });
 
-  const others = hosts
+  const switches = hosts
     // On All hosts no host is open yet, so the last used one is a place to go as well.
     .filter((h) => allHosts || h.id !== current?.id)
     .map((h): Entry => ({
@@ -340,12 +372,15 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
     }));
 
   return {
-    entries: [...guests, ...globalActions, ...guestActions, ...storages, ...pageEntries(me, cluster, alerts), ...others],
+    entries: [...guests, ...globalActions, ...guestActions, ...storages, ...pageEntries(me, cluster, alerts), ...switches],
+    others,
     loading: resources.isPending,
+    finding: found.pending,
+    unsearched: unsearchedNote(found.unsearched),
   };
 }
 
-const GROUP_LABEL: Record<QuickGroup, string> = { guest: "Guests", action: "Actions", storage: "Storage", page: "Pages", host: "Hosts" };
+const GROUP_LABEL: Record<QuickGroup, string> = { guest: "Guests", action: "Actions", storage: "Storage", page: "Pages", host: "Hosts", other: "On other hosts" };
 const KBD = "rounded-[4px] border border-line-strong px-1.5 font-mono text-11 leading-4";
 const modified = (e: MouseEvent) => e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0;
 
@@ -356,8 +391,8 @@ function QuickSwitcherDialog({
   onClose: () => void;
   onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void;
 }) {
-  const { entries, loading } = useEntries(onConfirmPower);
   const [query, setQuery] = useState("");
+  const { entries, others, loading, finding, unsearched } = useEntries(query, onConfirmPower);
   // By key, not position: a poll that reorders the list must not move the selection.
   const [selected, setSelected] = useState<string>();
   const navigate = useNavigate();
@@ -370,7 +405,10 @@ function QuickSwitcherDialog({
 
   const typed = query.trim() !== "";
   const start = typed ? undefined : defaultEntries(entries);
-  const groups = groupEntries(start ? start.list : searchEntries(entries, query));
+  // Other hosts' guests stand below what this host matches; on All hosts no host comes first.
+  const all = others[0]?.group === "guest";
+  const matches = start ? start.list : [...searchEntries(all ? [...entries, ...others] : entries, query), ...(all ? [] : searchEntries(others, query))];
+  const groups = groupEntries(matches.map((e) => (start || !e.addresses ? e : { ...e, note: matchingAddress(e.addresses, query) })));
   const rows = groups.flatMap(([, g]) => g);
   const active = rows.find((r) => r.key === selected) ?? rows[0];
   const index = active ? rows.indexOf(active) : -1;
@@ -430,7 +468,10 @@ function QuickSwitcherDialog({
     const content = (
       <>
         <span className={cx("flex w-5 shrink-0 justify-center", on ? "text-accent" : "text-fg-2")}>{e.icon}</span>
-        <span className="min-w-0 flex-1 truncate text-15 font-medium">{e.label}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-15 font-medium">{e.label}</span>
+          {e.note && <span className="num block truncate text-13 text-fg-2">{e.note}</span>}
+        </span>
         {e.badge && (
           <span
             className={cx(
@@ -509,7 +550,7 @@ function QuickSwitcherDialog({
           autoComplete="off"
           spellCheck={false}
           enterKeyHint="go"
-          placeholder="Guest, page or command"
+          placeholder="Name, ID, tag, IP or page"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -532,10 +573,14 @@ function QuickSwitcherDialog({
             </div>
           ))}
         </div>
-        {none && <p className="px-2.5 py-6 text-center text-13 text-fg-2">{loading ? "Loading..." : "No match"}</p>}
+        {none && (
+          <p className="px-2.5 py-6 text-center text-13 text-fg-2">
+            {loading ? "Loading..." : finding ? "Searching..." : ["No match", unsearched].filter(Boolean).join(". ")}
+          </p>
+        )}
       </div>
       <p className="sr-only" role="status">
-        {typed ? (none ? (loading ? "Loading" : "No match") : `${rows.length} ${rows.length === 1 ? "result" : "results"}`) : ""}
+        {typed ? (none ? (loading || finding ? "Loading" : "No match") : `${rows.length} ${rows.length === 1 ? "result" : "results"}`) : ""}
       </p>
     </BottomSheet>
   );

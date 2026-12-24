@@ -42,7 +42,8 @@ on your network holds the API token and serves an installable app.
 
 ### Guests
 
-- Guest list with filters, sorting and search by name, VMID, tag or IP tag.
+- Guest list with filters, sorting and search by name, VMID, tag or IP address, also of guests
+  on your other hosts. Opening one of those switches host, and Back switches back.
 - A stopped guest starts from its row in the list, and a guest's main address is at the top
   of its page: tap to copy.
 - Start, shut down, reboot and stop, with a confirmation that names the guest and node for

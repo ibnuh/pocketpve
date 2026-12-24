@@ -1,6 +1,6 @@
 import { Check, CheckSquare, Ellipsis, Lock, Plus, SearchX, ShieldCheck, SquareTerminal } from "lucide-react";
 import { Suspense, lazy, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
 import { NewGuestSheet } from "../components/guest/NewGuestSheet.tsx";
 import { StartButton } from "../components/guest/StartButton.tsx";
@@ -8,9 +8,12 @@ import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
 import { headerState, selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
 import { cx } from "../lib/cx.ts";
 import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
+import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
 import { DEFAULT_DIR, sortGuests, type GuestSort, type SortDir } from "../lib/guest-sort.ts";
 import { useLongPress } from "../lib/hooks.ts";
+import { currentHost, useHostId } from "../lib/host.ts";
+import { matchingAddress } from "../lib/quick-search.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
 import { useIsCluster } from "../lib/cluster-queries.ts";
@@ -27,6 +30,7 @@ import {
   Meter,
   Page,
   SearchInput,
+  Section,
   Select,
   SkeletonRows,
   StatusDot,
@@ -59,7 +63,7 @@ const SORTS: { value: Sort; label: string }[] = [
 const isFilter = (v: string | null): v is Filter => FILTERS.some((f) => f.value === v);
 const isSort = (v: string | null): v is Sort => SORTS.some((s) => s.value === v);
 
-function matches(g: GuestResource, f: Filter): boolean {
+function matches(g: Pick<GuestResource, "type" | "status">, f: Filter): boolean {
   switch (f) {
     case "running":
       return isRunning(g);
@@ -99,10 +103,12 @@ interface RowProps {
   selecting: boolean;
   selected: boolean;
   onSelect: (id: string, checked: boolean, shift: boolean) => void;
+  /** The address the search found it by. */
+  address?: string;
 }
 
 const GuestRow = memo(
-  function GuestRow({ g, isProtected, noConsole, noStart, onMore, showNode, tagStyle, selecting, selected, onSelect }: RowProps) {
+  function GuestRow({ g, isProtected, noConsole, noStart, onMore, showNode, tagStyle, selecting, selected, onSelect, address }: RowProps) {
     const running = isRunning(g);
     const name = guestName(g);
     const tags = parseTags(g.tags);
@@ -155,6 +161,7 @@ const GuestRow = memo(
               {GUEST_KIND[g.type].short} {g.vmid}
               {showNode && <span className="font-mono text-fg-3"><Gap />{g.node}</span>}
               {running && g.uptime ? <span className="text-fg-3"><Gap />{formatUptime(g.uptime, true)}</span> : null}
+              {address && <><Gap />{address}</>}
             </span>
             <TagList tags={tags} tagStyle={tagStyle} inline />
           </span>
@@ -197,6 +204,7 @@ const GuestRow = memo(
     a.selecting === b.selecting &&
     a.selected === b.selected &&
     a.onSelect === b.onSelect &&
+    a.address === b.address &&
     a.g.node === b.g.node &&
     a.g.id === b.g.id &&
     a.g.status === b.g.status &&
@@ -287,22 +295,54 @@ export default function GuestList() {
     return c;
   }, [all]);
 
-  const shown = useMemo(() => {
+  const found = useGuestFind(dq);
+  const hostId = useHostId();
+  const host = me ? currentHost(me, hostId)?.id : undefined;
+  const { shown, addresses } = useMemo(() => {
     const needle = dq.trim().toLowerCase();
-    const list = (all ?? []).filter((g) => {
-      if (!matches(g, f)) return false;
+    const known = new Map(found.guests.filter((g) => g.host === host).map((g) => [`${g.type}/${g.vmid}`, g.addresses]));
+    const addresses = new Map<string, string>();
+    const named: GuestResource[] = [];
+    // Below the others, so that addresses arriving later move nothing.
+    const byAddress: GuestResource[] = [];
+    for (const g of all ?? []) {
+      if (!matches(g, f)) continue;
       const tags = parseTags(g.tags);
-      if (tag && !tags.includes(tag)) return false;
-      if (!needle) return true;
-      return (
+      if (tag && !tags.includes(tag)) continue;
+      const address = matchingAddress(known.get(`${g.type}/${g.vmid}`), needle);
+      if (address) addresses.set(g.id, address);
+      if (
+        !needle ||
         guestName(g).toLowerCase().includes(needle) ||
         String(g.vmid).includes(needle) ||
         (cluster && g.node.toLowerCase().includes(needle)) ||
         tags.some((t) => t.toLowerCase().includes(needle))
-      );
-    });
-    return sortGuests(list, sort, dir);
-  }, [all, dq, f, tag, sort, dir, cluster]);
+      )
+        named.push(g);
+      else if (address) byAddress.push(g);
+    }
+    return { shown: [...sortGuests(named, sort, dir), ...sortGuests(byAddress, sort, dir)], addresses };
+  }, [all, dq, f, tag, sort, dir, cluster, found.guests, host]);
+
+  const hosts = me?.hosts;
+  const others = useMemo(() => {
+    const needle = dq.trim().toLowerCase();
+    if (!needle || host === undefined) return [];
+    const names = new Map((hosts ?? []).map((h) => [h.id, h.name]));
+    return found.guests
+      .flatMap((g) => {
+        const hostName = names.get(g.host);
+        if (g.host === host || hostName === undefined || !matches(g, f)) return [];
+        const tags = parseTags(g.tags);
+        if (tag && !tags.includes(tag)) return [];
+        const address = matchingAddress(g.addresses, needle);
+        const hit = address || guestName(g).toLowerCase().includes(needle) || String(g.vmid).includes(needle) || tags.some((t) => t.toLowerCase().includes(needle));
+        return hit ? [{ g, hostName, address }] : [];
+      })
+      .sort((a, b) => guestName(a.g).localeCompare(guestName(b.g), undefined, { numeric: true }));
+  }, [found.guests, host, hosts, dq, f, tag]);
+  const navigate = useNavigate();
+  const openOther = (g: FoundGuest) => openOnHost({ host: g.host, path: guestPath(g) }, host!, navigate);
 
   // Multi-select (desktop table and mobile/tablet select mode). Whatever leaves the screen
   // (filter, search, a guest that vanishes, exiting select mode) leaves the selection too.
@@ -394,7 +434,7 @@ export default function GuestList() {
               value={q}
               onChange={setQ}
               onBlur={flushQ}
-              placeholder="Name, ID or tag"
+              placeholder="Name, ID, tag, IP"
               label="Search guests"
               className="min-w-0 flex-1"
             />
@@ -452,8 +492,8 @@ export default function GuestList() {
       ) : shown.length === 0 ? (
         <EmptyState
           icon={<SearchX size={22} aria-hidden />}
-          title={all.length === 0 ? "No guests on this host" : "No guest matches"}
-          description={all.length === 0 ? undefined : "Try another search or clear the filters."}
+          title={all.length === 0 ? "No guests on this host" : others.length ? "No guest matches on this host" : "No guest matches"}
+          description={all.length === 0 ? undefined : found.pending ? "Searching..." : (unsearchedNote(found.unsearched) ?? "Try another search or clear the filters.")}
           action={
             filtered ? (
               <Button onClick={clear}>Clear filters</Button>
@@ -471,6 +511,7 @@ export default function GuestList() {
           showNode={cluster}
           noConsole={noConsole}
           me={me}
+          addresses={addresses}
           sort={sort}
           dir={dir}
           onSort={(s) => setSort(s, true)}
@@ -495,9 +536,38 @@ export default function GuestList() {
               selecting={selecting}
               selected={selected.has(g.id)}
               onSelect={onSelect}
+              address={addresses.get(g.id)}
             />
           ))}
         </Card>
+      )}
+      {others.length > 0 && (
+        <Section title="On other hosts" className="mx-gutter mt-4">
+          <Card pad="none">
+            {others.map(({ g, hostName, address }) => (
+              <ListRow
+                key={`${g.host}/${g.type}/${g.vmid}`}
+                onClick={() => openOther(g)}
+                leading={<StatusDot status={g.status} />}
+                title={guestName(g)}
+                subtitle={
+                  <span className="num text-xs text-fg-2">
+                    {hostName}
+                    <Gap />
+                    {GUEST_KIND[g.type].short} {g.vmid}
+                    {address && (
+                      <>
+                        <Gap />
+                        {address}
+                      </>
+                    )}
+                  </span>
+                }
+                trailing={g.status === "running" ? undefined : <span className="text-xs text-fg-3">{g.template ? "template" : g.status}</span>}
+              />
+            ))}
+          </Card>
+        </Section>
       )}
       {bulk && (
         <Suspense fallback={null}>

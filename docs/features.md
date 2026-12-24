@@ -41,8 +41,9 @@ were not all exercised with a least-privilege token.
 ## Guests
 
 - **Guest list** of every VM and container, with live CPU and memory, filters (running,
-  stopped, VMs, containers), sorting and search by name, VMID, tag or IP tag; node names in
-  a cluster.
+  stopped, VMs, containers), sorting and search by name, VMID, tag or IP address; node names in
+  a cluster. The search also finds guests on your other hosts. Addresses come from running
+  containers and from running VMs with the guest agent.
 - **Power**: start from the list or the guest; shut down, reboot, stop, with a confirmation sheet that names the guest
   and the node for anything that can lose data, and a task pill that follows the action to
   its result. If Proxmox received a request but did not answer, the app says it may still run
@@ -282,7 +283,7 @@ Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
   detail screens and dialogs instead of sheets. "/" jumps to the search field, and the
   console uses the whole window without the on-screen keys (Terminal options brings them back).
 - Ctrl+K (Cmd+K on a Mac) opens a quick switcher from any screen but the console: type part
-  of a guest's name, ID or tag, a storage, a page or a host, then Enter. Hosts are listed
+  of a guest's name, ID, tag or IP address (on any host), a storage, a page or a host, then Enter. Hosts are listed
   before you type. Shift+Enter opens a
   running guest's console.
 - Checkboxes in the desktop guest table (Shift+click selects a range) to start, shut down,
