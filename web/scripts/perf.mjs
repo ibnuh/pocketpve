@@ -8,6 +8,8 @@
 //   node web/scripts/perf.mjs --list
 //
 // Options: --cpu=4 (CPU throttle, Emulation.setCPUThrottlingRate)  --out=perf-results
+//          --repeat=3 (windows per scenario; the medians are printed at the end)
+//          --css=<file> (stylesheet added to the page, to try a style change without building)
 //
 // Per scenario it collects, over a measurement window:
 // - PerformanceObserver long tasks (>50 ms) with attribution, and long-animation-frame
@@ -52,7 +54,8 @@ const ONLY = String(arg("only", ""));
 const OUT = String(arg("out", "perf-results"));
 const CPU = Number(arg("cpu", 4));
 const DO_BUILD = !arg("no-build", false);
-const REPEAT = Number(arg("repeat", 1)); // measurement window repetitions, results averaged
+const REPEAT = Number(arg("repeat", 1));
+const CSS = arg("css", "") ? readFileSync(String(arg("css", "")), "utf8") : "";
 
 const ROOT = resolve(new URL(".", import.meta.url).pathname, "../.."); // repository root
 const DIST = join(ROOT, "dist-perf");
@@ -514,6 +517,8 @@ const SCENARIOS = [
       await page.getByRole("heading", { name: "Top consumers" }).waitFor({ timeout: 15_000 });
       await settle(page, 3000);
       const spinners = await page.evaluate(() => document.querySelectorAll("main .animate-spin").length);
+      const animations = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").map((a) => `${a.animationName ?? a.transitionProperty}:${a.effect?.target?.tagName}.${String(a.effect?.target?.getAttribute("class") ?? "").slice(0, 60)}`));
+      if (animations.length) console.log("running animations: " + animations.join(", "));
       const w = await window(page, cdp, 10_000);
       const n = (k) => w.trace.names[k]?.n ?? 0;
       const ms = (k) => Math.round((w.trace.names[k]?.ms ?? 0) * 10) / 10;
@@ -870,6 +875,10 @@ try {
           localStorage.setItem("pp-theme", "dark");
         } catch {}
       });
+      if (CSS)
+        await context.addInitScript((css) => {
+          document.addEventListener("DOMContentLoaded", () => document.head.appendChild(Object.assign(document.createElement("style"), { textContent: css })));
+        }, CSS);
       const page = await context.newPage();
       page.on("pageerror", (e) => problems.push(`${sc.name}: pageerror ${e.message}`));
       page.on("console", (m) => {
@@ -897,6 +906,19 @@ try {
   server.close();
   for (const c of termClients) c.terminate();
   wss.close();
+}
+
+if (REPEAT > 1) {
+  const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+  console.log("\nMEDIANS of " + REPEAT);
+  for (const name of new Set(summary.map((s) => s.scenario))) {
+    const all = summary.filter((s) => s.scenario === name).map((s) => s.metrics);
+    const m = (pick) => median(all.map(pick));
+    console.log(
+      `${name}: busy ${m((x) => x.busyPct)}%, long tasks ${m((x) => x.longtasks)} (${m((x) => x.longtasksMs)}ms, worst ${m((x) => x.longestTaskMs)}ms), ` +
+        `script ${m((x) => x.trace.scripting)}ms, style+layout ${m((x) => x.trace.styleLayout)}ms, paint ${m((x) => x.trace.paintComposite)}ms, renders ${m((x) => x.renders)}, CLS ${m((x) => x.cls)}`,
+    );
+  }
 }
 
 if (summary.length) writeFileSync(join(OUT, "results.json"), JSON.stringify(summary, null, 2));
