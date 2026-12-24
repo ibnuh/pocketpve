@@ -6,15 +6,20 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-24
+
+Security fixes from two reviews of 0.1.0. Upgrade if you rely on `PROTECTED_VMIDS`, use agent
+tokens or the app lock, or gave PocketPVE a root API token. Nothing to change in your settings.
+
 ### Security
 
-- App lock: an OpenID Connect sign-in started from a link on another site no longer gives a
-  locked device a new, unlocked session from the provider's open one. The device's lock is now
-  known there too, so the provider is asked for a fresh login and the lock stays on.
 - `PROTECTED_VMIDS` and the guest limits of agent tokens could be got around by whoever was
   signed in or held an `admin` token: Proxmox reads a parameter with a second `=` differently
   than PocketPVE's checks did, and takes `cdrom` for `ide2`. Either way a protected guest's
   disk could be attached to another VM. Requests are now written anew before they are sent on.
+- App lock: an OpenID Connect sign-in started from a link on another site no longer gives a
+  locked device a new, unlocked session from the provider's open one. The device's lock is now
+  known there too, so the provider is asked for a fresh login and the lock stays on.
 - Approvals show every parameter a request sends, not only names behind "Request details", and
   the oldest request first, so a new one cannot move the button under your thumb. A forced disk
   delete, a restore, removing old backups, a backup that may stop its guest and bulk actions
