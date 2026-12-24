@@ -10,6 +10,7 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { forgetAlertCounts } from "./alert-memory.ts";
 import { forgetDrafts } from "./drafts.ts";
+import { forgetGuestCounts } from "./guest-counts.ts";
 
 /** As long as React Query keeps an unused answer of the selected host (`gcTime`). */
 export const MEMORY_MS = 10 * 60_000;
@@ -100,4 +101,5 @@ export function forgetHosts(): void {
   memory.clear();
   forgetDrafts();
   forgetAlertCounts();
+  forgetGuestCounts();
 }
