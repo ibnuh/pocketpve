@@ -7,7 +7,7 @@
  * a path that is not on the read list needs admin, and a write whose target guests cannot be
  * proven to be inside a token's guest limit is refused.
  */
-import { paramGuests, volumeOwners } from "../pvepath.ts";
+import { paramGuests, pathVolid, volumeOwners } from "../pvepath.ts";
 
 export const SCOPES = ["read", "operate", "admin"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -77,6 +77,9 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "guest.reset": admin("reboot"),
   "snapshot.create": op("snapshot"),
   "backup.create": op("backup"),
+  // A backup that may stop its guest, or remove older backups (agentAction).
+  "backup.risky": admin("backup", "delete", "stop"),
+  "backup.prune": admin("delete"),
   "alert.ack": op("alerts"),
   "alert.unack": op("alerts"),
   "alert.snooze": op("alerts"),
@@ -103,6 +106,7 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "node.startall": admin("nodePower"),
   "node.stopall": admin("nodePower"),
   "node.suspendall": admin("nodePower"),
+  "cluster.bulk": admin("nodePower"),
   "node.wake": admin("nodePower"),
   "wol.send": admin("nodePower"),
 };
@@ -111,12 +115,17 @@ const ACTIONS: Record<string, ActionPolicy> = {
 const CLEAN_SHUTDOWN_S = 60;
 
 /**
- * What a power action really is for a token: a shutdown or reboot whose parameters end in a
- * kill is the hard action (admin, and its approval). `forceStop` kills when the time is up; so
+ * What an action really is for a token, by its parameters. A backup that is not a plain one
+ * (snapshot mode, old backups kept) can stop the guest or remove its older backups. A shutdown
+ * or reboot whose parameters end in a kill is the hard action (admin, and its approval). `forceStop` kills when the time is up; so
  * does the reboot of a container and the shutdown of an HA guest, whatever `forceStop` says, so
  * a `timeout` shorter than Proxmox's own is a kill too.
  */
 export function agentAction(action: string, params: Record<string, string>): string {
+  if (action === "backup.create") {
+    const plain = params.mode === "snapshot" && params.remove !== undefined && NO.test(params.remove) && !params["prune-backups"];
+    return plain ? action : "backup.risky";
+  }
   const hard = action === "guest.shutdown" ? "guest.stop" : action === "guest.reboot" ? "guest.reset" : null;
   if (!hard) return action;
   const { timeout } = params;
@@ -310,9 +319,11 @@ export function guestTargets(method: string, segments: readonly string[], params
     }
     // A volume of a guest (disk, backup).
     if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && segments[5]) {
-      const owners = volumeOwners(segments.slice(5).join("/"));
+      const owners = volumeOwners(pathVolid(segments));
       return owners.length ? { kind: "guests", vmids: owners } : { kind: "none" };
     }
+    // The state of every guest under HA, in one object that is not worth taking apart.
+    if (s[0] === "cluster" && s[1] === "ha" && s[2] === "status" && s[3] === "manager_status") return { kind: "unknown" };
     if (s[0] === "cluster" && s[1] === "ha" && s[2] === "resources" && segments[3]) {
       const id = haGuest(segments[3]);
       return id === null ? { kind: "unknown" } : { kind: "guests", vmids: [id] };
@@ -327,7 +338,7 @@ export function guestTargets(method: string, segments: readonly string[], params
     return { kind: "guests", vmids: idList(params.vmid) };
   }
   if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && segments[5]) {
-    const owners = volumeOwners(segments.slice(5).join("/"));
+    const owners = volumeOwners(pathVolid(segments));
     // A copy (`target=vm-103-disk-9`) lands in the guest it is named for.
     return owners.length ? { kind: "guests", vmids: unique([...owners, ...paramGuests(params)]) } : { kind: "unknown" };
   }
@@ -344,6 +355,15 @@ export function rowAllowed(limit: GuestLimitLike, vmid: number, tags: string | u
     .some((t) => limit.tags.includes(t.toLowerCase()));
 }
 
+/**
+ * The guest an alert is about, from the key in its id (`<host>/guest:qemu/106@...`,
+ * `backupage:lxc/112@...`, `task:vzdump:106@...`), or null: a storage, a disk, the node, a job.
+ */
+export function alertGuest(id: unknown): number | null {
+  const m = typeof id === "string" ? /\/(?:(?:guest|backupage):(?:qemu|lxc)\/|task:[A-Za-z0-9_-]+:)(\d+)@[0-9a-z]+$/.exec(id) : null;
+  return m && Number(m[1]) >= 100 ? Number(m[1]) : null;
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Whether one guest (its id, and its Proxmox tags when the caller knows them) is inside a limit. */
@@ -351,8 +371,8 @@ export type GuestCheck = (vmid: number, tags?: string) => boolean;
 
 /**
  * Drops guests outside the limit from listings: `cluster/resources`, `nodes/<n>/(qemu|lxc)`,
- * pool members, guests without a backup, HA resources, storage contents and task lists (a task
- * of another guest). Other answers are returned as they are.
+ * pool members, guests without a backup, HA resources, network counters, storage contents and
+ * task lists (a task of another guest). Other answers are returned as they are.
  */
 export function filterListing(segments: readonly string[], data: unknown, allowed: GuestCheck): unknown {
   const p = segments.map((x) => x.toLowerCase()).join("/");
@@ -367,7 +387,7 @@ export function filterListing(segments: readonly string[], data: unknown, allowe
   }
   if (!Array.isArray(data)) return data;
   if (p === "cluster/resources") return data.filter(resourceRow);
-  if (/^nodes\/[^/]+\/(qemu|lxc)$/.test(p) || p === "cluster/backup-info/not-backed-up") return data.filter((r) => isRecord(r) && guestRow(r));
+  if (/^nodes\/[^/]+\/(qemu|lxc|netstat)$/.test(p) || p === "cluster/backup-info/not-backed-up") return data.filter((r) => isRecord(r) && guestRow(r));
   if (p === "cluster/ha/resources" || p === "cluster/ha/status/current")
     return data.filter((r) => {
       const id = isRecord(r) ? haGuest(r.sid) : null;

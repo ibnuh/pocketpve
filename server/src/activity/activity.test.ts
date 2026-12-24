@@ -118,6 +118,27 @@ describe("summarise", () => {
       expect(d.action).toBe("guest.delete-disk");
       expect(summarise(event({ ...d }))).toBe("Deleted a disk of VM 101 (unused0)");
     }
+    // Also a forced delete, and what comes along with it is named.
+    const forced = describePve("PUT", ["nodes", "pve", "qemu", "101", "config"], { delete: "scsi1,net3", force: "1", cipassword: "x", sshkeys: "y" });
+    expect(forced.action).toBe("guest.delete-disk");
+    expect(summarise(event({ ...forced }))).toBe("Deleted a disk of VM 101 (scsi1; also changes cipassword, net3, sshkeys)");
+    expect(describePve("PUT", ["nodes", "pve", "qemu", "101", "config"], { delete: "scsi1" }).action).toBe("guest.config");
+  });
+  it("knows a restore however it is asked for, and says when it overwrites", () => {
+    for (const restore of ["1", "yes", "on", "true"])
+      expect(describePve("POST", ["nodes", "pve", "lxc"], { vmid: "104", ostemplate: "local:backup/x", restore }).action, restore).toBe("guest.restore");
+    expect(describePve("POST", ["nodes", "pve", "lxc"], { vmid: "104", ostemplate: "local:vztmpl/x", restore: "0" }).action).toBe("guest.create");
+    const over = describePve("POST", ["nodes", "pve", "qemu"], { vmid: "104", archive: "local:backup/x", force: "1" });
+    expect(summarise(event({ ...over }))).toBe("Restored VM 104, overwriting what is there");
+  });
+  it("names pruning and bulk actions for what they are", () => {
+    const prune = describePve("DELETE", ["nodes", "pve", "storage", "tank", "prunebackups"], { vmid: "101" });
+    expect([prune.action, summarise(event({ ...prune }))]).toEqual(["backup.prune", "Removed old backups on storage tank"]);
+    const bulk = describePve("POST", ["cluster", "bulk-action", "guest", "shutdown"], { vms: "101,102" });
+    expect([bulk.action, summarise(event({ ...bulk }))]).toEqual(["cluster.bulk", "Asked several guests to shutdown (101,102)"]);
+  });
+  it("drops characters that hide or turn text around", () => {
+    expect(capValue("web\u202egnp.exe\u200b")).toBe("web gnp.exe");
   });
   it("does not repeat a host named like its node", () => {
     expect(summarise(event({ action: "node.reboot", node: "proxmox", host: "proxmox", hostName: "proxmox" }))).toBe("Rebooted node proxmox");

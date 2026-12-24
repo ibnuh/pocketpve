@@ -172,10 +172,10 @@ An action PocketPVE does not know is treated as `admin`, and needs approval.
 - **Guests**: every guest, or a list of VMIDs and/or Proxmox tags (a guest with any listed
   tag is in). Guest paths of other guests are refused, guest listings
   (`cluster/resources`, `nodes/<node>/qemu|lxc`, task lists, storage contents, pool members,
-  HA resources, guests without a backup) leave them out, reads outside the read list are
+  HA resources, guests without a backup, network counters) leave them out, reads outside the read list are
   refused even to an `admin` token (the configuration inside a backup, for one), and a write that cannot be shown to touch only allowed guests (a node-wide action,
   `vzdump --all`, a pool) is refused. `/api/overview` is refused to it; `GET /api/alerts`
-  leaves out alerts about other guests, and it cannot acknowledge, snooze or dismiss
+  leaves out alerts about other guests (stopped, without a backup, a failed task), and it cannot acknowledge, snooze or dismiss
   alerts (which guest an alert action is about is not known before it runs). What the node
   says as a whole is not filtered and can name other guests: syslog, the cluster log, the log
   of a backup job, backup job settings, HA rules and groups.
@@ -188,7 +188,7 @@ Each token has a policy of which kinds of action wait for the owner. The default
 
 | Waits for approval | Runs at once |
 |---|---|
-| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting an unused one (these wait when either delete or config changes do), host power (reboot/shutdown, stop all, Wake-on-LAN), any other change | start, snapshot create, back up now, alert acknowledge/snooze, every read |
+| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting one (an unused disk, or any with `force`; these wait when either delete or config changes do), removing old backups, a backup that may stop its guest or remove old ones (anything but `mode=snapshot` with `remove=0`; waits when any of backup, delete or stop does), host power (reboot/shutdown, stop all, bulk actions, Wake-on-LAN), any other change | start, snapshot create, back up now (snapshot mode, old backups kept), alert acknowledge/snooze, every read |
 
 You can change it per token in Settings > Agents. Then:
 
@@ -196,8 +196,9 @@ You can change it per token in Settings > Agents. Then:
    that would be refused anyway is refused, not queued.
 2. It is answered `202 { approvalId, status: "pending", expiresAt, message }`, and your
    devices get a push: "Agent 'hermes' wants to reboot CT 112 jellyfin on proxmox". The
-   Approvals screen (a badge on Home, and Settings > Agents) shows it with its method,
-   path and the names of its parameters.
+   Approvals screen (a badge on Home, and Settings > Agents) shows it with every parameter it
+   sends (of a password or token only that it is set) and its method and path. The oldest
+   request is on top, so a new one does not move the buttons under your thumb.
 3. **Approve** runs the stored request, exactly as it was sent (method, path, query, body,
    host), once, as the token that asked, through every guard again, and records the task
    UPID. **Deny** drops it. Nobody deciding within the token's timeout (15 minutes by
@@ -285,8 +286,9 @@ REST answer: a refusal is a tool error with the server's message, and a held act
   pending approvals. Delete removes it from the list. A lost or leaked token: revoke it.
 - **Storage.** `DATA_DIR/agents.json` (mode 600, written atomically) holds each token's
   settings and an HMAC-SHA256 of the token with a random server pepper kept in the same file;
-  the token itself is never stored or logged. A damaged file stops the server (so a
-  revocation is never forgotten); delete it to remove every token.
+  the token itself is never stored or logged. A damaged file stops the server, also when only
+  a token's limits, expiry or revocation cannot be read (so none of them is ever forgotten);
+  delete it to remove every token.
 - **No CSRF exposure.** A request with `Authorization: Bearer` is authenticated by the token
   alone, never by a cookie that came along, so it needs no `X-Requested-With`; a browser
   cannot attach that header to a cross-site request.

@@ -31,6 +31,31 @@ export interface ApprovalResult {
   message?: string;
 }
 
+export interface ShownParam {
+  name: string;
+  /** Null for a secret (a password, a token): only that it is set. */
+  value: string | null;
+  /** How many characters of the value were left out. */
+  more?: number;
+}
+
+/** Longest value shown in an approval. */
+export const MAX_SHOWN = 2000;
+/** Values the owner does not need to read. SSH keys are public, and the point of a request that sets them. */
+const SECRET = /pass|secret|token|ticket|private|encryption-key/i;
+
+/**
+ * Every parameter of a request, none left out: the owner decides about all of it, not about the
+ * ones a bot puts first. What is cut or hidden says so.
+ */
+export function shownParams(params: Record<string, unknown>): ShownParam[] {
+  return Object.entries(params).map(([name, v]) => {
+    if (SECRET.test(name)) return { name, value: null };
+    const value = typeof v === "string" ? v : (JSON.stringify(v) ?? "");
+    return value.length > MAX_SHOWN ? { name, value: value.slice(0, MAX_SHOWN), more: value.length - MAX_SHOWN } : { name, value };
+  });
+}
+
 export interface Approval {
   id: string;
   tokenId: string;
@@ -43,8 +68,10 @@ export interface Approval {
   summary: string;
   guest?: { type: "qemu" | "lxc"; vmid: number; name?: string };
   node?: string;
-  /** Names of the parameters sent (never their values). */
+  /** Names of the parameters sent. */
   paramKeys: string[];
+  /** The parameters as they will be sent, for the owner to judge. */
+  params: ShownParam[];
   method: string;
   path: string;
   status: ApprovalStatus;

@@ -95,6 +95,8 @@ export interface Approval {
   guest?: { type: "qemu" | "lxc"; vmid: number; name?: string };
   node?: string;
   paramKeys: string[];
+  /** The parameters as they will be sent; `value` null is a secret, `more` the characters cut. Missing from an older server. */
+  params?: { name: string; value: string | null; more?: number }[];
   method: string;
   path: string;
   status: ApprovalStatus;
@@ -186,8 +188,18 @@ export function approvalTimeLeft(ms: number): string {
   return `${formatTimeLeft(ms, 0)} left`;
 }
 
+/** Text a bot sent, with what cannot be seen or turns the reading direction around spelled out. */
+export const spellOut = (text: string): string =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (c === "\n" ? "\\n" : `\\u{${c.codePointAt(0)!.toString(16)}}`));
+
+/** What waits, oldest first (a new request must not push the one under your thumb down), and the last decisions. */
+export function sortApprovals<T extends Pick<Approval, "status" | "createdAt">>(list: readonly T[]): { waiting: T[]; done: T[] } {
+  const waits = (a: T) => a.status === "pending" || a.status === "approved";
+  return { waiting: list.filter(waits).sort((a, b) => a.createdAt - b.createdAt), done: list.filter((a) => !waits(a)).slice(0, 50) };
+}
+
 /** Actions whose approval goes through a confirm step (they take something down or undo work). */
-export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|volume\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;
+export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|backup\.(risky|prune)|volume\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;
 
 /** "/api/pve/..." -> the MCP endpoint and config snippets for this origin. */
 export function mcpSnippets(origin: string, token: string) {

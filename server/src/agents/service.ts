@@ -18,10 +18,11 @@ import type { Host, Hosts } from "../hosts.ts";
 import { HOST_HEADER } from "../hosts.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { clientIp, fail } from "../http.ts";
-import { Approvals, publicApproval, type Approval, type StoredRequest } from "./approvals.ts";
+import { Approvals, publicApproval, shownParams, type Approval, type StoredRequest } from "./approvals.ts";
 import {
   actionPolicy,
   agentAction,
+  alertGuest,
   filterListing,
   guestTargets,
   hostScriptRefusal,
@@ -118,6 +119,16 @@ export function routeRule(method: string, path: string): RouteRule | null {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A request body's fields, for the owner to read; nothing when it is not a JSON object. */
+function jsonObject(text: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(text) as unknown;
+    return isRecord(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
 
 /** The phrase for a request: "reboot CT 112 jellyfin on proxmox". */
 export function actionPhrase(e: Omit<ActivityInput, "ok" | "kind"> & { kind?: ActivityInput["kind"] }, fallback: string): string {
@@ -256,7 +267,7 @@ export function createAgents(deps: AgentsDeps) {
   }
 
   /** Holds a request for the owner: 202 `{ approvalId, status: "pending" }`. */
-  function hold(c: Ctx, p: AgentPrincipal, info: { action: string; host: Host; request: StoredRequest; described?: PveDescription; paramKeys: string[] }) {
+  function hold(c: Ctx, p: AgentPrincipal, info: { action: string; host: Host; request: StoredRequest; described?: PveDescription; params: Record<string, unknown> }) {
     const { action, host, request, described } = info;
     const summary = actionPhrase(
       { action, host: host.id, hostName: host.name, ...(described?.node ? { node: described.node } : {}), ...(described?.guest ? { guest: described.guest } : {}), ...(described?.fields ? { fields: described.fields } : {}), method: request.method, path: request.target },
@@ -271,7 +282,8 @@ export function createAgents(deps: AgentsDeps) {
       summary,
       ...(described?.guest ? { guest: described.guest } : {}),
       ...(described?.node ? { node: described.node } : {}),
-      paramKeys: info.paramKeys.slice(0, 32),
+      paramKeys: Object.keys(info.params),
+      params: shownParams(info.params),
       method: request.method,
       path: request.target.replace(/\?.*$/, "").slice(0, 300),
       request,
@@ -342,13 +354,13 @@ export function createAgents(deps: AgentsDeps) {
       const request: StoredRequest = { method: c.req.method, target, body: bodyText, hostId: c.var.host.id };
       const refused = consumeOrRefuse(c, p, request);
       if (refused) return refused;
-      if (!p.approvalId && needsApproval(t.approval, action)) return hold(c, p, { action, host, request, paramKeys: [] });
+      if (!p.approvalId && needsApproval(t.approval, action)) return hold(c, p, { action, host, request, params: jsonObject(bodyText) });
     }
 
     await next();
 
     // Alerts span every host and guest: a limited token sees its hosts' alerts only, and of
-    // those about a guest (their url names it), only its guests'.
+    // those about a guest (stopped, no backup, a failed task), only its guests'.
     if (c.req.method === "GET" && /^\/api\/alerts\/?$/.test(c.req.path) && (t.hosts || t.guests) && c.res.ok) {
       const data = (await c.res.clone().json().catch(() => null)) as Record<string, unknown> | null;
       if (data) {
@@ -357,8 +369,9 @@ export function createAgents(deps: AgentsDeps) {
         const visible = (a: Record<string, unknown>) => {
           const check = checks.get(String(a.host));
           if (!check) return false;
-          const guest = /\/guests\/(?:qemu|lxc)\/(\d+)/.exec(String(a.url ?? ""));
-          return !guest || check(Number(guest[1]));
+          const linked = /\/guests\/(?:qemu|lxc)\/(\d+)/.exec(String(a.url ?? ""));
+          const guest = alertGuest(a.id) ?? (linked ? Number(linked[1]) : null);
+          return guest === null || check(guest);
         };
         const mine = (list: unknown) => (Array.isArray(list) ? list.filter((a) => isRecord(a) && visible(a)) : list);
         const out: Record<string, unknown> = { ...data };
@@ -377,6 +390,10 @@ export function createAgents(deps: AgentsDeps) {
     if (method === "GET") {
       if (t.scope !== "admin" && !isReadPath(segments)) return "Reading this Proxmox path needs a token with the admin scope";
     } else {
+      if (segments[0]?.toLowerCase() === "nodes" && segments[2]?.toLowerCase() === "vzdump") {
+        const refusal = vzdumpRefusal(params, t.scope);
+        if (refusal) return refusal;
+      }
       const asked = action ?? "pve.write";
       const real = agentAction(asked, params);
       const { scope } = actionPolicy(real);
@@ -384,10 +401,6 @@ export function createAgents(deps: AgentsDeps) {
         return real === asked
           ? `This needs a token with the ${scope} scope`
           : `Stopping a guest by force (forceStop, or a timeout under 60 seconds) needs a token with the ${scope} scope`;
-      if (segments[0]?.toLowerCase() === "nodes" && segments[2]?.toLowerCase() === "vzdump") {
-        const refusal = vzdumpRefusal(params, t.scope);
-        if (refusal) return refusal;
-      }
     }
     if (t.guests) {
       const targets = guestTargets(method, segments, params);
@@ -423,7 +436,7 @@ export function createAgents(deps: AgentsDeps) {
     const action = agentAction(info.described.action, info.params);
     if (p.approvalId || !needsApproval(p.token.approval, action)) return null;
     const described = await named(c.var.host, { ...info.described, action });
-    return hold(c, p, { action: described.action, host: c.var.host, request, described, paramKeys: Object.keys(info.params) });
+    return hold(c, p, { action: described.action, host: c.var.host, request, described, params: info.params });
   }
 
   /** A GET answer for a token with a guest limit: guests outside it are left out of listings. */

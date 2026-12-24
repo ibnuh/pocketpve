@@ -145,3 +145,13 @@ describe("parseSettings", () => {
     );
   });
 });
+
+describe("a damaged agents.json", () => {
+  const token = { id: "a", name: "bot", hash: "h", scope: "admin", createdAt: 1, hosts: null, guests: null, expiresAt: null, revokedAt: null };
+  const load = (over: object) => normalizeAgentsData({ version: 1, pepper: "p".repeat(43), tokens: [{ ...token, ...over }] }, "agents.json");
+  it("stops the server instead of dropping a limit, an expiry or a revocation", () => {
+    expect(load({}).tokens).toHaveLength(1);
+    for (const over of [{ hosts: "pve1" }, { guests: [105] }, { guests: "105" }, { expiresAt: "2026-01-01" }, { revokedAt: "2026-01-01" }, { revokedAt: true }])
+      expect(() => load(over), JSON.stringify(over)).toThrow(/damaged/);
+  });
+});

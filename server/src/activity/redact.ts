@@ -44,12 +44,15 @@ export const PVE_FIELDS: readonly string[] = [...new Set(Object.values(PVE_ACTIO
 /** Keys whose values are never kept, whatever list a caller passes (defence in depth). */
 const NEVER = /pass|secret|token|code|key|response|cookie|endpoint|auth|sshkeys|ticket|signature/i;
 
-/** One value, made safe: control characters removed, length capped; objects dropped. */
+/** Control characters, and those that are invisible or turn the reading direction around. */
+const UNSEEN = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/** One value, made safe: characters one cannot see removed, length capped; objects dropped. */
 export function capValue(value: unknown, max = MAX_VALUE): FieldValue | undefined {
   if (typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (typeof value !== "string") return undefined;
-  const clean = value.replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  const clean = value.replace(UNSEEN, " ").trim();
   if (!clean) return undefined;
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
