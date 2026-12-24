@@ -105,7 +105,7 @@ export function TempCharts({ node, tf, long }: { node: string; tf: RrdTimeframe;
             />
             {g.series.length > 1 && (
               <p className="num mt-2 text-xs text-fg-3">
-                Peak {g.series.flatMap((s, i) => (g.peaks[i] == null ? [] : [`${s.label} ${deg(g.peaks[i])}`])).join(", ")}
+                Peak {g.series.flatMap((s, i) => (g.peaks[i] == null ? [] : [`${s.label} ${deg(g.peaks[i])}`])).join(" · ")}
               </p>
             )}
           </Card>

@@ -43,7 +43,7 @@ function TaskRowImpl({ task, info, now, ownUser }: TaskRowProps) {
   const user = taskUser(task);
   // Name in the title -> "CT 104" here; no name -> the title already says it.
   const guestLabel = info.guest?.name?.trim() ? info.guestLabel : undefined;
-  const meta = [guestLabel, user !== ownUser && user].filter(Boolean).join(", ");
+  const meta = [guestLabel, user !== ownUser && user].filter(Boolean).join(" · ");
 
   return (
     <ListRow

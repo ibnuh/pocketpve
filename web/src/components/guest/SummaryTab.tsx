@@ -59,7 +59,7 @@ function pressureText(some: unknown, full: unknown): string | undefined {
   const f = pressureValue(full);
   // No stall at all is not worth a row.
   if (!s && !f) return undefined;
-  return `${formatPressure(s)} some, ${formatPressure(f)} full`;
+  return `${formatPressure(s)} some · ${formatPressure(f)} full`;
 }
 
 function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean }) {
@@ -168,9 +168,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
             : !running
               ? "enabled"
               : ifQ.isSuccess
-                ? "enabled, responding"
+                ? "enabled · responding"
                 : ifQ.isError
-                  ? "enabled, not responding"
+                  ? "enabled · not responding"
                   : "enabled",
         },
         !!s.ha?.managed && { label: "HA", value: s.ha.state ?? "managed" },

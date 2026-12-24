@@ -265,7 +265,7 @@ describe("config view", () => {
       { label: "Ballooning", value: "minimum 3 GiB" },
     ]);
     expect(find("Boot and options")).toContainEqual({ label: "Boot order", value: "scsi0, net0", mono: true });
-    expect(find("Boot and options")).toContainEqual({ label: "Guest agent", value: "enabled, fstrim cloned disks" });
+    expect(find("Boot and options")).toContainEqual({ label: "Guest agent", value: "enabled · fstrim cloned disks" });
     expect(find("Boot and options")).toContainEqual({ label: "Serial port 0", value: "socket", mono: true });
     expect(view.disks.map((d) => d.key)).toEqual(["scsi0", "efidisk0", "ide2"]);
     expect(view.nets).toHaveLength(1);
@@ -313,7 +313,7 @@ describe("config view", () => {
     expect(v.cloudInit).toBe(false);
   });
   it("describes startup, boot and agent strings", () => {
-    expect(describeStartup("order=8,up=30")).toBe("order 8, wait 30 s after start");
+    expect(describeStartup("order=8,up=30")).toBe("order 8 · wait 30 s after start");
     expect(describeStartup("order=7")).toBe("order 7");
     expect(describeBoot("order=scsi0")).toBe("scsi0");
     expect(describeBoot("cdn")).toBe("cdn");

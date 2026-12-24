@@ -357,7 +357,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
                 setMessage(undefined);
                 setFieldError(undefined);
               }}
-              options={disks.map((d) => ({ value: d.key, label: `${d.key} on ${d.storage}, ${d.size ? formatBytes(d.bytes) : "size unknown"}` }))}
+              options={disks.map((d) => ({ value: d.key, label: `${d.key} · ${d.storage} · ${d.size ? formatBytes(d.bytes) : "size unknown"}` }))}
               disabled={disabled}
             />
             <div role="radiogroup" aria-label="Add" className="grid grid-cols-4 gap-1.5">

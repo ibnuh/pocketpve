@@ -35,7 +35,7 @@ export const Freshness = memo(function Freshness({ updatedAt, stale, afterMs = 1
   if (label === null) return null;
   return (
     <span className={cx("num", stale ? "text-warn" : "text-fg-3", className)}>
-      {stale ? "stale, " : ""}updated {label}
+      {stale ? "stale · " : ""}updated {label}
     </span>
   );
 });

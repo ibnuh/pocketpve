@@ -110,7 +110,7 @@ export function HostAlertCount({ summary, onFill }: { summary: HostSummary | und
 
 const hostDetail = (h: HostInfo) => {
   try {
-    return [h.node, new URL(h.pve.url).host].filter(Boolean).join(", ");
+    return [h.node, new URL(h.pve.url).host].filter(Boolean).join(" · ");
   } catch {
     return h.node || h.id;
   }
@@ -298,6 +298,7 @@ export function HostScope({ menu }: { menu: boolean }) {
     return (
       <span className="flex max-w-[40%] shrink-0 items-center gap-1">
         <span className="truncate">{current.name}</span>
+        <span aria-hidden>·</span>
       </span>
     );
   const summary = overview?.hosts.find((h) => h.id === current.id);

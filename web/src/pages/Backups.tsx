@@ -304,7 +304,7 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
                       <Meta items={[kind(g), ...(g.last ? [ago(g.last.at), oneCopy && "1 copy", g.last.storage] : ["no backup"])]} />
                     </span>
                     {tested ? <span className={`block truncate ${resultTone(tested)}`}>{resultShort(tested)}</span> : null}
-                    {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(", ")}</span> : null}
+                    {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
                   </span>
                 }
                 chevron
@@ -461,8 +461,7 @@ function Storages({ c }: { c: Coverage }) {
               </div>
               <p className="num mt-1 text-13 leading-snug text-fg-2">
                 {s.allowsBackup ? <Meta items={[`${s.backups} ${s.backups === 1 ? "backup" : "backups"}`, formatBytes(s.bytes)]} /> : `Holds ${s.content.join(", ") || "nothing"}`}
-                <Gap />
-                {disk ? `disk ${disk}` : s.shared ? "shared" : "disk unknown"}
+                {disk ? ` · disk ${disk}` : s.shared ? " · shared" : " · disk unknown"}
                 {s.sameDeviceAs.length ? <><Gap />same disk as {s.sameDeviceAs.join(", ")}</> : null}
               </p>
               {bad.length > 0 && <p tabIndex={-1} className="mt-1 select-text text-13 leading-snug text-err">{bad.map((d) => `${d.devpath.replace(/^\/dev\//, "")}: ${d.problems.join(", ")}`).join("; ")}</p>}

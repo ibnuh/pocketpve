@@ -213,7 +213,7 @@ export function JobSheet({
                 ...(f.storage ? [] : [{ value: "", label: "Pick a storage" }]),
                 ...backupStores.map((s) => ({
                   value: s.storage,
-                  label: `${s.storage}${failing(s.storage) ? ` (disk ${failing(s.storage)} failing)` : ""}`,
+                  label: `${s.storage}${failing(s.storage) ? ` · disk ${failing(s.storage)} failing` : ""}`,
                 })),
               ]}
             />

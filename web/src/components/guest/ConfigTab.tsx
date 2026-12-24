@@ -106,7 +106,7 @@ function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
     n.mtu && `MTU ${n.mtu}`,
     ...n.extra,
   ].filter((x): x is string => !!x);
-  const ip = [n.ip && `IPv4 ${n.ip}${n.gw ? ` via ${n.gw}` : ""}`, n.ip6 && `IPv6 ${n.ip6}${n.gw6 ? ` via ${n.gw6}` : ""}`].filter(Boolean).join(", ");
+  const ip = [n.ip && `IPv4 ${n.ip}${n.gw ? ` via ${n.gw}` : ""}`, n.ip6 && `IPv6 ${n.ip6}${n.gw6 ? ` via ${n.gw6}` : ""}`].filter(Boolean).join(" · ");
   return (
     <DeviceRow
       icon={<Network size={16} aria-hidden />}
@@ -179,7 +179,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
               />
               <ListRow
                 title="Startup order"
-                subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : ", used only when start at boot is on"}`}
+                subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : " · used only when start at boot is on"}`}
                 trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
                 onClick={() => setStartup(true)}
               />

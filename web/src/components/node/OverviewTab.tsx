@@ -142,7 +142,7 @@ function Live({ node }: { node: string }) {
           />
         </div>
         <div className={cx("grid divide-x divide-line", s.ksm?.shared ? "grid-cols-[3fr_2fr]" : "grid-cols-1")}>
-          <Mini label="Load average over 1, 5 and 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} level={loadHigh ? "warn" : "normal"} />
+          <Mini label="Load average 1 · 5 · 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} level={loadHigh ? "warn" : "normal"} />
           {/* Nothing shared (the usual case): not worth a cell. */}
           {!!s.ksm?.shared && <Mini label="KSM shared" value={formatBytes(s.ksm.shared)} />}
         </div>
@@ -445,14 +445,14 @@ function System({ node }: { node: string }) {
               boot && {
                 label: "Boot mode",
                 value: `${boot.mode === "efi" ? "UEFI" : boot.mode === "legacy-bios" ? "Legacy BIOS" : (boot.mode ?? DASH)}${
-                  boot.mode === "efi" ? (boot.secureboot ? ", Secure Boot on" : ", Secure Boot off") : ""
+                  boot.mode === "efi" ? (boot.secureboot ? " · Secure Boot on" : " · Secure Boot off") : ""
                 }`,
               },
               { label: "CPU", value: s.cpuinfo?.model?.replace(/\((R|TM)\)/gi, ""), wrap: true },
               {
                 label: "Topology",
                 value: s.cpuinfo
-                  ? `${s.cpuinfo.sockets ?? "?"} ${s.cpuinfo.sockets === 1 ? "socket" : "sockets"}, ${s.cpuinfo.cores ?? "?"} cores, ${s.cpuinfo.cpus ?? "?"} threads`
+                  ? `${s.cpuinfo.sockets ?? "?"} ${s.cpuinfo.sockets === 1 ? "socket" : "sockets"} · ${s.cpuinfo.cores ?? "?"} cores · ${s.cpuinfo.cpus ?? "?"} threads`
                   : undefined,
               },
             ]}
@@ -507,7 +507,7 @@ function BackupJobs() {
                     )}
                   </dd>
                   <dt className="text-fg-2">Mode</dt>
-                  <dd className="text-right">{[j.mode, j.compress].filter(Boolean).join(", ") || DASH}</dd>
+                  <dd className="text-right">{[j.mode, j.compress].filter(Boolean).join(" · ") || DASH}</dd>
                   {keep && (
                     <>
                       <dt className="text-fg-2">Keeps</dt>

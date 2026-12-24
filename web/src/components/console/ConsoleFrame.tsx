@@ -39,7 +39,7 @@ export function ConsoleSwitchProvider({
 
 export interface ConsoleFrameProps {
   title: ReactNode;
-  /** "CT 9000", "VM 106 serial", "node shell". */
+  /** "CT 9000", "VM 106 · serial", "node shell". */
   detail?: ReactNode;
   state: ConnState;
   /** Where Back goes when there is no history (deep link). */

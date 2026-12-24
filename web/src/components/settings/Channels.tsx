@@ -51,7 +51,7 @@ function statusOf(c: Channel, now: number): { tone: "ok" | "err" | "off" | "warn
   if (!c.enabled) return { tone: "off", text: c.missing.length ? "Not set up" : "Off" };
   const line = lastLine(c.last, now);
   if (c.last && !c.last.ok) return { tone: "err", text: line! };
-  return { tone: "ok", text: line ? `On, ${line[0]!.toLowerCase()}${line.slice(1)}` : "On, nothing sent yet" };
+  return { tone: "ok", text: line ? `On · ${line[0]!.toLowerCase()}${line.slice(1)}` : "On · nothing sent yet" };
 }
 
 /* ------------------------------------------------------------------ secret field */

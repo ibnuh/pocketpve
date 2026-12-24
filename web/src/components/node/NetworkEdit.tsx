@@ -151,7 +151,7 @@ export function ApplyStatus({ node }: { node: string }) {
           <div className="min-w-0 flex-1">
             <div className="text-15 font-semibold">Applying network changes</div>
             <div className="num text-13 text-fg-2">
-              {s.phase === "sending" ? "Sending to the host…" : `Waiting for ${node} to answer again (${elapsed} s of ${APPLY_WAIT_MS / 1000})`}
+              {s.phase === "sending" ? "Sending to the host…" : `Waiting for ${node} to answer again · ${elapsed} s of ${APPLY_WAIT_MS / 1000}`}
             </div>
           </div>
         </div>
@@ -304,7 +304,7 @@ export function IfaceSheet({
       await runTask(`Stage changes to ${iface.iface}`, () => pve.put(pvePath("nodes", node, "network", iface.iface), ifacePutBody(iface, edit)), { rethrow: true });
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError ? [e.message, ...Object.entries(e.errors ?? {}).map(([k, v]) => `${k}: ${v}`)].join("; ") : String(e));
+      setError(e instanceof ApiError ? [e.message, ...Object.entries(e.errors ?? {}).map(([k, v]) => `${k}: ${v}`)].join(" · ") : String(e));
     } finally {
       setBusy(false);
     }

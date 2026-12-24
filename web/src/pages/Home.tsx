@@ -294,7 +294,7 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
             {shown.map((st) => {
               const offline = st.status !== undefined && st.status !== "available";
               const elsewhere = multi && !st.shared && st.node !== node;
-              const kind = [st.plugintype, multi ? (st.shared ? "shared" : st.node) : undefined, offline ? st.status : undefined].filter(Boolean).join(", ");
+              const kind = [st.plugintype, multi ? (st.shared ? "shared" : st.node) : undefined, offline ? st.status : undefined].filter(Boolean).join(" · ");
               return (
                 <StorageRow
                   key={st.id}

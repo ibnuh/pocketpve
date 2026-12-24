@@ -564,7 +564,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     <>
       <ConsoleFrame
         title={title}
-        detail={size && connected ? `${detail}, ${size.cols}×${size.rows}` : detail}
+        detail={size && connected ? `${detail} · ${size.cols}×${size.rows}` : detail}
         state={state.status === "idle" ? "connecting" : state.status}
         backTo={backTo}
         allowSwitch={allowSwitch}

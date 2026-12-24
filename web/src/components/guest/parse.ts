@@ -249,7 +249,7 @@ function mib(v: unknown): string | undefined {
   return `${n} MiB`;
 }
 
-/** "order=8,up=30,down=60" -> "order 8, wait 30 s after start, 60 s shutdown timeout" */
+/** "order=8,up=30,down=60" -> "order 8 · wait 30 s after start · 60 s shutdown timeout" */
 export function describeStartup(v: unknown): string {
   const p = parseProps(v);
   const order = p.props.order ?? p.head;
@@ -257,7 +257,7 @@ export function describeStartup(v: unknown): string {
   if (order && order !== "any") out.push(`order ${order}`);
   if (p.props.up) out.push(`wait ${p.props.up} s after start`);
   if (p.props.down) out.push(`${p.props.down} s shutdown timeout`);
-  return out.join(", ") || String(v);
+  return out.join(" · ") || String(v);
 }
 
 /** "order=scsi0;net0" -> "scsi0, net0"; the legacy "cdn" form is passed through. */
@@ -401,7 +401,7 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
     type === "qemu" && {
       label: "Guest agent",
       value: agentEnabled(agent)
-        ? ["enabled", ...enabledFlags(agent).filter((f) => f !== "enabled" && f !== "1")].join(", ").replaceAll("_", " ")
+        ? ["enabled", ...enabledFlags(agent).filter((f) => f !== "enabled" && f !== "1")].join(" · ").replaceAll("_", " ")
         : "disabled",
     },
     ...keysLike(/^serial\d+$/).map((k) => row(`Serial port ${k.replace("serial", "")}`, take(k), { mono: true })),

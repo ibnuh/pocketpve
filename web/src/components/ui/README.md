@@ -40,7 +40,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `ListRow` | `<ListRow leading={<StatusDot status={g.status}/>} title={name} subtitle="CT 104" trailing={<span className="num">3%</span>} chevron to="/guests/lxc/104" />`; `action={<IconButton/>}` renders a sibling control, `pressProps={useLongPress(fn)}` |
 | `StatusDot` | `<StatusDot status="running" />` or `tone="ok|off|paused|warn|err|accent"` (shape changes with state) |
 | `StatusBadge` | `<StatusBadge status={g.status} />` or `<StatusBadge tone="warn" label="read-only" />`; only exceptions get a pill, `tone="ok"` is a plain glyph and text |
-| `Meta` / `Gap` | `<Meta items={["CT 112", up && `up ${up}`]} />`: short facts on one line, set apart by space; empty items are left out, but `0` is shown, so write `!!flag && "…"` for PVE's 0/1 flags |
+| `Meta` / `Gap` | `<Meta items={["CT 112", up && `up ${up}`]} />`: short facts on one line, with a dot between them; empty items are left out, but `0` is shown, so write `!!flag && "…"` for PVE's 0/1 flags |
 | `Meter` | `<Meter value={0.42} label="Memory" />`; pass a width in `className` (`"w-16 shrink-0"`) or it fills the row; `neutral`, `warnAt`, `critAt`, `size="md"` |
 | `MeterRow` | `<MeterRow label="local-lvm" hint="lvmthin" value={ratio(used,total)} detail={formatBytesPair(used,total)} detailRight="27 GiB free" />` |
 | `Stat` | `<Stat label="CPU" icon={<Cpu size={14}/>} value="14" unit="%" sub="IO wait 0.3%" level={usageLevel(cpu)}><Sparkline .../></Stat>` |
@@ -102,8 +102,8 @@ phone should not download them.
 ## Conventions
 
 **Say less.** Leave out any text the reader can act without. State each fact once per screen,
-and no status that is as it should be ("active", "enabled" next to a green dot). Set facts apart
-with `Meta`, never with `·` or `|`. No all-caps labels, coloured left borders, gradients or
+and no status that is as it should be ("active", "enabled" next to a green dot). Put
+short facts on one line with `Meta`. No all-caps labels, coloured left borders, gradients or
 pulsing dots; colour only for meaning. A button names its action. Tappable rows show a chevron
 or another cue.
 
