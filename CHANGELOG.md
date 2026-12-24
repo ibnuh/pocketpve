@@ -28,10 +28,15 @@ on your network holds the API token and serves an installable app.
   other screen is read from the moment its link is pressed. What still has to load keeps its
   place, so the page does not jump under your thumb. Not done when the browser is asked to
   save data.
-- The "Server unreachable" pill waits 2.5 seconds, so it no longer flashes when a phone wakes up.
+- The connection pill names who is not answering, the host or PocketPVE, and waits 2.5
+  seconds, so it does not flash when a phone wakes up.
 - Favourite guests, starred per device.
-- A host that is switched off does not hold up the others: Home and the sign-in check wait
-  for it once, then keep trying in the background.
+- A host that is switched off does not hold up the app: the hosts are asked as soon as the
+  server starts, and one that did not answer is tried again in the background.
+- Every screen of a host that does not answer says so within seconds, with Wake, Retry and the
+  other hosts. What was already loaded stays on screen, marked as old. Requests to it fail
+  together instead of queueing.
+- Opened without a connection, the app says so and carries on by itself once there is one.
 - Wake-on-LAN for a powered-off host, sent locally or through an SSH relay on the host's
   LAN, offered on Home, in the host switcher and in Settings.
 
@@ -42,10 +47,14 @@ on your network holds the API token and serves an installable app.
   of its page: tap to copy.
 - Start, shut down, reboot and stop, with a confirmation that names the guest and node for
   anything that can lose data, and a task pill that follows each action. The lists show the new
-  state as soon as the task ends.
+  state as soon as the task ends. An action Proxmox received but did not answer is not called
+  failed: the app says it may still run and links to Tasks.
+- A stopped guest says why on its Summary, with a link to the task. A guest on an offline
+  cluster node says so and offers no power controls.
 - Guest detail: summary with addresses, graphs, configuration, snapshots, backups,
   firewall and tasks; notes rendered as Markdown.
-- New container and New VM wizards, cloning, and deleting guests.
+- New container and New VM wizards, cloning, and deleting guests. The wizards keep what you
+  set while you fetch a template or an ISO image, and sizes and counts can be typed.
 - Editing start at boot, tags, notes, CPU, memory and disk size.
 - Moving a disk or container volume to another storage, with progress for VM disks, and
   deleting unused disks.

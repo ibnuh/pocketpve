@@ -75,7 +75,7 @@ guest; reuse it on the guest screen), `components/WakeHostButton.tsx`
 (`<WakeHostButton hostId="home" />` sends a Wake-on-LAN packet to any host and shows
 sent / waiting / online, renders nothing without `features.wol`; props `label`, `size`,
 `variant`, `full`, `progress={false}`; progress is shared per host in `lib/wake.ts`, and
-`useHostOnline(id)` says whether PVE answers; `<HostDownCard hostId>` is the Home card), `lib/hooks.ts` (`useNow`, `useOnline`, `useLongPress`).
+`useHostOnline(id)` says whether PVE answers; `components/HostDown.tsx` has what a screen shows when it does not), `lib/hooks.ts` (`useNow`, `useOnline`, `useLongPress`).
 
 ## Desktop (`desk:`, >= 1200 px)
 
@@ -145,7 +145,9 @@ or other tappable row, or to titles, labels, hints and plain metrics.
 
 **Render states.** `!data && isError` -> `ErrorState` with retry; `!data` -> `Skeleton`;
 empty list -> `EmptyState`; otherwise render the data even when the last poll failed (the
-shell shows the "Server unreachable" pill with the data age). Every number goes through
+shell shows a pill that names who does not answer, with the data age). A host that gives no
+answer at all is handled once for every screen, by `HostScreen` in the shell. Errors from a
+request go through `explainError()` (`lib/api.ts`). Every number goes through
 `lib/format.ts`, which renders a dash for missing values.
 
 **Run a mutation and track its task.** Never call `pve.post` bare:
@@ -190,7 +192,10 @@ drives it with touch events. `overscroll-behavior-y: none` on `html` stays: it s
 browser's own pull-to-refresh and iOS bounce from doubling up with this one.
 
 **Sheets.** Forms and messages go straight into a `BottomSheet` (its body already has
-the gutter; wrap fields in `space-y-4`). Action menus are a `BottomSheet` of `SheetAction`
-rows; open the `ConfirmSheet` after closing the menu (see `GuestActionSheet`). Use
-`pad="none"` only when something in the sheet must touch both edges, and then give every
-other block `px-gutter` (see `RuleSheet`, `VolumeSheet`).
+the gutter; wrap fields in `space-y-4`). Back, the scrim, a drag and Escape close the top
+sheet (`lib/sheets.ts`; no history entries). A sheet with a `footer` asks before they discard
+typed or changed fields; mark a field that holds nothing to lose with `data-no-draft` (search
+fields are skipped already). X, Cancel and a save close at once. Action menus are a
+`BottomSheet` of `SheetAction` rows; open the `ConfirmSheet` after closing the menu (see
+`GuestActionSheet`). Use `pad="none"` only when something in the sheet must touch both edges,
+and then give every other block `px-gutter` (see `RuleSheet`, `VolumeSheet`).

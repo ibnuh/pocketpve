@@ -25,10 +25,13 @@ were not all exercised with a least-privilege token.
   be running; every host one tap away on Home, in section headers and in the sidebar; `?host=<id>` links.
 - **Switching without a blink**: a host opens on the numbers it last showed (kept in memory for
   ten minutes, gone on sign-out and app lock) and refreshes right away. The Home of the other
-  hosts is loaded ahead in the background; a host that is down is not, and never looks up.
+  hosts is loaded ahead in the background; a host that is down is not.
 - **Screens open filled in**: Guests, Storage, Tasks and Node are read in the background, any
   other screen from the press on its link; a guest opens on the usage the list already knows.
   Placeholders appear only after a tenth of a second and are as high as what replaces them.
+- **When a host does not answer**, every screen of that host says so, with Wake (if set up),
+  Retry and one tap to another host. Data already loaded stays on screen, marked as old. When
+  PocketPVE itself cannot be reached, the app says that and keeps trying while it is in view.
 - **Favourite guests**, starred per device and shown first.
 - **Wake-on-LAN**: "Wake host" on a host that does not answer, sent from the PocketPVE
   machine or through an always-on relay on the host's LAN over SSH; the app waits up to 3
@@ -42,17 +45,22 @@ were not all exercised with a least-privilege token.
   a cluster.
 - **Power**: start from the list or the guest; shut down, reboot, stop, with a confirmation sheet that names the guest
   and the node for anything that can lose data, and a task pill that follows the action to
-  its result.
+  its result. If Proxmox received a request but did not answer, the app says it may still run
+  and points to Tasks.
 - **Guest detail**: the main address on top (tap to copy), summary with addresses (guest
   agent or container interfaces), live
   usage, graphs (hour to year), configuration, snapshots, backups, firewall and the
-  guest's tasks.
+  guest's tasks. A stopped guest says why (a failed start, or the last shutdown or stop) with a
+  link to the task.
 - **Notes** rendered as Markdown, as in Proxmox.
 - **Protected guests** (`PROTECTED_VMIDS`): the server refuses power actions,
   configuration changes, deletion, rollback, restore over them and migration; the app
   disables those actions and says why.
 
 ## Creating and changing guests
+
+Sizes and counts can be typed as well as stepped. What you set in the new guest forms is kept
+(in memory, until Create, sign-out or app lock) while you look elsewhere.
 
 | Feature | Needs |
 |---|---|
@@ -267,6 +275,8 @@ Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
 - Installs to the home screen on iOS and Android (Settings has an Install app section).
 - Light and dark, nine colour themes, accent colours and a text size, per device.
 - Pull to refresh on every screen except the console.
+- Back closes the open sheet. A form with something typed or changed in it asks before Back, a
+  drag or a tap beside it discards that.
 - Built for a phone at 360 px and up, with 44 px touch targets.
 - On a desktop (1200 px and wider): a labelled sidebar, a sortable guest table, two-column
   detail screens and dialogs instead of sheets. "/" jumps to the search field, and the
