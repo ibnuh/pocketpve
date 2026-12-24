@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HostSummary } from "../../lib/overview.ts";
+import type { HostSummary } from "./overview.ts";
 import { nextAlertCounts, parseAlertCounts } from "./alert-memory.ts";
 
 const host = (id: string, open?: number) => ({ id, ...(open === undefined ? {} : { alerts: { open, critical: 0, items: [] } }) }) as unknown as HostSummary;

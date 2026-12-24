@@ -10,7 +10,7 @@ import { POLL_MS, SLOW_POLL_MS, useSession } from "../lib/queries.ts";
 import { switchHost } from "../lib/switch-host.ts";
 import { warmHost } from "../lib/warm-host.ts";
 import { useHostOnline, useWake } from "../lib/wake.ts";
-import { readAlertCounts, writeAlertCounts } from "./home/alert-memory.ts";
+import { readAlertCounts, writeAlertCounts } from "../lib/alert-memory.ts";
 import { BottomSheet, SheetAction } from "./ui/BottomSheet.tsx";
 import { Card } from "./ui/Card.tsx";
 import { ListRow } from "./ui/ListRow.tsx";
