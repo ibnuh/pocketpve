@@ -21,6 +21,7 @@ import type {
 import { isGuest, isStorage } from "./pve-types.ts";
 import { formatUptime, shortPveVersion } from "./format.ts";
 import { withPowerTasks } from "./power-state.ts";
+import { settleLock } from "./lock-pending.ts";
 import { clearTrackedTasks } from "./tasks.ts";
 
 /** Live data cadence. React Query pauses interval refetching while the tab is hidden
@@ -125,6 +126,8 @@ export const ME_TIMEOUT_MS = 8000;
 async function fetchMe({ signal, client }: QueryFunctionContext): Promise<Me> {
   let me: Me;
   try {
+    // A lock the server has not heard of yet comes first, or it would answer "unlocked".
+    await settleLock();
     me = await app.get<Me>("auth/me", signal, { timeoutMs: ME_TIMEOUT_MS });
   } catch (error) {
     // First load failed: a stalled early request must not be what Retry waits for.

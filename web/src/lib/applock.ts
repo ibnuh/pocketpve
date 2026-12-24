@@ -14,6 +14,7 @@ import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/brow
 import { useEffect } from "react";
 import { app, setLockedHandler } from "./api.ts";
 import { loadWebAuthn, passkeysSupported } from "./auth.ts";
+import { sendLock } from "./lock-pending.ts";
 import type { LockState, LockedMe, Me } from "./pve-types.ts";
 import { qk, queryClient } from "./queries.ts";
 import { forgetHosts } from "./host-memory.ts";
@@ -66,10 +67,11 @@ export function showLocked(opts?: { refetch?: boolean }): void {
 setLockedHandler(() => showLocked());
 
 /** "Lock now". `me` is asked only after the server has locked: an earlier answer would
- *  still say unlocked and take the lock screen away again. */
+ *  still say unlocked and take the lock screen away again. A server that cannot be reached
+ *  hears of it before it is asked again (lib/lock-pending.ts). */
 export async function lockNow(): Promise<void> {
   showLocked({ refetch: false });
-  await app.post("lock/lock").catch(() => {});
+  await sendLock().catch(() => {});
   await queryClient.invalidateQueries({ queryKey: qk.me });
 }
 

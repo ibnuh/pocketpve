@@ -3,8 +3,8 @@ import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { readNow } from "../lib/ahead.ts";
 import type { PageReads, Reads } from "../lib/ahead.ts";
-import { alertSettingsQuery, devicePushQuery } from "../lib/alerts.ts";
-import { app } from "../lib/api.ts";
+import { alertSettingsQuery, devicePushQuery, forgetPush } from "../lib/alerts.ts";
+import { ApiError, app, errorMessage } from "../lib/api.ts";
 import { channelsQuery } from "../lib/channels.ts";
 import { clearSession, useSession } from "../lib/queries.ts";
 import { promptInstall, useInstallState } from "../lib/install.ts";
@@ -189,9 +189,16 @@ export default function Settings() {
     setSigningOut(true);
     try {
       await app.post("auth/logout");
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        // The session is still there: a login screen would only look like being signed out.
+        setSigningOut(false);
+        toast("Could not sign out", { tone: "error", detail: errorMessage(e) });
+        return;
+      }
       /* the cookie may already be gone; show the login screen either way */
     }
+    void forgetPush().catch(() => {});
     clearSession();
   };
 

@@ -111,3 +111,18 @@ describe("service worker navigation", () => {
     expect(nav.body()).toBe(page("old"));
   });
 });
+
+describe("push links", () => {
+  it("never leave the app", async () => {
+    const shown: string[] = [];
+    const self = {
+      location: { href: "https://app.test/sw.js", origin: "https://app.test" },
+      addEventListener: (type: string, fn: Listener) => (listeners[type] = fn),
+      registration: { showNotification: async (_: string, o: { data: { url: string } }) => void shown.push(o.data.url) },
+    };
+    new Function("self", "caches", "fetch", source)(self, {}, () => {});
+    for (const url of ["/guests/qemu/1?host=a", "//evil.test", "/\\evil.test", "/\t/evil.test", "/x/..//evil.test", 7])
+      listeners.push!({ data: { json: () => ({ title: "x", url }) }, waitUntil: () => {} });
+    expect(shown).toEqual(["/guests/qemu/1?host=a", "/alerts", "/alerts", "/alerts", "/alerts", "/alerts"]);
+  });
+});

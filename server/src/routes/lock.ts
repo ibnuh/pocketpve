@@ -35,7 +35,7 @@ export function lockRoutes(kit: AuthKit) {
   };
 
   app.use(async (c, next) => {
-    const session = currentSession(c, config.sessionKey, config.trustedProxies);
+    const session = currentSession(c, kit);
     if (!session) return fail(c, 401, "unauthenticated");
     c.set("session", session);
     await next();
@@ -129,7 +129,7 @@ export function lockRoutes(kit: AuthKit) {
     const next: Session = { ...session, sid: session.sid ?? newSid() };
     if (minutes) next.lock = minutes;
     else delete next.lock;
-    if (minutes) lock.start(next.sid!);
+    lock.start(next.sid!, minutes);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
     c.header("Set-Cookie", sessionCookie(signClaims(config.sessionKey, claimsOf(next)), secure), { append: true });
     keepLock(c, config.sessionKey, next.lock, secure);

@@ -6,6 +6,7 @@
 import { ArrowLeft, KeyRound, Lock, LockKeyhole, LogIn, LogOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { forgetPush } from "../lib/alerts.ts";
 import { ApiError, app } from "../lib/api.ts";
 import { canUsePasskey, unlockWithPasskey, unlockWithPassword } from "../lib/applock.ts";
 import { loadWebAuthn, passkeyError, startOidc, takeOidcError } from "../lib/auth.ts";
@@ -78,6 +79,7 @@ export function LockScreen({ me }: { me: LockedMe }) {
   const signOut = async () => {
     setBusy("out");
     await app.post("auth/logout").catch(() => {});
+    void forgetPush().catch(() => {});
     clearSession();
   };
 
