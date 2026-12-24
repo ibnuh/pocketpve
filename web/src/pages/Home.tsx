@@ -36,7 +36,8 @@ import { describeTask } from "../lib/tasks.ts";
 import { HostBar } from "../components/HostSwitcher.tsx";
 import { HostCards, NeedsAttention } from "../components/home/AllHosts.tsx";
 import { AllFavourites, HostFavourites } from "../components/home/Favourites.tsx";
-import { HostDownCard } from "../components/WakeHostButton.tsx";
+import { HostDown } from "../components/HostDown.tsx";
+import { useHostDown } from "../lib/host-down.ts";
 import { FullHint } from "../components/storage/FullHint.tsx";
 import { BackupsHomeRow } from "../components/backup/BackupsHomeRow.tsx";
 import { findForecast, forecastLevel, useStorageForecasts } from "../lib/forecast.ts";
@@ -515,6 +516,7 @@ function HostHome({ several }: { several: boolean }) {
   const hostId = host?.id;
   const hostName = host?.name;
   const s = status.data;
+  const down = useHostDown();
   return (
     <Page
       wide
@@ -523,7 +525,7 @@ function HostHome({ several }: { several: boolean }) {
       quickSearch
       title={
         <span className="flex min-w-0 items-center gap-2">
-          <StatusDot tone={s ? "ok" : status.isError ? "err" : "off"} status={s ? "online" : "unknown"} />
+          <StatusDot tone={down || status.isError ? "err" : s ? "ok" : "off"} status={down ? "offline" : s ? "online" : "unknown"} />
           <span className="truncate">{hostName ?? "PocketPVE"}</span>
         </span>
       }
@@ -533,6 +535,8 @@ function HostHome({ several }: { several: boolean }) {
             {node && node !== hostName ? <>{node}<Gap /></> : null}
             <span className={several ? "max-desk:hidden" : undefined}>PVE {s.version}<Gap /></span>up {s.uptime}
           </span>
+        ) : down ? (
+          "Not answering"
         ) : (
           "Connecting…"
         )
@@ -540,23 +544,28 @@ function HostHome({ several }: { several: boolean }) {
       actions={<PageActions />}
       toolbar={several ? <HostBar /> : undefined}
     >
-      {hostId && <HostDownCard hostId={hostId} />}
-      <HostFavourites />
-      <div className="wide:grid wide:grid-cols-2 wide:items-start wide:gap-x-6">
-        <div>
-          <Section>
-            <NodeHealth node={node} />
-          </Section>
-          <NodesSection />
-          <StorageSection node={node} />
-          <BackupsHomeRow hostId={hostId} />
-        </div>
-        <div>
-          <GuestCountTiles />
-          <TopConsumers />
-          <TaskSection />
-        </div>
-      </div>
+      {down && <HostDown host={down.host} compact={down.cached} />}
+      {/* With nothing to show, the block above is the whole screen. */}
+      {(!down || down.cached) && (
+        <>
+          <HostFavourites />
+          <div className="wide:grid wide:grid-cols-2 wide:items-start wide:gap-x-6">
+            <div>
+              <Section>
+                <NodeHealth node={node} />
+              </Section>
+              <NodesSection />
+              <StorageSection node={node} />
+              <BackupsHomeRow hostId={hostId} />
+            </div>
+            <div>
+              <GuestCountTiles />
+              <TopConsumers />
+              <TaskSection />
+            </div>
+          </div>
+        </>
+      )}
     </Page>
   );
 }

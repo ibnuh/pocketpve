@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, Lock, SearchX, Server, ShieldCheck } from "lucide-react";
+import { Copy, Ellipsis, Lock, PowerOff, SearchX, Server, ShieldCheck } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { FavouriteButton } from "../components/FavouriteStar.tsx";
@@ -25,7 +25,7 @@ import type { GuestRef } from "../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning, parseTags } from "../lib/guests.ts";
 import { isGuest } from "../lib/pve-types.ts";
 import type { ClusterResource, GuestResource, GuestType } from "../lib/pve-types.ts";
-import { mutationBlock, qk, queryClient, useGuest, useGuests, useSession } from "../lib/queries.ts";
+import { mutationBlock, qk, queryClient, useGuest, useGuests, useNodeOffline, useSession } from "../lib/queries.ts";
 import type { RrdTimeframe } from "../lib/queries.ts";
 import { Button, Card, EmptyState, ErrorState, Gap, IconButton, Page, Skeleton, SkeletonRows, StatusBadge, StatusDot, Tabs, TagList } from "../components/ui/index.ts";
 import { useTagStyle } from "../lib/tag-colors.ts";
@@ -166,8 +166,9 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
     window.scrollTo({ top: 0 });
   };
 
-  const status = useGuestStatus(gref).data;
-  const snapshots = useGuestSnapshots(gref).data;
+  const offline = useNodeOffline(g.node);
+  const status = useGuestStatus(offline ? undefined : gref).data;
+  const snapshots = useGuestSnapshots(offline ? undefined : gref).data;
   const snapCount = snapshots?.filter((s) => s.name !== "current").length;
   const kind = GUEST_KIND[g.type];
   const isProtected = !!me?.protectedVmids.includes(g.vmid);
@@ -201,7 +202,9 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
         </span>
       }
       actions={
-        g.template ? (
+        offline ? (
+          !g.template && <FavouriteButton guest={g} />
+        ) : g.template ? (
           <Button size="sm" variant="secondary" className="mr-2" icon={<Copy size={16} aria-hidden />} disabled={!!mutationBlock(me, undefined, "clone-source")} onClick={() => setCloning(true)}>
             Clone
           </Button>
@@ -213,7 +216,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
         )
       }
       toolbar={
-        <Tabs
+        !offline && <Tabs
           label="Guest sections"
           items={TABS.map((t) => (t.value === "snapshots" && snapCount ? { ...t, count: snapCount } : t))}
           value={tab}
@@ -223,15 +226,19 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
       }
     >
       <MetadataBar g={g} gref={gref} />
-      <div role="tabpanel" aria-label={TABS.find((t) => t.value === tab)?.label}>
-        {tab === "summary" && <SummaryTab {...tabProps} />}
-        {tab === "metrics" && <MetricsTab {...tabProps} timeframe={timeframe} onTimeframe={(t) => setParam("tf", t, "hour")} />}
-        {tab === "config" && <ConfigTab {...tabProps} />}
-        {tab === "firewall" && <FirewallTab {...tabProps} />}
-        {tab === "snapshots" && <SnapshotsTab {...tabProps} />}
-        {tab === "backups" && <BackupsTab {...tabProps} />}
-        {tab === "tasks" && <TasksTab {...tabProps} />}
-      </div>
+      {offline ? (
+        <EmptyState icon={<PowerOff size={22} aria-hidden />} title={`${g.node} is offline`} description="This guest cannot be read or controlled until the node is back." />
+      ) : (
+        <div role="tabpanel" aria-label={TABS.find((t) => t.value === tab)?.label}>
+          {tab === "summary" && <SummaryTab {...tabProps} />}
+          {tab === "metrics" && <MetricsTab {...tabProps} timeframe={timeframe} onTimeframe={(t) => setParam("tf", t, "hour")} />}
+          {tab === "config" && <ConfigTab {...tabProps} />}
+          {tab === "firewall" && <FirewallTab {...tabProps} />}
+          {tab === "snapshots" && <SnapshotsTab {...tabProps} />}
+          {tab === "backups" && <BackupsTab {...tabProps} />}
+          {tab === "tasks" && <TasksTab {...tabProps} />}
+        </div>
+      )}
       {/* Room to scroll the last rows clear of the task pill that floats above the nav. */}
       <div className="h-14" aria-hidden />
       <GuestActionSheet guest={sheet ? g : undefined} onClose={() => setSheet(false)} hideDetails />

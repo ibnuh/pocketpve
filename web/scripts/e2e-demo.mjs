@@ -399,6 +399,20 @@ await step("e5 a stopped guest says why, and the line leads to the task", async 
 await step("e6 Settings says where hosts are added", async () => {
   await go("/settings?section=connection");
   await page.getByText(/Hosts are added on the server/).waitFor();
+
+// Trouble: a host that gives no answer (the demo's "offsite" is switched off).
+await step("8 a screen of a switched-off host says so and leads away from it", async () => {
+  await go("/guests");
+  const menu = () => page.getByRole("button", { name: /^Host .*Switch host$/ }).click();
+  await menu();
+  await dialog().getByRole("button", { name: /^offsite/ }).click();
+  const block = page.getByTestId("host-down");
+  await block.getByText("offsite is not answering").waitFor({ timeout: 5000 });
+  await block.getByRole("button", { name: "Send wake packet to offsite" }).waitFor();
+  await block.getByRole("button", { name: "Retry" }).waitFor();
+  await shot("8-host-down");
+  await page.getByRole("main").getByRole("button", { name: "home" }).click();
+  await page.getByRole("link", { name: /jellyfin/ }).first().waitFor({ timeout: 5000 });
 });
 
 // A deep link opened fresh, at the other mount point.

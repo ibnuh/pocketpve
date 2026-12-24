@@ -6,8 +6,12 @@ export class ApiError extends Error {
   errors: Record<string, string> | undefined;
   /** What the server wants first, e.g. "verify" (a fresh password or passkey check). */
   need: string | undefined;
+  /** Proxmox gave no answer: "unreachable" when nothing was sent to it, "no-answer" after that. */
+  code: string | undefined;
   /** The request ran out of time (status 0). */
   timedOut = false;
+  /** Set on a write that got no answer: it may have been carried out all the same. */
+  mayHaveRun?: boolean;
   constructor(status: number, message: string, errors?: Record<string, string>, need?: string) {
     super(message);
     this.name = "ApiError";
@@ -156,14 +160,16 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   }
 
   if (!res.ok) {
-    const obj = data && typeof data === "object" ? (data as { message?: unknown; errors?: unknown; need?: unknown }) : {};
+    const obj = data && typeof data === "object" ? (data as { message?: unknown; errors?: unknown; need?: unknown; code?: unknown }) : {};
     const message =
       typeof obj.message === "string" && obj.message ? obj.message : res.statusText || `Request failed (${res.status})`;
     const errors =
       obj.errors && typeof obj.errors === "object" ? (obj.errors as Record<string, string>) : undefined;
     if (res.status === 401 && !opts.noAuthRedirect) onUnauthorized();
     if (res.status === 423 && !opts.noAuthRedirect) onLocked();
-    throw new ApiError(res.status, message.trim(), errors, typeof obj.need === "string" ? obj.need : undefined);
+    const error = new ApiError(res.status, message.trim(), errors, typeof obj.need === "string" ? obj.need : undefined);
+    if (typeof obj.code === "string") error.code = obj.code;
+    throw error;
   }
   opts.onHeaders?.(res.headers);
   return data as T;
@@ -230,11 +236,57 @@ export const app = {
     request<T>("POST", `/api/${path}`, { body: body ?? {}, ...opts }),
 };
 
+export interface Explained {
+  /** A sentence for people. */
+  text: string;
+  /** What a technician would look up: a socket or HTTP code, the refused path. */
+  code?: string;
+  /** Who gave no answer: our server, or Proxmox behind it. Unset for a refusal. */
+  silent?: "server" | "proxmox";
+}
+
+const PRIVILEGE = "[A-Za-z]+\\.[A-Za-z.]+";
+const PERMISSION = new RegExp(`^Permission check failed \\((/[^,]*), (${PRIVILEGE}(?:\\s*[|,]\\s*${PRIVILEGE})*)\\)$`);
+
+const connectText = (code: string) => {
+  if (/REFUSED/i.test(code)) return "Proxmox refused the connection.";
+  if (/TIMEOUT|TIMEDOUT/i.test(code)) return "No answer from Proxmox.";
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME/i.test(code)) return "Proxmox's certificate was not accepted.";
+  return "Cannot connect to Proxmox.";
+};
+
+export const MAY_STILL_RUN = "It may still run. Check Tasks before trying again.";
+
+/** Whether a write that failed this way may have been carried out: it left, and no answer
+ *  came back. The server says so for Proxmox; here it is also our own connection. */
+export function noAnswer(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return false;
+  if (e.code) return e.code === "no-answer";
+  // Offline, nothing left the phone.
+  if (e.status === 0) return globalThis.navigator?.onLine !== false;
+  // A gateway in front of PocketPVE; our own "Proxmox ..." answers are refusals.
+  return (e.status === 502 || e.status === 504) && !e.message.startsWith("Proxmox");
+}
+
+export function explainError(e: unknown): Explained {
+  if (!(e instanceof ApiError)) return { text: e instanceof Error ? e.message : "Something went wrong" };
+  if (e.mayHaveRun) return { text: `No answer. ${MAY_STILL_RUN}` };
+  const { message, status } = e;
+  let m = /^Proxmox is unreachable \((.*)\)$/.exec(message);
+  if (m) return { text: connectText(m[1]!), code: m[1], silent: "proxmox" };
+  if (message === "Proxmox did not answer in time") return { text: `${message}.`, silent: "proxmox" };
+  m = /^Proxmox rejected the API token: (.*)$/.exec(message);
+  if (m) return { text: "Proxmox rejected the API token. Check the token in the server settings.", code: m[1] };
+  m = status === 403 ? PERMISSION.exec(message) : null;
+  if (m) return { text: `The API token needs ${m[2]!.replace(/\s*\|\s*/g, " or ").replace(/\s*,\s*/g, " and ")}.`, code: m[1] };
+  // pveproxy's own codes for a cluster node it could not pass the request on to.
+  if (status === 595 || status === 596) return { text: "The node did not answer.", code: `${status} ${message}` };
+  const detail = e.errors ? Object.entries(e.errors).map(([k, v]) => `${k}: ${String(v).trim()}`) : [];
+  return { text: detail.length ? `${message} (${detail.join("; ")})` : message, ...(e.unreachable ? { silent: "server" as const } : {}) };
+}
+
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) {
-    const detail = e.errors ? Object.entries(e.errors).map(([k, v]) => `${k}: ${String(v).trim()}`) : [];
-    return detail.length ? `${e.message} (${detail.join("; ")})` : e.message;
-  }
+  if (e instanceof ApiError) return explainError(e).text;
   if (e instanceof Error) return e.message;
   return "Something went wrong";
 }

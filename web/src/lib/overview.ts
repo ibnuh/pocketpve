@@ -62,6 +62,8 @@ export interface HostDown {
   name: string;
   ok: false;
   error: string;
+  /** Proxmox gave no answer at all, as opposed to refusing. */
+  noAnswer?: boolean;
   /** Wake-on-LAN is configured (absent from servers without it). */
   wol?: boolean;
   alerts: HostAlerts;

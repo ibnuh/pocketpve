@@ -8,7 +8,7 @@ import type { WakeResult } from "../wol.ts";
 /** Whether PVE answers at all: any HTTP answer counts, only a network failure or timeout does not. */
 export async function pveOnline(host: Host, timeoutMs = 4000): Promise<boolean> {
   try {
-    await host.pve.request("GET", "version", { timeoutMs });
+    await host.pve.request("GET", "version", { timeoutMs, probe: true });
     return true;
   } catch (e) {
     return e instanceof PveError && e.status !== 502 && e.status !== 504;

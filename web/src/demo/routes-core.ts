@@ -67,7 +67,7 @@ function overview(c: Ctx) {
     generatedAt: now,
     hosts: c.state.hosts.map((h) => {
       const alerts = hostAlerts(c.state, h.id, now);
-      if (!h.online) return { id: h.id, name: h.name, ok: false as const, error: `connect EHOSTUNREACH ${new URL(h.url).hostname}:8006`, wol: h.wol, alerts };
+      if (!h.online) return { id: h.id, name: h.name, ok: false as const, error: `connect EHOSTUNREACH ${new URL(h.url).hostname}:8006`, noAnswer: true, wol: h.wol, alerts };
       const n = h.nodes[0]!;
       const nn = nodeNow(h, n, now);
       const guests = h.guests.filter((g) => !g.config.template);

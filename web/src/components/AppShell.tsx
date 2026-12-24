@@ -1,6 +1,7 @@
-import { Fragment, Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { Outlet, ScrollRestoration, useBlocker, useLocation, useNavigation } from "react-router";
+import { ApiError } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
 import { useHostId } from "../lib/host.ts";
 import { useMe } from "../lib/queries.ts";
@@ -21,6 +22,7 @@ import {
 } from "../lib/quick-open.ts";
 import { toast } from "../lib/toast.ts";
 import { BottomNav, SidebarFrame } from "./BottomNav.tsx";
+import { HostScreen, StartOnAnsweringHost } from "./HostDown.tsx";
 import { useAllHostsView } from "./HostSwitcher.tsx";
 import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
@@ -178,6 +180,41 @@ function KeyboardShortcuts() {
   );
 }
 
+const TRY_AGAIN_MS = 3000;
+
+/** The screen for an app that could not start. While the server cannot be reached it tries
+ *  again by itself, every few seconds in view and at once when the network is back. */
+function CannotStart({ error, retry }: { error: unknown; retry: (opts: { cancelRefetch: boolean }) => Promise<unknown> }) {
+  const [tapped, setTapped] = useState(false);
+  // A refusal (wrong address, say) would only be refused again.
+  const again = error instanceof ApiError && error.unreachable;
+  useEffect(() => {
+    if (!again) return;
+    const tick = () => document.visibilityState === "visible" && void retry({ cancelRefetch: false });
+    // What is in flight was sent before the network came back: start over.
+    const online = () => void retry({ cancelRefetch: true });
+    const timer = setInterval(tick, TRY_AGAIN_MS);
+    window.addEventListener("online", online);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", online);
+    };
+  }, [again, retry]);
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center">
+      <ErrorState
+        error={error}
+        onRetry={() => {
+          setTapped(true);
+          void retry({ cancelRefetch: true }).finally(() => setTapped(false));
+        }}
+        retrying={tapped}
+      />
+      {again && <p className="-mt-6 text-xs text-fg-3">Trying again…</p>}
+    </div>
+  );
+}
+
 /** Root layout: auth gate, app lock, page outlet, bottom nav, floating dock. */
 export function AppShell() {
   const me = useMe();
@@ -187,14 +224,10 @@ export function AppShell() {
   const desk = useDesk();
   const allHosts = useAllHostsView();
 
-  if (me.isPending) return <Splash />;
-  if (!me.data) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center">
-        <ErrorState error={me.error} onRetry={() => void me.refetch()} retrying={me.isFetching} />
-      </div>
-    );
-  }
+  // A query without data forgets its error each time it asks again; the screen must not.
+  const lastError = useRef<unknown>(null);
+  if (me.error) lastError.current = me.error;
+  if (!me.data) return lastError.current ? <CannotStart error={lastError.current} retry={me.refetch} /> : <Splash />;
   if (!me.data.authenticated)
     return (
       <Suspense fallback={<Splash />}>
@@ -218,6 +251,7 @@ export function AppShell() {
       <SheetBack />
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
+      {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <StartOnAnsweringHost />}
       {DemoStrip && !fullscreen && (
         <Suspense fallback={null}>
           <DemoStrip />
@@ -230,7 +264,9 @@ export function AppShell() {
         )}
       >
         <Fragment key={allHosts || HOSTLESS.has(pathname) ? "all" : `host:${hostKey}`}>
-          <Outlet />
+          <HostScreen>
+            <Outlet />
+          </HostScreen>
         </Fragment>
       </div>
       {!fullscreen && !desk && <BottomNav />}

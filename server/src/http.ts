@@ -163,6 +163,7 @@ export function failFrom(c: Ctx, e: unknown) {
   // A 401 here means PVE rejected our API token. Passing it on would look like an expired
   // PocketPVE session to the browser, so it is reported as a gateway problem instead.
   if (e.status === 401) return fail(c, 502, `Proxmox rejected the API token: ${e.message}`);
+  if (e.code) return c.json({ message: e.message, code: e.code }, e.status as ContentfulStatusCode);
   return fail(c, e.status, e.message, e.errors);
 }
 

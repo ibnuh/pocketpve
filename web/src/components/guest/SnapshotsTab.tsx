@@ -28,6 +28,7 @@ function CreateSheet({
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const [serverError, setServerError] = useState<string | undefined>();
+  const [failed, setFailed] = useState<string | undefined>();
   useEffect(() => {
     if (open) {
       setName(defaultSnapshotName());
@@ -36,6 +37,7 @@ function CreateSheet({
       setBusy(false);
       setTouched(false);
       setServerError(undefined);
+      setFailed(undefined);
     }
   }, [open]);
 
@@ -48,6 +50,7 @@ function CreateSheet({
     if (invalid || block || busy) return;
     setBusy(true);
     setServerError(undefined);
+    setFailed(undefined);
     try {
       await runTask(
         `Snapshot ${guestName(g)}`,
@@ -61,7 +64,9 @@ function CreateSheet({
       );
       onClose();
     } catch (e) {
-      setServerError((e instanceof ApiError && e.errors?.snapname?.trim()) || errorMessage(e));
+      const refused = e instanceof ApiError ? e.errors?.snapname?.trim() : undefined;
+      if (refused) setServerError(refused);
+      else setFailed(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -75,13 +80,16 @@ function CreateSheet({
       title="Take snapshot"
       subtitle={<Meta items={[guestName(g), `${kind.short} ${g.vmid}`]} />}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button variant="primary" full loading={busy} disabled={!!block || (touched && !!invalid)} onClick={() => void submit()}>
-            Take snapshot
-          </Button>
+        <div className="space-y-3">
+          {failed && <Notice tone="warn" copyable>{failed}</Notice>}
+          <div className="flex gap-3">
+            <Button full onClick={onClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="primary" full loading={busy} disabled={!!block || (touched && !!invalid)} onClick={() => void submit()}>
+              Take snapshot
+            </Button>
+          </div>
         </div>
       }
     >

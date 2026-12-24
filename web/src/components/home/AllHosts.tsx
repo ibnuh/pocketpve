@@ -72,7 +72,7 @@ const needsTint = (h: HostCardView) => !h.ok || (h.alerts?.critical ?? 0) > 0;
 /** Splits raw backend connection errors into a plain headline and the technical detail below. */
 function describeHostError(error: string): { headline: string; detail?: string } {
   const raw = error.trim();
-  if (!raw) return { headline: "Host is not answering" };
+  if (!raw || raw === "Proxmox did not answer in time") return { headline: "Host is not answering" };
   let headline = "Host is not answering";
   if (/ETIMEDOUT|timed out|timeout|aborted/i.test(raw)) headline = "Connection timed out";
   else if (/ECONNREFUSED|refused/i.test(raw)) headline = "Connection refused";
