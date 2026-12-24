@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
 import { changelogView, hasKernelUpdate, upgradeSummary, useAptChangelog, useAptUpdates, useAptVersions } from "../../lib/node-queries.ts";
 import { nodeQuery } from "../../lib/cluster.ts";
+import { useCtList } from "../../lib/ct-updates.ts";
 import { useLocalNode } from "../../lib/cluster-queries.ts";
 import type { AptPackage } from "../../lib/node-queries.ts";
 import { mutationBlock, useRebootRequired, useSession } from "../../lib/queries.ts";
@@ -137,6 +138,9 @@ export function UpdatesTab({ node }: { node: string }) {
   const updates = useAptUpdates(node);
   const me = useSession();
   const reboot = useRebootRequired();
+  // How long the containers' section is, is not known before their list is.
+  const containers = useCtList(!!me?.features.ctUpdates);
+  const containersLoading = !!me?.features.ctUpdates && containers.isPending;
   const navigate = useNavigate();
   const block = mutationBlock(me);
   const [busy, setBusy] = useState(false);
@@ -173,7 +177,7 @@ export function UpdatesTab({ node }: { node: string }) {
                 updates.isError ? (
                   <ErrorState error={updates.error} onRetry={() => void updates.refetch()} retrying={updates.isFetching} className="py-4" />
                 ) : (
-                  <div role="status" aria-label="Loading" className="flex items-center gap-3">
+                  <div key="loading" role="status" aria-label="Loading" className="flex items-center gap-3">
                     <Skeleton className="size-11 rounded-control" />
                     <div className="flex-1 space-y-2">
                       <Skeleton className="h-4 w-2/5" />
@@ -182,7 +186,7 @@ export function UpdatesTab({ node }: { node: string }) {
                   </div>
                 )
               ) : (
-                <div className="flex items-center gap-3">
+                <div key="summary" className="flex items-center gap-3">
                   <span
                     className={
                       list.length > 0
@@ -268,10 +272,13 @@ export function UpdatesTab({ node }: { node: string }) {
           )}
         </div>
         <After ready={!updates.isPending} className="desk:visible">
-          <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-card" />}>
-            <CtUpdatesSection node={node} />
-          </Suspense>
-          <Versions node={node} />
+          <After ready={!containersLoading}>
+            <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-card" />}>
+              <CtUpdatesSection node={node} />
+              {/* In the same boundary: it comes with what stands above it. */}
+              <Versions node={node} />
+            </Suspense>
+          </After>
         </After>
       </div>
 

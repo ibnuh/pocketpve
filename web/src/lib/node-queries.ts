@@ -255,7 +255,7 @@ export const useSmart = (node: string | undefined, disk: string | undefined) =>
 /** SMART of every listed disk, for the warnings in the disk list. Same cache entries as
  *  `useSmart` (the sheet opens instantly), no polling, and no placeholder data: one
  *  disk's values must never show under another. Failures (USB bridges) are left out. */
-export function useSmartWarnings(node: string | undefined, disks: string[]): Map<string, string[]> {
+export function useSmartWarnings(node: string | undefined, disks: string[]): { warnings: Map<string, string[]>; settled: boolean } {
   return useQueries({
     queries: disks.map((disk) => ({
       queryKey: ["pve", "nodes", node ?? "", "disks", "smart", { disk }],
@@ -271,7 +271,7 @@ export function useSmartWarnings(node: string | undefined, disks: string[]): Map
         const disk = disks[i];
         if (disk && r.data) out.set(disk, smartSummary(r.data).warnings);
       });
-      return out;
+      return { warnings: out, settled: results.every((r) => !r.isPending) };
     },
   });
 }
@@ -366,7 +366,8 @@ export function nodeReads(node: string, tab: string, sensors: boolean): Reads {
     case "disks":
       return [get("disks", "list"), get("disks", "zfs"), get("disks", "lvmthin"), get("disks", "lvm")];
     case "network":
-      return [networkQuery(node), get("dns"), get("time"), get("certificates", "info")];
+      // cluster/status says which interface carries the management address.
+      return [networkQuery(node), get("dns"), get("time"), get("certificates", "info"), clusterGetQuery(["status"])];
     case "updates":
       return [get("apt", "update"), rebootRequiredQuery];
     default:
