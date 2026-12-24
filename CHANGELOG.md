@@ -8,6 +8,13 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Screens hardly move while they load: placeholders are as tall as what replaces them, and late
+  answers no longer push down what you are reading. A stopped guest's Start button stays put, and
+  the reason it stopped stands below it.
+- The app starts faster on a slow connection: the splash is part of the page, the first data is
+  asked for while the scripts download, and those come in 5 files instead of 30.
+- Approvals moved so that it pushes nothing when it appears: left of the search button on Home, and
+  after Activity in the desktop sidebar. A guest's High availability card is below its live numbers.
 - The server needs much less CPU for each request: answers under 1 KB are no longer compressed,
   and the temperature history is built once a minute instead of on every request.
 - A shorter README and installation guide. The separate guide for installing with an AI agent is

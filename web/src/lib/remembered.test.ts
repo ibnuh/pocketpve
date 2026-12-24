@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forgetSizes, rememberCount, rememberedCount } from "./remembered.ts";
+import { forgetCounts, rememberCount, rememberedCount } from "./remembered.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -24,12 +24,12 @@ describe("remembered counts", () => {
   });
 });
 
-it("forgets every remembered size, and nothing else", () => {
+it("forgets the remembered counts, and nothing else", () => {
   const kept = ["pocketpve.rows.a", "pocketpve.guestCounts.home", "pocketpve.alert-counts", "pocketpve.height.attention.390.home", "pocketpve.host"];
   const store = Object.fromEntries(kept.map((k) => [k, "1"])) as Record<string, string>;
   Object.defineProperty(store, "removeItem", { value: (k: string) => delete store[k], enumerable: false });
   vi.stubGlobal("localStorage", store);
-  forgetSizes();
-  expect(Object.keys(store)).toEqual(["pocketpve.host"]);
+  forgetCounts();
+  expect(Object.keys(store)).toEqual(["pocketpve.height.attention.390.home", "pocketpve.host"]);
   vi.unstubAllGlobals();
 });

@@ -15,7 +15,7 @@ export function useSettled(ready: boolean, capMs: number): boolean {
 }
 
 /** A block's height at this window width, per device and host. A number only: nothing of what
- *  the block says is stored. Dropped on sign-out and app lock (remembered.ts). */
+ *  the block says is stored. */
 const key = (name: string) => `pocketpve.height.${name}.${window.innerWidth}.${getHostId() ?? ""}`;
 
 export function recallHeight(name: string): number | undefined {

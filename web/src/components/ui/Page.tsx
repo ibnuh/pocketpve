@@ -40,6 +40,8 @@ export interface PageProps {
   /** A new key gives the body a new element: for a tab whose toolbar is taller, so that the
    *  swap does not count as the old body moving down. */
   bodyKey?: string;
+  /** Nothing of the body is drawn yet, though it is there and loads: the toolbar may still grow. */
+  bodyHidden?: boolean;
   children?: ReactNode;
 }
 
@@ -50,7 +52,7 @@ export interface PageProps {
  *  shell sets --page-sal to 0 where its side rail already clears the left inset. */
 const SAFE_X = "pl-[var(--page-sal,var(--sal))] pr-[var(--sar)]";
 
-export function Page({ title, subtitle, back, inSidebar, leadingActions, actions, quickSearch, toolbar, wide, desk, fill, flush, bodyKey, children }: PageProps) {
+export function Page({ title, subtitle, back, inSidebar, leadingActions, actions, quickSearch, toolbar, wide, desk, fill, flush, bodyKey, bodyHidden, children }: PageProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const isDesk = useDesk();
@@ -96,7 +98,7 @@ export function Page({ title, subtitle, back, inSidebar, leadingActions, actions
         </div>
         {toolbar && <div className={cx("mx-auto desk:px-4", column)}>{toolbar}</div>}
       </header>
-      <div key={bodyKey} className={cx(SAFE_X, fill && "flex min-h-0 flex-1 flex-col")}>
+      <div key={bodyKey} className={cx(SAFE_X, bodyHidden && "invisible", fill && "flex min-h-0 flex-1 flex-col")}>
         <main
           className={cx(
             "mx-auto w-full",

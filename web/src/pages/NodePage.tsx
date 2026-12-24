@@ -186,9 +186,10 @@ export default function NodePage() {
           "Connecting…"
         )
       }
-      // The toolbar grows when the node picker comes and on Logs (its filter). A new element takes over
-      // below it: until `known` nothing is drawn there yet, and Logs is another tab's content.
-      bodyKey={!known ? "unknown" : shownTab === "logs" ? "logs" : "tab"}
+      // The toolbar grows when the node picker comes, and on Logs (its filter), whose body is another
+      // tab's content: a new element. The body is not remounted for the picker, it would load twice.
+      bodyHidden={!known && !!node}
+      bodyKey={shownTab === "logs" ? "logs" : "tab"}
       toolbar={
         <After ready={known}>
           <NodePicker nodes={nodes} value={node} local={local} onChange={pickNode} />
@@ -197,7 +198,7 @@ export default function NodePage() {
         </After>
       }
     >
-      <After ready={known || !node}>{!node ? <NoNodeYet /> : tabBody}</After>
+      {!node ? <NoNodeYet /> : tabBody}
       <DockSpacer />
     </Page>
   );
