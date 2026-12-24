@@ -67,14 +67,13 @@ export function loginOptions(config: Config) {
   return { password: !config.oidcOnly, oidc: config.oidc ? { name: config.oidc.name } : null };
 }
 
-/** How long /me waits for a host's node name, and for one that did not answer the last time. */
-const NODE_WAIT_MS = 3000;
-const NODE_RETRY_WAIT_MS = 500;
+/** How long /me waits for the name of a node it has not asked for yet. */
+export const NODE_WAIT_MS = 800;
 
 /**
- * `localNode()` for /me, which must not wait long for a host that is down. The app shows nothing
- * until /me has answered, so only the first call waits the full time for such a host: the lookup
- * goes on in the background, and its name is there for the next call once the host is back.
+ * `localNode()` for /me, which must not wait for a host that is down: the app shows nothing
+ * until /me has answered. A host that did not answer the last time is not waited for at all;
+ * the lookup goes on in the background, so its name is there once the host is back.
  */
 function nodeNames(): (host: Host) => Promise<string | null> {
   const running = new Map<string, Promise<string | null>>();
@@ -85,7 +84,8 @@ function nodeNames(): (host: Host) => Promise<string | null> {
       lookup = host.pve.localNode().finally(() => running.delete(host.id));
       running.set(host.id, lookup);
     }
-    const ms = silent.has(host.id) ? NODE_RETRY_WAIT_MS : NODE_WAIT_MS;
+    // A name already known wins even against 0 ms: it resolves before any timer.
+    const ms = silent.has(host.id) ? 0 : NODE_WAIT_MS;
     const node = await Promise.race([lookup, new Promise<null>((resolve) => setTimeout(resolve, ms, null).unref())]);
     if (node === null) silent.add(host.id);
     else silent.delete(host.id);
@@ -242,5 +242,6 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     });
   });
 
-  return app;
+  /** Looks every host's node name up ahead of the first /me, without waiting. */
+  return Object.assign(app, { warm: () => void hosts.list.forEach((h) => void nodeOf(h)) });
 }

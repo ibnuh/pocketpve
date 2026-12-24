@@ -49,7 +49,10 @@ export function wolRoutes({ config, hosts }: Deps) {
   app.get("/:id/status", async (c) => {
     const host = byId(c.req.param("id"));
     if (!host) return fail(c, 404, "Unknown Proxmox host");
-    return c.json({ online: await pveOnline(host) });
+    const online = await pveOnline(host);
+    // The app asks /me as soon as a host is back, and /me does not wait for a name.
+    if (online) await host.pve.localNode();
+    return c.json({ online });
   });
 
   return app;
