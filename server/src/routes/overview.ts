@@ -14,5 +14,5 @@ export function overviewRoutes({ hosts, alerts, forecasts }: Deps, options: Omit
     handledGuests: () => (alerts && !("unavailable" in alerts) ? alerts.handledGuests() : new Set<string>()),
   });
   app.get("/", async (c) => c.json(await overview.read()));
-  return app;
+  return Object.assign(app, { downSince: overview.downSince });
 }

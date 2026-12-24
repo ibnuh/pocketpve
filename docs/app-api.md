@@ -803,6 +803,28 @@ cached answer is dropped, so the next call shows it.
 - `wol` on a down host says whether it has Wake-on-LAN, so the card can offer "Wake host"
   ([Wake-on-LAN](#wake-on-lan)); the MAC address and relay are never sent.
 
+## Guest search
+
+`GET /api/guests/find` lists the guests of every configured host, for the app's search. It
+ignores `X-PocketPVE-Host` and is not open to agent tokens.
+
+```
+{ guests: { host, type, vmid, name?, status, node, tags?, template: boolean, addresses?: string[] }[],
+  partial?: true }
+```
+
+The guests come from each host's `cluster/resources` through the shared read cache (at most
+10 s old). A host that is known to be down (its last read here or for the [overview](#overview)
+failed) is left out without waiting and read again in the background; any other host is waited
+for 1.5 s at most.
+
+With `?addresses=1`, running guests carry their addresses (IPv4 first): containers from
+`lxc/<vmid>/interfaces`, VMs from the guest agent, without loopback, link-local and
+container-bridge addresses (`server/src/addresses.ts`). They are read two at a time per host and
+each answer, a failure too, is kept for 5 minutes. After 4 s the answer goes out with what has
+arrived and `partial: true`; the rest is in a later answer. Addresses of stopped guests are not
+listed.
+
 ## Storage forecast
 
 `GET /api/forecast/storage` (the selected host, `X-PocketPVE-Host`):

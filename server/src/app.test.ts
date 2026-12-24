@@ -603,3 +603,12 @@ describe("request helpers", () => {
     expect(q("kind=spice&node=proxmox&vmid=1")).toBeNull();
   });
 });
+
+describe("the guest search route", () => {
+  it("needs a session and does not depend on the chosen host", async () => {
+    const { app, send } = setup({}, () => [{ type: "lxc", vmid: 101, node: "proxmox", name: "db", status: "stopped" }]);
+    expect((await app.request("/api/guests/find")).status).toBe(401);
+    const res = await send("GET", "/api/guests/find", undefined, { "x-pocketpve-host": "gone" });
+    expect(await res.json()).toMatchObject({ guests: [{ host: "default", vmid: 101, name: "db" }] });
+  });
+});
