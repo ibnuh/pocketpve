@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../../lib/cx.ts";
+import { noteLink, noteResource } from "../../lib/note-urls.ts";
 
 // Proxmox renders guest and node notes as Markdown (with inline HTML). Notes are written by
 // anyone with config rights on the host, so the HTML is always sanitised before it is shown.
@@ -13,11 +14,14 @@ function purifier() {
     DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       if (node.tagName === "A") {
         const href = node.getAttribute("href") ?? "";
-        if (/^(https?:|mailto:)/i.test(href)) {
+        if (!noteLink(href, window.location.origin)) node.removeAttribute("href");
+        else if (!href.startsWith("#")) {
           node.setAttribute("target", "_blank");
           node.setAttribute("rel", "noopener noreferrer");
-        } else if (!href.startsWith("#")) node.removeAttribute("href");
+        }
       }
+      const src = node.getAttribute("src");
+      if (src !== null && !noteResource(src)) node.removeAttribute("src");
       if (node.tagName === "IMG") {
         node.setAttribute("loading", "lazy");
         node.setAttribute("referrerpolicy", "no-referrer");
@@ -30,8 +34,9 @@ function purifier() {
 
 export function renderMarkdown(text: string): string {
   return purifier().sanitize(marked.parse(text) as string, {
-    FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "option", "iframe", "svg", "math"],
-    FORBID_ATTR: ["style", "class", "id"],
+    // Also everything else that loads or links by URL: see lib/note-urls.ts.
+    FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "option", "iframe", "svg", "math", "video", "audio", "source", "track", "picture", "map", "area"],
+    FORBID_ATTR: ["style", "class", "id", "srcset", "poster", "background"],
     ALLOW_DATA_ATTR: false,
   });
 }
