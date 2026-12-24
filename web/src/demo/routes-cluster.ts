@@ -1,4 +1,5 @@
 /** Cluster reads: status, HA, Ceph, backup jobs, the migrate precheck and guest addresses. */
+import { reachableAddresses } from "../../../server/src/addresses.ts";
 import { GiB, hashUnit, nodeOf } from "./extras-util.ts";
 import type { DemoGuest, DemoHost } from "./model.ts";
 import { HttpError } from "./router.ts";
@@ -128,6 +129,12 @@ function interfacesLxc(g: DemoGuest) {
     { name: "lo", hwaddr: "00:00:00:00:00:00", inet: "127.0.0.1/8", inet6: "::1/128" },
     { name: "eth0", hwaddr: mac.toLowerCase(), inet: ip, inet6: `fe80::be24:11ff:fe${(g.vmid % 256).toString(16).padStart(2, "0")}:10/64` },
   ];
+}
+
+/** What `GET /api/guests/find?addresses=1` lists for a running guest, if it answers. */
+export function demoAddresses(g: DemoGuest): string[] {
+  const silent = g.type === "qemu" && (!g.config.agent || String(g.config.agent).startsWith("0") || String(g.config.ostype) === "other");
+  return silent ? [] : reachableAddresses(g.type === "qemu" ? interfacesQemu(g) : interfacesLxc(g));
 }
 
 function migratePrecheck(c: Ctx, g: DemoGuest) {

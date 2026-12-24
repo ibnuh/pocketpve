@@ -401,6 +401,86 @@ await step("e6 Settings says where hosts are added", async () => {
   await page.getByText(/Hosts are added on the server/).waitFor();
 });
 
+// Search past the screen's own data. The demo answers in the page and marks each time it is asked.
+const askedForAddresses = () => page.evaluate(() => performance.getEntriesByName("guest-find:addresses").length);
+const switcher = () => page.getByRole("combobox", { name: /Go to a guest or page/ });
+const nav = () => page.getByRole("navigation", { name: "Main" });
+const at = (hash) => page.waitForURL((u) => u.hash === `#${hash}`, { timeout: 10_000 });
+
+await step("e7 search finds another host's guest, and Back returns to this host", async () => {
+  await go("/?view=host");
+  await page.reload();
+  await nav().waitFor();
+  await page.getByRole("button", { name: /^(Search|Go to)/ }).first().tap();
+  await switcher().fill("jelly");
+  await page.getByRole("option", { name: /jellyfin-lab.*lab · CT 212/ }).waitFor();
+  if (!(await page.evaluate(() => performance.getEntriesByName("guest-find").length))) throw new Error("the other hosts were not asked");
+  if (await askedForAddresses()) throw new Error("a name asked for addresses");
+  await switcher().fill("k3s");
+  const hit = page.getByRole("option", { name: /k3s-agent.*lab · CT 214/ });
+  await hit.waitFor();
+  await shot("e7-switcher-other-host");
+  await hit.tap();
+  await at("/guests/lxc/214");
+  await page.getByRole("heading", { name: "k3s-agent" }).waitFor();
+  await page.goBack();
+  await at("/?view=host");
+  await page.getByRole("button", { name: /^(Search|Go to)/ }).first().tap();
+  await switcher().fill("jelly");
+  // Home is the host at hand again: its own guest leads, without a host's name.
+  await page.getByRole("option", { name: /^(running )?jellyfin CT 112$/i }).first().waitFor();
+  await page.getByRole("option", { name: /jellyfin-lab.*lab/ }).waitFor();
+  await page.keyboard.press("Escape");
+});
+
+await step("e8 an address finds the guest, in the switcher and on Guests", async () => {
+  await page.getByRole("button", { name: /^(Search|Go to)/ }).first().tap();
+  await switcher().fill("");
+  const before = await askedForAddresses();
+  await switcher().pressSequentially("10.20.0.96", { delay: 30 });
+  await page.getByRole("option", { name: /^(running )?jellyfin 10\.20\.0\.96 CT 112$/i }).waitFor();
+  const times = (await askedForAddresses()) - before;
+  if (times !== 1) throw new Error(`asked for addresses ${times} times`);
+  await shot("e8-switcher-address");
+  await page.keyboard.press("Escape");
+  await nav().getByRole("link", { name: "Guests" }).tap();
+  const box = page.getByRole("searchbox", { name: "Search guests" });
+  await box.fill("10.20.0.96");
+  await page.getByRole("button", { name: /jellyfin.*10\.20\.0\.96/ }).or(page.getByRole("link", { name: /jellyfin.*10\.20\.0\.96/ })).first().waitFor();
+  await shot("e8-guests-address");
+  await box.fill("k3s");
+  await page.getByRole("heading", { name: "On other hosts" }).waitFor();
+  await shot("e8-guests-other-host");
+  await box.blur();
+  await page.waitForURL(/q=k3s/);
+  await page.getByRole("button", { name: /k3s-agent/ }).tap();
+  await at("/guests/lxc/214");
+  await page.getByRole("heading", { name: "k3s-agent" }).waitFor();
+  await page.goBack();
+  await at("/guests?q=k3s");
+  await page.getByRole("heading", { name: "On other hosts" }).waitFor(); // still the home host's list
+  await box.fill("");
+});
+
+await step("e9 on All hosts every host is searched alike, and Back returns there", async () => {
+  await nav().getByRole("link", { name: "Home" }).tap();
+  await at("/?view=host");
+  await page.getByRole("button", { name: /^All/ }).first().tap();
+  await at("/");
+  await page.getByRole("button", { name: /^(Search|Go to)/ }).first().tap();
+  await switcher().fill("jelly");
+  await page.getByRole("option", { name: /jellyfin home · CT 112/ }).waitFor();
+  await shot("e9-all-hosts");
+  if (await page.getByText("On other hosts").count()) throw new Error("a host came first");
+  await page.getByRole("option", { name: /jellyfin-lab lab · CT 212/ }).tap();
+  await at("/guests/lxc/212");
+  await page.getByRole("heading", { name: "jellyfin-lab" }).waitFor();
+  await page.goBack();
+  await at("/");
+  const host = await page.evaluate(() => localStorage.getItem("pocketpve.host"));
+  if (host !== "home") throw new Error(`Back left the host at ${host}`);
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();

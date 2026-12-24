@@ -1,7 +1,7 @@
 /** Matching and ranking for the quick switcher (Ctrl+K). Pure. No fuzzy matching on
  *  purpose: a wrong guest at the top is worse than no result. */
 
-export type QuickGroup = "guest" | "action" | "storage" | "page" | "host";
+export type QuickGroup = "guest" | "action" | "storage" | "page" | "host" | "other";
 
 export interface Searchable {
   group: QuickGroup;
@@ -10,6 +10,8 @@ export interface Searchable {
   /** Guests: "110", "ct 110". */
   ids?: string[];
   tags?: string[];
+  /** Guests, once read: found only by a word that looks like part of one. */
+  addresses?: readonly string[];
   /** Only on a cluster: on one node it would match every guest. */
   node?: string;
   /** Guests only; running ones win a tie. */
@@ -21,7 +23,7 @@ export const MAX_RESULTS = 12;
 const MAX_DEFAULTS = 16;
 const DEFAULT_GUESTS = 5;
 
-const GROUP_ORDER: Record<QuickGroup, number> = { guest: 0, action: 1, storage: 2, page: 3, host: 4 };
+const GROUP_ORDER: Record<QuickGroup, number> = { guest: 0, action: 1, storage: 2, page: 3, host: 4, other: 5 };
 
 // Lower is better.
 const EXACT = 0;
@@ -30,6 +32,17 @@ const WORD = 2;
 const SUBSTRING = 3;
 const TAG = 4;
 const NODE = 5;
+const ADDRESS = 6;
+
+/** Digits and dots, or a piece of an IPv6 address, with a separator: worth reading addresses for. */
+const isAddressWord = (w: string): boolean => w.length >= 3 && (/^\d*(\.\d*)+$/.test(w) || /^[\da-f]*(:[\da-f]*)+$/i.test(w));
+export const wantsAddresses = (query: string): boolean => query.split(/\s+/).some(isAddressWord);
+
+/** The first address a query names, to show on the row. */
+export function matchingAddress(addresses: readonly string[] | undefined, query: string): string | undefined {
+  const words = query.toLowerCase().split(/\s+/).filter(isAddressWord);
+  return addresses?.find((a) => words.some((w) => a.toLowerCase().includes(w)));
+}
 
 const lower = (list: readonly string[] | undefined): string[] => (list ?? []).map((s) => s.toLowerCase());
 const wordsOf = (s: string): string[] => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -60,7 +73,9 @@ export function rankEntry(entry: Searchable, query: string): number | undefined 
             ? TAG
             : node?.includes(w)
               ? NODE
-              : undefined;
+              : matchingAddress(entry.addresses, w)
+                ? ADDRESS
+                : undefined;
     if (rank === undefined) return undefined;
     worst = Math.max(worst, rank);
   }
