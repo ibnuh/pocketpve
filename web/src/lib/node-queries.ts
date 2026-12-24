@@ -366,7 +366,8 @@ export function nodeReads(node: string, tab: string, sensors: boolean): Reads {
     case "disks":
       return [get("disks", "list"), get("disks", "zfs"), get("disks", "lvmthin"), get("disks", "lvm")];
     case "network":
-      return [networkQuery(node), get("dns"), get("time"), get("certificates", "info")];
+      // cluster/status says which interface carries the management address.
+      return [networkQuery(node), get("dns"), get("time"), get("certificates", "info"), clusterGetQuery(["status"])];
     case "updates":
       return [get("apt", "update"), rebootRequiredQuery];
     default:

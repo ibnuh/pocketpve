@@ -19,6 +19,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Notice } from "../guest/shared.tsx";
 import { After, Button, Card, EmptyState, ErrorState, Gap, KeyValue, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { useSettled } from "./layout-memory.ts";
 import { ApplyStatus, DiffView, IfaceSheet, NewBridgeSheet, PendingActions } from "./NetworkEdit.tsx";
 
 function Line({ label, value, mono = true }: { label: string; value: string | undefined; mono?: boolean }) {
@@ -154,8 +155,11 @@ export function NetworkTab({ node }: { node: string }) {
   const changes = useNetworkChanges(node).data;
   const dns = useDns(node);
   const time = useNodeTime(node);
-  const groups = net.data ? groupIfaces(net.data) : undefined;
   const locks = useNetworkLocks(node, net.data);
+  // The management badge comes from another answer (cluster/status), in front of the others:
+  // the rows wait for it, briefly.
+  const badges = useSettled(!net.data || !!locks, 500);
+  const groups = net.data && badges ? groupIfaces(net.data) : undefined;
   const [editing, setEditing] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const editIface = net.data?.find((i) => i.iface === editing) ?? null;
@@ -195,7 +199,7 @@ export function NetworkTab({ node }: { node: string }) {
               </Section>
             ))
           )}
-          {net.data && (
+          {net.data && groups && (
             <>
               <Button variant="secondary" full icon={<Plus size={18} />} onClick={() => setCreating(true)} className="mb-6">
                 New bridge
@@ -210,7 +214,7 @@ export function NetworkTab({ node }: { node: string }) {
             <Section title="DNS">
               <Card pad="none">
                 {!dns.data ? (
-                  <SkeletonKeyValue count={2} />
+                  <SkeletonKeyValue count={3} />
                 ) : (
                   <KeyValue
                     items={[
