@@ -54,7 +54,6 @@ function NavProgress() {
   );
 }
 
-/** The app lock's idle and background watch, while the app is unlocked. */
 /** Back with a sheet open closes the sheet. Links and buttons inside it still navigate. */
 function SheetBack() {
   const blocker = useBlocker(useCallback(({ historyAction }: { historyAction: string }) => historyAction === "POP" && sheetOpen(), []));
@@ -66,6 +65,7 @@ function SheetBack() {
   return null;
 }
 
+/** The app lock's idle and background watch, while the app is unlocked. */
 function AppLockWatcher({ minutes }: { minutes: number | null }) {
   useAppLockWatcher(minutes);
   // With the lock on, have the lock screen ready (also offline) before it is needed.

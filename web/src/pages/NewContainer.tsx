@@ -429,9 +429,9 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
         send={() =>
           pve
             .post<string>(
-            pvePath("nodes", node ?? "", "lxc"),
-            ctBody({ vmid: vmid.vmid ?? 0, ostemplate, hostname, password, sshKeys, unprivileged, nesting, cores, memory, swap, storage, diskGiB, net: netForm, start }),
-          )
+              pvePath("nodes", node ?? "", "lxc"),
+              ctBody({ vmid: vmid.vmid ?? 0, ostemplate, hostname, password, sshKeys, unprivileged, nesting, cores, memory, swap, storage, diskGiB, net: netForm, start }),
+            )
             .then((upid) => {
               dropDraft("ct");
               return upid;
