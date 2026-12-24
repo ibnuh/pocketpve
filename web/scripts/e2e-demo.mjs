@@ -213,6 +213,21 @@ await step("7 reset brings back the initial state", async () => {
   await shot("7-reset");
 });
 
+// Trouble: a host that gives no answer (the demo's "offsite" is switched off).
+await step("8 a screen of a switched-off host says so and leads away from it", async () => {
+  await go("/guests");
+  const menu = () => page.getByRole("button", { name: /^Host .*Switch host$/ }).click();
+  await menu();
+  await dialog().getByRole("button", { name: /^offsite/ }).click();
+  const block = page.getByTestId("host-down");
+  await block.getByText("offsite is not answering").waitFor({ timeout: 5000 });
+  await block.getByRole("button", { name: "Send wake packet to offsite" }).waitFor();
+  await block.getByRole("button", { name: "Retry" }).waitFor();
+  await shot("8-host-down");
+  await page.getByRole("main").getByRole("button", { name: "home" }).click();
+  await page.getByRole("link", { name: /jellyfin/ }).first().waitFor({ timeout: 5000 });
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();

@@ -269,7 +269,7 @@ export class DemoServer {
         changed = true;
       }
       status = err.status;
-      data = { message: err.message, ...(err.errors ? { errors: err.errors } : {}) };
+      data = { message: err.message, ...(err.errors ? { errors: err.errors } : {}), ...(host && !host.online && err.status === 502 ? { code: "unreachable" } : {}) };
     }
     if (changed) await this.persist();
     if (raw !== undefined) return new Response(raw, { status, headers });

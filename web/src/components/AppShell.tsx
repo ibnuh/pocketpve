@@ -20,6 +20,7 @@ import {
 } from "../lib/quick-open.ts";
 import { toast } from "../lib/toast.ts";
 import { BottomNav, SidebarFrame } from "./BottomNav.tsx";
+import { HostScreen, StartOnAnsweringHost } from "./HostDown.tsx";
 import { useAllHostsView } from "./HostSwitcher.tsx";
 import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
@@ -205,6 +206,7 @@ export function AppShell() {
       <NavProgress />
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
+      {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <StartOnAnsweringHost />}
       {DemoStrip && !fullscreen && (
         <Suspense fallback={null}>
           <DemoStrip />
@@ -217,7 +219,9 @@ export function AppShell() {
         )}
       >
         <Fragment key={allHosts || HOSTLESS.has(pathname) ? "all" : `host:${hostKey}`}>
-          <Outlet />
+          <HostScreen>
+            <Outlet />
+          </HostScreen>
         </Fragment>
       </div>
       {!fullscreen && !desk && <BottomNav />}

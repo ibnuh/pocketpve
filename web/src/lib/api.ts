@@ -6,6 +6,8 @@ export class ApiError extends Error {
   errors: Record<string, string> | undefined;
   /** What the server wants first, e.g. "verify" (a fresh password or passkey check). */
   need: string | undefined;
+  /** Proxmox gave no answer: "unreachable" when nothing was sent to it, "no-answer" after that. */
+  code: string | undefined;
   /** The request ran out of time (status 0). */
   timedOut = false;
   constructor(status: number, message: string, errors?: Record<string, string>, need?: string) {
@@ -156,14 +158,16 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   }
 
   if (!res.ok) {
-    const obj = data && typeof data === "object" ? (data as { message?: unknown; errors?: unknown; need?: unknown }) : {};
+    const obj = data && typeof data === "object" ? (data as { message?: unknown; errors?: unknown; need?: unknown; code?: unknown }) : {};
     const message =
       typeof obj.message === "string" && obj.message ? obj.message : res.statusText || `Request failed (${res.status})`;
     const errors =
       obj.errors && typeof obj.errors === "object" ? (obj.errors as Record<string, string>) : undefined;
     if (res.status === 401 && !opts.noAuthRedirect) onUnauthorized();
     if (res.status === 423 && !opts.noAuthRedirect) onLocked();
-    throw new ApiError(res.status, message.trim(), errors, typeof obj.need === "string" ? obj.need : undefined);
+    const error = new ApiError(res.status, message.trim(), errors, typeof obj.need === "string" ? obj.need : undefined);
+    if (typeof obj.code === "string") error.code = obj.code;
+    throw error;
   }
   opts.onHeaders?.(res.headers);
   return data as T;

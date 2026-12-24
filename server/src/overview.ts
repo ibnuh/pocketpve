@@ -8,7 +8,7 @@
  * every answer wait for the deadline. The whole answer is cached for OVERVIEW_TTL_MS and
  * concurrent calls share one run, so many open phones cost one round of requests.
  */
-import type { Pve } from "./pve.ts";
+import { PveError, type Pve } from "./pve.ts";
 import type { RebootStatus } from "./reboot.ts";
 import { activeStorages, soonestFull, type StorageForecasts } from "./forecast-service.ts";
 
@@ -110,6 +110,8 @@ export interface OverviewHostDown {
   name: string;
   ok: false;
   error: string;
+  /** Proxmox gave no answer at all (switched off, unreachable), as opposed to refusing. */
+  noAnswer?: boolean;
   /** Wake-on-LAN is configured, so the app can offer "Wake host" (`POST /api/hosts/:id/wake`). */
   wol: boolean;
   /** Open alerts still known for the host (the checker keeps them). */
@@ -122,6 +124,8 @@ export interface Overview {
   generatedAt: number;
   hosts: OverviewHost[];
 }
+
+type Failure = { error: string; noAnswer?: boolean };
 
 export interface OverviewDeps {
   hosts: readonly OverviewSource[];
@@ -239,11 +243,12 @@ function alertSummary(all: OverviewAlertInput[] | null, hostId: string): Overvie
   };
 }
 
-const downEntry = (source: OverviewSource, error: string, alerts: OverviewAlertInput[] | null): OverviewHostDown => ({
+const downEntry = (source: OverviewSource, { error, noAnswer }: Failure, alerts: OverviewAlertInput[] | null): OverviewHostDown => ({
   id: source.id,
   name: source.name,
   ok: false,
   error,
+  ...(noAnswer ? { noAnswer } : {}),
   wol: !!source.wake,
   alerts: alertSummary(alerts, source.id),
 });
@@ -261,7 +266,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   /** `<host>/<type>/<vmid>` -> onboot flag and when it was read. */
   const onboot = new Map<string, { at: number; on: boolean }>();
   /** Host id -> why and when Proxmox last did not answer; null once it has answered again. */
-  const down = new Map<string, { at: number; error: string } | null>();
+  const down = new Map<string, (Failure & { at: number }) | null>();
   /** Background reads of hosts that are down, at most one per host. */
   const retries = new Map<string, Promise<OverviewHost>>();
 
@@ -302,8 +307,8 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       const how = down.get(source.id) ? { probe: true } : { maxAgeMs: SHARED_MAX_AGE_MS };
       resources = (await until(source.pve.request("GET", "cluster/resources", { timeoutMs, ...how }), signal)).data;
     } catch (e) {
-      const error = e instanceof Deadline ? "Proxmox did not answer in time" : (e as Error).message;
-      return downEntry(source, error, alerts);
+      const failure = e instanceof Deadline ? { error: "Proxmox did not answer in time", noAnswer: true } : { error: (e as Error).message, noAnswer: e instanceof PveError && !!e.code };
+      return downEntry(source, failure, alerts);
     }
     let soonest: OverviewForecast | null = null;
     if (forecasts) {
@@ -364,12 +369,12 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   async function readHost(source: OverviewSource, alerts: OverviewAlertInput[] | null): Promise<OverviewHost> {
     try {
       const result = await hostSummary(source, alerts);
-      down.set(source.id, result.ok ? null : { at: now(), error: result.error });
+      down.set(source.id, result.ok ? null : { at: now(), error: result.error, noAnswer: !!result.noAnswer });
       return result;
     } catch (e) {
       // Not Proxmox failing to answer: nothing to remember, the next build reads the host again.
       down.delete(source.id);
-      return downEntry(source, (e as Error).message || "Failed", alerts);
+      return downEntry(source, { error: (e as Error).message || "Failed" }, alerts);
     }
   }
 
@@ -391,7 +396,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     }
     const started = performance.now();
     const results = new Map<string, OverviewHost>();
-    const lastErrors = new Map<string, string>();
+    const lastFailures = new Map<string, Failure>();
     const awaited: Promise<void>[] = [];
     const stale: Promise<void>[] = [];
     for (const source of hosts) {
@@ -402,7 +407,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
         continue;
       }
       // A host that was down is not waited for: its old result stands in until the retry ends.
-      lastErrors.set(source.id, memory.error);
+      lastFailures.set(source.id, memory);
       if (now() - memory.at > STALE_DOWN_MS) stale.push(run);
     }
     await Promise.all(awaited);
@@ -410,7 +415,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     const list = hosts.map((h): OverviewHost => {
       const result = results.get(h.id);
       // Alerts are always this build's: a retry may have started in an earlier one.
-      return result ? { ...result, alerts: alertSummary(alerts, h.id) } : downEntry(h, lastErrors.get(h.id)!, alerts);
+      return result ? { ...result, alerts: alertSummary(alerts, h.id) } : downEntry(h, lastFailures.get(h.id)!, alerts);
     });
     return { generatedAt: now(), hosts: list };
   }

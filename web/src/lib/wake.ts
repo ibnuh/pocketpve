@@ -129,12 +129,12 @@ export function useWake(id: string): WakeState | undefined {
 }
 
 /** Whether PVE on that host answers (`GET /api/hosts/:id/status`), polled while `enabled`. */
-export function useHostOnline(id: string, enabled = true) {
+export function useHostOnline(id: string, enabled = true, every = 30_000) {
   return useQuery({
     queryKey: ["hosts", id, "online"],
     queryFn: ({ signal }) => hostOnline(id, signal),
     enabled,
-    refetchInterval: 30_000,
+    refetchInterval: every,
     staleTime: 10_000,
   });
 }
