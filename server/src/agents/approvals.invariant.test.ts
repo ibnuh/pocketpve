@@ -29,6 +29,7 @@ const newApproval = (slot: number, request = requestOf(slot)): NewApproval => ({
   action: "guest.reboot",
   summary: "reboot",
   paramKeys: [],
+  params: [],
   method: request.method,
   path: request.target,
   request,

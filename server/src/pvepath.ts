@@ -49,6 +49,9 @@ export function toForm(body: unknown): string {
   return form.toString();
 }
 
+/** A query string in one spelling: every parameter as `name=value`, with anything special encoded. */
+export const canonicalQuery = (raw: string): string => new URLSearchParams(raw).toString();
+
 /**
  * The parameters PVE will see: the form body and the query string together. PVE reads both and
  * lets the query string win, and it joins a repeated name into one multi-value: either way the
@@ -97,8 +100,11 @@ export interface GuardInput {
 const PROTECTED_ALLOWED = new Set(["snapshot", "termproxy", "vncproxy"]);
 /** Bulk actions that take guests down; `vms` (comma list) limits them, absent means all. */
 const BULK_DOWN = new Set(["stopall", "suspendall", "migrateall", "shutdown", "suspend", "migrate"]);
-/** Guest config keys whose value is a volume (`scsi0`, `mp1`, `rootfs`, `unused2`, ...). */
-export const DISK_KEY = /^(ide|sata|scsi|virtio|efidisk|tpmstate|unused|mp|rootfs)\d*$/;
+/**
+ * Guest config keys whose value is a volume (`scsi0`, `mp1`, `rootfs`, `unused2`, ...), and
+ * `cdrom`, which PVE takes as another name for `ide2` (a disk too, with `media=disk`).
+ */
+export const DISK_KEY = /^(?:cdrom|(?:ide|sata|scsi|virtio|efidisk|tpmstate|unused|mp|rootfs)\d*)$/;
 /** Parameters that name a guest on routes outside `nodes/<node>/(qemu|lxc)/<vmid>`. */
 const GUEST_PARAMS = ["vmid", "newid", "target-vmid"];
 
@@ -133,6 +139,15 @@ export function volumeOwners(volid: string): number[] {
   ];
   for (const re of patterns) for (const m of volid.matchAll(re)) owners.push(Number(m[1]));
   return owners;
+}
+
+/**
+ * The volume id of a `nodes/<n>/storage/<s>/content/<volume>` path. PVE takes the name without
+ * its storage too (`content/103/custom.raw` is `local:103/custom.raw`).
+ */
+export function pathVolid(segments: readonly string[]): string {
+  const volume = segments.slice(5).join("/");
+  return volume.includes(":") ? volume : `${segments[3] ?? ""}:${volume}`;
 }
 
 /**
@@ -277,7 +292,7 @@ export function guardDecision(input: GuardInput): string | null {
 
   // Volumes: never delete or unprotect a protected guest's disks or backups.
   if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && s.length >= 6) {
-    const volid = input.segments.slice(5).join("/");
+    const volid = pathVolid(input.segments);
     if (volumeOwners(volid).some(isProtected)) {
       if (method === "DELETE") return "This volume belongs to a protected guest (PROTECTED_VMIDS)";
       if (method === "PUT" && present(p.protected) && !truthy(p.protected))

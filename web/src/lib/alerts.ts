@@ -279,16 +279,36 @@ export async function disablePush(): Promise<void> {
   await sub.unsubscribe();
 }
 
+/** After signing out: no more notifications on this device. The push service then tells the
+ *  server that the subscription is gone. */
+export async function forgetPush(): Promise<void> {
+  const sub = await (await registration())?.pushManager.getSubscription();
+  await sub?.unsubscribe();
+}
+
 export async function sendTestPush(): Promise<{ sent: number; failed: number; removed: number }> {
   const sub = await (await registration())?.pushManager.getSubscription();
   return request("POST", "/api/alerts/test", { body: sub ? { endpoint: sub.endpoint } : {} });
 }
 
+/** A link inside this app as the browser would read it, or null: `/\host` and `/<tab>/host`
+ *  begin with a slash and still lead to another site. */
+export function inAppPath(url: string, origin: string): string | null {
+  if (!url.startsWith("/")) return null;
+  try {
+    const u = new URL(url, origin);
+    return u.origin === origin && !u.pathname.startsWith("//") ? u.pathname + u.search + u.hash : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Opens an alert's in-app link: switches to the host named by its `?host=` first. */
 export function openAlertUrl(url: string, navigate: (path: string) => void): void {
-  if (!url.startsWith("/") || url.startsWith("//")) return;
-  let path = url;
-  const host = takeHostParam({ href: new URL(url, window.location.origin).href }, (rest) => (path = rest));
+  const inApp = inAppPath(url, window.location.origin);
+  if (inApp === null) return;
+  let path = inApp;
+  const host = takeHostParam({ href: new URL(inApp, window.location.origin).href }, (rest) => (path = rest));
   if (host) {
     setHomeView("host");
     switchHost(host);

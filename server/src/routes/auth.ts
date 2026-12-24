@@ -17,6 +17,7 @@ import {
   lockCookie,
   newSid,
   readCookie,
+  readCookies,
   sessionCookie,
   signClaims,
   signLockCookie,
@@ -30,13 +31,19 @@ import {
 /**
  * Validates the session cookie and re-issues it once a day so the 30 days keep rolling. The
  * `pp_lock` of a device with the app lock on rolls along, and is put right when it does not
- * match the session (only seen on /api/auth, where the browser sends it).
+ * match the session (only seen on /api/auth, where the browser sends it). A cookie older than
+ * the last lock setting is put right too.
  */
-export function currentSession(c: Ctx, secret: string, trustedProxies: readonly string[] = []): Session | null {
+export function currentSession(c: Ctx, { config, lock }: Pick<AuthKit, "config" | "lock">): Session | null {
+  const secret = config.sessionKey;
   const session = verifySession(secret, readCookie(c.req.header("cookie"), COOKIE_NAME));
   if (!session) return null;
-  const secure = isHttps(c.env?.incoming, trustedProxies);
-  const renew = Date.now() / 1000 - session.iat > RENEW_AFTER_S;
+  const secure = isHttps(c.env?.incoming, config.trustedProxies);
+  const chosen = lock.chosen(session.sid);
+  const stale = chosen !== undefined && chosen !== (session.lock ?? 0);
+  if (stale && chosen) session.lock = chosen;
+  else if (stale) delete session.lock;
+  const renew = stale || Date.now() / 1000 - session.iat > RENEW_AFTER_S;
   if (renew) c.header("Set-Cookie", sessionCookie(signClaims(secret, claimsOf(session)), secure), { append: true });
   const differs = c.req.path.startsWith(`${LOCK_COOKIE_PATH}/`) && signedOutLock(c, secret) !== session.lock;
   if (differs || (renew && session.lock)) keepLock(c, secret, session.lock, secure);
@@ -50,7 +57,11 @@ export function keepLock(c: Ctx, secret: string, lock: number | undefined, secur
 
 /** The app lock this browser keeps apart from its session (`pp_lock`), if any. */
 export function signedOutLock(c: Ctx, secret: string): number | undefined {
-  return verifyLockCookie(secret, readCookie(c.req.header("cookie"), LOCK_COOKIE))?.lock;
+  for (const value of readCookies(c.req.header("cookie"), LOCK_COOKIE)) {
+    const known = verifyLockCookie(secret, value);
+    if (known) return known.lock;
+  }
+  return undefined;
 }
 
 /**
@@ -211,7 +222,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
   });
 
   app.get("/me", async (c) => {
-    const session = currentSession(c, config.sessionKey, config.trustedProxies);
+    const session = currentSession(c, kit);
     if (!session) return c.json({ authenticated: false, login: loginOptions(config) });
     // `state` does not count as activity: /me is polled, and is the first call after a resume.
     const lock = kit.lock.state(session);

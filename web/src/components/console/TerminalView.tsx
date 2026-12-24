@@ -6,6 +6,7 @@ import { useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
 import { FINE_POINTER_QUERY, useFinePointer } from "../../lib/media.ts";
 import { qk, queryClient } from "../../lib/queries.ts";
+import { cleanPaste, guardPaste } from "../../lib/paste.ts";
 import { TermSocket, termSocketPath, wsUrl } from "../../lib/term-socket.ts";
 import type { SocketLike, TermState, TermTarget } from "../../lib/term-socket.ts";
 import { BottomSheet, Button, IconButton, Meta, SheetAction, Textarea } from "../ui/index.ts";
@@ -242,6 +243,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
         const f = new Fit();
         t.loadAddon(f);
         t.open(el);
+        const pasteOff = guardPaste(el, (text) => t.paste(text));
         // Before the first fit: the size the session starts with is the GPU renderer's.
         if (gpuModule) gpu.current = drawWithGpu(t, gpuModule, refit);
         term.current = t;
@@ -354,6 +356,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           clearTimeout(late);
           ro.disconnect();
           touchOff();
+          pasteOff();
           for (const sub of awaySubs) sub.dispose();
           setAway(false);
           clearTimeout(copyTimer);
@@ -493,7 +496,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
       setPasteOpen(true);
       return;
     }
-    if (text) term.current?.paste(text);
+    if (text) term.current?.paste(cleanPaste(text));
     else say("Clipboard is empty");
   }, [say]);
 
@@ -909,7 +912,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
               full
               disabled={!pasteText}
               onClick={() => {
-                term.current?.paste(pasteText);
+                term.current?.paste(cleanPaste(pasteText));
                 setPasteOpen(false);
                 setPasteText("");
               }}

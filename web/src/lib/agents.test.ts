@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { RISKY_ACTIONS, approvalTimeLeft, approvalsPollMs, mcpSnippets, parseGuestLimit, type AgentToken } from "./agents.ts";
+import { RISKY_ACTIONS, approvalTimeLeft, approvalsPollMs, mcpSnippets, parseGuestLimit, sortApprovals, spellOut, type AgentToken } from "./agents.ts";
+
+describe("approvals", () => {
+  it("keeps the request under your thumb where it is when another comes in", () => {
+    const list = [
+      { status: "pending", createdAt: 3 },
+      { status: "denied", createdAt: 2 },
+      { status: "pending", createdAt: 1 },
+    ] as const;
+    expect(sortApprovals(list).waiting.map((a) => a.createdAt)).toEqual([1, 3]);
+    expect(sortApprovals(list).done.map((a) => a.createdAt)).toEqual([2]);
+  });
+  it("spells out what cannot be seen", () => {
+    expect(spellOut("a\u202eb\u200bc\nd\u0007")).toBe("a\\u{202e}b\\u{200b}c\\nd\\u{7}");
+    expect(spellOut("local-lvm:vm-1, é 日本")).toBe("local-lvm:vm-1, é 日本");
+  });
+});
 
 describe("agents", () => {
   it("says how long an approval still waits", () => {

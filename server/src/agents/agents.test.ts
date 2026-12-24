@@ -16,7 +16,7 @@ import type { ActivityInput } from "../activity/types.ts";
 import type { ActivityLog } from "../activity/log.ts";
 import { AgentStore, parseSettings, type TokenSettings } from "./tokens.ts";
 import { Approvals } from "./approvals.ts";
-import { DEFAULT_APPROVAL, actionPolicy, agentAction, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
+import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
 
 const env = {
@@ -294,6 +294,7 @@ describe("policy", () => {
     expect(filterListing(["pools", "home"], { comment: "x", members }, allowed)).toEqual({ comment: "x", members: mine });
     expect(filterListing(["pools"], [{ poolid: "home", members }, { poolid: "empty" }], allowed)).toEqual([{ poolid: "home", members: mine }, { poolid: "empty" }]);
     expect(filterListing(["cluster", "backup-info", "not-backed-up"], members.slice(0, 2), allowed)).toEqual([members[0]]);
+    expect(filterListing(["nodes", "pve", "netstat"], [{ vmid: "112", dev: "net0" }, { vmid: "113", dev: "net0" }], allowed)).toEqual([{ vmid: "112", dev: "net0" }]);
     const ha = [{ sid: "ct:112" }, { sid: "vm:113", state: "started" }, { id: "quorum", type: "quorum" }];
     expect(filterListing(["cluster", "ha", "resources"], ha, allowed)).toEqual([ha[0], ha[2]]);
     expect(filterListing(["cluster", "ha", "status", "current"], ha, allowed)).toEqual([ha[0], ha[2]]);
@@ -389,6 +390,14 @@ describe("Bearer authentication", () => {
   });
 });
 
+describe("alertGuest", () => {
+  it("knows the guest of every kind of alert that is about one", () => {
+    for (const id of ["home/guest:qemu/113@mb1x", "home/backupage:lxc/113@mb1x", "my-host/task:vzdump:113@mb1x", "home/task:qmstart:113@0"]) expect(alertGuest(id), id).toBe(113);
+    for (const id of ["home/storage:pve/local@mb1x", "home/task:UPID:pve:0001:0002:0003:vzdump::root@pam!x:@mb1x", "home/backupdisk:S3R14L@mb1x", "home/task:srvreload:networking@mb1x", undefined])
+      expect(alertGuest(id), String(id)).toBeNull();
+  });
+});
+
 describe("scopes and guards", () => {
   it("a read token reads and gets 403 on every write", async () => {
     const t = setup();
@@ -442,6 +451,60 @@ describe("scopes and guards", () => {
       expect((await call("POST", "/api/pve/nodes/pve/vzdump", body)).status, JSON.stringify(body)).toBe(403);
     expect(t.writes()).toEqual([]);
     expect((await call("POST", "/api/pve/nodes/pve/vzdump", { vmid: 112, mode: "snapshot", remove: 0 })).status).toBe(200);
+  });
+
+  it("a write is held for everything it does, whatever its parameters are called", async () => {
+    const t = setup();
+    // Configuration changes and backups run at once; deleting and stopping wait.
+    const { call } = await t.token({ scope: "admin", approval: { ...DEFAULT_APPROVAL, config: false, network: false, backup: false } });
+    const guest = "/api/pve/nodes/pve/qemu/113";
+    for (const [method, path, body] of [
+      ["PUT", `${guest}/config`, { delete: "scsi1", force: 1 }],
+      ["PUT", `${guest}/config`, { delete: "cdrom", force: "yes" }],
+      ["PUT", `${guest}/config?delete=scsi1&force=1`, undefined],
+      ["POST", "/api/pve/nodes/pve/lxc", { vmid: 112, ostemplate: "local:backup/x", restore: "yes", force: 1 }],
+      ["POST", "/api/pve/nodes/pve/vzdump", { vmid: 113, mode: "stop", remove: 0 }],
+      ["POST", "/api/pve/nodes/pve/vzdump", { vmid: 113, mode: "snapshot" }],
+      ["POST", "/api/pve/nodes/pve/vzdump", { vmid: 113, mode: "snapshot", remove: 0, "prune-backups": "keep-last=1" }],
+      ["DELETE", "/api/pve/nodes/pve/storage/local/prunebackups?vmid=113", undefined],
+      ["POST", "/api/pve/cluster/bulk-action/guest/shutdown", { vms: "113" }],
+    ] as [string, string, unknown][])
+      expect([path, body, (await call(method, path, body)).status]).toEqual([path, body, 202]);
+    expect(t.writes()).toEqual([]);
+    expect((await call("PUT", `${guest}/config`, { memory: 1024 })).status).toBe(200);
+    expect((await call("POST", "/api/pve/nodes/pve/vzdump", { vmid: 113, mode: "snapshot", remove: 0 })).status).toBe(200);
+  });
+
+  it("shows the owner every parameter of a held request, with secrets only named", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`net${i}`, "virtio"]));
+    const res = await call("PUT", "/api/pve/nodes/pve/qemu/113/config", { ...many, cipassword: "hunter2hunter2", sshkeys: "ssh-ed25519 AAAA bot", description: "x".repeat(2500) });
+    expect(res.status).toBe(202);
+    const text = await (await t.owner("GET", "/api/approvals")).text();
+    expect(text).not.toContain("hunter2");
+    const [a] = (JSON.parse(text) as { approvals: { params: { name: string; value: string | null; more?: number }[] }[] }).approvals;
+    expect(a!.params).toHaveLength(43);
+    expect(a!.params.slice(-3)).toEqual([
+      { name: "cipassword", value: null },
+      { name: "sshkeys", value: "ssh-ed25519 AAAA bot" },
+      { name: "description", value: "x".repeat(2000), more: 500 },
+    ]);
+  });
+
+  it("a guest-limited token reaches no other guest's disk through an odd parameter", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin", guests: { vmids: [112], tags: [] }, approval: { ...DEFAULT_APPROVAL, config: false } });
+    expect((await call("PUT", "/api/pve/nodes/pve/qemu/112/config", { cdrom: "local-lvm:vm-113-disk-0,media=disk" })).status).toBe(403);
+    await call("PUT", "/api/pve/nodes/pve/qemu/112/config?scsi1=local-lvm:vm-113-disk-0=z");
+    expect(t.writes()).toEqual(["PUT nodes/pve/qemu/112/config?scsi1=local-lvm%3Avm-113-disk-0%3Dz"]);
+  });
+
+  it("a guest-limited token does not read the HA state of every guest", async () => {
+    const t = setup();
+    const { call } = await t.token({ guests: { vmids: [112], tags: [] } });
+    expect((await call("GET", "/api/pve/cluster/ha/status/manager_status")).status).toBe(403);
+    expect((await call("GET", "/api/pve/cluster/ha/status/current")).status).toBe(200);
   });
 
   it("a guest-limited admin token cannot read another guest's configuration out of its backup", async () => {

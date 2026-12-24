@@ -165,9 +165,16 @@ self.addEventListener("fetch", (event) => {
 
 /* ------------------------------------------------------------------ Web Push */
 
-/** Only paths inside this app: a payload can never send a tap somewhere else. */
+/** Only paths inside this app, as the browser would read them (`/\host` and `/<tab>/host` lead
+ *  out): a payload can never send a tap somewhere else. */
 function safePath(url) {
-  return typeof url === "string" && url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\") ? url : "/alerts";
+  if (typeof url !== "string" || !url.startsWith("/")) return "/alerts";
+  try {
+    const u = new URL(url, self.location.origin);
+    return u.origin === self.location.origin && !u.pathname.startsWith("//") ? u.pathname + u.search + u.hash : "/alerts";
+  } catch {
+    return "/alerts";
+  }
 }
 
 self.addEventListener("push", (event) => {

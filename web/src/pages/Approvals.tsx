@@ -6,7 +6,7 @@ import { Check, ChevronRight, Hand, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { errorMessage } from "../lib/api.ts";
-import { RISKY_ACTIONS, approvalTimeLeft, useApprovals, useDecideApproval, type Approval, type ApprovalStatus } from "../lib/agents.ts";
+import { RISKY_ACTIONS, approvalTimeLeft, sortApprovals, spellOut, useApprovals, useDecideApproval, type Approval, type ApprovalStatus } from "../lib/agents.ts";
 import { formatRelative } from "../lib/format.ts";
 import type { Tone } from "../lib/guests.ts";
 import { useNow } from "../lib/hooks.ts";
@@ -43,6 +43,24 @@ function Result({ a }: { a: Approval }) {
     );
   if (a.status === "failed") return <p tabIndex={-1} className="select-text text-sm text-err">{a.result?.message ?? `Failed (HTTP ${a.result?.status ?? "?"})`}</p>;
   return null;
+}
+
+/** Everything the request sends: the sentence above it cannot name it all. */
+function Params({ a }: { a: Approval }) {
+  if (!a.params?.length) return null;
+  return (
+    <dl tabIndex={-1} className="select-text space-y-1 rounded-lg bg-surface-2 px-3 py-2 font-mono text-xs [overflow-wrap:anywhere]">
+      {a.params.map((p) => (
+        <div key={p.name}>
+          <dt className="inline text-fg-3">{spellOut(p.name)}: </dt>
+          <dd className={cx("inline whitespace-pre-wrap", p.value === null && "text-fg-2")}>
+            {p.value === null ? "(a secret, not shown)" : spellOut(p.value)}
+            {p.more ? <span className="text-warn"> … and {p.more} more characters</span> : null}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlight: boolean }) {
@@ -87,6 +105,7 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
             Asked by agent “{a.tokenName}”, {formatRelative(a.createdAt, now)}
           </p>
         </div>
+        {pending && <Params a={a} />}
         <details className="group text-xs text-fg-3">
           <summary className="-my-2 flex min-h-touch cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
             <ChevronRight size={14} className="shrink-0 group-open:rotate-90" aria-hidden />
@@ -94,8 +113,9 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
           </summary>
           <p tabIndex={-1} className="select-text pt-1 font-mono break-all">
             {a.method} {a.path}
-            {a.paramKeys.length > 0 && ` (${a.paramKeys.join(", ")})`}
+            {!a.params && a.paramKeys.length > 0 && ` (${a.paramKeys.join(", ")})`}
           </p>
+          {!pending && <Params a={a} />}
         </details>
         <Result a={a} />
         {pending && (
@@ -135,8 +155,7 @@ export default function Approvals() {
   const [params] = useSearchParams();
   const focus = params.get("id");
   const list = q.data?.approvals ?? [];
-  const waiting = list.filter((a) => a.status === "pending" || a.status === "approved");
-  const done = list.filter((a) => a.status !== "pending" && a.status !== "approved").slice(0, 50);
+  const { waiting, done } = sortApprovals(list);
 
   return (
     <Page title="Approvals" back="/settings" inSidebar>

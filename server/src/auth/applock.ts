@@ -28,6 +28,8 @@ interface Entry {
   /** Last sign-in or unlock with a factor (epoch ms); 0 when unknown. */
   verified: number;
   locked: boolean;
+  /** The timeout last chosen for this session (0: off), when that was since the server started. */
+  minutes?: number;
 }
 
 export interface LockState {
@@ -49,7 +51,7 @@ export class AppLock {
 
   /** The lock state of a session, locking it when its time is up. Does not count as activity. */
   state(session: Session, now = Date.now()): LockState {
-    const minutes = session.lock ?? null;
+    const minutes = (this.chosen(session.sid) ?? session.lock) || null;
     if (!minutes) return { minutes: null, locked: false, unlockedUntil: null };
     // A lock needs a sid to be tracked; a cookie with a lock always has one (signClaims).
     const entry = session.sid ? this.entries.get(session.sid) : undefined;
@@ -84,16 +86,26 @@ export class AppLock {
     this.entries.set(sid, { seen: now, verified: now, locked: false });
   }
 
-  /** The lock was just turned on or changed for this session: its timer starts now. */
-  start(sid: string, now = Date.now()): void {
+  /** The lock was just turned on, changed or (0) turned off for this session: its timer starts now. */
+  start(sid: string, minutes: number, now = Date.now()): void {
     const entry = this.entries.get(sid);
     if (entry) {
       // An unlocked session starts its new timeout now (not from a stale last activity).
       if (!entry.locked) entry.seen = now;
+      entry.minutes = minutes;
       return;
     }
     while (this.entries.size >= this.max) this.entries.delete(this.entries.keys().next().value!);
-    this.entries.set(sid, { seen: now, verified: 0, locked: false });
+    this.entries.set(sid, { seen: now, verified: 0, locked: false, minutes });
+  }
+
+  /**
+   * The timeout last chosen for this session (0: off), or undefined when that was before the
+   * server started. It wins over the cookie: an answer that was under way while the setting
+   * changed can put the older cookie back.
+   */
+  chosen(sid: string | undefined): number | undefined {
+    return sid ? this.entries.get(sid)?.minutes : undefined;
   }
 
   /** Locks the session now ("Lock now", or its time ran out) and tells the listeners. */

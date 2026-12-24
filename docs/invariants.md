@@ -72,6 +72,7 @@ Locations are `path:line` at commit 3a18f84.
 | P8 | `volumeOwners` names guest N for every canonical volume id of N (disk, directory layout, vzdump, PBS) | server/src/pvepath.ts:126 | PROPERTY-TESTED | same | |
 | P9 | The server accepts a volume path exactly when the browser's `volumePathBlock` says it can send it, and sees the same volume id | web/src/lib/storage-queries.ts:118 | PROPERTY-TESTED | same | Browser module loaded at run time. Node and storage names are restricted to PVE's alphabet; empty volid parts are dropped on both sides |
 | P10 | `pvePath` of PVE-shaped segments (names, ids, UPIDs) round trips through `parsePvePath` | web/src/lib/api.ts:138 | PROPERTY-TESTED | same | |
+| P11 | PVE's own query parser reads what `canonicalQuery` sends on exactly as `mergeParams` (and so every guard) read what came in | server/src/pvepath.ts | PROPERTY-TESTED | server/src/pvepath.invariant.test.ts | PVE drops whatever follows a second `=`; its parser is modelled in the test |
 
 ### Agent tokens: policy, settings, storage
 

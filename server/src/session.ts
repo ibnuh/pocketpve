@@ -129,6 +129,15 @@ export function readCookie(header: string | undefined, name: string): string | u
   return undefined;
 }
 
+/** Every value sent under this name: a sibling subdomain can put one of its own in front. */
+export function readCookies(header: string | undefined, name: string): string[] {
+  return (header ?? "")
+    .split(";")
+    .map((part) => [part.indexOf("="), part] as const)
+    .filter(([eq, part]) => eq > 0 && part.slice(0, eq).trim() === name)
+    .map(([eq, part]) => part.slice(eq + 1).trim());
+}
+
 export function sessionCookie(value: string, secure: boolean, maxAge = SESSION_TTL_S): string {
   return `${COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }

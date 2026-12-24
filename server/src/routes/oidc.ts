@@ -69,7 +69,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
       if (purpose === "unlock") return back(c, "failed");
       return c.redirect(`${cfg.redirectUri!.origin}/api/auth/oidc/start`, 302);
     }
-    const session = currentSession(c, config.sessionKey, config.trustedProxies);
+    const session = currentSession(c, kit);
     if (purpose === "unlock" && (!session?.sid || !session.lock)) return back(c, "expired");
     // A device with the app lock on asks for a fresh login for a sign-in too: otherwise a
     // locked phone would get a new, unlocked session from the provider's live SSO session.

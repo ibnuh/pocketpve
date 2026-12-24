@@ -11,6 +11,24 @@ All notable changes to PocketPVE are listed here. The format follows
 - App lock: an OpenID Connect sign-in started from a link on another site no longer gives a
   locked device a new, unlocked session from the provider's open one. The device's lock is now
   known there too, so the provider is asked for a fresh login and the lock stays on.
+- `PROTECTED_VMIDS` and the guest limits of agent tokens could be got around by whoever was
+  signed in or held an `admin` token: Proxmox reads a parameter with a second `=` differently
+  than PocketPVE's checks did, and takes `cdrom` for `ide2`. Either way a protected guest's
+  disk could be attached to another VM. Requests are now written anew before they are sent on.
+- Approvals show every parameter a request sends, not only names behind "Request details", and
+  the oldest request first, so a new one cannot move the button under your thumb. A forced disk
+  delete, a restore, removing old backups, a backup that may stop its guest and bulk actions
+  wait for approval as what they are, not as a configuration change or a plain backup.
+- Agent tokens limited to some guests no longer get alerts about failed tasks and missing
+  backups of others, their network counters or the HA manager's state.
+- Pasting into a terminal drops control characters: copied text could end the paste early and
+  run a command without Enter.
+- App lock: it holds when the server cannot be reached at that moment, and an answer that comes
+  late can no longer turn it off.
+- Signing out also stops push notifications on that device, and says so when the server could
+  not be reached instead of only looking signed out.
+- A damaged limit, expiry or revocation in `agents.json` stops the server instead of counting
+  as none.
 - Agent tokens with the `operate` scope can no longer prune old backups or kill a guest. A
   backup has to say `mode=snapshot` and `remove=0` (Proxmox prunes when `remove` is left out),
   and a shutdown with `forceStop`, or a shutdown or reboot with a `timeout` under 60 seconds,
@@ -26,8 +44,9 @@ All notable changes to PocketPVE are listed here. The format follows
 - A container's crafted answer to an update check could hold the server up for a second or more.
 - Installer: upgrading from the Proxmox host needs the API token made for that container, not
   only its tag, before it gets an SSH key onto the host or is sent `GITHUB_TOKEN`. Root no
-  longer follows links in the service's data directory, and passwords and keys can no longer
-  run as shell code.
+  longer follows links in the service's data directory, passwords and keys can no longer
+  run as shell code, and `GITHUB_TOKEN` no longer shows in the process list.
+- The build's GitHub Actions are pinned to exact commits.
 
 ## [0.1.0] - 2026-12-24
 

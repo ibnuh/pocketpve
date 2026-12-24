@@ -140,7 +140,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
 
   app.use("/api/*", async (c, next) => {
     if (c.get("agent")) return next();
-    const session = currentSession(c, config.sessionKey, config.trustedProxies);
+    const session = currentSession(c, auth);
     if (!session) return fail(c, 401, "unauthenticated");
     // The app lock: a locked session gets nothing until it unlocks. A refused request is
     // not activity; an accepted one moves the lock timer on.

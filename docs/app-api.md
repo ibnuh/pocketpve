@@ -109,7 +109,8 @@ The server enforces it; the client sends nothing extra:
   the last activity (any API call or console input while unlocked) and the last verification.
   A second signed cookie, `pp_lock` (HttpOnly, `SameSite=Lax`, on `/api/auth` only), says that
   this browser has the lock on, for the moments the session cookie is not there: after signing
-  out, and when an OIDC sign-in is started from another site.
+  out, and when an OIDC sign-in is started from another site. The timeout chosen last is kept
+  in memory too and wins over an older cookie, which an answer still under way could put back.
   What a terminal page reports about itself (`2:` and `4:` frames, see [Consoles](#consoles))
   is not input, so a log running past does not keep a session unlocked.
 - A request more than the timeout after the last activity locks the session. A locked
@@ -121,7 +122,8 @@ The server enforces it; the client sends nothing extra:
   no record is locked: it fails closed.
 - The app polls while visible and stops while hidden, so the server's gap catches a phone that
   was put away. Idle while visible (the polls go on) is the client's part: no touch or key for
-  the timeout calls "lock now". Hidden, the app covers its screen at once so the app switcher
+  the timeout calls "lock now". When the server cannot be reached, that is the first thing the
+  app sends once it can be, before it asks for the session again. Hidden, the app covers its screen at once so the app switcher
   snapshot shows nothing.
 
 | Route | Notes |
@@ -187,6 +189,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
 - The query string may not contain a literal `;` (`400 { message: "Invalid query string" }`):
   PVE splits parameters on `;` as well as `&`, so it could hide a parameter from the guards
   below. Send it percent-encoded (`%3B`) when it is part of a value.
+- The query string is written anew before it is sent on, every parameter as `name=value` with
+  anything special encoded: PVE drops whatever follows a second `=` (it reads `a=b=c` as `b`),
+  so passed on as it came it could mean something else there than it did to the guards.
 - Path segments may contain `A-Z a-z 0-9 . _ : @ ! + = , ~ -`, percent-encoded or not. The volume segments after `nodes/<node>/storage/<storage>/content/` may hold any file name except control characters and `\` (an ISO copied onto the storage by hand can be named `Debian (1).iso`); send them percent-encoded.
   A UPID can therefore be sent raw or through `encodeURIComponent`; either way it reaches
   PVE correctly encoded. Empty segments, `.`/`..`, encoded slashes (`%2F`) and anything
@@ -1065,7 +1070,7 @@ gets `429` with `Retry-After`. A token is `ppa_` and 43 base64url characters.
 | `PUT /api/agents/:id` | The same keys, partial. Answers the token. A change that widens it (scope, hosts, guests, rate limit, expiry later or none, an approval turned off) needs a fresh verification like `POST /api/agents` |
 | `POST /api/agents/:id/revoke` | Ends it at its next request and cancels its pending approvals; it stays listed as `revoked`. Creating a token, raising its scope and revoking (or deleting a live one) notify the owner by push and every notification channel |
 | `DELETE /api/agents/:id` | Removes it (revoked or not) |
-| `GET /api/approvals` | `{ approvals: Approval[], pending }`, newest first: the pending ones and the last 200 decided. An approval: `{ id, tokenId, tokenName, hostId, hostName, action, summary, guest?, node?, paramKeys, method, path, status, createdAt, expiresAt, decidedAt, result: { status, upid?, data?, message? } \| null }` (`summary` like "reboot CT 112 jellyfin on proxmox"; parameter names only, never values) |
+| `GET /api/approvals` | `{ approvals: Approval[], pending }`, newest first: the pending ones and the last 200 decided. An approval: `{ id, tokenId, tokenName, hostId, hostName, action, summary, guest?, node?, paramKeys, params, method, path, status, createdAt, expiresAt, decidedAt, result: { status, upid?, data?, message? } \| null }` (`summary` like "reboot CT 112 jellyfin on proxmox"; `params`: every parameter as `{ name, value, more? }`; `value` is `null` for a password or token, and `more` counts the characters left out after the first 2000) |
 | `POST /api/approvals/:id/approve` | Runs the stored request once and answers the approval with its `result` (`executed` or `failed`). `409` when it is no longer pending |
 | `POST /api/approvals/:id/deny` | `409` when it is no longer pending |
 

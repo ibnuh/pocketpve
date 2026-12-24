@@ -199,6 +199,27 @@ describe("app guards", () => {
     expect(calls).toEqual([]);
   });
 
+  it("sends PVE the parameters the guards saw, whatever follows a second '='", async () => {
+    const { calls, send } = setup();
+    // PVE would read `vm-103-disk-0` and drop `=z`; the guards see the whole value.
+    expect((await send("PUT", "/api/pve/nodes/proxmox/qemu/100/config?scsi1=local-lvm:vm-103-disk-0=z")).status).toBe(200);
+    expect((await send("POST", "/api/pve/nodes/proxmox/qemu/100/status/start?a=b+c&timeout")).status).toBe(200);
+    expect((await send("GET", "/api/pve/nodes/proxmox/tasks?limit=5=6")).status).toBe(200);
+    expect(calls.map((c) => c.slice(c.indexOf("?")).split(" ")[0])).toEqual(["?scsi1=local-lvm%3Avm-103-disk-0%3Dz", "?a=b+c&timeout=", "?limit=5%3D6"]);
+  });
+
+  it("knows cdrom as another name for ide2", async () => {
+    const { calls, send } = setup();
+    for (const [method, path, body] of [
+      ["PUT", "nodes/proxmox/qemu/100/config", { cdrom: "local-lvm:vm-103-disk-0,media=disk" }],
+      ["POST", "nodes/proxmox/qemu/100/config", { cdrom: "local-lvm:0,import-from=local-lvm:vm-103-disk-0,media=disk" }],
+      ["POST", "nodes/proxmox/qemu", { vmid: 200, cdrom: "local-lvm:vm-103-disk-0" }],
+    ] as const)
+      expect([path, (await send(method, `/api/pve/${path}`, body)).status]).toEqual([path, 403]);
+    expect(calls).toEqual([]);
+    expect((await send("PUT", "/api/pve/nodes/proxmox/qemu/100/config", { cdrom: "local:iso/debian.iso" })).status).toBe(200);
+  });
+
   it("fuzz: no spelling of a protected or blocked write reaches PVE", async () => {
     const { calls, send } = setup();
     // Deterministic pseudo-random choices, so a failure can be replayed.

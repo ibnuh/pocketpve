@@ -68,6 +68,7 @@ export function seedAgents(now: number): DemoAgents {
         guest: { type: "lxc", vmid: 120, name: "immich" },
         node: "proxmox",
         paramKeys: [],
+        params: [],
         method: "POST",
         path: "/api2/json/nodes/proxmox/lxc/120/status/start",
         status: "pending",

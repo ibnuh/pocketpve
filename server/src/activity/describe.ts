@@ -2,6 +2,7 @@
  * Turning requests into activity events, and events into one line of plain text.
  * Pure functions: the unit tests drive them directly.
  */
+import { destroyedDisks } from "../diskguard.ts";
 import { capValue, changedKeys, PVE_ACTION_FIELDS, pickFields } from "./redact.ts";
 import type { ActivityEvent, ActivityGuest, ActivityKind, FieldValue } from "./types.ts";
 
@@ -17,6 +18,9 @@ const POWER = new Set(["start", "stop", "shutdown", "reboot", "suspend", "resume
 const NET_KEY = /^(net|ipconfig)\d+$/;
 /** The config keys a guest config write sets, removes or reverts. */
 const touchedKeys = (params: Record<string, string>) => [...Object.keys(params), ...`${params.delete ?? ""},${params.revert ?? ""}`.split(/[,;\s]+/)];
+const touchedDeletes = (params: Record<string, string>) => (params.delete ?? "").split(/[,;\s]+/).filter(Boolean);
+/** How Proxmox reads a boolean parameter that is there. */
+const truthy = (v: string | undefined) => !!v && !/^(0|false|no|off)$/i.test(v.trim());
 const isGuestType = (s: string | undefined): s is "qemu" | "lxc" => s === "qemu" || s === "lxc";
 const vmidOf = (v: unknown): number | undefined => {
   const s = typeof v === "number" ? String(v) : typeof v === "string" ? v : "";
@@ -74,9 +78,14 @@ function classify(method: string, segments: readonly string[], params: Record<st
       }
       if (rest.length === 0 && m === "DELETE") return base("config", "guest.delete", at);
       if (rest[0] === "config" || rest[0] === "pending" || rest[0] === "unlink") {
-        // Deleting an unusedN entry (or `unlink`) destroys the volume.
-        const gone = (rest[0] === "unlink" ? (params.idlist ?? "") : (params.delete ?? "")).split(/[,;\s]+/).filter((k) => rest[0] === "unlink" ? k : /^unused\d+$/.test(k));
-        if (gone.length) return withFields(base("config", "guest.delete-disk", at), { keys: gone.join(", ") });
+        // Deleting an unusedN entry, any disk with `force`, or `unlink` destroys the volume. What
+        // else the same request changes is named too.
+        const gone = destroyedDisks(m, segments, params);
+        if (gone.length) {
+          const detached = touchedDeletes(params).filter((k) => !gone.includes(k));
+          const also = changedKeys({ ...params, delete: detached.join(",") }, ["force", "idlist"]);
+          return withFields(base("config", "guest.delete-disk", at), { keys: gone.join(", "), also });
+        }
         const net = touchedKeys(params).some((k) => NET_KEY.test(k));
         return withFields(base("config", net ? "guest.network" : "guest.config", at), { keys: changedKeys(params) });
       }
@@ -94,7 +103,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
     if (isGuestType(type) && segments.length === 3 && m === "POST") {
       const id = vmidOf(params.vmid);
       const guest = id !== undefined ? { guest: { type, vmid: id } as ActivityGuest } : {};
-      const restore = params.archive !== undefined && (type === "qemu" || params.restore === "1");
+      const restore = type === "qemu" ? params.archive !== undefined : truthy(params.restore);
       return base(restore ? "backup" : "config", restore ? "guest.restore" : "guest.create", { node, ...guest });
     }
     if (s[2] === "vzdump") {
@@ -113,6 +122,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
     if (s[2] === "storage" && segments[3]) {
       const storage = { storage: segments[3] };
       if (s[4] === "content" && segments[5] && m === "DELETE") return withFields(base("config", "volume.delete", { node }), { ...storage, volume: segments[5] });
+      if (s[4] === "prunebackups" && m === "DELETE") return withFields(base("backup", "backup.prune", { node }), storage);
       if (s[4] === "download-url") return withFields(base("config", "storage.download", { node }), storage);
       if (s[4] === "oci-registry-pull") return withFields(base("config", "storage.oci-pull", { node }), storage);
       if (s[4] === "upload") return withFields(base("config", "storage.upload", { node }), storage);
@@ -130,6 +140,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
       return withFields(base("config", "node.config", { node }), { keys: changedKeys(params) });
     return withFields(base("config", "pve.write", { node }), {});
   }
+  if (s[0] === "cluster" && s[1] === "bulk-action") return withFields(base("power", "cluster.bulk"), { command: s[3], vms: params.vms });
   if (s[0] === "cluster" && s[1] === "backup") return base("backup", "backup.job");
   if (s[0] === "cluster" && s[1] === "firewall") return base("config", "cluster.firewall");
   return base("config", "pve.write");
@@ -165,6 +176,7 @@ const VERBS: Record<string, [string, string]> = {
   "snapshot.rollback": ["roll back", "Rolled back"],
   "snapshot.edit": ["edit a snapshot of", "Edited a snapshot of"],
   "backup.create": ["back up", "Backed up"],
+  "backup.risky": ["back up", "Backed up"],
   "guest.apt-update": ["check for updates in", "Checked for updates in"],
 };
 
@@ -270,6 +282,10 @@ export function summarise(e: ActivityEvent): string {
   return e.agent ? `${text} (agent${quote(e.agent)})` : text;
 }
 
+/** What sets a backup apart that an agent may not simply start (agents/policy.ts agentAction). */
+const riskyBackup = (f: Record<string, FieldValue>) =>
+  ` (${f.mode === "snapshot" ? "" : `mode ${String(f.mode ?? "not given")}, `}may stop it or remove old backups)`;
+
 function summariseCore(e: ActivityEvent): string {
   const f = e.fields ?? {};
   const verb = e.action === "guest.config" && f.keys === "startup" ? STARTUP_VERB : VERBS[e.action];
@@ -277,7 +293,9 @@ function summariseCore(e: ActivityEvent): string {
     const extra =
       e.action.startsWith("snapshot.") && f.snapname ? quote(f.snapname)
       : (e.action === "guest.config" || e.action === "guest.network") && f.keys && verb !== STARTUP_VERB ? ` (${String(f.keys)})`
-      : e.action === "guest.delete-disk" && f.keys ? ` (${String(f.keys)})`
+      : e.action === "guest.delete-disk" && f.keys ? ` (${String(f.keys)}${f.also ? `; also changes ${String(f.also)}` : ""})`
+      : e.action === "guest.restore" && truthy(String(f.force ?? "")) ? ", overwriting what is there"
+      : e.action === "backup.risky" ? riskyBackup(f)
       : e.action === "guest.move-disk" && f.storage ? ` (${String(f.disk ?? f.volume ?? "disk")} to ${String(f.storage)}${/^(1|true)$/.test(String(f.delete ?? "")) ? ", old copy deleted" : ""})`
       : e.action === "guest.migrate" && f.target ? ` to ${String(f.target)}`
       : "";
@@ -404,6 +422,12 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, ["change", "Changed"], `storage ${String(f.storage ?? "")}`.trim());
     case "backup.create":
       return done(e, ["start a backup on", "Started a backup on"], node);
+    case "backup.risky":
+      return done(e, ["start a backup on", "Started a backup on"], node, `${f.vmid ? ` of ${String(f.vmid)}` : ""}${riskyBackup(f)}`);
+    case "backup.prune":
+      return done(e, ["remove old backups on", "Removed old backups on"], `storage ${String(f.storage ?? "")}`.trim());
+    case "cluster.bulk":
+      return done(e, [`${String(f.command ?? "change")} several guests`, `Asked several guests to ${String(f.command ?? "change")}`], "", f.vms ? ` (${String(f.vms)})` : "");
     case "backup.job":
       return done(e, ["change a backup job", "Changed a backup job"], "");
     case "cluster.firewall":

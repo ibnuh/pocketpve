@@ -22,6 +22,9 @@ describe("destroyedDisks", () => {
     expect(destroyedDisks("PUT", at("qemu", "config"), { delete: "unused0,net1 unused2" })).toEqual(["unused0", "unused2"]);
     expect(destroyedDisks("POST", at("qemu", "config"), { delete: "scsi1", force: "1" })).toEqual(["scsi1"]);
     expect(destroyedDisks("PUT", at("qemu", "unlink"), { idlist: "scsi1,unused0" })).toEqual(["scsi1", "unused0"]);
+    // PVE's other name for ide2.
+    expect(destroyedDisks("PUT", at("qemu", "unlink"), { idlist: "cdrom", force: "1" })).toEqual(["ide2"]);
+    expect(destroyedDisks("PUT", at("qemu", "config"), { delete: "cdrom", force: "1" })).toEqual(["ide2"]);
   });
 
   it("leaves everything else alone", () => {

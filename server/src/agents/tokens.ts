@@ -81,6 +81,13 @@ function normalizeToken(t: unknown, i: number, bad: (what: string) => Error): Ag
   if (!isRecord(t) || typeof t.id !== "string" || typeof t.name !== "string" || typeof t.hash !== "string" || !num(t.createdAt))
     throw bad(`token ${i + 1} is incomplete`);
   if (!SCOPES.includes(t.scope as Scope)) throw bad(`token ${i + 1} has an unknown scope`);
+  // A limit, an expiry or a revocation that cannot be read must not count as none.
+  const wrong = (["hosts", "guests", "expiresAt", "revokedAt"] as const).find((k) => {
+    const v = t[k];
+    if (v === undefined || v === null) return false;
+    return k === "hosts" ? !Array.isArray(v) : k === "guests" ? !isRecord(v) : !num(v);
+  });
+  if (wrong) throw bad(`token ${i + 1} has a damaged "${wrong}"`);
   const hosts = Array.isArray(t.hosts) ? t.hosts.filter((h): h is string => typeof h === "string") : null;
   let guests: GuestLimit | null = null;
   if (isRecord(t.guests)) {

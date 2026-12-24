@@ -84,6 +84,38 @@ describe("app lock", () => {
     expect((await s.req("GET", "/api/overview")).status).toBe(200);
   });
 
+  it("an older cookie put back by a late answer does not turn the lock off", async () => {
+    const s = setup();
+    await s.signIn();
+    const before = s.cookie();
+    await s.req("POST", "/api/lock/settings", { minutes: 5 });
+    s.setCookie(before);
+    expect(await (await s.req("GET", "/api/auth/me")).json()).toMatchObject({ lock: { minutes: 5 } });
+    // Put right in the browser too.
+    expect(verifySession(s.config.sessionKey, s.cookie().split("=")[1])?.lock).toBe(5);
+    s.setCookie(before);
+    s.lock.lock(verifySession(s.config.sessionKey, before.split("=")[1])!.sid!);
+    expect((await s.req("GET", "/api/overview")).status).toBe(423);
+    // And the other way round: a lock turned off stays off.
+    await s.req("POST", "/api/lock/unlock", { password: env.APP_PASSWORD });
+    const locked = s.cookie();
+    expect((await s.req("POST", "/api/lock/settings", { minutes: 0 })).status).toBe(200);
+    s.setCookie(locked);
+    expect(await (await s.req("GET", "/api/auth/me")).json()).toMatchObject({ lock: { minutes: null } });
+  });
+
+  it("finds pp_lock behind one a sibling subdomain put in front", async () => {
+    const s = setup();
+    const own = `${LOCK_COOKIE}=${signLockCookie(s.config.sessionKey, 5)}`;
+    const res = await s.app.request("/api/auth/login", {
+      method: "POST",
+      headers: { cookie: `${LOCK_COOKIE}=tossed; ${own}`, "x-requested-with": "pocketpve", "content-type": "application/json" },
+      body: JSON.stringify({ password: env.APP_PASSWORD }),
+    });
+    const session = res.headers.getSetCookie().map((l) => readCookie(l.split(";")[0], COOKIE_NAME)).find(Boolean);
+    expect(verifySession(s.config.sessionKey, session)?.lock).toBe(5);
+  });
+
   it("locks after the chosen minutes without activity; activity keeps it open", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
     const s = setup();
