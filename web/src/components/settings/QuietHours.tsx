@@ -9,8 +9,10 @@ export function QuietHours() {
   const q = useAlertSettings();
   const update = useUpdateAlertSettings();
   const saved = q.data?.quietHours;
-  const [draft, setDraft] = useState(saved);
+  const [edited, setDraft] = useState(saved);
   useEffect(() => setDraft(saved), [saved]);
+  // `edited` is one frame behind the first answer.
+  const draft = edited ?? saved;
 
   if (!draft && q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
   if (!draft) return <Skeleton className="h-24 w-full" />;
