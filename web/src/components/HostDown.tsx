@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PowerOff, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { useHostDown } from "../lib/host-down.ts";
+import { blocksShown, useHostDown } from "../lib/host-down.ts";
 import { getHostId } from "../lib/host.ts";
 import { overviewKey, useOverview } from "../lib/overview.ts";
 import type { HostInfo } from "../lib/pve-types.ts";
@@ -22,6 +22,11 @@ export function HostDown({ host, compact }: { host: HostInfo; compact?: boolean 
   const overview = useOverview({ enabled: hosts.length > 1, interval: POLL_MS }).data;
   const status = useHostOnline(host.id, true, POLL_MS);
   const [retrying, setRetrying] = useState(false);
+
+  useEffect(() => {
+    blocksShown.set(blocksShown.get() + 1);
+    return () => blocksShown.set(blocksShown.get() - 1);
+  }, []);
 
   useEffect(() => {
     if (!status.data) return;

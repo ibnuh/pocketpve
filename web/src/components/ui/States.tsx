@@ -1,6 +1,6 @@
 import { CloudOff, Inbox, RotateCw, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
-import { ApiError, errorMessage } from "../../lib/api.ts";
+import { explainError } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { Button } from "./Button.tsx";
 
@@ -56,16 +56,16 @@ export interface ErrorStateProps {
  *  there is NO data to show; with stale data keep rendering it and let the shell's
  *  connection banner report the problem. */
 export function ErrorState({ error, onRetry, title, retrying, className }: ErrorStateProps) {
-  const unreachable = error instanceof ApiError && error.unreachable;
+  const { text, code, silent } = explainError(error);
   return (
     <div role="alert" className={cx("flex flex-col items-center px-6 py-10 text-center", className)}>
       <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-err-soft text-err">
-        {unreachable ? <CloudOff size={22} aria-hidden /> : <TriangleAlert size={22} aria-hidden />}
+        {silent ? <CloudOff size={22} aria-hidden /> : <TriangleAlert size={22} aria-hidden />}
       </div>
-      <div className="text-15 font-semibold">{title ?? (unreachable ? "Server unreachable" : "Could not load")}</div>
+      <div className="text-15 font-semibold">{title ?? (silent === "server" ? "Cannot reach PocketPVE" : silent ? "Proxmox is not answering" : "Could not load")}</div>
       <p tabIndex={-1} className="mt-1 max-w-xs select-text break-words text-13 leading-relaxed text-fg-2">
-        {errorMessage(error)}
-        {error instanceof ApiError && error.status > 0 && <span className="num text-fg-3"> ({error.status})</span>}
+        {silent === "server" ? "Check Wi-Fi or VPN." : text}
+        {code && <span className="num mt-1 block text-xs text-fg-3">{code}</span>}
       </p>
       {onRetry && (
         <Button className="mt-4" onClick={onRetry} loading={retrying} icon={<RotateCw size={16} />}>

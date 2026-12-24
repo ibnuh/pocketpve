@@ -35,26 +35,33 @@ export function putConfig(gref: GuestRef, label: string, key: string, value: str
 
 function useSave(open: boolean) {
   const [busy, setBusy] = useState(false);
+  /** What is wrong with the field. */
   const [error, setError] = useState<string | undefined>();
+  /** What went wrong with saving, when it is not the field. */
+  const [failed, setFailed] = useState<string | undefined>();
   useEffect(() => {
     if (open) {
       setBusy(false);
       setError(undefined);
+      setFailed(undefined);
     }
   }, [open]);
   const save = async (fn: () => Promise<unknown>, field: string, done: () => void) => {
     setBusy(true);
     setError(undefined);
+    setFailed(undefined);
     try {
       await fn();
       done();
     } catch (e) {
-      setError((e instanceof ApiError && e.errors?.[field]?.trim()) || errorMessage(e));
+      const refused = e instanceof ApiError ? e.errors?.[field]?.trim() : undefined;
+      if (refused) setError(refused);
+      else setFailed(errorMessage(e));
     } finally {
       setBusy(false);
     }
   };
-  return { busy, error, save, setError };
+  return { busy, error, failed, save, setError };
 }
 
 /** Notes editor shared by guests and the node: `onSave` gets the trimmed text ("" removes). */
@@ -74,7 +81,7 @@ export function NotesSheet({
   onSave: (text: string) => Promise<unknown>;
 }) {
   const [text, setText] = useState(value);
-  const { busy, error, save } = useSave(open);
+  const { busy, error, failed, save } = useSave(open);
   useOnOpen(open, () => setText(value));
   const dirty = text.trim() !== value.trim();
 
@@ -87,19 +94,22 @@ export function NotesSheet({
       title="Edit notes"
       subtitle={subtitle}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            full
-            loading={busy}
-            disabled={!!block || !dirty}
-            onClick={() => void save(() => onSave(text.trim()), "description", onClose)}
-          >
-            Save notes
-          </Button>
+        <div className="space-y-3">
+          {failed && <Notice tone="warn" copyable>{failed}</Notice>}
+          <div className="flex gap-3">
+            <Button full onClick={onClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              full
+              loading={busy}
+              disabled={!!block || !dirty}
+              onClick={() => void save(() => onSave(text.trim()), "description", onClose)}
+            >
+              Save notes
+            </Button>
+          </div>
         </div>
       }
     >
@@ -139,7 +149,7 @@ export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value
   const [tags, setTags] = useState<string[]>(value);
   const tagStyle = useTagStyle();
   const [draft, setDraft] = useState("");
-  const { busy, error, save, setError } = useSave(open);
+  const { busy, error, failed, save, setError } = useSave(open);
   const key = value.join(";");
   useOnOpen(open, () => {
     setTags(value);
@@ -182,13 +192,16 @@ export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value
       title="Edit tags"
       subtitle={<Meta items={[name, idLabel]} />}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button variant="primary" full loading={busy} disabled={!!block || !dirty} onClick={submit}>
-            Save tags
-          </Button>
+        <div className="space-y-3">
+          {failed && <Notice tone="warn" copyable>{failed}</Notice>}
+          <div className="flex gap-3">
+            <Button full onClick={onClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="primary" full loading={busy} disabled={!!block || !dirty} onClick={submit}>
+              Save tags
+            </Button>
+          </div>
         </div>
       }
     >

@@ -5,13 +5,18 @@ import { Link } from "react-router";
 import { cx } from "../lib/cx.ts";
 import { useLasting, useOnline } from "../lib/hooks.ts";
 import { useDesk } from "../lib/media.ts";
-import { SLOW_POLL_MS, qk, useResources, useShellPoll } from "../lib/queries.ts";
+import { explainError } from "../lib/api.ts";
+import { blocksShown } from "../lib/host-down.ts";
+import { currentHost, useHostId } from "../lib/host.ts";
+import { useOverview } from "../lib/overview.ts";
+import { SLOW_POLL_MS, qk, useResources, useSession, useShellPoll } from "../lib/queries.ts";
+import { useStore } from "../lib/store.ts";
 import { dismissTask, useTrackedTasks } from "../lib/tasks.ts";
 import type { TrackedTask } from "../lib/tasks.ts";
 import { useBarInset } from "./console/bar-inset.ts";
 import { useVisualViewport } from "./console/useVisualViewport.ts";
 import type { VisibleArea } from "./console/useVisualViewport.ts";
-import { Freshness, Toaster } from "./ui/index.ts";
+import { Freshness, Meta, Toaster } from "./ui/index.ts";
 
 function TaskPill({ task }: { task: TrackedTask }) {
   const running = task.state === "running";
@@ -97,16 +102,37 @@ function MorePill({ hidden }: { hidden: TrackedTask[] }) {
 /** A failure shorter than this is not worth a word: the next try is under way. */
 const UNREACHABLE_AFTER_MS = 2500;
 
-/** "Server unreachable / offline" pill. Data on screen stays; this says how old it is. */
+/** Says who does not answer. Data on screen stays; this says how old it is. */
 function ConnectionPill() {
   const online = useOnline();
   // Screens that show resources poll them every POLL_MS; elsewhere (all-hosts Home, Settings)
   // the pill checks the server every SLOW_POLL_MS on its own.
   const res = useResources(undefined, { interval: false });
   useShellPoll(qk.resources, SLOW_POLL_MS);
-  const failing = res.isError || (res.failureCount > 0 && res.isFetching);
+  // Whatever the all-hosts Home last fetched; never fetched from here.
+  const overview = useOverview({ enabled: false });
+  const me = useSession();
+  const id = useHostId();
+  const blockShown = useStore(blocksShown) > 0;
+  // A query without data forgets its error each time it asks again, so the last one is kept.
+  const last = useRef<unknown>(null);
+  const error = res.error ?? res.failureReason;
+  if (error) last.current = error;
+  const failing = res.errorUpdatedAt > res.dataUpdatedAt || (res.failureCount > 0 && res.isFetching);
+  const why = failing && last.current ? explainError(last.current) : undefined;
   // With no data at all the page itself shows an ErrorState; do not say it twice.
-  if (!useLasting(!online || (failing && !!res.data), UNREACHABLE_AFTER_MS)) return null;
+  const hasData = !!res.data || !!overview.data;
+  const show = !online || (failing && hasData && !(why?.silent === "proxmox" && blockShown));
+  if (!useLasting(show, UNREACHABLE_AFTER_MS)) return null;
+
+  const updatedAt = res.dataUpdatedAt || overview.dataUpdatedAt;
+  const title = !online
+    ? "You are offline"
+    : why?.silent === "server"
+      ? "Cannot reach PocketPVE"
+      : why?.silent
+        ? `${(me && currentHost(me, id)?.name) || "Proxmox"} is not answering`
+        : "Could not update";
   return (
     <div
       role="status"
@@ -118,11 +144,18 @@ function ConnectionPill() {
         <WifiOff size={18} className="shrink-0 text-warn" aria-hidden />
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium leading-snug">
-          {online ? "Server unreachable" : "You are offline"}
-        </span>
+        <span className="block truncate text-sm font-medium leading-snug">{title}</span>
         <span className="block truncate text-xs leading-snug text-fg-2">
-          {res.dataUpdatedAt ? <Freshness updatedAt={res.dataUpdatedAt} afterMs={0} className="text-fg-2" /> : "No data yet"}
+          {online && why && !why.silent ? (
+            why.text
+          ) : (
+            <Meta
+              items={[
+                updatedAt ? <Freshness updatedAt={updatedAt} afterMs={0} className="text-fg-2" /> : "No data yet",
+                online && why?.silent === "server" && "Check Wi-Fi or VPN",
+              ]}
+            />
+          )}
         </span>
       </span>
       <button

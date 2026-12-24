@@ -54,9 +54,10 @@ const answers = (nodes) => {
 };
 
 /** A host on its own port. `on` false: switched off (TCP accepts, TLS never answers).
- *  `cutWrites`: a write is received and the connection dropped without an answer. */
+ *  `cutWrites`: a write is received and the connection dropped without an answer.
+ *  `refuse`: every write is refused with this message. */
 async function fakeHost(nodes) {
-  const state = { on: true, cutWrites: false };
+  const state = { on: true, cutWrites: false, refuse: "" };
   const sockets = new Set();
   const https = createHttps(tls, (req, res) => {
     const path = req.url.replace(/^\/api2\/json\//, "").split("?")[0];
@@ -68,6 +69,7 @@ async function fakeHost(nodes) {
     };
     if (req.method !== "GET") {
       if (state.cutWrites) return void req.socket.destroy();
+      if (state.refuse) return reply(403, null, state.refuse);
       return reply(200, `UPID:${nodes.names[0]}:00001234:00000000:00000000:vzstart:101:a@pve!t:`);
     }
     const [, on] = /^nodes\/([^/]+)\//.exec(path) ?? [];
@@ -238,6 +240,44 @@ await step("6 an install with one host", async (open) => {
   attic.power(true);
   await page.getByText("files").first().waitFor({ timeout: 12_000 });
   attic.power(false);
+});
+
+await step("7 losing PocketPVE is said, with a dead host selected too", async (open) => {
+  const { context, page, go } = await open(SEVERAL, "attic");
+  await go("/");
+  await page.getByText("Connection timed out").or(page.getByText("Host is not answering")).first().waitFor({ timeout: 9000 });
+  await context.route("**/api/**", (route) => route.abort("connectionrefused"));
+  await page.getByRole("status").getByText("Cannot reach PocketPVE").waitFor({ timeout: 20_000 });
+  await page.getByText("Check Wi-Fi or VPN").waitFor();
+  await shot(page, "7-no-server");
+});
+
+await step("8 the pill names the host that stopped answering", async (open) => {
+  const { page, go } = await open(SEVERAL, "home");
+  await go("/settings");
+  await page.getByRole("heading", { name: "Settings" }).first().waitFor();
+  await page.waitForTimeout(1000);
+  home.power(false);
+  await page.getByRole("status").getByText("home is not answering").waitFor({ timeout: 30_000 });
+  await shot(page, "8-pill");
+  home.power(true);
+});
+
+await step("9 a refused snapshot says what the token needs, above the buttons", async (open) => {
+  const { page, go } = await open(SEVERAL, "home");
+  await go("/guests/qemu/100?tab=snapshots");
+  await page.getByRole("button", { name: /snapshot/i }).first().click();
+  home.state.refuse = "Permission check failed (/vms/100, VM.Snapshot)";
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Take snapshot" }).click();
+  const said = sheet.getByText("The API token needs VM.Snapshot.");
+  await said.waitFor({ timeout: 6000 });
+  await shot(page, "9-refused");
+  const name = await sheet.getByRole("textbox", { name: "Name" }).boundingBox();
+  const description = await sheet.getByRole("textbox", { name: /Description/ }).boundingBox();
+  const at = await said.boundingBox();
+  home.state.refuse = "";
+  if (!(at.y > description.y && at.y > name.y)) throw new Error("the message is not by the buttons");
 });
 
 await browser.close();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, GET_TIMEOUT_MS, app, decodePveChanges, hostScoped, pve, request, setLockedHandler, setUnauthorizedHandler } from "./api.ts";
+import { ApiError, GET_TIMEOUT_MS, app, decodePveChanges, errorMessage, explainError, hostScoped, pve, request, setLockedHandler, setUnauthorizedHandler } from "./api.ts";
 
 /** What the server does: base64 of the UTF-8 bytes. */
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -151,5 +151,26 @@ describe("noAuthRedirect", () => {
     await expect(app.get("overview", undefined, { noAuthRedirect: true })).rejects.toMatchObject({ status });
     expect(unauthorized).not.toHaveBeenCalled();
     expect(locked).not.toHaveBeenCalled();
+  });
+});
+
+describe("explainError", () => {
+  it.each([
+    [502, "Proxmox is unreachable (UND_ERR_CONNECT_TIMEOUT)", { text: "No answer from Proxmox.", code: "UND_ERR_CONNECT_TIMEOUT", silent: "proxmox" }],
+    [502, "Proxmox is unreachable (ECONNREFUSED)", { text: "Proxmox refused the connection.", code: "ECONNREFUSED", silent: "proxmox" }],
+    [504, "Proxmox did not answer in time", { text: "Proxmox did not answer in time.", silent: "proxmox" }],
+    [502, "Proxmox rejected the API token: No ticket", { text: "Proxmox rejected the API token. Check the token in the server settings.", code: "No ticket" }],
+    [403, "Permission check failed (/vms/101, VM.PowerMgmt)", { text: "The API token needs VM.PowerMgmt.", code: "/vms/101" }],
+    [403, "Permission check failed (/storage/a, Datastore.Audit|Datastore.Allocate)", { text: "The API token needs Datastore.Audit or Datastore.Allocate.", code: "/storage/a" }],
+    [403, "Permission check failed (user != root@pam)", { text: "Permission check failed (user != root@pam)" }],
+    [595, "No route to host", { text: "The node did not answer.", code: "595 No route to host" }],
+    [500, "CT is locked (backup)", { text: "CT is locked (backup)" }],
+    [0, "Cannot reach the PocketPVE server", { text: "Cannot reach the PocketPVE server", silent: "server" }],
+  ])("%i %s", (status, message, explained) => {
+    expect(explainError(new ApiError(status, message))).toEqual(explained);
+  });
+
+  it("keeps what Proxmox says about each field", () => {
+    expect(errorMessage(new ApiError(400, "Parameter verification failed.", { vmid: "taken\n" }))).toBe("Parameter verification failed. (vmid: taken)");
   });
 });

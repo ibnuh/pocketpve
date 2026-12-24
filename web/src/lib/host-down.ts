@@ -20,6 +20,9 @@ queryClient.getQueryCache().subscribe((event) => {
   else if ((action.type === "failed" || action.type === "error") && action.error instanceof ApiError && action.error.code) unanswered.set({ host: getHostId() });
 });
 
+/** How many blocks that say so are on screen: the dock need not say it again. */
+export const blocksShown = createStore(0);
+
 const loaded = () => true;
 
 export interface HostDownState {

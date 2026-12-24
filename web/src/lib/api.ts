@@ -234,11 +234,43 @@ export const app = {
     request<T>("POST", `/api/${path}`, { body: body ?? {}, ...opts }),
 };
 
+export interface Explained {
+  /** A sentence for people. */
+  text: string;
+  /** What a technician would look up: a socket or HTTP code, the refused path. */
+  code?: string;
+  /** Who gave no answer: our server, or Proxmox behind it. Unset for a refusal. */
+  silent?: "server" | "proxmox";
+}
+
+const PRIVILEGE = "[A-Za-z]+\\.[A-Za-z.]+";
+const PERMISSION = new RegExp(`^Permission check failed \\((/[^,]*), (${PRIVILEGE}(?:\\s*[|,]\\s*${PRIVILEGE})*)\\)$`);
+
+const connectText = (code: string) => {
+  if (/REFUSED/i.test(code)) return "Proxmox refused the connection.";
+  if (/TIMEOUT|TIMEDOUT/i.test(code)) return "No answer from Proxmox.";
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME/i.test(code)) return "Proxmox's certificate was not accepted.";
+  return "Cannot connect to Proxmox.";
+};
+
+export function explainError(e: unknown): Explained {
+  if (!(e instanceof ApiError)) return { text: e instanceof Error ? e.message : "Something went wrong" };
+  const { message, status } = e;
+  let m = /^Proxmox is unreachable \((.*)\)$/.exec(message);
+  if (m) return { text: connectText(m[1]!), code: m[1], silent: "proxmox" };
+  if (message === "Proxmox did not answer in time") return { text: `${message}.`, silent: "proxmox" };
+  m = /^Proxmox rejected the API token: (.*)$/.exec(message);
+  if (m) return { text: "Proxmox rejected the API token. Check the token in the server settings.", code: m[1] };
+  m = status === 403 ? PERMISSION.exec(message) : null;
+  if (m) return { text: `The API token needs ${m[2]!.replace(/\s*\|\s*/g, " or ").replace(/\s*,\s*/g, " and ")}.`, code: m[1] };
+  // pveproxy's own codes for a cluster node it could not pass the request on to.
+  if (status === 595 || status === 596) return { text: "The node did not answer.", code: `${status} ${message}` };
+  const detail = e.errors ? Object.entries(e.errors).map(([k, v]) => `${k}: ${String(v).trim()}`) : [];
+  return { text: detail.length ? `${message} (${detail.join("; ")})` : message, ...(e.unreachable ? { silent: "server" as const } : {}) };
+}
+
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) {
-    const detail = e.errors ? Object.entries(e.errors).map(([k, v]) => `${k}: ${String(v).trim()}`) : [];
-    return detail.length ? `${e.message} (${detail.join("; ")})` : e.message;
-  }
+  if (e instanceof ApiError) return explainError(e).text;
   if (e instanceof Error) return e.message;
   return "Something went wrong";
 }
