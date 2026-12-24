@@ -23,6 +23,8 @@ function base64urlBytes(v: unknown): Buffer | null {
 
 export function pushHostAllowed(hostname: string): boolean {
   const h = hostname.toLowerCase();
+  // "127.0.0.1;.push.apple.com" is one name to `new URL`, but not to every URL parser.
+  if (!/^[a-z0-9.-]+$/.test(h)) return false;
   return PUSH_HOST_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`));
 }
 

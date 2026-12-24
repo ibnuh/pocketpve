@@ -74,6 +74,8 @@ describe("push subscriptions", () => {
     expect(pushHostAllowed("web.push.apple.com")).toBe(true);
     expect(pushHostAllowed("updates.push.services.mozilla.com")).toBe(true);
     expect(pushHostAllowed("evilpush.apple.com.attacker.net")).toBe(false);
+    // `url.parse` would connect to 127.0.0.1 here.
+    expect(pushHostAllowed("127.0.0.1;.push.apple.com")).toBe(false);
     expect(parseSubscription({ ...SUB, endpoint: "https://192.168.1.1/x" })).toEqual({ error: "Unknown push service 192.168.1.1" });
     expect(parseSubscription({ ...SUB, endpoint: "http://fcm.googleapis.com/x" })).toHaveProperty("error");
     expect(parseSubscription({ ...SUB, endpoint: "https://fcm.googleapis.com:8443/x" })).toHaveProperty("error");
