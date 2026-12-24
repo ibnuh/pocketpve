@@ -305,6 +305,16 @@ await step("11 an action that got no answer is not called failed", async (open) 
   await page.waitForURL("**/tasks");
 });
 
+await step("12 a guest on an offline node says so once, with no power controls", async (open) => {
+  const { page, go } = await open(SEVERAL, "rack");
+  await go("/guests/lxc/102");
+  await page.getByText("pve2 is offline").waitFor({ timeout: 8000 });
+  await page.waitForTimeout(1500);
+  await shot(page, "12-offline-node");
+  if (await page.getByRole("button", { name: /^(Start|Power actions)$/ }).count()) throw new Error("a power control is offered");
+  if (await page.getByText("pve2 is offline").count() !== 1 || await page.getByRole("alert").count()) throw new Error("said more than once");
+});
+
 await browser.close();
 for (const s of servers) s.kill();
 for (const f of [attic, home, rack]) f.close();

@@ -8,7 +8,7 @@ import { guestApi, useGuestStatus } from "../lib/guest-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, runPowerAction } from "../lib/guests.ts";
 import type { PowerAction } from "../lib/guests.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
-import { mutationBlock, useSession } from "../lib/queries.ts";
+import { mutationBlock, useNodeOffline, useSession } from "../lib/queries.ts";
 import { runTask } from "../lib/tasks.ts";
 import { FavouriteSheetAction } from "./FavouriteStar.tsx";
 import { CloneSheet } from "./guest/CloneSheet.tsx";
@@ -113,6 +113,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
   const cluster = useIsCluster();
   const [migrate, setMigrate] = useState<GuestResource | undefined>();
   // Query live QEMU status while open so paused VMs offer Resume instead of Pause.
+  const offline = useNodeOffline((guest ?? undefined)?.node);
   const qemuRef = guest?.type === "qemu" && (isRunning(guest) || guest.status === "paused")
     ? { node: guest.node, type: guest.type, vmid: guest.vmid }
     : undefined;
@@ -133,7 +134,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
   const isProtected = !!me?.protectedVmids.includes(g.vmid);
   const paused = g.type === "qemu" && (liveStatus?.qmpstatus === "paused" || g.status === "paused");
   const running = isRunning(g) || paused;
-  const actions: SheetPowerDef[] = g.template
+  const actions: SheetPowerDef[] = g.template || offline
     ? []
     : !running
       ? [SHEET_ACTIONS.start]
@@ -177,7 +178,8 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
           {isProtected && <StatusBadge tone="accent" label="protected" />}
           {g.lock && <StatusBadge tone="warn" label={`locked: ${g.lock}`} />}
         </div>
-        {block && (
+        {offline && <p className="px-gutter pb-2 text-13 text-fg-2">{g.node} is offline.</p>}
+        {block && !offline && (
           <p className="mx-gutter mb-2 flex gap-2 rounded-control bg-warn-soft p-3 text-13 leading-snug text-warn">
             <Shield size={16} className="mt-0.5 shrink-0" aria-hidden />
             <span>{block}</span>
@@ -211,37 +213,41 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
             }}
           />
         )}
-        <SheetAction
-          icon={<SquareTerminal size={18} aria-hidden />}
-          label="Console"
-          disabled={!!consoleBlock || !running || !!g.template}
-          description={consoleBlock ? "Refused in read-only mode" : running ? undefined : "The guest is not running"}
-          onClick={() => {
-            onClose();
-            void navigate(`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`);
-          }}
-        />
-        <SheetAction
-          icon={<Copy size={18} aria-hidden />}
-          label="Clone"
-          description={cloneBlock ?? (g.template ? "New guest from this template" : "Full copy as a new guest")}
-          disabled={!!cloneBlock}
-          onClick={() => {
-            onClose();
-            setClone(g);
-          }}
-        />
-        {cluster && (
-          <SheetAction
-            icon={<ArrowRightLeft size={18} aria-hidden />}
-            label="Migrate"
-            description={block ? "Refused for this guest" : "Move it to another node"}
-            disabled={!!block}
-            onClick={() => {
-              onClose();
-              setMigrate(g);
-            }}
-          />
+        {!offline && (
+          <>
+            <SheetAction
+              icon={<SquareTerminal size={18} aria-hidden />}
+              label="Console"
+              disabled={!!consoleBlock || !running || !!g.template}
+              description={consoleBlock ? "Refused in read-only mode" : running ? undefined : "The guest is not running"}
+              onClick={() => {
+                onClose();
+                void navigate(`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`);
+              }}
+            />
+            <SheetAction
+              icon={<Copy size={18} aria-hidden />}
+              label="Clone"
+              description={cloneBlock ?? (g.template ? "New guest from this template" : "Full copy as a new guest")}
+              disabled={!!cloneBlock}
+              onClick={() => {
+                onClose();
+                setClone(g);
+              }}
+            />
+            {cluster && (
+              <SheetAction
+                icon={<ArrowRightLeft size={18} aria-hidden />}
+                label="Migrate"
+                description={block ? "Refused for this guest" : "Move it to another node"}
+                disabled={!!block}
+                onClick={() => {
+                  onClose();
+                  setMigrate(g);
+                }}
+              />
+            )}
+          </>
         )}
         {!g.template && <FavouriteSheetAction guest={g} onDone={onClose} />}
       </BottomSheet>

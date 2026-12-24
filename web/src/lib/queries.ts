@@ -318,6 +318,10 @@ export function useGuest(type: string | undefined, vmid: number | undefined): Gu
   return useMemo(() => data?.find((g) => g.vmid === vmid && g.type === type), [data, type, vmid]);
 }
 
+/** Whether this cluster node is offline: nothing on it can be read or controlled. */
+export const useNodeOffline = (node: string | undefined): boolean =>
+  useResources((d) => d.some((r) => r.type === "node" && r.node === node && r.status === "offline")).data === true;
+
 /** The node the app manages: `me.node`, falling back to the first node PVE reports. */
 export function useNodeName(): string | undefined {
   const me = useSession();
