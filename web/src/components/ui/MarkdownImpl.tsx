@@ -6,7 +6,26 @@ import { noteLink, noteResource } from "../../lib/note-urls.ts";
 
 // Proxmox renders guest and node notes as Markdown (with inline HTML). Notes are written by
 // anyone with config rights on the host, so the HTML is always sanitised before it is shown.
-const marked = new Marked({ gfm: true, breaks: false, async: false });
+const marked = new Marked({
+  gfm: true,
+  breaks: false,
+  async: false,
+  tokenizer: {
+    /** Rows are padded to the width of the header, so a few KB could become millions of cells. A
+     *  table someone filled in has fewer cells than characters: any other stays plain text. */
+    table(src) {
+      const end = src.search(/\n[ \t]*\n/);
+      const block = end < 0 ? src : src.slice(0, end);
+      const lines = block.split("\n");
+      const columns = lines[0]!.split("|").length;
+      return columns * lines.length > 2 * block.length + 200 ? undefined : false;
+    },
+  },
+});
+
+/** The longest HTML shown for a note, which Proxmox keeps under 64 KB. A long link used by many
+ *  short references makes far more. */
+const MAX_HTML = 500_000;
 
 let hooked = false;
 function purifier() {
@@ -32,13 +51,15 @@ function purifier() {
   return DOMPurify;
 }
 
-/** Plain text when it cannot be parsed: thousands of nested quotes overflow the stack. */
+/** Plain text when it cannot be parsed (thousands of nested quotes overflow the stack) or grows too long. */
 function toHtml(text: string): string {
   try {
-    return marked.parse(text) as string;
+    const html = marked.parse(text) as string;
+    if (html.length <= MAX_HTML) return html;
   } catch {
-    return `<pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
+    // Shown as it is.
   }
+  return `<pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
 }
 
 export function renderMarkdown(text: string): string {

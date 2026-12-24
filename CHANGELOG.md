@@ -60,8 +60,8 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 - Approvals show paths as they read and values in full, spell out invisible characters, and
   ignore a tap on Approve right after the list moved.
 - A guest can no longer stall the server or the app: with crafted backup log lines, endless or
-  odd guest agent answers, or deeply nested notes. Text a guest reports as its IP address is
-  checked before you can copy it, and a note cannot draw a window over the app.
+  odd guest agent answers, deeply nested notes or huge tables in them. Text a guest reports as
+  its IP address is checked before you can copy it, and a note cannot draw a window over the app.
 - Another service on a port of PocketPVE's host name can no longer sign in with a passkey you use
   on its page.
 - A recovery code that cannot be saved as used is not accepted, so it never works twice.

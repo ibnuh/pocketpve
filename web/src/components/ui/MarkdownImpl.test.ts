@@ -23,4 +23,17 @@ describe("renderMarkdown", () => {
     const html = renderMarkdown(`${">".repeat(50_000)} <b>x</b> & y`);
     expect(html).toMatch(/^<pre>>+ &lt;b>x&lt;\/b> &amp; y<\/pre>$/);
   });
+  it("does not let a small note grow into millions of table cells or megabytes of links", () => {
+    const wide = `${"|".repeat(1366)}\n${"|-".repeat(1365)}|\n${"a\n".repeat(2000)}`;
+    expect(renderMarkdown(wide).length).toBeLessThan(20_000);
+    expect(renderMarkdown(`> ${wide.replaceAll("\n", "\n> ")}`).length).toBeLessThan(30_000);
+    const links = `[a]: https://example.com/${"x".repeat(4000)}\n\n${"[a]".repeat(1300)}`;
+    expect(renderMarkdown(links)).toMatch(/^<pre>\[a\]: https/);
+  });
+  it("still renders tables, also with cells left out", () => {
+    const cells = (note: string) => renderMarkdown(note).match(/<t[dh]>/g)?.length;
+    expect(cells("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 |")).toBe(6);
+    expect(cells(`a|b|c|d|e|f\n-|-|-|-|-|-\n${"x\n".repeat(30)}`)).toBe(186);
+    expect(cells(`|${" name |".repeat(12)}\n|${"-|".repeat(12)}\n${`|${" v |".repeat(12)}\n`.repeat(100)}`)).toBe(1212);
+  });
 });
