@@ -10,6 +10,8 @@ export interface KeyValueItem {
   mono?: boolean;
   /** Allow the value to wrap over several lines instead of truncating. */
   wrap?: boolean;
+  /** The value box takes the rest of the row, so it stays put when the value changes width. */
+  grow?: boolean;
 }
 
 export interface KeyValueProps {
@@ -29,6 +31,7 @@ export function KeyValue({ items, className }: KeyValueProps) {
               tabIndex={-1}
               className={cx(
                 "num min-w-0 select-text text-right text-sm",
+                it.grow && "flex-1",
                 it.mono && "font-mono text-13",
                 it.wrap ? "break-words" : "truncate",
               )}

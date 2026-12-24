@@ -9,7 +9,7 @@ import type { PowerAction } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask, useStarting } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, Meta, SheetAction } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Meta, SheetAction, Skeleton } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
 
 /** Power actions of the detail screen: the four shared ones plus the qemu-only extras. */
@@ -80,11 +80,13 @@ export interface PowerPanelProps {
   paused: boolean;
   /** qemu: the config has a serial port, so a text console exists. */
   hasSerial: boolean;
+  /** The configuration is still loading, so how many consoles there are is not known. */
+  consoleUnknown: boolean;
   block: string | undefined;
 }
 
 /** The thumb-reachable controls at the top of Summary: primary CTA (Console, Start, or Resume), then power controls. */
-export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
+export function PowerPanel({ g, paused, hasSerial, consoleUnknown, block }: PowerPanelProps) {
   const [confirm, setConfirm] = useState<Action | undefined>();
   const [more, setMore] = useState(false);
   const last = useRef<Action>("stop");
@@ -106,7 +108,10 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
     else void fire(g, a);
   };
 
-  const console_ =
+  const console_ = consoleUnknown ? (
+    // As high as the button: drawn full width now, it would jump aside for a serial terminal.
+    <Skeleton className={cx("w-full rounded-control", consolePrimary ? "h-13" : "h-touch")} />
+  ) :
     g.type === "qemu" ? (
       <div className={cx("grid gap-2.5", hasSerial ? "grid-cols-2" : "grid-cols-1")}>
         <Button
