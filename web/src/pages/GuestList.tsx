@@ -489,11 +489,12 @@ export default function GuestList() {
             <SkeletonRows count={8} />
           </Card>
         )
-      ) : shown.length === 0 ? (
+      ) : shown.length === 0 && others.length ? null /* The matches below come first; the header has "0 of n". */
+      : shown.length === 0 ? (
         <EmptyState
           icon={<SearchX size={22} aria-hidden />}
-          title={all.length === 0 ? "No guests on this host" : others.length ? "No guest matches on this host" : "No guest matches"}
-          description={all.length === 0 ? undefined : found.pending ? "Searching..." : (unsearchedNote(found.unsearched) ?? "Try another search or clear the filters.")}
+          title={found.pending ? "Searching..." : all.length === 0 ? "No guests on this host" : "No guest matches"}
+          description={found.pending || all.length === 0 ? undefined : (unsearchedNote(found.unsearched) ?? "Try another search or clear the filters.")}
           action={
             filtered ? (
               <Button onClick={clear}>Clear filters</Button>

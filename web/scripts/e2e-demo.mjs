@@ -450,6 +450,7 @@ await step("e8 an address finds the guest, in the switcher and on Guests", async
   await shot("e8-guests-address");
   await box.fill("k3s");
   await page.getByRole("heading", { name: "On other hosts" }).waitFor();
+  if (await page.getByText("No guest matches").count()) throw new Error("the matches stand below an empty state");
   await shot("e8-guests-other-host");
   await box.blur();
   await page.waitForURL(/q=k3s/);
