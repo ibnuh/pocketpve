@@ -165,6 +165,10 @@ const step = async (name, fn) => {
     await open.at(-1)?.page.screenshot({ path: join(OUT, `fail-${name.slice(0, 2).trim()}.png`) }).catch(() => {});
   } finally {
     for (const p of open) await p.context.close();
+    // As every step expects to find them, also after one that failed halfway.
+    attic.power(false);
+    home.power(true);
+    Object.assign(home.state, { cutWrites: false, refuse: "" });
   }
 };
 const shot = (page, name) => page.screenshot({ path: join(OUT, `${name}.png`) });
