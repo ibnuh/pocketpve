@@ -5,13 +5,14 @@ import { AppShell, Splash } from "./components/AppShell.tsx";
 import { RouteError } from "./components/RouteError.tsx";
 import type { LoadPage } from "./lib/ahead.ts";
 import { pageAt } from "./lib/early.ts";
-import type { PageLoader } from "./lib/early.ts";
+import type { PageLoader, PageModule } from "./lib/early.ts";
+import * as home from "./pages/Home.tsx";
 
 /** One lazily loaded page with its own error boundary.
  *  To add a screen: create web/src/pages/MyPage.tsx with a default export that renders
  *  <Page ...>, then add `page("my/path/:id", () => import("./pages/MyPage.tsx"))` below. Export
  *  `reads` from it too (lib/ahead.ts) so that it opens filled in. */
-function page(path: string | undefined, load: PageLoader): RouteObject {
+function page(path: string, load: PageLoader): RouteObject {
   const common = {
     handle: load, // for pageAt
     lazy: async (): Promise<{ Component: ComponentType }> => {
@@ -31,11 +32,19 @@ function page(path: string | undefined, load: PageLoader): RouteObject {
     },
     ErrorBoundary: RouteError,
   };
-  return path === undefined ? { index: true, ...common } : { path, ...common };
+  return { path, ...common };
 }
 
 // The demo (a static site under any sub-path, no fallback route) keeps the route in the hash.
 const createRouter = import.meta.env.VITE_DEMO ? createHashRouter : createBrowserRouter;
+
+/** Home is where the app (and the installed PWA) opens: part of the startup bundle. */
+const homeRoute: RouteObject = {
+  index: true,
+  handle: (async (): Promise<PageModule> => home) satisfies PageLoader,
+  Component: home.default,
+  ErrorBoundary: RouteError,
+};
 
 const routes: RouteObject[] = [
   {
@@ -44,7 +53,7 @@ const routes: RouteObject[] = [
     ErrorBoundary: RouteError,
     HydrateFallback: Splash,
     children: [
-      page(undefined, () => import("./pages/Home.tsx")),
+      homeRoute,
       page("guests", () => import("./pages/GuestList.tsx")),
       page("guests/new/ct", () => import("./pages/NewContainer.tsx")),
       page("guests/new/vm", () => import("./pages/NewVm.tsx")),

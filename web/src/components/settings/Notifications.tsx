@@ -1,10 +1,11 @@
 /** Settings > Notifications: Web Push on this device, a test push, other channels, and the alert rules. */
 import { BellOff, BellRing, Send, Share, Smartphone, SquarePlus } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorMessage } from "../../lib/api.ts";
 import {
   alertKeys,
+  devicePushQuery,
   disablePush,
   enablePush,
   removeAllPushDevices,
@@ -21,6 +22,7 @@ import {
   type RuleId,
   type SettingsPatch,
 } from "../../lib/alerts.ts";
+import { useChannels } from "../../lib/channels.ts";
 import { useInstallState } from "../../lib/install.ts";
 import { toast } from "../../lib/toast.ts";
 import { ChannelSettings } from "./Channels.tsx";
@@ -221,8 +223,10 @@ const days = (values: number[], above?: number, below?: number) =>
 function Rules() {
   const q = useAlertSettings();
   const update = useUpdateAlertSettings();
-  const [s, setS] = useState<AlertSettings | undefined>(q.data);
+  const [draft, setS] = useState<AlertSettings | undefined>(q.data);
   useEffect(() => setS(q.data), [q.data]);
+  // The copy lags one frame behind the first answer; showing the placeholder again moves what is below.
+  const s = draft ?? q.data;
 
   if (!s && q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
   if (!s) return <Skeleton className="h-40 w-full" />;
@@ -473,6 +477,11 @@ function Muted() {
 
 export function NotificationSettings() {
   const rules = useAlertSettings();
+  // The demo has no push: nothing to ask about.
+  const device = useQuery({ ...devicePushQuery, staleTime: 30_000, enabled: !import.meta.env.VITE_DEMO });
+  const channels = useChannels();
+  const deviceKnown = !!import.meta.env.VITE_DEMO || !device.isPending;
+  const channelsKnown = !!import.meta.env.VITE_DEMO || !channels.isPending;
   // `/settings#notifications` (from the Alerts screen) scrolls here once the section exists.
   useEffect(() => {
     if (window.location.hash === "#notifications") document.getElementById("notifications")?.scrollIntoView();
@@ -492,6 +501,7 @@ export function NotificationSettings() {
         </Card>
         {!import.meta.env.VITE_DEMO && <Devices />}
       </Section>
+      <After ready={deviceKnown}>
       <Section title="Channels">
         {import.meta.env.VITE_DEMO ? (
           <Card>
@@ -504,6 +514,7 @@ export function NotificationSettings() {
           <ChannelSettings />
         )}
       </Section>
+      <After ready={channelsKnown}>
       <Section title="Alert rules">
         <Rules />
       </Section>
@@ -517,6 +528,8 @@ export function NotificationSettings() {
         <Section title="Muted">
           <Muted />
         </Section>
+      </After>
+      </After>
       </After>
     </div>
   );

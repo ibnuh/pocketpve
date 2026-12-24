@@ -274,6 +274,17 @@ export function BackupsTab({ g }: GuestTabProps) {
   // mutationBlock(me, vmid) blocks more than mutationBlock(me) exactly when the guest is protected.
   const guestProtected = !block && !!volBlock;
   const list = backups.list;
+  // Every storage lists on its own, and a later one can hold newer backups, which would push
+  // the rows already on screen down. So the first rows wait for the others, but not for long:
+  // a storage that hangs must not hold back what has arrived.
+  const partial = backups.isLoading && list.length > 0;
+  const [waitedEnough, setWaitedEnough] = useState(false);
+  useEffect(() => {
+    if (!partial) return;
+    const t = setTimeout(() => setWaitedEnough(true), 1000);
+    return () => clearTimeout(t);
+  }, [partial]);
+  const holding = backups.isLoading && (list.length === 0 || !waitedEnough);
   const p = list.find((b) => b.volid === picked);
   const lastP = useRef(p);
   if (p) lastP.current = p;
@@ -304,13 +315,13 @@ export function BackupsTab({ g }: GuestTabProps) {
         )}
       </Section>
 
-      {backups.failed.length > 0 && list.length > 0 && (
+      {backups.failed.length > 0 && list.length > 0 && !holding && (
         <Notice tone="warn" className="mb-5" copyable>
           Could not list {backups.failed.map((f) => f.storage).join(", ")}: {errorMessage(backups.failed[0]?.error)}
         </Notice>
       )}
 
-      {backups.isLoading && list.length === 0 ? (
+      {holding ? (
         <Card pad="none">
           <SkeletonRows count={4} />
         </Card>

@@ -290,10 +290,19 @@
   /* Long lists: skip layout/paint of off-screen rows (cheap virtualisation). Until a row was
      on screen once it is `--row-h` high (without its divider), and so is every row in the first
      frame: give the real height at the default text size, or the list moves as it opens and
-     as it scrolls. */
+     as it scrolls. (`contain` alone halves the work of scrolling 300 guests, but drops no fewer
+     frames, and makes opening and searching the list slower.) */
   .row-cv {
     content-visibility: auto;
     contain-intrinsic-size: auto var(--row-h, 60.5px);
+  }
+  /* Rows of a live log: a new line does not lay out or repaint the others. */
+  .row-own {
+    contain: layout style paint;
+  }
+  /* Both clip what is painted outside the row: draw the keyboard focus ring inside. */
+  :is(.row-cv, .row-own) :focus-visible {
+    outline-offset: -2px;
   }
   .no-scrollbar {
     scrollbar-width: none;

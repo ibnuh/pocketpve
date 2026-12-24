@@ -30,10 +30,19 @@ import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
 import { BottomSheet, ErrorState } from "./ui/index.ts";
 
+/** When the shimmer of index.html's splash began, so that React's splash carries it on instead of
+ *  starting over, which would show as a flash. Read before React replaces that markup. */
+const shimmerStart = typeof document === "undefined" ? null : (document.querySelector("#root img")?.getAnimations?.()[0]?.startTime ?? null);
+
+function carryOnShimmer(img: HTMLImageElement | null): void {
+  const animation = img?.getAnimations?.()[0];
+  if (animation && shimmerStart !== null) animation.startTime = shimmerStart;
+}
+
 export function Splash() {
   return (
     <div className="flex min-h-dvh items-center justify-center" role="status" aria-label="Loading">
-      <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={56} height={56} className="animate-shimmer rounded-card" />
+      <img ref={carryOnShimmer} src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={56} height={56} className="animate-shimmer rounded-card" />
     </div>
   );
 }
@@ -275,7 +284,14 @@ export function AppShell() {
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <StartOnAnsweringHost />}
       {DemoStrip && !fullscreen && (
-        <Suspense fallback={null}>
+        // As tall as the strip, so that the page does not move down when it comes.
+        <Suspense
+          fallback={
+            <div aria-hidden className="border-b border-line bg-accent-soft pt-sat">
+              <div className="py-1.5 text-13">&nbsp;</div>
+            </div>
+          }
+        >
           <DemoStrip />
         </Suspense>
       )}

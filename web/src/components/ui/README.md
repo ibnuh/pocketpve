@@ -34,7 +34,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 
 | Component | Usage |
 |---|---|
-| `Page` | `<Page title="Guests" subtitle="18 guests" back="/guests" actions={<IconButton .../>} toolbar={<Tabs .../>}>…</Page>`; props `wide`, `desk` (full desktop width; leave it off for forms), `inSidebar` (no back button at `desk:`), `flush` (edge-to-edge list), `fill` (full-height, console) |
+| `Page` | `<Page title="Guests" subtitle="18 guests" back="/guests" actions={<IconButton .../>} toolbar={<Tabs .../>}>…</Page>`; props `leadingActions` (header buttons that come and go, left of search), `subtitle=""` (keeps the line while it loads), `wide`, `desk` (full desktop width; leave it off for forms), `inSidebar` (no back button at `desk:`), `flush` (edge-to-edge list), `fill` (full-height, console) |
 | `Section` | `<Section title="Storage" to="/storage" toLabel="All storage">…</Section>` or `action={<Segmented .../>}` |
 | `Card` | `<Card>…</Card>`; for lists `<Card pad="none">` (adds dividers between children) |
 | `ListRow` | `<ListRow leading={<StatusDot status={g.status}/>} title={name} subtitle="CT 104" trailing={<span className="num">3%</span>} chevron to="/guests/lxc/104" />`; `action={<IconButton/>}` renders a sibling control, `pressProps={useLongPress(fn)}` |
@@ -46,7 +46,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `Stat` | `<Stat label="CPU" icon={<Cpu size={14}/>} value="14" unit="%" sub="IO wait 0.3%" level={usageLevel(cpu)}><Sparkline .../></Stat>` |
 | `Tabs` | `<Tabs label="Guest sections" items={[{value:"summary",label:"Summary"}]} value={tab} onChange={setTab} />` in `Page.toolbar` |
 | `Segmented` | `<Segmented label="Timeframe" items={[{value:"hour",label:"1h"}]} value={tf} onChange={setTf} />` |
-| `Chip` | `<Chip selected={f==="running"} count={14} onClick={…}>Running</Chip>` (filter toggle) |
+| `Chip` | `<Chip selected={f==="running"} count={14} onClick={…}>Running</Chip>` (filter toggle); `count={null}` on a chip or tab keeps the room of a count still loading |
 | `Tag` / `TagList` | `<TagList tags={tags} tagStyle={useTagStyle()} />`: PVE web UI colours (honours `tag-style`), wraps so no tag is cut off; IP-looking tags render monospace |
 | `Button` | `<Button variant="primary|secondary|ghost|danger|danger-soft" size="sm|md|lg" icon={<Play size={18}/>} loading full to="/x">Start</Button>` |
 | `IconButton` | `<IconButton label="Refresh" icon={<RotateCw size={20}/>} onClick={…} />` (`label` is required: it is the accessible name) |

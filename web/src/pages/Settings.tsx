@@ -1,5 +1,5 @@
 import { Download, Ellipsis, History, LogOut, RefreshCw, Share, SquarePlus } from "lucide-react";
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { readNow } from "../lib/ahead.ts";
 import type { PageReads, Reads } from "../lib/ahead.ts";
@@ -21,8 +21,8 @@ import { SecuritySettings } from "../components/settings/Security.tsx";
 import { AgentSettings } from "../components/settings/Agents.tsx";
 
 // Demo build only: what the demo is, and its reset.
-const demoUi = import.meta.env.VITE_DEMO ? () => import("../demo/ui.tsx") : null;
-const DemoSettings = demoUi ? lazy(() => demoUi().then((m) => ({ default: m.DemoSettings }))) : null;
+// Awaited with this page's code: its card is the first one, so arriving later it would push everything down.
+const DemoSettings = import.meta.env.VITE_DEMO ? (await import("../demo/ui.tsx")).DemoSettings : null;
 
 const SECTIONS = ["general", "notifications", "security", "connection"] as const;
 type SettingsSection = (typeof SECTIONS)[number];
@@ -208,6 +208,26 @@ export default function Settings() {
     else toast("You are on the latest version", { tone: "ok" });
   };
 
+  const agents = (
+    <div id="agents" className="scroll-mt-28">
+      <AgentSettings />
+    </div>
+  );
+
+  const activity = (
+    <Section title="Activity">
+      <Card pad="none">
+        <ListRow
+          leading={<History size={20} className="text-fg-2" aria-hidden />}
+          title="Activity log"
+          subtitle="What was done through PocketPVE, and when"
+          chevron
+          to="/activity"
+        />
+      </Card>
+    </Section>
+  );
+
   return (
     <Page
       title="Settings"
@@ -217,11 +237,7 @@ export default function Settings() {
     >
       {section === "general" && (
         <>
-          {DemoSettings && (
-            <Suspense fallback={null}>
-              <DemoSettings />
-            </Suspense>
-          )}
+          {DemoSettings && <DemoSettings />}
 
           <InstallApp />
 
@@ -260,10 +276,10 @@ export default function Settings() {
 
       {section === "notifications" && <NotificationSettings />}
 
-      {section === "security" && (
-        <>
-          <div id="security" className="scroll-mt-28">
-            {import.meta.env.VITE_DEMO ? (
+      {section === "security" &&
+        (import.meta.env.VITE_DEMO ? (
+          <>
+            <div id="security" className="scroll-mt-28">
               <Section title="Security">
                 <Card>
                   <p className="text-sm leading-relaxed text-fg-2">
@@ -272,28 +288,18 @@ export default function Settings() {
                   </p>
                 </Card>
               </Section>
-            ) : (
-              <SecuritySettings />
-            )}
+            </div>
+            {agents}
+            {activity}
+          </>
+        ) : (
+          <div id="security" className="scroll-mt-28">
+            <SecuritySettings>
+              {agents}
+              {activity}
+            </SecuritySettings>
           </div>
-
-          <div id="agents" className="scroll-mt-28">
-            <AgentSettings />
-          </div>
-
-          <Section title="Activity">
-            <Card pad="none">
-              <ListRow
-                leading={<History size={20} className="text-fg-2" aria-hidden />}
-                title="Activity log"
-                subtitle="What was done through PocketPVE, and when"
-                chevron
-                to="/activity"
-              />
-            </Card>
-          </Section>
-        </>
-      )}
+        ))}
 
       {section === "connection" && (
         <>

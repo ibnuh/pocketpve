@@ -7,8 +7,8 @@ import { rovingMove, rovingStop } from "../../lib/roving.ts";
 export interface TabItem<T extends string> {
   value: T;
   label: ReactNode;
-  /** Optional count shown after the label. */
-  count?: number;
+  /** Optional count shown after the label. null: one is coming, keep its room. */
+  count?: number | null;
   /** Segmented only: shown but not selectable. */
   disabled?: boolean;
 }
@@ -56,7 +56,7 @@ export function Tabs<T extends string>({ items, value, onChange, onPress, label,
   const [overflow, setOverflow] = useState({ left: false, right: false });
   const [indicator, setIndicator] = useState<{ left: number; width: number; animate: boolean }>();
   const activeIndex = items.findIndex((it) => it.value === value);
-  const itemsKey = items.map((it) => `${it.value}:${it.count ?? ""}`).join("|");
+  const itemsKey = items.map((it) => `${it.value}:${it.count === null ? "-" : (it.count ?? "")}`).join("|");
 
   useLayoutEffect(() => {
     const el = listRef.current;
@@ -154,7 +154,7 @@ export function Tabs<T extends string>({ items, value, onChange, onPress, label,
               )}
             >
               {it.label}
-              {it.count !== undefined && <span className="num ml-1.5 text-fg-3">{it.count}</span>}
+              {it.count !== undefined && <span className={cx("num ml-1.5 text-fg-3", it.count === null && "invisible")}>{it.count ?? 0}</span>}
               {active && !indicator && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-accent" />}
             </button>
           );
@@ -254,7 +254,7 @@ export function Segmented<T extends string>({ items, value, onChange, label, cla
             )}
           >
             {it.label}
-            {it.count !== undefined && <span className="num ml-1 text-fg-3">{it.count}</span>}
+            {it.count !== undefined && <span className={cx("num ml-1 text-fg-3", it.count === null && "invisible")}>{it.count ?? 0}</span>}
           </button>
         );
       })}

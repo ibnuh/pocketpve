@@ -84,7 +84,9 @@ export default function StorageList() {
               </>
             )}
           </span>
-        ) : undefined
+        ) : q.isError ? undefined : (
+          ""
+        )
       }
     >
       {!list ? (

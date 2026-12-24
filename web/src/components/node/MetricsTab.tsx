@@ -105,9 +105,11 @@ export function MetricsTab({ node }: { node: string }) {
     </div>
   );
 
+  // The same wrapper in every state: the timeframe control stays the same element (and keeps
+  // the focus) when the charts arrive.
   if (!rrd.data) {
     return (
-      <>
+      <div>
         {picker}
         {rrd.isError ? (
           <ErrorState error={rrd.error} onRetry={() => void rrd.refetch()} retrying={rrd.isFetching} />
@@ -118,15 +120,15 @@ export function MetricsTab({ node }: { node: string }) {
             ))}
           </div>
         )}
-      </>
+      </div>
     );
   }
   if (d.n < 2) {
     return (
-      <>
+      <div>
         {picker}
         <p className="py-10 text-center text-13 text-fg-2">No samples for the {long} yet.</p>
-      </>
+      </div>
     );
   }
 

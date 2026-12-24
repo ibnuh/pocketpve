@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Download, HardDrive, PackageOpen, TrendingUp, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { cx } from "../lib/cx.ts";
 import { TF_VALUES, TIMEFRAMES } from "../components/node/timeframes.ts";
 import { useUrlParam } from "../components/node/url.ts";
 import { ContentBrowser } from "../components/storage/ContentBrowser.tsx";
@@ -44,8 +45,12 @@ const PROJECT: Partial<Record<RrdTimeframe, number>> = { week: 0.5, month: 0.5, 
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 
+/** A growing storage's sentence takes two lines. Every forecast gets that height, so the card
+ *  is as tall while it loads as after. */
+const FORECAST_HEIGHT = "min-h-[calc(38px+59px*var(--text-scale))]";
+
 function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading: boolean }) {
-  if (!f && loading) return <Skeleton className="h-[76px] rounded-card" />;
+  if (!f && loading) return <Skeleton className={cx(FORECAST_HEIGHT, "rounded-card")} />;
   const level = forecastLevel(f);
   const when =
     f?.trend === "growing" && f.full100At !== null && (f.daysTo100 ?? 0) > 0
@@ -58,7 +63,7 @@ function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading:
       ? `trend of the last ${Math.max(1, Math.round(Math.min(f.spanDays, 30)))} days`
       : "The forecast needs about a week of usage history";
   return (
-    <Card>
+    <Card className={cx(FORECAST_HEIGHT, "flex flex-col justify-center")}>
       <div className="flex items-start gap-2 text-15 font-semibold leading-snug">
         {level === "normal" ? (
           <TrendingUp size={18} className="mt-0.5 shrink-0 text-fg-2" aria-hidden />
@@ -89,15 +94,22 @@ function UsageHistory({ node, storage, forecast }: { node: string; storage: stri
         ) : rrd.data && chart.x.length < 2 ? (
           <p className="py-8 text-center text-13 text-fg-2">No usage history for the {long} yet.</p>
         ) : (
-          <TimeChart
-            label={`Used and total space of ${storage}, ${long}${chart.projected ? ", with the forecast" : ""}`}
-            x={chart.x}
-            y={chart.y}
-            series={chart.projected ? PROJECTED : SERIES}
-            format={(v) => formatBytes(v)}
-            yUnit="bytes"
-            height={150}
-          />
+          // The axis and the legend are only as wide as their numbers: the chart is laid out
+          // while the history loads, for its height, and drawn once it has them.
+          <div className="relative">
+            <div className={rrd.data ? undefined : "invisible"}>
+              <TimeChart
+                label={`Used and total space of ${storage}, ${long}${chart.projected ? ", with the forecast" : ""}`}
+                x={chart.x}
+                y={chart.y}
+                series={chart.projected ? PROJECTED : SERIES}
+                format={(v) => formatBytes(v)}
+                yUnit="bytes"
+                height={150}
+              />
+            </div>
+            {!rrd.data && <Skeleton className="absolute inset-0" />}
+          </div>
         )}
       </Card>
     </Section>
@@ -150,7 +162,9 @@ export default function StorageDetail() {
       subtitle={
         st ? (
           `${st.type ?? "storage"} on ${node ?? "node"}`
-        ) : undefined
+        ) : list.isError || (list.data && !list.isPlaceholderData) ? undefined : (
+          ""
+        )
       }
     >
       {!list.data ? (

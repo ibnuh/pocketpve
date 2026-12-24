@@ -9,6 +9,7 @@ import { MetricsTab } from "../components/node/MetricsTab.tsx";
 import { NetworkTab } from "../components/node/NetworkTab.tsx";
 import { OverviewTab } from "../components/node/OverviewTab.tsx";
 import { ServicesTab } from "../components/node/ServicesTab.tsx";
+import { useSettled } from "../components/node/layout-memory.ts";
 import { UpdatesTab } from "../components/node/UpdatesTab.tsx";
 import { useUrlParam } from "../components/node/url.ts";
 import { readNow } from "../lib/ahead.ts";
@@ -17,7 +18,7 @@ import { firewallReads } from "../lib/firewall-queries.ts";
 import { nodeReads, useAptUpdates } from "../lib/node-queries.ts";
 import { useSelectedNode } from "../lib/cluster-queries.ts";
 import { currentSession, nodeHeadline, selectedNodeName, useNodeStatus, useResources } from "../lib/queries.ts";
-import { Card, ErrorState, Gap, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
+import { After, Card, ErrorState, Gap, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
 import type { TabItem } from "../components/ui/index.ts";
 
 const TABS = ["overview", "metrics", "services", "disks", "network", "firewall", "updates", "logs", "cluster"] as const;
@@ -115,7 +116,12 @@ export default function NodePage() {
     setNodeParam(next === local ? "" : next, { drop: TAB_PARAMS });
     window.scrollTo(0, 0);
   };
-  const shownTab: Tab = tab === "cluster" && !showCluster ? "overview" : tab;
+  // Whether there is a node picker and a Cluster tab comes with the resources poll, usually in
+  // before the page is (lib/early.ts). Until then nothing under the header is drawn, or the
+  // picker would push it all down.
+  const resourcesFailed = useResources(undefined, { notifyOnChangeProps: ["isError"] }).isError;
+  const known = useSettled(nodes.length > 0 || resourcesFailed, 1500);
+  const shownTab: Tab = tab === "cluster" && known && !showCluster ? "overview" : tab;
   const nodeRow = nodes.find((n) => n.node === node);
   const offline = !!nodeRow && nodeRow.status !== "online";
 
@@ -180,12 +186,16 @@ export default function NodePage() {
           "Connecting…"
         )
       }
+      // The toolbar grows when the node picker comes, and on Logs (its filter), whose body is another
+      // tab's content: a new element. The body is not remounted for the picker, it would load twice.
+      bodyHidden={!known && !!node}
+      bodyKey={shownTab === "logs" ? "logs" : "tab"}
       toolbar={
-        <>
+        <After ready={known}>
           <NodePicker nodes={nodes} value={node} local={local} onChange={pickNode} />
           <Tabs label="Node sections" items={items} value={shownTab} onChange={setTab} onPress={(t) => node && readNow(tabReads(node, t))} />
           <div ref={setSlot} />
-        </>
+        </After>
       }
     >
       {!node ? <NoNodeYet /> : tabBody}

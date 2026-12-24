@@ -36,6 +36,7 @@ import {
   SkeletonRows,
   StatusBadge,
 } from "../ui/index.ts";
+import { useSettled } from "./layout-memory.ts";
 
 const healthWord = (h: string | undefined) => (h ? h.toLowerCase() : "unknown");
 
@@ -349,7 +350,10 @@ export function DisksTab({ node }: { node: string }) {
   const [open, setOpen] = useState<string | undefined>();
   const list = disks.data;
   const devpaths = useMemo(() => (list ?? []).map((d) => d.devpath), [list]);
-  const warnings = useSmartWarnings(node, devpaths);
+  const { warnings, settled } = useSmartWarnings(node, devpaths);
+  // A SMART warning is one more line in its disk's row. A sleeping disk takes seconds to answer:
+  // the pools do not wait for that.
+  const rowsSettled = useSettled(!!list && settled, 600);
   // SMART is read once (no polling); the button re-reads the list and every disk's SMART.
   const refresh = () => {
     void disks.refetch();
@@ -391,7 +395,7 @@ export function DisksTab({ node }: { node: string }) {
           </>
         )}
       </Section>
-      <After ready={!!list || disks.isError}>
+      <After ready={(!!list && rowsSettled) || disks.isError}>
         <Pools node={node} />
       </After>
       <SmartSheet node={node} disk={list?.find((d) => d.devpath === open)} onClose={() => setOpen(undefined)} />

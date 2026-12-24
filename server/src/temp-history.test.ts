@@ -197,3 +197,13 @@ describe("createTempHistory", () => {
     warn.mockRestore();
   });
 });
+
+it("answers with the same object until a bucket boundary", async () => {
+  let at = 1_700_000_010_000;
+  const temps = await createTempHistory({ dir: null, hosts: [{ id: "a", hasSensors: true, sensors: async () => ({ available: false }) as never }], now: () => at });
+  const first = temps.query("a", "day");
+  at += 1000;
+  expect(temps.query("a", "day")).toBe(first);
+  at += 60_000;
+  expect(temps.query("a", "day")).not.toBe(first);
+});

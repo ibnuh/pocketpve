@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link } from "react-router";
 import { cx } from "../../lib/cx.ts";
+import { FastLink } from "./FastLink.tsx";
 import type { UsageLevel } from "./Meter.tsx";
 
 export interface StatProps {
@@ -53,9 +53,9 @@ export function Stat({ label, value, unit, sub, icon, level = "normal", children
     </>
   );
   return to ? (
-    <Link to={to} className={cls}>
+    <FastLink to={to} className={cls}>
       {body}
-    </Link>
+    </FastLink>
   ) : (
     <div className={cls}>{body}</div>
   );

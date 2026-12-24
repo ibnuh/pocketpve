@@ -1,5 +1,5 @@
 import { Check, ChevronDown, LayoutGrid, Server } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { cx } from "../lib/cx.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
@@ -10,6 +10,7 @@ import { POLL_MS, SLOW_POLL_MS, useSession } from "../lib/queries.ts";
 import { switchHost } from "../lib/switch-host.ts";
 import { warmHost } from "../lib/warm-host.ts";
 import { useHostOnline, useWake } from "../lib/wake.ts";
+import { readAlertCounts, writeAlertCounts } from "../lib/alert-memory.ts";
 import { BottomSheet, SheetAction } from "./ui/BottomSheet.tsx";
 import { Card } from "./ui/Card.tsx";
 import { ListRow } from "./ui/ListRow.tsx";
@@ -91,8 +92,14 @@ export function useAllHostsView(): boolean {
 export const hostTone = (summary: HostSummary | undefined, fallback: Tone = "off"): Tone => (summary ? (summary.ok ? "ok" : "err") : fallback);
 
 /** Open alerts of a host as a small count; nothing at zero. */
-export function HostAlertCount({ summary, onFill }: { summary: HostSummary | undefined; /** On a filled (selected) pill. */ onFill?: boolean }) {
-  const open = summary?.alerts?.open ?? 0;
+export function HostAlertCount({ summary, onFill, expected }: {
+  summary: HostSummary | undefined;
+  /** On a filled (selected) pill. */
+  onFill?: boolean;
+  /** The count seen last time: its room is kept until `summary` is there. */
+  expected?: number | undefined;
+}) {
+  const open = summary ? (summary.alerts?.open ?? 0) : (expected ?? 0);
   if (!open) return null;
   const critical = (summary?.alerts?.critical ?? 0) > 0;
   return (
@@ -100,6 +107,7 @@ export function HostAlertCount({ summary, onFill }: { summary: HostSummary | und
       className={cx(
         "num inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 text-11 font-semibold leading-none",
         onFill ? "bg-bg/20 text-bg" : critical ? "bg-err-soft text-err" : "bg-warn-soft text-warn",
+        !summary && "invisible",
       )}
     >
       {open}
@@ -232,6 +240,10 @@ export function HostBar({ allHosts }: { allHosts?: boolean }) {
   const [open, setOpen] = useState(false);
   const selected = useRef<HTMLButtonElement>(null);
   const currentId = allHosts ? undefined : current?.id;
+  const [remembered] = useState(readAlertCounts);
+  useEffect(() => {
+    if (overview) writeAlertCounts(overview.hosts);
+  }, [overview]);
 
   // Bring the selected host into view when the strip is wider than the screen.
   useLayoutEffect(() => {
@@ -269,7 +281,7 @@ export function HostBar({ allHosts }: { allHosts?: boolean }) {
               </span>
               <span className="max-w-[120px] truncate">{h.name}</span>
               {summary && !summary.ok && <span className="sr-only">, down</span>}
-              <HostAlertCount summary={summary} onFill={active} />
+              <HostAlertCount summary={summary} onFill={active} expected={remembered[h.id]} />
             </button>
           );
         })

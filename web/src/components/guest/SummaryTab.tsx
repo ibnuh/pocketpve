@@ -59,7 +59,7 @@ function Rates({ down, up, downLabel, upLabel }: { down: number | undefined; up:
  *  row: a row per resource, there only while it stalls, would move everything below it with
  *  every poll. Proxmox VE 8 does not report it. */
 function pressureItem(s: GuestStatus | undefined): KeyValueItem | false {
-  if (!s) return { label: "Pressure", value: <Skeleton className="h-3.5 w-40" /> };
+  if (!s) return { label: "Pressure", value: <Skeleton className="ml-auto h-3.5 w-40" />, grow: true };
   const parts = (
     [
       ["CPU", s.pressurecpusome],
@@ -70,7 +70,7 @@ function pressureItem(s: GuestStatus | undefined): KeyValueItem | false {
     const v = pressureValue(some);
     return v === undefined ? [] : [`${name} ${v ? v.toFixed(1) : "0"}%`];
   });
-  return parts.length > 0 && { label: "Pressure", value: parts.join(" · "), wrap: true };
+  return parts.length > 0 && { label: "Pressure", value: parts.join(" · "), wrap: true, grow: true };
 }
 
 function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean }) {
@@ -109,11 +109,12 @@ const STOP_WORDS = { failed: "Start failed", shutdown: "Shut down", stop: "Stopp
 
 /** One line above Start when a task explains why the guest is stopped. */
 function WhyStopped({ gref }: { gref: GuestTabProps["gref"] }) {
-  const why = stopReason(useGuestTasks(gref).data ?? []);
-  if (!why) return null;
+  const tasks = useGuestTasks(gref);
+  const why = stopReason(tasks.data ?? []);
+  if (!why) return tasks.isPending ? <div className="mt-2 min-h-touch" /> : null;
   const { task, kind } = why;
   return (
-    <Link to={`/tasks/${encodeURIComponent(task.upid)}`} className="pressable mb-2 flex min-h-touch items-center gap-2 rounded-control px-1 text-13 leading-snug text-fg-2">
+    <Link to={`/tasks/${encodeURIComponent(task.upid)}`} className="pressable mt-2 flex min-h-touch items-center gap-2 rounded-control px-1 text-13 leading-snug text-fg-2">
       <span className="num min-w-0 flex-1 [overflow-wrap:anywhere]">
         {kind === "failed" && task.type.endsWith("reboot") ? "Reboot failed" : STOP_WORDS[kind]} {formatRelative((task.endtime ?? 0) * 1000)}
         <Gap />
@@ -152,6 +153,22 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
     prev
       ? rate({ t: prev.t, value: prev[k] }, cur && { t: cur.t, value: cur[k] })
       : rrdQ.data?.findLast((p) => p[k] !== undefined)?.[k];
+  // Skeletons rather than dashes while the first rates may still come: what replaces a dash
+  // would move.
+  const rates = (label: string, down: "netin" | "diskread", up: "netout" | "diskwrite", downLabel: string, upLabel: string): KeyValueItem => {
+    const [d, u] = [r(down), r(up)];
+    return {
+      label,
+      value:
+        d === undefined && u === undefined && rrdQ.isPending ? (
+          <Skeleton className="ml-auto h-3.5 w-44" />
+        ) : (
+          <Rates down={d} up={u} downLabel={downLabel} upLabel={upLabel} />
+        ),
+      wrap: true,
+      grow: true,
+    };
+  };
   const rrdCpu = useMemo(() => {
     const pts = (rrdQ.data ?? []).map((p) => p.cpu);
     while (pts.length > 0 && pts[pts.length - 1] === undefined) pts.pop();
@@ -172,7 +189,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const n: GuestStatus = s ?? g;
   const cpus = s?.cpus ?? g.maxcpu;
   const cpu = n.cpu;
-  const cpuTrend = rrdCpu.length > 0 ? [...rrdCpu, cpu] : liveCpuSamples;
+  // Nothing until the history answers: a single sample would draw a dot that then moves.
+  const cpuTrend = rrdQ.isPending ? [] : rrdCpu.length > 0 ? [...rrdCpu, cpu] : liveCpuSamples;
   const mem = ratio(n.mem, n.maxmem);
   const disk = ratio(n.disk, n.maxdisk);
   const swap = ratio(n.swap, n.maxswap);
@@ -193,18 +211,22 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
         g.type === "qemu" &&
           (s ? s["running-qemu"] !== undefined : running) && {
             label: "QEMU version",
-            value: s ? `${s["running-qemu"]}${s["running-machine"] ? ` · ${s["running-machine"]}` : ""}` : <Skeleton className="h-3.5 w-28" />,
+            value: s ? `${s["running-qemu"]}${s["running-machine"] ? ` · ${s["running-machine"]}` : ""}` : <Skeleton className="ml-auto h-3.5 w-28" />,
             wrap: true,
+            grow: true,
           },
         g.type === "qemu" && {
           label: "Guest agent",
+          grow: true,
           value:
             !hasAgent && configQ.isPending ? (
-              <Skeleton className="h-3.5 w-20" />
+              <Skeleton className="ml-auto h-3.5 w-20" />
             ) : !hasAgent ? (
               "not enabled"
             ) : !running ? (
               "enabled"
+            ) : ipsPending ? (
+              <Skeleton className="ml-auto h-3.5 w-36" />
             ) : ifQ.isSuccess ? (
               "enabled · responding"
             ) : ifQ.isError ? (
@@ -222,11 +244,11 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
     <>
       {!template && (
         <Section>
+          <PowerPanel g={g} paused={paused} hasSerial={cfg?.serial0 !== undefined} consoleUnknown={g.type === "qemu" && configQ.isPending} block={block} />
+          {/* Below the buttons: it comes late, and Start must not move under a finger. */}
           {!running && <WhyStopped gref={gref} />}
-          <PowerPanel g={g} paused={paused} hasSerial={cfg?.serial0 !== undefined} block={block} />
         </Section>
       )}
-      <GuestHa g={g} />
     </>
   );
   const live = (
@@ -299,9 +321,10 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <Card pad="none" className="mt-2.5">
             <KeyValue
               items={[
-                { label: "Network", value: <Rates down={r("netin")} up={r("netout")} downLabel="in" upLabel="out" />, wrap: true },
-                { label: "Disk IO", value: <Rates down={r("diskread")} up={r("diskwrite")} downLabel="read" upLabel="write" />, wrap: true },
-                g.type === "qemu" && s?.memhost !== undefined && { label: "Host memory", value: formatBytes(s.memhost) },
+                rates("Network", "netin", "netout", "in", "out"),
+                rates("Disk IO", "diskread", "diskwrite", "read", "write"),
+                // The list knows it too, so the row is there from the start.
+                g.type === "qemu" && n.memhost !== undefined && { label: "Host memory", value: formatBytes(n.memhost) },
                 pressureItem(s),
               ]}
             />
@@ -382,6 +405,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
     </Section>
   );
 
+  // Under the live numbers: its rows come one by one, and the header already has the HA state.
+  const ha = <GuestHa g={g} />;
+
   return (
     <>
       {desk ? (
@@ -393,6 +419,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <div>
             {controls}
             {addresses}
+            {ha}
             {updates}
           </div>
         </div>
@@ -402,6 +429,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {live}
           {addresses}
           {notesSection}
+          {ha}
           {/* Last: it is read over SSH, which takes longest, and must not push the rest down. */}
           {updates}
         </>

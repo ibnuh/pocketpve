@@ -1,7 +1,7 @@
 import { QueryClient, focusManager, keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryFunctionContext, QueryKey, UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
-import { ApiError, app, pve, pvePath, setUnauthorizedHandler } from "./api.ts";
+import { ApiError, app, dropEarlyRequests, pve, pvePath, setUnauthorizedHandler } from "./api.ts";
 import type { ReadOptions } from "./api.ts";
 import { currentHost, getHostId, reconcileHost, useHostId, withHost } from "./host.ts";
 import { forgetHosts } from "./host-memory.ts";
@@ -72,6 +72,7 @@ const notMe = (q: { queryKey: QueryKey }) => q.queryKey[0] !== "me";
  *  changes (a new agent token, typed secrets), what is remembered of other hosts, and the
  *  followed tasks. */
 export function dropSessionData(client: QueryClient = queryClient): void {
+  dropEarlyRequests();
   void client.cancelQueries({ predicate: notMe });
   client.removeQueries({ predicate: notMe });
   client.getMutationCache().clear();

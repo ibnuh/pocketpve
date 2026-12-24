@@ -47,6 +47,7 @@ its contents into issues or pull requests.
 | `pnpm build:demo` | Builds the in-browser demo (simulated backend) into `site/demo/` |
 | `pnpm e2e:demo` | End-to-end check of the built demo at phone width (needs `pnpm build:demo` first and a Chromium Playwright can launch, or `CHROME_PATH`) |
 | `pnpm e2e:desktop` | The same build with a mouse at desktop widths: guest table, host switcher, console, no screen overflowing sideways |
+| `pnpm bench:shift` | How far each screen of the same build jumps while it loads on a slow, uneven network, on a phone and a desktop; CI fails above 0.025. `--only=<text> --verbose` names what moved |
 | `pnpm start` | Production server, serving `dist/` |
 | `pnpm typecheck` | `tsc` for `server/` and `web/` |
 | `pnpm test` | Unit tests (Vitest) |

@@ -63,7 +63,8 @@ function OutLink({ href, children }: { href: string; children: React.ReactNode }
 /** First card of Settings in the demo. */
 export function DemoSettings() {
   const [confirm, setConfirm] = useState(false);
-  const [kind, setKind] = useState<string>();
+  // Known already when the app has had an answer: no placeholder that the value then outgrows.
+  const [kind, setKind] = useState<string | undefined>(() => (demoServer().state ? demoServer().storageKind : undefined));
   const navigate = useNavigate();
   useEffect(() => {
     void demoServer()

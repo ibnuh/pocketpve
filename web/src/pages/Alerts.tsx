@@ -1,5 +1,5 @@
 import { AlarmClock, AlarmClockOff, BellOff, BellRing, Check, CheckCheck, ChevronDown, ChevronLeft, CircleCheck, EllipsisVertical, ExternalLink, OctagonAlert, Settings as SettingsIcon, TriangleAlert, Undo2, X } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { SNOOZE_OPTIONS, openAlertUrl, useAlertAction, useAlerts, type Alert, type AlertAction } from "../lib/alerts.ts";
@@ -7,6 +7,8 @@ import { errorMessage } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
 import { formatRelative, formatTimeLeft } from "../lib/format.ts";
 import { useLongPress, useNow } from "../lib/hooks.ts";
+import { useSession } from "../lib/queries.ts";
+import { rememberCount, rememberedCount } from "../lib/remembered.ts";
 import { toast } from "../lib/toast.ts";
 import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, ListRow, Meta, Page, Section, Select, SheetAction, SkeletonRows } from "../components/ui/index.ts";
 
@@ -397,7 +399,8 @@ export default function Alerts() {
   // Never behind the data just loaded (an acknowledgement is not "in the future").
   const now = Math.max(useNow(15_000), q.dataUpdatedAt);
   const data = q.data;
-  const multiHost = (data?.hosts?.length ?? 1) > 1;
+  const knownHosts = useSession()?.hosts;
+  const multiHost = ((data ?? { hosts: knownHosts }).hosts?.length ?? 1) > 1;
   const [menu, setMenu] = useState<Alert | undefined>();
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [host, setHost] = useState<string>("all");
@@ -412,6 +415,12 @@ export default function Alerts() {
   const allRecent = data?.recent ?? [];
 
   const hasAnyAlerts = allOpen.length + allSnoozed.length + allAcknowledged.length + allRecent.length > 0;
+  // The filters stand above the list: whether there will be any is remembered, so that they have
+  // their place before the alerts are read.
+  useEffect(() => {
+    if (data) rememberCount("alertFilters", hasAnyAlerts ? 1 : 0);
+  }, [data, hasAnyAlerts]);
+  const showFilters = data ? hasAnyAlerts : !q.isError && rememberedCount("alertFilters", 1) > 0;
   const activeHost = multiHost && host !== "all" && (data?.hosts ?? []).some((h) => h.id === host) ? host : "all";
   const isFiltered = severity !== "all" || activeHost !== "all";
 
@@ -483,8 +492,8 @@ export default function Alerts() {
       inSidebar
       actions={<IconButton label="Notification settings" icon={<SettingsIcon size={21} />} to="/settings#notifications" />}
       toolbar={
-        hasAnyAlerts ? (
-          <div className="flex flex-wrap items-center gap-2 px-gutter py-2">
+        showFilters ? (
+          <div className={cx("flex flex-wrap items-center gap-2 px-gutter py-2", !data && "invisible")}>
             <div className="flex items-center gap-1.5" role="group" aria-label="Filter alerts by severity">
               <Chip selected={severity === "all"} onClick={() => setSeverity("all")} count={byHostAll.length}>
                 All
@@ -517,9 +526,11 @@ export default function Alerts() {
       {!data && q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       ) : !data ? (
-        <Card pad="none">
-          <SkeletonRows count={4} />
-        </Card>
+        <Section title="Open">
+          <Card pad="none">
+            <SkeletonRows count={4} />
+          </Card>
+        </Section>
       ) : (
         <>
           <Section

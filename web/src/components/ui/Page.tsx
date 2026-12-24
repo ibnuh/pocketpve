@@ -12,13 +12,15 @@ const HOST_SECTIONS = ["/guests", "/storage", "/tasks", "/node", "/backups"];
 
 export interface PageProps {
   title: ReactNode;
-  /** Small line under the title (status, counts, freshness). */
+  /** Small line under the title (status, counts, freshness). "" keeps the line while it loads. */
   subtitle?: ReactNode;
   /** Show a back button. A string is the fallback route when there is no history
    *  (deep link / PWA cold start), default "/". */
   back?: boolean | string;
   /** The desktop sidebar links here directly, so the back button is dropped at `desk:`. */
   inSidebar?: boolean;
+  /** Buttons that come and go: left of the search button, so that nothing moves when one does. */
+  leadingActions?: ReactNode;
   /** Right side of the header: IconButtons. */
   actions?: ReactNode;
   /** Show the quick-search / command palette button on mobile and tablet (< desk).
@@ -35,6 +37,11 @@ export interface PageProps {
   fill?: boolean;
   /** Remove the gutter and top padding (edge-to-edge lists directly under the header). */
   flush?: boolean;
+  /** A new key gives the body a new element: for a tab whose toolbar is taller, so that the
+   *  swap does not count as the old body moving down. */
+  bodyKey?: string;
+  /** Nothing of the body is drawn yet, though it is there and loads: the toolbar may still grow. */
+  bodyHidden?: boolean;
   children?: ReactNode;
 }
 
@@ -45,13 +52,13 @@ export interface PageProps {
  *  shell sets --page-sal to 0 where its side rail already clears the left inset. */
 const SAFE_X = "pl-[var(--page-sal,var(--sal))] pr-[var(--sar)]";
 
-export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, toolbar, wide, desk, fill, flush, children }: PageProps) {
+export function Page({ title, subtitle, back, inSidebar, leadingActions, actions, quickSearch, toolbar, wide, desk, fill, flush, bodyKey, bodyHidden, children }: PageProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const isDesk = useDesk();
   const showSearch = !isDesk && (quickSearch ?? (!back && !fill));
   const section = isDesk || fill ? undefined : HOST_SECTIONS.find((p) => pathname === p || pathname.startsWith(`${p}/`));
-  const hasRight = showSearch || !!actions;
+  const hasRight = showSearch || !!actions || !!leadingActions;
   const column = cx(wide ? "max-w-wide" : "max-w-page", (wide || desk) && "desk:max-w-desk");
 
   const goBack = () => {
@@ -67,13 +74,15 @@ export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, t
           {back && <IconButton label="Back" icon={<ChevronLeft size={24} />} onClick={goBack} {...(inSidebar ? { className: "desk:hidden" } : {})} />}
           <div className="min-w-0 flex-1 py-1">
             <h1 className="truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
-            {(section || subtitle) && (
+            {(section || subtitle || subtitle === "") && (
               <div className={cx("mt-0.5 flex min-w-0 items-center text-xs leading-tight text-fg-2", section === pathname ? "gap-1.5" : "gap-1", "[&:has(>div:only-child:empty)]:hidden")}>
                 {section && <HostScope menu={pathname === section} more={!!subtitle} />}
-                {subtitle && <div className="min-w-0 truncate">{subtitle}</div>}
+                {(subtitle || subtitle === "") && <div className="min-w-0 truncate">{subtitle || "\u00a0"}</div>}
               </div>
             )}
           </div>
+          {/* A box of its own: a shared one would move its left edge when a button comes. */}
+          {leadingActions && <div className="-mr-1 flex shrink-0 items-center empty:hidden">{leadingActions}</div>}
           <div className="flex shrink-0 items-center">
             {showSearch && (
               <IconButton
@@ -89,7 +98,7 @@ export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, t
         </div>
         {toolbar && <div className={cx("mx-auto desk:px-4", column)}>{toolbar}</div>}
       </header>
-      <div className={cx(SAFE_X, fill && "flex min-h-0 flex-1 flex-col")}>
+      <div key={bodyKey} className={cx(SAFE_X, bodyHidden && "invisible", fill && "flex min-h-0 flex-1 flex-col")}>
         <main
           className={cx(
             "mx-auto w-full",

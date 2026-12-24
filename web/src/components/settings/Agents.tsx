@@ -42,10 +42,11 @@ import {
   Section,
   Segmented,
   Select,
-  SkeletonRows,
+  Skeleton,
   Switch,
   TextField,
 } from "../ui/index.ts";
+import { rememberCount, rememberedCount } from "../../lib/remembered.ts";
 
 const DAY = 86_400_000;
 type Expiry = "keep" | "never" | "7" | "30" | "90" | "365";
@@ -312,6 +313,12 @@ function TokenRow({ t, onEdit, onRevoke, onDelete }: { t: AgentToken; onEdit: ()
   );
 }
 
+/** As tall as a TokenRow, which is taller than a skeleton row. */
+function TokenPlaceholder() {
+  const bar = (width: string) => <Skeleton className={`inline-block h-3 align-middle ${width}`} />;
+  return <ListRow leading={<Skeleton className="size-5 rounded-full" />} title={bar("w-32")} subtitle={bar("w-48")} action={<span className="size-touch" />} />;
+}
+
 export function AgentSettings() {
   const q = useAgents();
   const pending = usePendingApprovals();
@@ -324,6 +331,10 @@ export function AgentSettings() {
   const [deleting, setDeleting] = useState<AgentToken | null>(null);
 
   const tokens = q.data?.tokens ?? [];
+  const count = q.data?.tokens.length;
+  useEffect(() => {
+    if (count !== undefined) rememberCount("agentTokens", count);
+  }, [count]);
   const sorted = [...tokens].sort((a, b) => Number(b.status === "active") - Number(a.status === "active") || b.createdAt - a.createdAt);
 
   return (
@@ -341,7 +352,11 @@ export function AgentSettings() {
             <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
           </div>
         ) : !q.data ? (
-          <SkeletonRows count={2} />
+          <div role="status" aria-label="Loading" className="divide-y divide-line">
+            {Array.from({ length: rememberedCount("agentTokens", 2) }, (_, i) => (
+              <TokenPlaceholder key={i} />
+            ))}
+          </div>
         ) : (
           sorted.map((t) => (
             <TokenRow key={t.id} t={t} onEdit={() => setEditing(t)} onRevoke={() => setRevoking(t)} onDelete={() => setDeleting(t)} />

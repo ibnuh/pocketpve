@@ -68,6 +68,9 @@ jobs:
       # Also after a phone failure, to see both results in one run.
       - run: pnpm e2e:desktop
         if: ${{ !cancelled() }}
+      # Nothing may jump while a screen loads. The worst screen is at about half of this limit.
+      - run: pnpm bench:shift --seeds=1 --max=0.025
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

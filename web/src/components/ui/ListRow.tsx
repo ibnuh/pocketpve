@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
-import { Link } from "react-router";
 import { cx } from "../../lib/cx.ts";
+import { FastLink } from "./FastLink.tsx";
 
 export interface ListRowProps {
   /** Icon / status dot on the left. */
@@ -73,9 +73,9 @@ export function ListRow({
   return (
     <div className={cx("flex items-stretch desk:@container", className)}>
       {to !== undefined && !disabled ? (
-        <Link to={to} className={inner} {...(pressProps as HTMLAttributes<HTMLAnchorElement>)}>
+        <FastLink to={to} className={inner} {...(pressProps as HTMLAttributes<HTMLAnchorElement>)}>
           {body}
-        </Link>
+        </FastLink>
       ) : onClick && !disabled ? (
         <button type="button" onClick={onClick} className={inner} {...(pressProps as HTMLAttributes<HTMLButtonElement>)}>
           {body}

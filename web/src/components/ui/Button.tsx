@@ -1,7 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
-import { Link } from "react-router";
 import { cx } from "../../lib/cx.ts";
+import { FastLink } from "./FastLink.tsx";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-soft";
 export type ButtonSize = "sm" | "md" | "lg";
@@ -78,9 +78,9 @@ export function Button({
   );
   if (to && !disabled && !loading) {
     return (
-      <Link to={to} {...linkProps(rest)} className={cls}>
+      <FastLink to={to} {...linkProps(rest)} className={cls}>
         {body}
-      </Link>
+      </FastLink>
     );
   }
   return (
@@ -107,9 +107,9 @@ export function IconButton({ label, icon, variant = "ghost", to, className, type
   );
   if (to && !rest.disabled) {
     return (
-      <Link to={to} title={label} {...linkProps(rest)} className={cls} aria-label={label}>
+      <FastLink to={to} title={label} {...linkProps(rest)} className={cls} aria-label={label}>
         {icon}
-      </Link>
+      </FastLink>
     );
   }
   return (
