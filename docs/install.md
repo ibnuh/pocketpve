@@ -117,8 +117,9 @@ to the `bash` at the end of the one-liner, or download the script and run it):
 | Option | Effect |
 |---|---|
 | (none) | Least-privilege user, role and token. Running it again changes nothing and keeps the token. |
-| `--strict` | The same without `Sys.Modify`, and on PVE 8 without `VM.Monitor` (see [the table](#what-each-kind-of-token-can-do)). A strict role stays strict when you run the script again. |
+| `--strict` | The same without `Sys.Modify` (see [the table](#what-each-kind-of-token-can-do)). A strict role stays strict when you run the script again. |
 | `--no-strict` | Add `Sys.Modify` to a strict role. |
+| `--vm-monitor` | PVE 8 only: add `VM.Monitor`, to show VM addresses from the guest agent. It allows [much more](#what-each-kind-of-token-can-do). Give it on every run: without it the script takes `VM.Monitor` away. Not with `--strict` or `--root`. |
 | `--root` | A `root@pam!pocketpve` token instead. Everything works, including node reboot/shutdown and creating or reconfiguring guests. The trade-off: whoever gets this token, or the PocketPVE password, controls the whole host. |
 | `--rotate` | Replace the token with a new secret. The old one stops working immediately. |
 | `--remove` | Delete the token and, in the default mode, the ACL entry, user and role. With `--root`: only the root token. |
@@ -452,11 +453,11 @@ cluster is one host: its nodes show up together, with a node picker.)
    one entry per host, and `chmod 600` it. It holds token secrets, like `.env`.
 3. Put it where the server can read it, and set `HOSTS_FILE` in `.env`:
    - **Docker**: `data/hosts.json` next to the compose file, owned by uid 1000
-     (`sudo install -o 1000 -g 1000 -m 600 hosts.json data/hosts.json`), and
+     (`sudo install -T -o 1000 -g 1000 -m 600 hosts.json data/hosts.json`), and
      `HOSTS_FILE=/data/hosts.json`. A `caFile` in it is relative to the hosts file, so
      `data/pve-root-ca.pem` is `"caFile": "pve-root-ca.pem"`.
    - **Install script**: `/opt/pocketpve/data/hosts.json`, owned by `pocketpve`
-     (`install -o pocketpve -g pocketpve -m 600 hosts.json /opt/pocketpve/data/hosts.json`), and
+     (`install -T -o pocketpve -g pocketpve -m 600 hosts.json /opt/pocketpve/data/hosts.json`), and
      `HOSTS_FILE=/opt/pocketpve/data/hosts.json`. The service cannot read `/home` or `/root`.
      To change it later, edit your copy and run `install` again: it replaces the file, where an
      editor run as root in the service's folder would follow a link put there.
@@ -501,9 +502,10 @@ documented permissions and was not tried with every token.
 `--strict` exists because `Sys.Modify`, which Proxmox requires just to list pending updates,
 also allows changing the node's network, DNS and time.
 
-On PVE 8 the default role includes `VM.Monitor`, needed there to read VM addresses from the guest
-agent, and it also allows running guest agent commands in VMs. `--strict` leaves it out, so no VM
-addresses from the guest agent are shown.
+On PVE 8, VM addresses from the guest agent need `VM.Monitor`, which the role does not have unless
+you add it with `--vm-monitor`. It also lets the token run guest agent commands in VMs and, with
+`Sys.Modify`, send any QEMU monitor command, which reaches files and commands on the host. PVE 9
+has separate privileges and is not affected.
 
 ## SSH features: root shell and temperatures
 

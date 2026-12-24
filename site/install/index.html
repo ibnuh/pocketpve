@@ -198,18 +198,18 @@ pnpm start</code></pre></div>
       <p>Two things are not available to an API token: hardware temperatures, which are not in the Proxmox API at all, and a root shell on the host, where a token only ever gets a <code>login:</code> prompt. PocketPVE does both over SSH when you set <code>SSH_TARGET</code>. The same connection reads the sensors once a minute for the temperature history on the node&#39;s Metrics tab, and runs the upgrade terminal and the reboot-required check.</p>
       <p>PocketPVE uses a dedicated key without a passphrase and refuses host keys it does not already know. With the install script, the key already exists:</p>
       <div class="code"><pre><code><span class="c"># on the PocketPVE machine: show the public key</span>
-cat /opt/pocketpve/data/.ssh/id_ed25519.pub
+runuser -u pocketpve -- cat /opt/pocketpve/data/.ssh/id_ed25519.pub
 <span class="c"># on the Proxmox host: append that line to /root/.ssh/authorized_keys</span>
 <span class="c"># back on the PocketPVE machine:</span>
-ssh-keyscan pve.example.lan &gt;&gt; /opt/pocketpve/data/.ssh/known_hosts
+ssh-keyscan pve.example.lan | runuser -u pocketpve -- tee -a /opt/pocketpve/data/.ssh/known_hosts &gt;/dev/null
 echo 'SSH_TARGET=root@pve.example.lan' &gt;&gt; /opt/pocketpve/.env
 systemctl restart pocketpve</code></pre></div>
-      <p>With Docker, the key and <code>known_hosts</code> live in <code>data/ssh</code> next to the compose file:</p>
-      <div class="code"><pre><code>mkdir -p data/ssh
-ssh-keygen -t ed25519 -N '' -C pocketpve -f data/ssh/id_ed25519
-ssh-keyscan pve.example.lan &gt; data/ssh/known_hosts
-chown -R 1000:1000 data/ssh &amp;&amp; chmod 600 data/ssh/id_ed25519
-<span class="c"># append data/ssh/id_ed25519.pub to /root/.ssh/authorized_keys on the Proxmox host</span>
+      <p>With Docker, the key and <code>known_hosts</code> live in <code>data/ssh</code> next to the compose file. Make them from inside the running container:</p>
+      <div class="code"><pre><code>docker compose exec -T pocketpve mkdir -p /data/ssh
+docker compose exec -T pocketpve ssh-keygen -q -t ed25519 -N '' -C pocketpve -f /data/ssh/id_ed25519
+docker compose exec -T pocketpve sh -c 'ssh-keyscan pve.example.lan &gt; /data/ssh/known_hosts'
+docker compose exec -T pocketpve cat /data/ssh/id_ed25519.pub
+<span class="c"># append that line to /root/.ssh/authorized_keys on the Proxmox host</span>
 echo 'SSH_TARGET=root@pve.example.lan' &gt;&gt; .env
 docker compose up -d</code></pre></div>
       <p>Replace <code>pve.example.lan</code> with your host, spelled the same way in <code>SSH_TARGET</code> and <code>known_hosts</code>. For temperatures, install <code>lm-sensors</code> on the Proxmox host (<code>apt install lm-sensors</code>), or let the app offer to install it.</p>

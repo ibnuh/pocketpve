@@ -9,7 +9,8 @@
 #   bash pve-setup.sh --remove     delete what this script created
 #
 # It prints a block of settings to paste into PocketPVE's .env file.
-# On PVE 8 the default role has VM.Monitor, which also allows guest agent commands; --strict leaves it out.
+# On PVE 8, --vm-monitor adds VM.Monitor to show VM addresses from the guest agent; it also
+# lets the token send QEMU monitor commands, which reach host files and commands.
 set -euo pipefail
 
 USER_ID="pocketpve@pve"
@@ -21,12 +22,13 @@ ROTATE=0
 USER_SET=0
 STRICT=0
 NO_STRICT=0
+VM_MONITOR=0
 
 # What the least-privilege role is allowed to do. Names are the PVE 9 ones; anything
 # this host does not know (older releases) is skipped with a note.
 #   monitoring         Sys.Audit VM.Audit Datastore.Audit Pool.Audit SDN.Audit Mapping.Audit
 #   node log           Sys.Syslog
-#   guest agent info   VM.GuestAgent.Audit   (PVE 8: VM.Monitor, left out with --strict)
+#   guest agent info   VM.GuestAgent.Audit   (PVE 8: VM.Monitor, only with --vm-monitor)
 #   guest power        VM.PowerMgmt
 #   snapshots          VM.Snapshot VM.Snapshot.Rollback
 #   backups            VM.Backup Datastore.AllocateSpace
@@ -38,7 +40,7 @@ WANTED_PRIVS=(
   Sys.Audit Sys.Syslog Sys.Console Sys.Modify
   VM.Audit VM.PowerMgmt VM.Console
   VM.Snapshot VM.Snapshot.Rollback VM.Backup
-  VM.GuestAgent.Audit VM.Monitor
+  VM.GuestAgent.Audit
   Datastore.Audit Datastore.AllocateSpace
   Pool.Audit SDN.Audit Mapping.Audit
 )
@@ -61,10 +63,12 @@ Modes
               privilege to list pending package updates and to stop tasks
               started by others, but it also allows changing node settings
               (network, DNS, time). With --strict those two features are lost.
-              On PVE 8 also without VM.Monitor, which allows guest agent
-              commands: VM addresses from the guest agent are then not shown.
   --no-strict Add Sys.Modify to a role that lacks it. Without this option a
               strict role stays strict when the script runs again.
+  --vm-monitor
+              PVE 8 only: add VM.Monitor, to show VM addresses from the guest
+              agent. It also lets the token run commands in VMs and, with
+              Sys.Modify, on this host. Give it each time the script runs.
   --root      Token root@pam!pocketpve with the full rights of root. Every
               feature works, including node power and node-level operations.
               Trade-off: whoever obtains this token (or the PocketPVE password)
@@ -94,6 +98,7 @@ while [ $# -gt 0 ]; do
     --rotate) ROTATE=1 ;;
     --strict) STRICT=1 ;;
     --no-strict) NO_STRICT=1 ;;
+    --vm-monitor) VM_MONITOR=1 ;;
     --remove) ACTION="remove" ;;
     --user) [ $# -ge 2 ] || die "--user needs a value"; USER_ID="$2"; USER_SET=1; shift ;;
     --role) [ $# -ge 2 ] || die "--role needs a value"; ROLE="$2"; shift ;;
@@ -107,10 +112,12 @@ done
 if [ "$MODE" = "root" ]; then
   [ "$STRICT" -eq 0 ] || die "--strict only applies to the least-privilege mode"
   [ "$NO_STRICT" -eq 0 ] || die "--no-strict only applies to the least-privilege mode"
+  [ "$VM_MONITOR" -eq 0 ] || die "--vm-monitor only applies to the least-privilege mode"
   [ "$USER_SET" -eq 0 ] || die "--root always uses root@pam; do not combine it with --user"
   USER_ID="root@pam"
 fi
 [ "$STRICT" -eq 0 ] || [ "$NO_STRICT" -eq 0 ] || die "use --strict or --no-strict, not both"
+[ "$STRICT" -eq 0 ] || [ "$VM_MONITOR" -eq 0 ] || die "use --strict or --vm-monitor, not both"
 [[ "$USER_ID" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$ ]] || die "invalid user: $USER_ID"
 [[ "$ROLE" =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid role name: $ROLE"
 [[ "$TOKEN_NAME" =~ ^[A-Za-z][A-Za-z0-9._-]+$ ]] || die "invalid token name: $TOKEN_NAME"
@@ -206,7 +213,7 @@ setup_role_and_user() {
   fi
   for priv in "${WANTED_PRIVS[@]}"; do
     if [ "$STRICT" -eq 1 ]; then
-      case "$priv" in Sys.Modify|VM.Monitor) continue ;; esac
+      case "$priv" in Sys.Modify) continue ;; esac
     fi
     if grep -qxF "$priv" <<<"$known"; then
       privs="${privs:+$privs,}$priv"
@@ -214,6 +221,18 @@ setup_role_and_user() {
       skipped="${skipped:+$skipped, }$priv"
     fi
   done
+
+  # PVE 9 split VM.Monitor up and no longer has it.
+  if [ "$VM_MONITOR" -eq 1 ]; then
+    if grep -qxF VM.Monitor <<<"$known"; then
+      privs="$privs,VM.Monitor"
+    else
+      info "--vm-monitor does nothing here: this PVE release has no VM.Monitor"
+    fi
+  elif role_exists "$ROLE" && role_has_priv "$ROLE" VM.Monitor; then
+    # One "==>" line: pve-install.sh shows only those.
+    info "Removing VM.Monitor from role $ROLE (it reaches host files and commands): VM addresses from the guest agent are no longer shown; to keep them, run this again with --vm-monitor"
+  fi
 
   if role_exists "$ROLE"; then
     pveum role modify "$ROLE" --privs "$privs" >/dev/null
@@ -315,8 +334,11 @@ BLOCK
       echo "    creating, deleting or reconfiguring guests. For those: bash pve-setup.sh --root"
       if [ "$STRICT" -eq 1 ]; then
         echo "  * --strict: no Sys.Modify, so the pending-updates list and stopping other"
-        echo "    users' tasks are unavailable too. On PVE 8 also no VM.Monitor, so no VM"
-        echo "    addresses from the guest agent."
+        echo "    users' tasks are unavailable too."
+      fi
+      if [ "$VM_MONITOR" -eq 0 ] && grep -qxF VM.Monitor <<<"$(known_privs)"; then
+        echo "  * No VM.Monitor, so no VM addresses from the guest agent on PVE 8. To add it"
+        echo "    (see --help for what else it allows): --vm-monitor"
       fi
     fi
   } >&2

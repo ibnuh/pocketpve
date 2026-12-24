@@ -34,6 +34,7 @@ PORT=8600
 PVE_URL=""
 PASSWORD="${APP_PASSWORD:-}"
 TOKEN_MODE="least"              # least | strict | root
+VM_MONITOR=0                    # --vm-monitor: PVE 8 only, with the least mode
 SSH_MODE=""                     # yes | no | "" (ask on a fresh install)
 LOCAL_SRC=""
 ASSUME_YES=0
@@ -121,10 +122,13 @@ PocketPVE
                        (default: https://<this host's IP on the bridge>:8006)
   --root               Use a root@pam token: every feature works, but whoever gets
                        it (or the PocketPVE password) controls the host
-  --strict             Least-privilege token without Sys.Modify (and on PVE 8
-                       without VM.Monitor). The role PocketPVE is shared, so this
-                       applies to every pocketpve@pve token on the host; without
-                       --strict a strict role stays strict
+  --strict             Least-privilege token without Sys.Modify. The role
+                       PocketPVE is shared, so this applies to every
+                       pocketpve@pve token on the host; without --strict a
+                       strict role stays strict
+  --vm-monitor         PVE 8 only: add VM.Monitor, to show VM addresses from the
+                       guest agent. It also lets the token run commands in VMs
+                       and, with Sys.Modify, on this host
   --ssh                Also let PocketPVE SSH into this host as root (host shell,
                        temperatures). Asked on a fresh install; default no
   --no-ssh             Do not ask about SSH
@@ -429,6 +433,7 @@ parse_args() {
         ;;
       --root) TOKEN_MODE="root"; shift ;;
       --strict) TOKEN_MODE="strict"; shift ;;
+      --vm-monitor) VM_MONITOR=1; shift ;;
       --ssh) SSH_MODE="yes"; shift ;;
       --no-ssh) SSH_MODE="no"; shift ;;
       --yes|-y) ASSUME_YES=1; shift ;;
@@ -439,6 +444,7 @@ parse_args() {
     esac
   done
   [ "$ADOPT" -eq 0 ] || [ "$CTID_GIVEN" -eq 1 ] || die "--adopt needs --ctid: say which container you mean"
+  [ "$VM_MONITOR" -eq 0 ] || [ "$TOKEN_MODE" = "least" ] || die "--vm-monitor cannot be used with --strict or --root"
 }
 
 validate_settings() {
@@ -557,7 +563,7 @@ token_desc() {
   case "$TOKEN_MODE" in
     root) printf 'root: full rights' ;;
     strict) printf 'least privilege, strict' ;;
-    *) printf 'least privilege' ;;
+    *) printf 'least privilege'; [ "$VM_MONITOR" -eq 0 ] || printf ', with VM.Monitor on PVE 8' ;;
   esac
 }
 
@@ -580,6 +586,10 @@ edit_plan() {
     least|strict|root) TOKEN_MODE="$reply" ;;
     *) warn "unknown token kind \"$reply\": keeping $TOKEN_MODE" ;;
   esac
+  if [ "$TOKEN_MODE" != "least" ] && [ "$VM_MONITOR" -eq 1 ]; then
+    VM_MONITOR=0
+    warn "--vm-monitor only goes with the least token: left out"
+  fi
   ask_secret PASSWORD "Login password (hidden; Enter = generate one)"
 }
 
@@ -774,6 +784,7 @@ create_token() {
     root) args=(--root) ;;
     strict) args=(--strict) ;;
   esac
+  [ "$VM_MONITOR" -eq 0 ] || args+=(--vm-monitor)
   out="$WORK/setup.out"
   err="$WORK/setup.err"
   if ! bash "$SETUP_SH" "${args[@]}" --token-name "$name" >"$out" 2>"$err" </dev/null; then
@@ -805,6 +816,8 @@ kept_token_note() {
       root@pam token: replace that one with a new one." ;;
     root) warn "an upgrade keeps the API token, so --root changes nothing here." ;;
   esac
+  [ "$VM_MONITOR" -eq 0 ] || warn "an upgrade keeps the API token's rights, so --vm-monitor changes nothing here. To add
+      it (PVE 8), run on this host: pve-setup.sh --vm-monitor --token-name pocketpve-$CTID"
 }
 
 # --- install inside the container -----------------------------------------------------
@@ -877,7 +890,7 @@ setup_ssh() {
   step "SSH from PocketPVE to this host"
   # One line only: whatever follows would land in authorized_keys as further keys.
   pub="$(ct head -n 1 "$APP_DIR/data/.ssh/id_ed25519.pub" 2>/dev/null || true)"
-  [[ "$pub" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+ ]] || die "no SSH key found in CT $CTID ($APP_DIR/data/.ssh/id_ed25519.pub)"
+  [[ "$pub" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ |$) ]] || die "no SSH key found in CT $CTID ($APP_DIR/data/.ssh/id_ed25519.pub)"
   key_line="$(awk '{print $1, $2}' <<<"$pub") pocketpve-$CTID (PocketPVE in CT $CTID: root SSH for the host shell and temperatures)"
   mkdir -p /root/.ssh
   chmod 700 /root/.ssh
@@ -953,7 +966,7 @@ summary() {
   token_line="${TOKEN_ID:-${INSTALL_TOKEN:-$(ct_token)}}"
   if [ "$SSH_DONE" -eq 1 ]; then
     ssh_line="on: root@$PVE_IP (anyone with the password has root on this host)"
-  elif ct grep -q '^SSH_TARGET=' "$APP_DIR/.env" 2>/dev/null; then
+  elif ct grep -q '^SSH_TARGET=' "$APP_DIR/.env" >/dev/null 2>&1; then
     ssh_line="on (unchanged)"
   else
     ssh_line="off (enable later: re-run with --ssh)"
@@ -1095,7 +1108,7 @@ main() {
     [ "$PVE_URL_GIVEN" -eq 0 ] || resolve_pve_url
     get_sources
     wait_for_network
-    ct test -f "$APP_DIR/.pocketpve-install" \
+    ct test -f "$APP_DIR/.pocketpve-install" >/dev/null 2>&1 \
       || die "CT $CTID has no PocketPVE install in $APP_DIR. Remove it, or pick another --ctid for a new one."
     PORT="$(ct sed -n 's/^PORT=//p' "$APP_DIR/.env" | head -n 1)"
     [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || PORT=8600
