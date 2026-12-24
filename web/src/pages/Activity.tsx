@@ -54,7 +54,8 @@ import { toast } from "../lib/toast.ts";
  *  log off) becomes a toast instead of replacing the app with a JSON page. */
 async function downloadExport(): Promise<void> {
   try {
-    const res = await apiFetch("/api/activity/export", { credentials: "same-origin" });
+    // The server takes it as the owner's activity (for the app lock) only with this header.
+    const res = await apiFetch("/api/activity/export", { credentials: "same-origin", headers: { "X-Requested-With": "pocketpve" } });
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { message?: string } | null;
       throw new Error(body?.message ?? `Request failed (${res.status})`);
