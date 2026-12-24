@@ -47,8 +47,9 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
   as a fresh check.
 - Wrong authenticator codes are limited across all addresses, not only per address.
 - App lock: tasks, logs and consoles left open in the background no longer keep it from locking,
-  input that arrives after the timeout is dropped, and coming back to the app does not start the
-  time again. Locking and signing out also clear what the app still held in memory.
+  nor does another page on the same site, input that arrives after the timeout is dropped, and
+  coming back to the app does not start the time again. Locking and signing out also clear what
+  the app still held in memory.
 - `PROTECTED_VMIDS` now also covers pool changes, HA groups, bulk actions without a readable guest
   list, resizing or copying a protected guest's disk through another guest, and switching on or
   rescheduling a stored backup job that would stop a protected guest or prune its backups.
@@ -73,11 +74,12 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 - An SSH key taken off the host stops working within 10 minutes, however busy the connection is.
 - Webhooks and other notifications cannot be sent to cloud metadata addresses, and a mail server
   that never finishes cannot hold up the daily summary.
-- Installers: the build runs without the settings and `GITHUB_TOKEN` in its environment, root
-  loads nothing from files the build could change, an uninstall needs the same proof as an
-  upgrade, text from the container cannot control the host's terminal, the one-line install never
-  runs a script from the current folder, and a setting with spaces in it is no longer dropped
-  without a word. An upgrade says that it does not apply `--strict`.
+- Installers: an upgrade no longer sends the password to another program that took the port while
+  the service was stopped, the build runs without the settings and `GITHUB_TOKEN` in its
+  environment, root loads nothing from files the build could change, an uninstall needs the same
+  proof as an upgrade, text from the container cannot control the host's terminal, the one-line
+  install never runs a script from the current folder, and a setting with spaces in it is no
+  longer dropped without a word. An upgrade says that it does not apply `--strict`.
 
 ## [0.1.1] - 2026-12-24
 

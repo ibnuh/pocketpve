@@ -111,7 +111,7 @@ verify again (passkey, password with its code, or OIDC) before the API answers i
 The server enforces it; the client sends nothing extra:
 
 - The timeout is signed into the session cookie. Per session id the server keeps, in memory,
-  the last activity (any API call, or what a person does in a console, while unlocked) and the
+  the last activity (any API call with `X-Requested-With`, as the app sends it, or what a person does in a console, while unlocked) and the
   last verification.
   A second signed cookie, `pp_lock` (HttpOnly, `SameSite=Lax`, on `/api/auth` only), says that
   this browser has the lock on, for the moments the session cookie is not there: after signing

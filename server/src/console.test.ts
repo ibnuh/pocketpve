@@ -6,7 +6,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { loadConfig } from "./config.ts";
 import { MAX_PENDING_VNC, createConsoles } from "./console.ts";
 import { PveError, type Pve } from "./pve.ts";
-import { signSession } from "./session.ts";
+import { SESSION_TTL_S, signSession } from "./session.ts";
 import { createShells, hasPython, type Shells } from "./shell.ts";
 import { createHostRegistry, makeHost, type Hosts } from "./hosts.ts";
 import type { ActivityInput } from "./activity/types.ts";
@@ -211,6 +211,19 @@ describe("app lock timeout and sign-out", () => {
       const { code } = await done;
       expect(code).toBe(1008);
       expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("closes a console when its session's 30 days are over", async () => {
+    const s = await serve(50);
+    try {
+      const almost = Math.floor(Date.now() / 1000) - SESSION_TTL_S + 2;
+      const ws = s.open(`pp_session=${signSession(config.sessionKey, almost, "password", "sidOld")}`);
+      const done = collect(ws);
+      await new Promise((r) => ws.once("open", r));
+      expect((await done).code).toBe(1008);
     } finally {
       s.close();
     }

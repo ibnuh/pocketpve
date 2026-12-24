@@ -1,6 +1,7 @@
 // The shell installers: their functions run here with the privileged commands stubbed.
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -70,6 +71,18 @@ describe("install.sh", () => {
     const ref = join(dir, "app/app.new/.pocketpve-ref");
     expect(lstatSync(ref).isFile()).toBe(true);
     expect(readFileSync(ref, "utf8")).toMatch(/^ref=main\n/);
+  });
+
+  it("knows whether the service itself listens on the port", async () => {
+    const server = createServer();
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as AddressInfo;
+    const listens = (pid: string, p = port) => bash("install.sh", `SERVICE=x; systemctl() { echo ${pid}; }; service_listens ${p} && echo yes || echo no`).out;
+    expect(listens(String(process.pid))).toBe("yes\n");
+    expect(listens(String(process.pid), port === 1 ? 2 : 1)).toBe("no\n");
+    expect(listens("$$")).toBe("no\n"); // another process
+    expect(listens("0")).toBe("no\n"); // not running
+    await new Promise((done) => server.close(done));
   });
 
   it("starts the old version again when an upgrade fails after stopping it", () => {

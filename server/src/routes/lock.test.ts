@@ -134,6 +134,17 @@ describe("app lock", () => {
     expect((await s.req("GET", "/api/overview")).status).toBe(423);
   });
 
+  it("does not count a plain read as activity: a page elsewhere on the same site can send one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
+    const s = setup();
+    await s.signIn();
+    await s.req("POST", "/api/lock/settings", { minutes: 1 });
+    vi.setSystemTime(Date.now() + 50_000);
+    expect((await s.app.request("/api/security", { headers: { cookie: s.cookie() } })).status).toBe(200);
+    vi.setSystemTime(Date.now() + 11_000);
+    expect((await s.req("GET", "/api/security")).status).toBe(423);
+  });
+
   it("fails closed after a server restart", async () => {
     const s = setup();
     await s.signIn();

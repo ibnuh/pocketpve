@@ -151,9 +151,10 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     const session = currentSession(c, auth);
     if (!session) return fail(c, 401, "unauthenticated");
     // The app lock: a locked session gets nothing until it unlocks. A refused request is
-    // not activity; an accepted one moves the lock timer on.
+    // not activity; an accepted one moves the lock timer on, when it comes from the app itself:
+    // a page elsewhere on the same site can send plain reads, but not this header.
     if (auth.lock.state(session).locked) return fail(c, 423, "This device is locked");
-    auth.lock.touch(session);
+    if (c.req.header(CSRF_HEADER) === CSRF_VALUE) auth.lock.touch(session);
     c.set("session", session);
     await next();
   });

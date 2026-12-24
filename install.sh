@@ -892,6 +892,22 @@ wait_healthy() {
 
 # Logs in with the app password and asks Proxmox for its version through PocketPVE.
 # Proves the token and the certificate trust. The password travels on stdin, not argv.
+# Whether the service itself listens on this port. While it was stopped, anyone on this machine
+# could have taken the port, and would get the password that verify_pve sends.
+service_listens() {
+  local port="$1" pid fd inodes
+  pid="$(systemctl show -p MainPID --value "$SERVICE" 2>/dev/null)"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  inodes=" $(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+    awk -v port=":$(printf '%04X' "$port")$" '$4 == "0A" && $2 ~ port { printf "%s ", $10 }')"
+  for fd in "/proc/$pid/fd/"*; do
+    fd="$(readlink "$fd" 2>/dev/null || true)"
+    fd="${fd#socket:[}"
+    case "$inodes" in *" ${fd%]} "*) return 0 ;; esac
+  done
+  return 1
+}
+
 verify_pve() {
   local base="$1" password jar code body login
   password="$(env_get "$DIR/.env" APP_PASSWORD)"
@@ -1014,8 +1030,13 @@ install_native() {
     SVC_STOPPED=0
     systemctl restart "$SERVICE" || true
     if wait_healthy "$base"; then
-      ok "Service $SERVICE is running and healthy"
-      verify_pve "$base" || health_ok=0
+      if service_listens "$port"; then
+        ok "Service $SERVICE is running and healthy"
+        verify_pve "$base" || health_ok=0
+      else
+        warn "Something else than the service $SERVICE answers on port $port. See: systemctl status $SERVICE"
+        health_ok=0
+      fi
     else
       printf '\n%sThe service did not become healthy. Recent log:%s\n' "$C_RED" "$C_OFF" >&2
       journalctl -u "$SERVICE" -n 25 --no-pager >&2 || true
