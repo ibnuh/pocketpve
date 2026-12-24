@@ -22,7 +22,13 @@ were not all exercised with a least-privilege token.
   certificate pin, SSH target and protected guests. One sign-in covers all of them.
 - **All-hosts Home**: one card per host with CPU, memory, guests, open alerts, reboot
   required, full storages, the storage that fills up first and stopped guests that should
-  be running; a host switcher in the header and Settings; `?host=<id>` links.
+  be running; every host one tap away on Home, in section headers and in the sidebar; `?host=<id>` links.
+- **Switching without a blink**: a host opens on the numbers it last showed (kept in memory for
+  ten minutes, gone on sign-out and app lock) and refreshes right away. The Home of the other
+  hosts is loaded ahead in the background; a host that is down is not, and never looks up.
+- **Screens open filled in**: Guests, Storage, Tasks and Node are read in the background, any
+  other screen from the press on its link; a guest opens on the usage the list already knows.
+  Placeholders appear only after a tenth of a second and are as high as what replaces them.
 - **Favourite guests**, starred per device and shown first.
 - **Wake-on-LAN**: "Wake host" on a host that does not answer, sent from the PocketPVE
   machine or through an always-on relay on the host's LAN over SSH; the app waits up to 3
@@ -34,10 +40,11 @@ were not all exercised with a least-privilege token.
 - **Guest list** of every VM and container, with live CPU and memory, filters (running,
   stopped, VMs, containers), sorting and search by name, VMID, tag or IP tag; node names in
   a cluster.
-- **Power**: start, shut down, reboot, stop, with a confirmation sheet that names the guest
+- **Power**: start from the list or the guest; shut down, reboot, stop, with a confirmation sheet that names the guest
   and the node for anything that can lose data, and a task pill that follows the action to
   its result.
-- **Guest detail**: summary with addresses (guest agent or container interfaces), live
+- **Guest detail**: the main address on top (tap to copy), summary with addresses (guest
+  agent or container interfaces), live
   usage, graphs (hour to year), configuration, snapshots, backups, firewall and the
   guest's tasks.
 - **Notes** rendered as Markdown, as in Proxmox.
@@ -52,8 +59,11 @@ were not all exercised with a least-privilege token.
 | New container wizard (template, resources, network, password or SSH key) and New VM wizard (ISO, resources, disks, network) from the Guests screen's + menu | `VM.Allocate`, `Datastore.AllocateSpace`, `SDN.Use` on the bridge, `VM.Config.*` |
 | Clone a guest into a new VMID (also allowed for protected guests) | `VM.Clone`, `VM.Allocate`, `Datastore.AllocateSpace` |
 | Delete a guest | `VM.Allocate` |
-| Options: start at boot, tags, notes | `VM.Config.Options` |
+| Options: start at boot, startup order and up and down delays, tags, notes | `VM.Config.Options`; Proxmox also wants `Sys.Modify` on `/` for the startup order |
 | CPU cores, memory and swap, disk size (grow only) from the Config tab | `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Disk`, `Datastore.AllocateSpace` |
+| Move a disk to another storage of the node (VMs also while running; container volumes only when stopped), with free space shown and the old copy kept unless asked otherwise. A disk a snapshot uses cannot be deleted by the move | `VM.Config.Disk`, `Datastore.AllocateSpace` |
+| Delete an unused disk of the guest, confirmed by typing its name (never one named for another guest, or one a snapshot uses) | `VM.Config.Disk`, `Datastore.AllocateSpace` |
+| Network interfaces: add, edit and remove (bridge, VLAN tag, firewall, MTU; containers: IPv4 and IPv6 addresses; VMs: model, link up or down, and cloud-init addresses where the VM has cloud-init). Only changed values are written, the MAC address stays, and a change made elsewhere meanwhile is refused | `VM.Config.Network`, `SDN.Use` on the bridge; cloud-init addresses also allow `VM.Config.Cloudinit` |
 
 ## Snapshots, backups and restore
 
@@ -65,10 +75,34 @@ were not all exercised with a least-privilege token.
 | Backups screen (Storage › Backup coverage, also linked from Home and the node): per guest the last backup, its age, size and place, how many separate disks hold a copy, which job covers it and what it leaves out; guests with no recent backup or no job; backups of deleted guests; backup storages with the disk under them and its SMART state; recent runs with each failed guest | default token; the disks under a storage need `SSH_TARGET` |
 | Backup jobs: create, edit, enable or disable, run now and delete, with schedule presets, the next runs in words and retention; allow the `backup` content type on a storage | default token for jobs and run now (`Sys.Modify`, `VM.Backup`; jobs not with `--strict`); `Datastore.Allocate` to change a storage's content types |
 | Delete backups of deleted guests (typed confirmation; protected backups never) | `Datastore.Allocate` |
+| [Test this backup](#testing-a-backup): restore it to a temporary guest without network, start it, then delete it | `VM.Allocate`, `VM.Backup`, `VM.PowerMgmt`, `Datastore.AllocateSpace`, the `VM.Config.*` privileges (`Disk`, `CDROM`, `CPU`, `Memory`, `Network`, `Options`, `HWType`, `Cloudinit`), `SDN.Use` on the bridges the backup names; a writable `DATA_DIR` |
 | Backup alerts: a guest not backed up in N days, only backups on a failing disk, a job that failed several runs in a row | default token |
 
 A job that includes a protected guest must use snapshot mode and keep its backups
 (`remove=0`, no `prune-backups`); the server refuses it otherwise.
+
+### Testing a backup
+
+A backup that exists is not a backup that works. "Test this backup" (on a backup of a guest
+or of a storage, and "Test newest backup" on the Backups screen) restores it to a new guest,
+takes out its network devices and everything that reaches the host, starts it, watches it for
+60 s, stops it and deletes it. It runs on the server, one at a time per host, so the app can
+be closed. You pick the storage and see the temporary id and name, the space needed and the
+free memory first; with too little of either it does not start.
+
+"Passed" means the restore ended OK, the guest started and was still running after 60 s, and,
+for a VM with the guest agent enabled, that the agent answered within 5 minutes. Without an
+agent (and for containers) nothing inside the guest is checked, and the result says so.
+
+Limits:
+
+- A backup whose config cannot be made safe is deleted again without being started ("could
+  not be tested safely"): for example one with a disk that would belong to another guest.
+- Proxmox itself only lets `root@pam` (not a token) restore some configs, such as raw PCI or
+  USB devices or container bind mounts. Those report a failed restore.
+- A backup job set to all guests that runs during a test may back up the temporary guest too.
+- It uses CPU (capped at 2 cores), memory and disk on the node while it runs.
+- No schedule: each test is started by hand.
 
 ## Firewall
 
@@ -104,8 +138,33 @@ A job that includes a protected guest must use snapshot mode and keep its backup
 | Temperature history charts on the Metrics tab (sampled by PocketPVE every minute, kept a year) | `SSH_TARGET`, writable `DATA_DIR` to keep it across restarts |
 | Pending updates with changelogs | default token (`Sys.Modify`; not with `--strict`) |
 | Upgrade terminal (`apt-get dist-upgrade` in a terminal you watch) and the "reboot required" banner and alert (new kernel or updated libraries) | `SSH_TARGET` |
+| [Updates in containers](#updates-in-containers): pending packages per running Debian or Ubuntu container, check for updates, and update in a terminal with a snapshot first | `SSH_TARGET` as root; `VM.Snapshot` for the snapshot |
 | Network: interfaces, pending changes, stage safe edits and new bridges, apply or revert; the server refuses a change that would cut the host off its management address | default token (`Sys.Modify`; not with `--strict`) |
 | Reboot or shut down the host | `Sys.PowerMgmt` |
+
+### Updates in containers
+
+On the Node screen's Updates tab and on a container's own screen: for each running LXC
+container on the node behind `SSH_TARGET`, how many packages can be updated (security
+updates counted apart where apt says so), each with its old and new version, the packages
+held back, and "restart needed" when the container has `/run/reboot-required` (many
+containers never create it).
+
+- **Reading changes nothing in the container.** It is a simulated upgrade from the package
+  lists the container already has, shown with their age. **Check for updates** (per
+  container or all, three at a time) runs `apt-get update` first. Nothing is checked in the
+  background; results stay in memory until the server restarts.
+- **Update** offers a snapshot first (on by default) and waits for it; if it fails, the
+  update does not start. A container whose storage cannot snapshot needs you to confirm
+  going on without one (take a backup first). Then `apt-get dist-upgrade` runs in a terminal
+  you watch, one container at a time per host.
+- Keep the terminal open until it says it finished. Leaving it, the app lock or a lost
+  connection interrupts apt-get, which can leave packages half installed; repair with
+  `pct exec <id> -- dpkg --configure -a` in the host shell, or roll the snapshot back.
+- `PROTECTED_VMIDS` containers are only read. `READ_ONLY` refuses checking and updating.
+  Agent tokens reach none of this.
+- Only Debian and Ubuntu (apt); others show "Not supported". **Virtual machines are not
+  covered**: update them from inside.
 
 ## Clusters
 
@@ -147,6 +206,11 @@ A job that includes a protected guest must use snapshot mode and keep its backup
   leave the server. An optional **daily summary** per host: open alerts, failed backups,
   storage filling up and SMART warnings, or "All good"
   ([setup per channel](install.md#notification-channels)).
+- **Quiet hours**: between two times (server time) only critical notifications go out; the
+  rest arrive as one message afterwards. Alerts still show in the app at once.
+- **Outage ping**: PocketPVE requests a URL of an outside monitor after each check, so you
+  hear when the host it runs on dies ([setup](install.md#outage-ping)). Needs no Proxmox
+  privilege.
 
 ## Tasks and activity
 
@@ -198,7 +262,8 @@ Full guide: [agents.md](agents.md). Settings > Agents and the Approvals screen.
   detail screens and dialogs instead of sheets. "/" jumps to the search field, and the
   console uses the whole window without the on-screen keys (Terminal options brings them back).
 - Ctrl+K (Cmd+K on a Mac) opens a quick switcher from any screen but the console: type part
-  of a guest's name, ID or tag, a storage, a page or a host, then Enter. Shift+Enter opens a
+  of a guest's name, ID or tag, a storage, a page or a host, then Enter. Hosts are listed
+  before you type. Shift+Enter opens a
   running guest's console.
 - Checkboxes in the desktop guest table (Shift+click selects a range) to start, shut down,
   reboot, stop or back up several guests at once. The dialog lists every guest it acts on

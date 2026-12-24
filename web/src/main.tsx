@@ -7,12 +7,15 @@ import "./lib/install.ts"; // captures the install prompt before anything else r
 import { registerServiceWorker } from "./lib/sw.ts";
 import { listenForNotificationClicks } from "./lib/alerts.ts";
 import "./lib/theme.ts";
-import { router } from "./router.tsx";
+import { preloadPage, router } from "./router.tsx";
+import { keepScreensReady, readNow } from "./lib/ahead.ts";
+import { preloadOnPointerDown, startEarlyData } from "./lib/early.ts";
 import { preloadTimeChart } from "./components/ui/TimeChart.tsx";
 import "./styles.css";
 
-// The session check runs while the router loads the first screen's chunk.
+// The session check and the first screen's data load while the router loads its chunk.
 void prefetchMe();
+startEarlyData();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing");
@@ -33,4 +36,10 @@ const whenIdle = (fn: () => void) => ("requestIdleCallback" in window ? window.r
 // TimeChart.tsx itself is a small wrapper already in the main bundle (ui/index.ts); only
 // TimeChartImpl.tsx (uPlot) is a separate chunk.
 window.addEventListener("load", () => whenIdle(() => void preloadTimeChart()), { once: true });
+
+keepScreensReady(preloadPage);
+preloadOnPointerDown(
+  (href) => void preloadPage(href, () => {}),
+  (href) => void preloadPage(href, readNow),
+);
 listenForNotificationClicks((url) => void router.navigate(url));

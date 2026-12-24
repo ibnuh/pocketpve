@@ -5,7 +5,7 @@ import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath } from "../../lib/guests.ts";
 import { isOciTemplate } from "../../lib/oci.ts";
-import { useGuests } from "../../lib/queries.ts";
+import { useResources } from "../../lib/queries.ts";
 import {
   contentCounts,
   contentLabel,
@@ -13,6 +13,7 @@ import {
   groupVolumes,
   isProtected,
   parseVolid,
+  selectGuestLabels,
   sortVolumes,
   toNum,
   useStorageContent,
@@ -26,7 +27,9 @@ import {
   EmptyState,
   ErrorState,
   Freshness,
+  Gap,
   IconButton,
+  Meta,
   SearchInput,
   Section,
   Select,
@@ -63,17 +66,17 @@ const VolumeRow = memo(function VolumeRow({ v, onOpen, indent, guest }: VolumeRo
   // A backup is identified by its time; everything else by its file name.
   const title = isBackup && created ? formatDateTime(created) : name;
   const sub = isBackup
-    ? [v.format, v.notes && v.notes !== guest ? v.notes : undefined].filter(Boolean).join(" · ")
-    : [isOciTemplate(v) ? "OCI image" : v.format, created ? formatDateTime(created) : undefined].filter(Boolean).join(" · ");
+    ? [v.format, v.notes && v.notes !== guest ? v.notes : undefined].filter(Boolean)
+    : [isOciTemplate(v) ? "OCI image" : v.format, created ? formatDateTime(created) : undefined].filter(Boolean);
   return (
     <button
       type="button"
       onClick={() => onOpen(v.volid)}
-      className={cx("row-cv pressable flex min-h-13 w-full items-center gap-3 py-2 pr-gutter text-left", indent ? "pl-11" : "pl-gutter")}
+      className={cx("row-cv pressable flex [--row-h:56.5px] min-h-13 w-full items-center gap-3 py-2 pr-gutter text-left", indent ? "pl-11" : "pl-gutter")}
     >
       <span className="min-w-0 flex-1">
         <span className={cx("block text-15 font-medium leading-snug", isBackup ? "num truncate" : "[overflow-wrap:anywhere]")}>{title}</span>
-        {sub && <span className="num mt-0.5 block truncate text-13 leading-snug text-fg-2">{sub}</span>}
+        {sub.length > 0 && <span className="num mt-0.5 block truncate text-13 leading-snug text-fg-2"><Meta items={sub} /></span>}
       </span>
       {isProtected(v) && <ShieldCheck size={15} className="shrink-0 text-accent" aria-label="protected" />}
       {v.verification?.state && v.verification.state !== "ok" && (
@@ -98,7 +101,7 @@ const GroupHeader = memo(function GroupHeader({
   const count = `${g.items.length} ${g.items.length === 1 ? noun : `${noun}s`}`;
   const locked = g.items.filter(isProtected).length;
   return (
-    <div className="row-cv flex items-stretch bg-surface-2/60">
+    <div className="row-cv flex items-stretch [--row-h:56px] bg-surface-2/60">
       <button
         type="button"
         aria-expanded={open}
@@ -119,11 +122,11 @@ const GroupHeader = memo(function GroupHeader({
             {g.vmid !== undefined && (
               <>
                 {g.guest ? `${GUEST_KIND[g.guest.type].short} ${g.vmid}` : <span className="text-warn">no such guest</span>}
-                {" · "}
+               <Gap />
               </>
             )}
             {count}
-            {g.latest !== undefined && noun === "backup" && ` · latest ${shortDate(g.latest)}`}
+            {g.latest !== undefined && noun === "backup" && <><Gap />latest {shortDate(g.latest)}</>}
           </span>
         </span>
         <span className="num shrink-0 text-right text-13 font-medium">{formatBytes(g.size)}</span>
@@ -148,7 +151,7 @@ type Entry = { kind: "group"; g: VolumeGroup; open: boolean } | { kind: "volume"
 
 export function ContentBrowser({ node, storage }: { node: string; storage: string }) {
   const content = useStorageContent(node, storage);
-  const guests = useGuests().data;
+  const guests = useResources(selectGuestLabels).data;
   const [c, setC] = useUrlParam<string>("c", "");
   const [q, setQ, flushQ] = useDebouncedUrlParam("q");
   const [sort, setSort] = useUrlParam<VolumeSort>("sort", "name", ["name", "size", "date"]);
@@ -168,9 +171,11 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
     return m;
   }, [guests]);
 
+  // Only a search reads guest names: without one a rename need not filter and sort again.
+  const searchNames = dq.trim() === "" ? undefined : guestNames;
   const shown = useMemo(
-    () => sortVolumes(filterVolumes(all ?? [], { content: active, q: dq, guestName: (id) => guestNames.get(id) }), sort),
-    [all, active, dq, sort, guestNames],
+    () => sortVolumes(filterVolumes(all ?? [], { content: active, q: dq, guestName: (id) => searchNames?.get(id) }), sort),
+    [all, active, dq, sort, searchNames],
   );
   const groups = useMemo(() => {
     const g = groupVolumes(shown, guests, sort === "size");
@@ -261,11 +266,11 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
           </>
         )
       ) : all.length === 0 ? (
-        <EmptyState icon={<FolderOpen size={22} aria-hidden />} title="Nothing stored here" description="This storage holds no volumes yet." />
+        <EmptyState icon={<FolderOpen size={22} aria-hidden />} title="Nothing stored here" />
       ) : (
         <>
           {counts.length > 1 && (
-            <div className="no-scrollbar -mx-gutter mb-2.5 flex gap-2 overflow-x-auto px-gutter py-0.5">
+            <div className="no-scrollbar -mx-gutter -mt-0.5 mb-2 flex gap-2 overflow-x-auto px-gutter py-1">
               <Chip selected={active === ""} count={all.length} onClick={() => setC("")}>
                 All
               </Chip>

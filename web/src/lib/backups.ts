@@ -1,7 +1,7 @@
 /** Backup coverage (`GET /api/backups`, docs/app-api.md#backup-coverage) and backup jobs
  *  (`cluster/backup`): the queries, the job form and what it sends, schedules in words. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app, pve, pvePath } from "./api.ts";
 import type { Params } from "./api.ts";
 import type { BackupJob } from "./node-queries.ts";
@@ -18,11 +18,15 @@ export type { Coverage, GuestCoverage, JobRun, StorageCoverage, CovVolume as Bac
  *  ["pve"]-independent keys, so it is refetched by hand after backup changes. */
 export const coverageKey = (days: number) => ["host", "backups", days] as const;
 
+export const coverageQuery = (days: number) => ({
+  queryKey: coverageKey(days),
+  queryFn: ({ signal }: QueryFunctionContext) => app.get<Coverage>(`backups?days=${days}`, signal),
+});
+
 export function useCoverage(days: number): UseQueryResult<Coverage> {
   const me = useSession();
   return useQuery({
-    queryKey: coverageKey(days),
-    queryFn: ({ signal }) => app.get<Coverage>(`backups?days=${days}`, signal),
+    ...coverageQuery(days),
     enabled: !!me,
     // The server caches it for a minute; it reads every backup storage's content.
     staleTime: 60_000,

@@ -1,5 +1,6 @@
 /** Edit sheets for guest hardware sizes: CPU + memory, and growing a disk. */
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError, errorMessage, pve } from "../../lib/api.ts";
 import { formatBytes, formatPercent } from "../../lib/format.ts";
 import { guestApi, useNodeStorages } from "../../lib/guest-queries.ts";
@@ -12,6 +13,7 @@ import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, MeterRow, Select, TextField } from "../ui/index.ts";
 import {
   STORAGE_WARN_AT,
+  THIN,
   applyTiming,
   formFromConfig,
   formatMiB,
@@ -36,8 +38,8 @@ interface SheetProps {
   g: GuestResource;
   gref: GuestRef;
   cfg: GuestConfig;
-  /** "atlas · VM 106" */
-  subtitle: string;
+  /** "atlas" and "VM 106" */
+  subtitle: ReactNode;
   name: string;
   block: string | undefined;
 }
@@ -119,6 +121,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="CPU and memory"
       subtitle={subtitle}
       footer={
@@ -266,7 +269,6 @@ const AMOUNTS: { value: Amount; label: string }[] = [
   { value: "32", label: "+32 GiB" },
   { value: "custom", label: "Custom" },
 ];
-const THIN = new Set(["lvmthin", "zfspool", "rbd", "btrfs"]);
 
 export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, block }: SheetProps) {
   const disks = useMemo(() => resizableDisks(gref.type, cfg), [gref.type, cfg]);
@@ -321,6 +323,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Grow a disk"
       subtitle={subtitle}
       footer={

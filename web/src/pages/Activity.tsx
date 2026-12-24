@@ -20,6 +20,7 @@ import {
   Chip,
   EmptyState,
   ErrorState,
+  Gap,
   IconButton,
   KeyValue,
   ListRow,
@@ -99,13 +100,14 @@ function KindIcon({ event }: { event: ActivityEvent }) {
 
 function GroupHeader({ children }: { children: string }) {
   return (
-    <h2 className="px-gutter pb-1.5 pt-4 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{children}</h2>
+    <h2 className="px-gutter pb-1.5 pt-4 text-13 font-semibold text-fg-2">{children}</h2>
   );
 }
 
 const LIST_CARD = "rounded-none border-x-0 sm:mx-gutter sm:rounded-card sm:border-x";
 
-const who = (e: ActivityEvent) => (e.agent ? `Agent “${e.agent}”` : [e.device, e.session && `#${e.session}`].filter(Boolean).join(" "));
+/** The session id is left to the detail sheet. */
+const who = (e: ActivityEvent) => (e.agent ? `Agent “${e.agent}”` : e.device);
 
 function ActivityRow({ event, onOpen }: { event: ActivityEvent; onOpen: (e: ActivityEvent) => void }) {
   return (
@@ -115,10 +117,14 @@ function ActivityRow({ event, onOpen }: { event: ActivityEvent; onOpen: (e: Acti
       leading={<KindIcon event={event} />}
       title={<span className="whitespace-normal [overflow-wrap:anywhere] line-clamp-2">{event.summary}</span>}
       subtitle={
-        <span className="num">
-          <span className={cx("font-medium", event.ok ? "text-ok" : "text-err")}>{event.ok ? "OK" : "Failed"}</span>
-          {who(event) && <span>{` · ${who(event)}`}</span>}
-        </span>
+        event.ok ? (
+          who(event)
+        ) : (
+          <>
+            <span className="font-medium text-err">Failed</span>
+            {who(event) && <><Gap />{who(event)}</>}
+          </>
+        )
       }
       trailing={<span className="num text-13 text-fg-2">{formatClock(event.ts / 1000)}</span>}
       align="start"
@@ -162,7 +168,7 @@ function ActivitySheet({ event, open, onClose }: { event: ActivityEvent | null; 
           items={[
             {
               label: "Result",
-              value: <StatusBadge tone={e.ok ? "ok" : "err"} label={e.ok ? "ok" : e.status ? `failed (${e.status})` : "failed"} />,
+              value: <StatusBadge tone={e.ok ? "ok" : "err"} label={e.ok ? "OK" : e.status ? `failed (${e.status})` : "failed"} />,
             },
             e.error ? { label: "Error", value: e.error, wrap: true } : null,
             { label: "Kind", value: KIND_LABEL[e.kind] ?? e.kind },
@@ -234,7 +240,6 @@ export default function Activity() {
   return (
     <Page
       title="Activity"
-      subtitle="What was done through PocketPVE"
       back="/settings"
       inSidebar
       flush
@@ -263,7 +268,7 @@ export default function Activity() {
               />
             )}
           </div>
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter">
+          <div className="no-scrollbar -my-1 flex items-center gap-2 overflow-x-auto px-gutter py-1">
             <Chip selected={!kind} onClick={() => setParam("kind", undefined)}>
               All
             </Chip>

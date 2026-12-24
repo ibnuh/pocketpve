@@ -29,7 +29,7 @@ import {
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
 import { guestApi, useGuestConfig } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName } from "../../lib/guests.ts";
-import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, KeyValue, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, KeyValue, Meta, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
 import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
 import { FirewallLog } from "../firewall/FirewallLog.tsx";
 import { GuestSets } from "../firewall/GuestSets.tsx";
@@ -220,7 +220,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
       )}
 
       {view === "sets" && (
-        <GuestSets g={gref} scope={scope} subtitle={`${name} · ${who}`} who={`${who} on ${g.node}`} aliases={aliases.data} ipsets={ipsets.data} block={block} />
+        <GuestSets g={gref} scope={scope} subtitle={<Meta items={[name, who]} />} who={`${who} on ${g.node}`} aliases={aliases.data} ipsets={ipsets.data} block={block} />
       )}
 
       {view === "log" && (
@@ -234,7 +234,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
         </div>
       )}
 
-      <RuleSheet rule={rule} onClose={() => setPicked(undefined)} subtitle={`${name} · ${who}`}>
+      <RuleSheet rule={rule} onClose={() => setPicked(undefined)} subtitle={<Meta items={[name, who]} />}>
         {rule && (
           <div className="pt-1">
             {block && (
@@ -246,7 +246,6 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
               <SheetAction
                 icon={<Pencil size={18} aria-hidden />}
                 label="Edit rule"
-                description="Direction, match, addresses, log level, comment"
                 disabled={!!block || busyRule}
                 onClick={() => openSheet(() => setForm({ rule }))}
               />
@@ -303,7 +302,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
         onConfirm={() => (deleting ? deleteGuestRule(gref, `Delete rule #${deleting.pos} on ${name}`, deleting) : undefined)}
         title="Delete rule?"
         subject={deleting ? `Rule #${deleting.pos}: ${deleting.action} ${ruleMatch(deleting)}` : ""}
-        subjectDetail={deleting?.comment ? `${deleting.comment} · ${who}` : `${who} on ${g.node}`}
+        subjectDetail={deleting?.comment ? <Meta items={[deleting.comment, who]} /> : `${who} on ${g.node}`}
         message="The rules below it move up one place. This cannot be undone here."
         confirmLabel={deleting ? `Delete rule #${deleting.pos}` : "Delete rule"}
         tone="danger"

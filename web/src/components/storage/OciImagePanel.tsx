@@ -10,7 +10,7 @@ import { parseVolid, toNum } from "../../lib/storage-queries.ts";
 import type { NodeStorage, StorageVolume } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { Notice } from "../guest/shared.tsx";
-import { Button, Card, Chip, EmptyState, ErrorState, ListRow, Section, Select, SkeletonRows, StatusBadge, TextField } from "../ui/index.ts";
+import { Button, Card, Chip, EmptyState, ErrorState, Gap, ListRow, Meta, Section, Select, SkeletonRows, StatusBadge, TextField } from "../ui/index.ts";
 import { VolumeSheet } from "./VolumeSheet.tsx";
 
 /** What PVE does with a pulled image when a container is created from it (pve-container 6,
@@ -62,8 +62,8 @@ function OciRow({ v, onOpen }: { v: StorageVolume; onOpen: (volid: string) => vo
     <ListRow
       leading={<Boxes size={20} className="text-accent" aria-hidden />}
       title={<span className="font-mono">{ociTemplateName(v.volid)}</span>}
-      subtitle={<span className="num">{[formatBytes(toNum(v.size)), created ? formatDateTime(created) : undefined].filter(Boolean).join(" · ")}</span>}
-      trailing={<StatusBadge tone="accent" label="OCI" />}
+      subtitle={<span className="num"><Meta items={[formatBytes(toNum(v.size)), created ? formatDateTime(created) : undefined]} /></span>}
+      chevron
       onClick={() => onOpen(v.volid)}
     />
   );
@@ -154,7 +154,7 @@ export function OciImagePanel({ node, storage, onStorage, targets, storagesLoade
           {error && <Notice tone="warn" copyable>{error}</Notice>}
           <div>
             <div className="mb-1.5 text-13 font-medium text-fg-2">Popular images</div>
-            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-0.5">
+            <div className="no-scrollbar -mx-4 -my-0.5 flex gap-2 overflow-x-auto px-4 py-1">
               {OCI_PRESETS.map((p) => (
                 <Chip key={p.id} selected={preset?.id === p.id && reference === p.reference} onClick={() => pick(p)}>
                   {p.name}
@@ -232,7 +232,7 @@ export function OciImagePanel({ node, storage, onStorage, targets, storagesLoade
         </Card>
       </Section>
 
-      <Section title={<span className="num">OCI images on {storage || "…"}{all ? ` · ${oci.length}` : ""}</span>}>
+      <Section title={<span className="num">OCI images on {storage || "…"}{all ? <><Gap />{oci.length}</> : null}</span>}>
         {!all ? (
           content.isError ? (
             <ErrorState error={content.error} onRetry={() => void content.refetch()} retrying={content.isFetching} />

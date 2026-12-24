@@ -1,6 +1,7 @@
 /** The demo's simulated world: plain JSON, so it can be stored in IndexedDB as a whole.
  *  All names, addresses and numbers are invented (most come from web/scripts/fixtures*.mjs). */
 import type { Alert, AlertSettings } from "../lib/alerts.ts";
+import type { LastResult } from "../lib/channels.ts";
 import type { ActivityEvent } from "../lib/activity.ts";
 import type { GuestType } from "../lib/pve-types.ts";
 import type { HostExtras } from "./extras-model.ts";
@@ -15,6 +16,8 @@ export interface DemoSnapshot {
   snaptime: number;
   parent?: string;
   vmstate: 0 | 1;
+  /** Disk entries it still has from before they were moved. */
+  disks?: Record<string, string>;
 }
 
 export interface DemoGuest {
@@ -33,6 +36,9 @@ export interface DemoGuest {
   load: { cpu: number; mem: number; disk: number; net: number };
   lock?: string;
   hastate?: string;
+  /** Containers: the package lists were fetched / the packages updated (epoch ms). */
+  listsAt?: number;
+  updated?: number;
 }
 
 export interface DemoVolume {
@@ -111,6 +117,7 @@ export type Effect =
   | { k: "destroy"; type: GuestType; vmid: number }
   | { k: "resize"; type: GuestType; vmid: number; disk: string; size: string }
   | { k: "migrate"; type: GuestType; vmid: number; target: string }
+  | { k: "move-disk"; type: GuestType; vmid: number; disk: string; storage: string; deleteOld: boolean }
   | { k: "download"; storage: string; volume: DemoVolume }
   | { k: "node"; node: string; what: string }
   | { k: "ext"; name: string; data: unknown };
@@ -144,6 +151,8 @@ export interface DemoState {
   hosts: DemoHost[];
   alerts: Alert[];
   alertSettings: AlertSettings;
+  /** The outage ping (added later: older stored states have none). */
+  ping?: { enabled: boolean; lan: boolean; target: string | null; last: LastResult | null };
   activity: ActivityEvent[];
   nextActivityId: number;
   /** Signed out from Settings: the login screen shows (any password signs in again). */

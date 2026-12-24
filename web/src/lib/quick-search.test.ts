@@ -82,6 +82,12 @@ describe("defaultEntries", () => {
     expect(list.map((e) => e.names[0])).toEqual(["api", "nginx-proxy-manager", "pihole", "rapid", "truenas", "Storage", "Backups", "Backup jobs", "Network"]);
   });
 
+  it("offers the other hosts between the guests and the pages", () => {
+    const list: E[] = [{ group: "page", names: ["Home"], main: true }, guest(101, "api", { running: true }), { group: "host", names: ["Switch to lab", "lab"] }];
+    expect(defaultEntries(list).list.map((e) => e.names[0])).toEqual(["api", "Switch to lab", "Home"]);
+    expect(searchEntries(list, "lab").map((e) => e.group)).toEqual(["host"]);
+  });
+
   it("shows favourites instead when there are any, stopped ones too", () => {
     const list = [guest(1, "a"), guest(2, "b", { favourite: true, running: false })];
     expect(defaultEntries(list)).toEqual({ guests: "favourites", list: [list[1]] });
@@ -91,5 +97,48 @@ describe("defaultEntries", () => {
 describe("groupEntries", () => {
   it("orders groups by their best match", () => {
     expect(groupEntries(searchEntries(entries, "storage")).map(([g]) => g)).toEqual(["page", "guest"]);
+  });
+
+  it("places action entries by their best match", () => {
+    const list: E[] = [
+      ...entries,
+      { group: "action", names: ["Switch to dark mode", "Dark theme"] },
+      { group: "action", names: ["Refresh data", "Reload data"] },
+    ];
+    expect(groupEntries(searchEntries(list, "dark")).map(([g]) => g)).toEqual(["action"]);
+  });
+});
+
+describe("action entries", () => {
+  it("finds action entries by name and alias", () => {
+    const actions: E[] = [
+      { group: "action", names: ["Switch to dark mode", "Dark theme"] },
+      { group: "action", names: ["Switch to light mode", "Light theme"] },
+      { group: "action", names: ["Refresh data", "Reload"] },
+      { group: "action", names: ["Reboot: media", "reboot media"], ids: ["reboot 112", "reboot ct 112"] },
+    ];
+    expect(searchEntries(actions, "theme").map((e) => e.names[0])).toEqual(["Switch to dark mode", "Switch to light mode"]);
+    expect(searchEntries(actions, "reload").map((e) => e.names[0])).toEqual(["Refresh data"]);
+    expect(searchEntries(actions, "reboot 112").map((e) => e.names[0])).toEqual(["Reboot: media"]);
+  });
+
+  it("orders ties as guest, action, storage, page, host", () => {
+    const tied: E[] = [
+      { group: "host", names: ["backup"] },
+      { group: "page", names: ["backup"] },
+      { group: "storage", names: ["backup"] },
+      { group: "action", names: ["backup"] },
+      guest(101, "backup"),
+    ];
+    expect(searchEntries(tied, "backup").map((e) => e.group)).toEqual(["guest", "action", "storage", "page", "host"]);
+  });
+
+  it("keeps the given order of actions on a tie", () => {
+    const actions: E[] = [
+      { group: "action", names: ["Theme: dark"] },
+      { group: "action", names: ["Theme: light"] },
+      { group: "action", names: ["Theme: system"] },
+    ];
+    expect(searchEntries(actions, "theme").map((e) => e.names[0])).toEqual(["Theme: dark", "Theme: light", "Theme: system"]);
   });
 });

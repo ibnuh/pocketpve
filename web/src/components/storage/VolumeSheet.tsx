@@ -1,11 +1,11 @@
-import { ArchiveRestore, Copy, ExternalLink, Lock, LockOpen, Trash2 } from "lucide-react";
+import { ArchiveRestore, Copy, ExternalLink, Lock, LockOpen, TestTube, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { pve } from "../../lib/api.ts";
+import { resultLine, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { isOciTemplate } from "../../lib/oci.ts";
 import { GUEST_KIND, guestName, guestPath } from "../../lib/guests.ts";
-import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import {
   contentLabel,
@@ -20,9 +20,11 @@ import {
   volumePathBlock,
   volumeVmid,
 } from "../../lib/storage-queries.ts";
-import type { StorageVolume } from "../../lib/storage-queries.ts";
+import type { GuestLabel, StorageVolume } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
+import { TestBackupSheet } from "../backup/TestBackup.tsx";
+import type { TestTarget } from "../backup/TestSheet.tsx";
 import { RestoreSheet } from "../guest/RestoreSheet.tsx";
 import { backupGuestType } from "../guest/restore.ts";
 import { BottomSheet, ConfirmSheet, KeyValue, SheetAction, StatusBadge } from "../ui/index.ts";
@@ -59,7 +61,7 @@ export interface VolumeSheetProps {
   volume: StorageVolume | undefined;
   node: string;
   storage: string;
-  guests: GuestResource[] | undefined;
+  guests: readonly GuestLabel[] | undefined;
   onClose: () => void;
 }
 
@@ -70,6 +72,8 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState<StorageVolume | undefined>();
   const [restore, setRestore] = useState<StorageVolume | undefined>();
+  const [test, setTest] = useState<TestTarget | null>(null);
+  const tests = useBackupTests().data;
   const lastRestore = useRef(restore);
   if (restore) lastRestore.current = restore;
   const r = restore ?? lastRestore.current;
@@ -87,6 +91,7 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
   const guest = vmid !== undefined ? guests?.find((g) => g.vmid === vmid) : undefined;
   const backup = v.content === "backup" ? parseBackupName(name) : undefined;
   const locked = isProtected(v);
+  const tested = tests?.results.find((x) => x.volid === v.volid);
   // A protected guest's volumes are guarded like the guest itself (the server refuses
   // deleting them or clearing their protection too); disable those actions up front.
   const serverBlock = mutationBlock(me, vmid) ?? volumePathBlock(v.volid);
@@ -113,7 +118,7 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
       >
         <div className="px-gutter pb-3">
           <div className="rounded-control border border-line bg-surface-2 p-3">
-            <div className="mb-1 text-2xs font-medium uppercase tracking-[0.08em] text-fg-3">Volume ID</div>
+            <div className="mb-1 text-xs font-medium text-fg-3">Volume ID</div>
             <div tabIndex={-1} className="select-all break-all font-mono text-13 leading-snug">{v.volid}</div>
           </div>
           {(locked || v.verification?.state) && (
@@ -125,6 +130,11 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
             </div>
           )}
         </div>
+        {tested && (
+          <p tabIndex={-1} data-testid="test-result" className={`num select-text px-gutter pb-3 text-13 leading-snug ${resultTone(tested)}`}>
+            {resultLine(tested)}
+          </p>
+        )}
         <KeyValue
           className="border-y border-line"
           items={[
@@ -161,6 +171,18 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
               onClick={() => {
                 onClose();
                 void navigate(guestPath(guest));
+              }}
+            />
+          )}
+          {v.content === "backup" && backupGuestType(v) && (
+            <SheetAction
+              icon={<TestTube size={18} aria-hidden />}
+              label="Test this backup"
+              description={mutationBlock(me) ?? "Restore it to a temporary guest without network, start it, then delete it"}
+              disabled={!!mutationBlock(me)}
+              onClick={() => {
+                onClose();
+                setTest({ node, volid: v.volid });
               }}
             />
           )}

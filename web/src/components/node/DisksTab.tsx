@@ -1,4 +1,4 @@
-import { HardDrive, LoaderCircle, RotateCw, TriangleAlert, Usb } from "lucide-react";
+import { ChevronRight, HardDrive, LoaderCircle, RotateCw, TriangleAlert, Usb } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -20,19 +20,21 @@ import {
 import type { Disk, Smart, SmartAttribute } from "../../lib/node-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import {
+  After,
   BottomSheet,
   Card,
   EmptyState,
   ErrorState,
   Freshness,
+  Gap,
   IconButton,
   KeyValue,
+  Meta,
   MeterRow,
   Section,
   Skeleton,
   SkeletonRows,
   StatusBadge,
-  TapWord,
 } from "../ui/index.ts";
 
 const healthWord = (h: string | undefined) => (h ? h.toLowerCase() : "unknown");
@@ -60,24 +62,21 @@ function DiskRow({ d, warnings, onOpen }: { d: Disk; warnings: string[] | undefi
           <span className="min-w-0 flex-1 truncate text-15 font-medium leading-snug">{d.model?.replace(/_/g, " ") || d.devpath}</span>
           <StatusBadge className="shrink-0" tone={warn ? "warn" : tone} label={warn ? "warning" : healthWord(d.health)} />
         </span>
+        {/* The badge says it is a warning; this line says why, in plain text. */}
         {!!warnings?.length && (
-          <span className="num mt-0.5 flex items-center gap-1.5 text-13 font-medium leading-snug text-warn">
-            <TriangleAlert size={13} className="shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">
-              {warnings[0]}
-              {warnings.length > 1 ? ` and ${warnings.length - 1} more` : ""}
-            </span>
+          <span className="num mt-0.5 block truncate text-13 leading-snug">
+            {warnings[0]}
+            {warnings.length > 1 ? ` and ${warnings.length - 1} more` : ""}
           </span>
         )}
         <span className="num mt-0.5 block truncate text-13 leading-snug text-fg-2">
-          <span className="font-mono">{d.devpath}</span> · {formatBytes(d.size)} · {diskKind(d)}
+          <span className="font-mono">{d.devpath}</span><Gap />{formatBytes(d.size)}<Gap />{diskKind(d)}
         </span>
         <span className="num mt-0.5 block truncate text-xs leading-snug text-fg-3">
-          {[d.used ? `used for ${d.used}` : "unused", d.mounted ? "mounted" : "", d.gpt ? "GPT" : "", life !== undefined ? `${life}% life left` : ""]
-            .filter(Boolean)
-            .join(" · ")}
+          <Meta items={[d.used ? `used for ${d.used}` : "unused", !!d.mounted && "mounted", !!d.gpt && "GPT", life !== undefined && `${life}% life left`]} />
         </span>
       </span>
+      <ChevronRight size={18} className="-mr-1 shrink-0 self-center text-fg-3" aria-hidden />
     </button>
   );
 }
@@ -145,7 +144,6 @@ function SmartBody({ disk, smart }: { disk: Disk; smart: Smart }) {
     <>
       <div className="flex flex-wrap items-center gap-2 px-gutter pb-3">
         <StatusBadge tone={healthTone(smart.health)} label={`SMART ${healthWord(smart.health)}`} />
-        {sum.warnings.length > 0 && <StatusBadge tone="warn" label={`${sum.warnings.length} ${sum.warnings.length === 1 ? "warning" : "warnings"}`} />}
       </div>
       {sum.warnings.length > 0 && (
         <div className="mx-gutter mb-3 rounded-control bg-warn-soft p-3 text-warn">
@@ -200,7 +198,7 @@ function SmartBody({ disk, smart }: { disk: Disk; smart: Smart }) {
       )}
       {!!smart.attributes?.length && (
         <>
-          <h3 className="px-gutter pt-4 pb-1 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">Attributes</h3>
+          <h3 className="px-gutter pt-4 pb-1 text-14 font-semibold text-fg">Attributes</h3>
           <div className="divide-y divide-line">
             {smart.attributes.map((a, i) => (
               <AttributeRow key={`${a.id ?? i}-${a.name ?? ""}`} a={a} />
@@ -210,7 +208,7 @@ function SmartBody({ disk, smart }: { disk: Disk; smart: Smart }) {
       )}
       {rows.length > 0 && (
         <>
-          <h3 className="px-gutter pt-4 pb-1 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">Health log</h3>
+          <h3 className="px-gutter pt-4 pb-1 text-14 font-semibold text-fg">Health log</h3>
           <dl className="divide-y divide-line">
             {rows.map((r, i) => (
               <div key={`${r.label}-${i}`} className="flex items-baseline justify-between gap-4 px-gutter py-2">
@@ -241,7 +239,7 @@ function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefi
       title={d.model?.replace(/_/g, " ") || d.devpath}
       subtitle={
         <span className="num">
-          <span className="font-mono">{d.devpath}</span> · {formatBytes(d.size)} · {diskKind(d)}
+          <span className="font-mono">{d.devpath}</span><Gap />{formatBytes(d.size)}<Gap />{diskKind(d)}
         </span>
       }
     >
@@ -267,9 +265,14 @@ function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefi
 }
 
 function Pools({ node }: { node: string }) {
-  const zfs = useZfs(node).data ?? [];
-  const thin = useLvmThin(node).data ?? [];
-  const vgs = flattenLvm(useLvm(node).data);
+  const zfsQ = useZfs(node);
+  const thinQ = useLvmThin(node);
+  const lvmQ = useLvm(node);
+  // All at once: one by one they would push each other down.
+  if (zfsQ.isPending || thinQ.isPending || lvmQ.isPending) return null;
+  const zfs = zfsQ.data ?? [];
+  const thin = thinQ.data ?? [];
+  const vgs = flattenLvm(lvmQ.data);
   return (
     <>
       {zfs.length > 0 && (
@@ -282,7 +285,7 @@ function Pools({ node }: { node: string }) {
                   hint={healthWord(p.health)}
                   value={ratio(p.alloc, p.size)}
                   detail={formatBytesPair(p.alloc, p.size)}
-                  detailRight={`${formatBytes(p.free)} free${p.frag !== undefined ? ` · ${p.frag}% fragmented` : ""}`}
+                  detailRight={<Meta items={[`${formatBytes(p.free)} free`, p.frag !== undefined && `${p.frag}% fragmented`]} />}
                 />
               </div>
             ))}
@@ -385,11 +388,12 @@ export function DisksTab({ node }: { node: string }) {
                 <DiskRow key={d.devpath} d={d} warnings={warnings.get(d.devpath)} onOpen={setOpen} />
               ))}
             </Card>
-            <p className="mt-2 px-1 text-xs text-fg-3"><TapWord /> a disk for its SMART values. Nothing here can be changed.</p>
           </>
         )}
       </Section>
-      <Pools node={node} />
+      <After ready={!!list || disks.isError}>
+        <Pools node={node} />
+      </After>
       <SmartSheet node={node} disk={list?.find((d) => d.devpath === open)} onClose={() => setOpen(undefined)} />
     </>
   );

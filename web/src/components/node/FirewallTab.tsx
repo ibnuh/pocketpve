@@ -8,7 +8,7 @@ import type { FwLogLine } from "../../lib/firewall-log.ts";
 import { pvePath } from "../../lib/api.ts";
 import { GUEST_KIND, guestName } from "../../lib/guests.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
-import { Card, EmptyState, ErrorState, Freshness, KeyValue, Section, Segmented, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { After, Card, EmptyState, ErrorState, Freshness, KeyValue, Section, Segmented, SkeletonKeyValue, SkeletonRows } from "../ui/index.ts";
 import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
 import type { BlockTarget } from "../firewall/BlockIpSheet.tsx";
 import { FirewallLog } from "../firewall/FirewallLog.tsx";
@@ -43,7 +43,7 @@ export function FirewallTab({ node }: { node: string }) {
     <div>
       <Segmented<View>
         label="Firewall sections"
-        className="mb-1 w-full desk:max-w-md"
+        className="mb-4 w-full desk:max-w-md"
         items={[
           { value: "rules", label: "Rules" },
           { value: "log", label: "Log" },
@@ -54,7 +54,7 @@ export function FirewallTab({ node }: { node: string }) {
       {view === "rules" ? (
         <NodeRules node={node} />
       ) : (
-        <div className="mt-4">
+        <div>
           <FirewallLog
             path={pvePath("nodes", node, "firewall", "log")}
             blockFor={blockFor}
@@ -97,7 +97,9 @@ function NodeRules({ node }: { node: string }) {
           cluster.isError ? (
             <ErrorState error={cluster.error} onRetry={() => void cluster.refetch()} retrying={cluster.isFetching} />
           ) : (
-            <Skeleton className="h-36 rounded-card" />
+            <Card pad="none">
+              <SkeletonKeyValue count={4} />
+            </Card>
           )
         ) : (
           <Card pad="none">
@@ -123,7 +125,9 @@ function NodeRules({ node }: { node: string }) {
           options.isError ? (
             <ErrorState error={options.error} onRetry={() => void options.refetch()} retrying={options.isFetching} />
           ) : (
-            <Skeleton className="h-14 rounded-card" />
+            <Card pad="none">
+              <SkeletonKeyValue count={2} />
+            </Card>
           )
         ) : (
           <Card pad="none">
@@ -137,7 +141,7 @@ function NodeRules({ node }: { node: string }) {
         )}
       </Section>
 
-      <Section title={rules.data ? `Node ${rulesSummary(list)}` : "Node rules"}>
+      <Section title="Node rules" action={rules.data && list.length > 0 ? <span className="num text-xs text-fg-3">{rulesSummary(list)}</span> : undefined}>
         {!rules.data ? (
           rules.isError ? (
             <ErrorState error={rules.error} onRetry={() => void rules.refetch()} retrying={rules.isFetching} />
@@ -153,15 +157,17 @@ function NodeRules({ node }: { node: string }) {
         )}
       </Section>
 
-      {groupRows.length > 0 && (
-        <Section title="Security groups">
-          <GroupList groups={groupRows} />
-        </Section>
-      )}
+      <After ready={(!!rules.data || rules.isError) && !groups.isPending}>
+        {groupRows.length > 0 && (
+          <Section title="Security groups">
+            <GroupList groups={groupRows} />
+          </Section>
+        )}
 
-      <ReadOnlyRulesNote>
-        The datacenter and node firewall are read-only here. Options, rules and security groups are changed in the Proxmox web interface.
-      </ReadOnlyRulesNote>
+        <ReadOnlyRulesNote>
+          The datacenter and node firewall are read-only here. Options, rules and security groups are changed in the Proxmox web interface.
+        </ReadOnlyRulesNote>
+      </After>
 
       <RuleSheet rule={picked} onClose={() => setPicked(undefined)} subtitle={`Node ${node}`} />
     </div>

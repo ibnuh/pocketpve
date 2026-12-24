@@ -25,7 +25,7 @@ import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { contentLabel, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { Notice } from "../guest/shared.tsx";
-import { BottomSheet, Button, Chip, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Chip, Meta, Segmented, Select, Switch, TextField } from "../ui/index.ts";
 
 const CONTENT_ITEMS: { value: DownloadContent; label: string }[] = [
   { value: "iso", label: "ISO image" },
@@ -213,7 +213,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
         {content === "iso" && (
           <div>
             <div className="mb-1.5 text-13 font-medium text-fg-2">Common images</div>
-            <div className="no-scrollbar -mx-gutter flex gap-2 overflow-x-auto px-gutter py-0.5">
+            <div className="no-scrollbar -mx-gutter -my-0.5 flex gap-2 overflow-x-auto px-gutter py-1">
               {ISO_PRESETS.map((p) => (
                 <Chip key={p.id} selected={preset?.id === p.id} onClick={() => pickPreset(p)}>
                   {p.name}
@@ -255,7 +255,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
               </span>
             ) : meta.data ? (
               <span className="num">
-                {[size !== undefined ? formatBytes(size) : "Size unknown", meta.data.mimetype].filter(Boolean).join(" · ")}
+                {<Meta items={[size !== undefined ? formatBytes(size) : "Size unknown", meta.data.mimetype]} />}
               </span>
             ) : undefined
           }

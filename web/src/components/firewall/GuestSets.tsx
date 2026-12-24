@@ -1,6 +1,7 @@
 /** A guest's own aliases and IP sets: list, create, delete, and IP set entries. */
 import { Plus, Tags, Trash2, X } from "lucide-react";
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError, errorMessage } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { isFirewallName, isIpOrCidr } from "../../lib/firewall-edit.ts";
@@ -17,7 +18,7 @@ import {
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, IconButton, ListRow, Section, Skeleton, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, IconButton, ListRow, Meta, Section, Skeleton, TextField } from "../ui/index.ts";
 import { Notice, SectionButton } from "../guest/shared.tsx";
 import { Expandable } from "./parts.tsx";
 
@@ -44,7 +45,7 @@ function CreateSheet({
   open: boolean;
   onClose: () => void;
   title: string;
-  subtitle: string;
+  subtitle: ReactNode;
   block: string | undefined;
   fields: { key: string; label: string; placeholder?: string; mono?: boolean; hint?: string; validate?: (v: string) => string | undefined }[];
   onSubmit: (values: Record<string, string>) => Promise<unknown>;
@@ -186,7 +187,7 @@ function SetEntries({
                 <span className="min-w-0 flex-1 py-1.5">
                   <span tabIndex={-1} className={cx("block select-text font-mono text-14", nomatch && "line-through")}>{e.cidr}</span>
                   {(nomatch || e.comment) && (
-                    <span tabIndex={-1} className="block select-text truncate text-13 text-fg-2">{[nomatch && "excluded", e.comment].filter(Boolean).join(" · ")}</span>
+                    <span tabIndex={-1} className="block select-text truncate text-13 text-fg-2"><Meta items={[nomatch && "excluded", e.comment]} /></span>
                   )}
                 </span>
                 <IconButton label={`Remove ${e.cidr}`} icon={<X size={18} aria-hidden />} disabled={!!block} onClick={() => onRemove(e.cidr)} />
@@ -224,7 +225,7 @@ export function GuestSets({
   g: GuestRef;
   scope: FirewallScope;
   /** "web-01" */
-  subtitle: string;
+  subtitle: ReactNode;
   /** "CT 9000 on proxmox" */
   who: string;
   aliases: FirewallAlias[] | undefined;
@@ -353,7 +354,7 @@ export function GuestSets({
         subject={
           <span className="font-mono">{pending?.kind === "alias" ? pending.alias.name : pending?.kind === "set" ? `+${pending.set}` : pending?.kind === "entry" ? pending.cidr : ""}</span>
         }
-        subjectDetail={pending?.kind === "entry" ? `from +${pending.set} · ${who}` : who}
+        subjectDetail={pending?.kind === "entry" ? <Meta items={[`from +${pending.set}`, who]} /> : who}
         message={
           pending?.kind === "alias"
             ? "Rules that name this alias no longer match anything until an alias with this name exists again."

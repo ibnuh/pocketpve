@@ -36,6 +36,7 @@ import {
   Card,
   ConfirmSheet,
   ErrorState,
+  Gap,
   IconButton,
   KeyValue,
   ListRow,
@@ -72,7 +73,6 @@ function PasswordField({ value, onChange, error }: { value: string; onChange: (v
       value={value}
       onChange={onChange}
       error={error}
-      hint="The APP_PASSWORD you sign in with."
     />
   );
 }
@@ -229,7 +229,7 @@ function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: (
           Your phone or password manager keeps the passkey and unlocks it with your face, fingerprint or screen lock. It
           works only on this address ({window.location.host}); add one on each address you use.
         </Note>
-        <TextField label="Name" id="passkey-name" value={name} onChange={setName} maxLength={64} hint="So you can tell your passkeys apart." />
+        <TextField label="Name" id="passkey-name" value={name} onChange={setName} maxLength={64} />
         <PasswordField value={password} onChange={setPassword} error={error.password} />
         {error.other && <p tabIndex={-1} className="select-text rounded-control bg-err-soft px-3 py-2.5 text-sm leading-relaxed">{error.other}</p>}
       </form>
@@ -406,7 +406,7 @@ function Passkeys({ state, refresh }: { state: SecurityState; refresh: () => voi
               <span className="flex flex-col items-start">
                 <span tabIndex={-1} className="max-w-full select-text truncate font-mono text-xs">{p.origin}</span>
                 <span className="whitespace-normal">
-                  Added {formatDate(p.createdAt)} · {p.lastUsedAt ? `used ${formatRelative(p.lastUsedAt)}` : "never used"}
+                  Added {formatDate(p.createdAt)}<Gap />{p.lastUsedAt ? `used ${formatRelative(p.lastUsedAt)}` : "never used"}
                 </span>
                 {p.rpId !== here && <StatusBadge tone="off" label="other address" className="mt-1" />}
               </span>
@@ -566,7 +566,7 @@ function Totp({ state, refresh }: { state: SecurityState; refresh: () => void })
             title="Codes are on"
             subtitle={
               <span className="whitespace-normal">
-                Since {formatDate(totp.enabledAt)} · {totp.recoveryCodesLeft} recovery code{totp.recoveryCodesLeft === 1 ? "" : "s"} left
+                Since {formatDate(totp.enabledAt)}<Gap />{totp.recoveryCodesLeft} recovery code{totp.recoveryCodesLeft === 1 ? "" : "s"} left
               </span>
             }
             align="start"
@@ -682,7 +682,7 @@ function Policy({ state }: { state: SecurityState }) {
   const badge = state.oidc?.only ? (
     <StatusBadge tone="ok" label="no password (OIDC_ONLY)" />
   ) : state.passwordLogin === "password" ? (
-    <StatusBadge tone="warn" label="password only" />
+    <StatusBadge tone="warn" label="password, no code" />
   ) : state.passwordLogin === "password+totp" ? (
     <StatusBadge tone="ok" label="password + code" />
   ) : (

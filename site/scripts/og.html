@@ -6,28 +6,22 @@
 <style>
   * { box-sizing: border-box; margin: 0; }
   body { width: 1200px; height: 630px; overflow: hidden; background: #0b0d10; color: #e9ebee; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
-  .grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px); background-size: 56px 56px; -webkit-mask-image: linear-gradient(100deg, #000 0%, transparent 75%); }
-  .copy { position: absolute; left: 72px; top: 76px; width: 590px; }
+  .copy { position: absolute; left: 72px; top: 96px; width: 590px; }
   .brand { display: flex; align-items: center; gap: 16px; font-size: 30px; font-weight: 650; letter-spacing: -0.01em; }
   .brand img { width: 56px; height: 56px; border-radius: 13px; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
   h1 { margin-top: 64px; font-size: 76px; line-height: 1; letter-spacing: -0.04em; font-weight: 680; }
   p { margin-top: 28px; color: #a7adb7; font-size: 27px; line-height: 1.35; }
-  .tags { position: absolute; left: 72px; bottom: 64px; display: flex; gap: 12px; font-family: ui-monospace, Menlo, Consolas, "Liberation Mono", monospace; font-size: 19px; color: #a7adb7; }
-  .tags span { padding: 8px 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 10px; background: #14171c; }
-  .tags i { display: inline-block; width: 10px; height: 10px; margin-right: 10px; border-radius: 50%; background: #3ecf6e; }
   .phone { position: absolute; width: 300px; padding: 9px; border-radius: 45px; background: #020304; box-shadow: inset 0 0 0 1px rgba(255,255,255,.17), inset 0 0 0 4px #23262c, 0 30px 60px -20px #000; }
   .phone img { display: block; width: 100%; border-radius: 36px; }
   .a { left: 720px; top: 150px; width: 270px; padding: 8px; border-radius: 41px; }
   .a img { border-radius: 33px; }
   .b { left: 868px; top: 56px; }
 </style>
-<div class="grid"></div>
 <div class="copy">
   <div class="brand"><img src="../assets/icon.svg" alt="">PocketPVE</div>
-  <h1>Your Proxmox hosts, run from your phone.</h1>
-  <p>Self-hosted, phone-first, open source.</p>
+  <h1>Run your Proxmox hosts from your phone</h1>
+  <p>A free, open-source web app you host yourself.</p>
 </div>
-<div class="tags"><span><i></i>No cloud</span><span>No account</span><span>MIT</span></div>
 <div class="phone a"><img src="../assets/screens/guests-dark.webp" alt=""></div>
 <div class="phone b"><img src="../assets/screens/home-dark.webp" alt=""></div>
 </html>

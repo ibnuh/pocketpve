@@ -1,8 +1,8 @@
 import { AlertsButton } from "../components/AlertsButton.tsx";
 import { ApprovalsButton } from "../components/ApprovalsButton.tsx";
-import { CircleAlert, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer, Activity, Clock } from "lucide-react";
-import { memo, useCallback, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Activity, ChevronRight, CircleAlert, Clock, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import {
   DASH,
   formatBytes,
@@ -33,25 +33,28 @@ import {
   useStorages,
 } from "../lib/queries.ts";
 import { describeTask } from "../lib/tasks.ts";
-import { HostSwitcher } from "../components/HostSwitcher.tsx";
-import { HostCards, NeedsAttention, hostsLine } from "../components/home/AllHosts.tsx";
+import { HostBar } from "../components/HostSwitcher.tsx";
+import { HostCards, NeedsAttention } from "../components/home/AllHosts.tsx";
 import { AllFavourites, HostFavourites } from "../components/home/Favourites.tsx";
 import { HostDownCard } from "../components/WakeHostButton.tsx";
 import { FullHint } from "../components/storage/FullHint.tsx";
 import { BackupsHomeRow } from "../components/backup/BackupsHomeRow.tsx";
-import { findForecast, useStorageForecasts } from "../lib/forecast.ts";
+import { findForecast, forecastLevel, useStorageForecasts } from "../lib/forecast.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
-import { useHomeView, useOverview } from "../lib/overview.ts";
+import { hostsLine, setHomeView, topStorages, useOverview, type HostsLine } from "../lib/overview.ts";
 import {
   Card,
   ErrorState,
+  Gap,
   IconButton,
+  Meta,
   Meter,
   MeterRow,
   Page,
   Section,
   Segmented,
   Skeleton,
+  SkeletonMeters,
   Sparkline,
   Stat,
   StatusDot,
@@ -101,13 +104,15 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
     return (
       <div className="grid grid-cols-2 gap-2.5 sm:max-wide:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-[124px] rounded-card" />
+          <Skeleton key={i} className="h-[130px] rounded-card" />
         ))}
       </div>
     );
   }
 
   const mem = ratio(s.memory?.used, s.memory?.total);
+  const cpuLevel = usageLevel(s.cpu, 0.8, 0.95);
+  const memLevel = usageLevel(mem, 0.85, 0.95);
   const cpus = s.cpuinfo?.cpus;
   const load = (s.loadavg ?? []).map((l) => Number(l));
   const load1 = load[0];
@@ -123,29 +128,32 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
         icon={<Cpu size={ICON} aria-hidden />}
         value={s.cpu === undefined ? DASH : (Math.max(0, s.cpu) * 100).toFixed(s.cpu < 0.1 ? 1 : 0)}
         unit="%"
-        level={usageLevel(s.cpu, 0.8, 0.95)}
+        level={cpuLevel}
         sub={`IO wait ${formatPercent(s.wait)}`}
+        to="/node?tab=metrics"
       >
-        <Sparkline data={[...series.cpu, s.cpu]} floor={0.25} label="CPU usage over the last hour" />
+        <Sparkline data={[...series.cpu, s.cpu]} floor={0.25} level={cpuLevel} label="CPU usage over the last hour" />
       </Stat>
       <Stat
         label="Memory"
         icon={<MemoryStick size={ICON} aria-hidden />}
         value={mem === undefined ? DASH : (mem * 100).toFixed(0)}
         unit="%"
-        level={usageLevel(mem, 0.85, 0.95)}
+        level={memLevel}
         sub={formatBytesPair(s.memory?.used, s.memory?.total)}
+        to="/node?tab=metrics"
       >
-        <Sparkline data={[...series.mem, mem]} max={1} label="Memory usage over the last hour" />
+        <Sparkline data={[...series.mem, mem]} max={1} level={memLevel} label="Memory usage over the last hour" />
       </Stat>
       <Stat
         label="Load"
         icon={<Activity size={ICON} aria-hidden />}
         value={load1 !== undefined && Number.isFinite(load1) ? load1.toFixed(2) : DASH}
         level={loadLevel}
-        sub={`5m ${s.loadavg?.[1] ?? DASH} · 15m ${s.loadavg?.[2] ?? DASH}`}
+        sub={<Meta items={[`5m ${s.loadavg?.[1] ?? DASH}`, `15m ${s.loadavg?.[2] ?? DASH}`]} />}
+        to="/node?tab=metrics"
       >
-        <Sparkline data={[...series.load, load1]} floor={1} color="fg-2" label="Load average over the last hour" />
+        <Sparkline data={[...series.load, load1]} floor={1} color="fg-2" level={loadLevel} label="Load average over the last hour" />
       </Stat>
       {temp ? (
         <Stat
@@ -155,6 +163,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
           unit={"°C"}
           level={tempLevel(temp)}
           sub={temp.crit ? `critical at ${formatTemp(temp.crit)}` : temp.label}
+          to="/node?tab=overview"
         >
           <div className="flex h-7 items-end">
             <Meter
@@ -174,6 +183,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
           unit={swap === undefined ? undefined : "%"}
           level={usageLevel(swap, 0.5, 0.9)}
           sub={s.swap?.total ? formatBytesPair(s.swap.used, s.swap.total) : "no swap"}
+          to="/node?tab=metrics"
         >
           <div className="flex h-7 items-end">
             <Meter value={swap} label="Swap" warnAt={0.5} size="md" />
@@ -190,14 +200,18 @@ const selectRootfs = (s: NodeStatus) => s.rootfs;
 const RootRow = memo(function RootRow({ node }: { node: string | undefined }) {
   const root = useNodeStatus(node, selectRootfs).data;
   return (
-    <div className="px-gutter py-3">
-      <MeterRow
-        label="Root filesystem"
-        hint="/"
-        value={ratio(root?.used, root?.total)}
-        detail={formatBytesPair(root?.used, root?.total)}
-        detailRight={root ? `${formatBytes(root.avail ?? root.free)} free` : undefined}
-      />
+    <div className="flex items-center gap-2 px-gutter py-3">
+      <div className="min-w-0 flex-1">
+        <MeterRow
+          label="Root filesystem"
+          hint="/"
+          value={ratio(root?.used, root?.total)}
+          detail={formatBytesPair(root?.used, root?.total)}
+          detailRight={root ? `${formatBytes(root.avail ?? root.free)} free` : undefined}
+        />
+      </div>
+      {/* Lines its numbers up with the rows that have a chevron. */}
+      <span className="-mr-1 w-[18px] shrink-0" aria-hidden />
     </div>
   );
 });
@@ -236,13 +250,17 @@ const StorageRow = memo(function StorageRow({
   );
   // The storage pages show the local node's storages; another node's has no page here.
   return link ? (
-    <Link to={`/storage/${encodeURIComponent(storage)}`} className="pressable block px-gutter py-3">
-      {row}
+    <Link to={`/storage/${encodeURIComponent(storage)}`} className="group pressable flex items-center gap-2 px-gutter py-3">
+      <div className="min-w-0 flex-1">{row}</div>
+      <ChevronRight size={18} className="-mr-1 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden />
     </Link>
   ) : (
     <div className="px-gutter py-3">{row}</div>
   );
 });
+
+/** With the root filesystem above them, four rows: the rest are behind "All storage". */
+const HOME_STORAGES = 3;
 
 const StorageSection = memo(function StorageSection({ node }: { node: string | undefined }) {
   const storages = useStorages();
@@ -251,23 +269,26 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
   // of a shared storage and name the node of the others. Only the local node's open a page.
   const multi = new Set(storages.data?.map((st) => st.node)).size > 1;
   const list = useMemo(() => (storages.data && multi ? clusterStorages(storages.data, node) : storages.data), [storages.data, multi, node]);
+  const shown =
+    list &&
+    topStorages(list, HOME_STORAGES, (st) => {
+      const use = usageLevel(ratio(st.disk, st.maxdisk));
+      const full = forecastLevel(findForecast(forecasts, st.node, st.storage));
+      return use === "crit" || full === "crit" ? "crit" : use === "warn" || full === "warn" ? "warn" : "normal";
+    });
   return (
     <Section title="Storage" to="/storage" toLabel="All storage">
       <Card pad="none">
-        {!list ? (
+        {!shown ? (
           storages.isError ? (
             <ErrorState error={storages.error} onRetry={() => void storages.refetch()} />
           ) : (
-            <div className="space-y-5 p-4">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
+            <SkeletonMeters count={HOME_STORAGES + 1} />
           )
         ) : (
           <>
             <RootRow node={node} />
-            {list.map((st) => {
+            {shown.map((st) => {
               const offline = st.status !== undefined && st.status !== "available";
               const elsewhere = multi && !st.shared && st.node !== node;
               const kind = [st.plugintype, multi ? (st.shared ? "shared" : st.node) : undefined, offline ? st.status : undefined].filter(Boolean).join(" · ");
@@ -292,7 +313,7 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
 
 const CountTile = memo(function CountTile({ to, n, label, dot }: { to: string; n: number | undefined; label: string; dot?: "ok" | "off" }) {
   return (
-    <Link to={to} className="pressable flex min-h-16 flex-col items-center justify-center gap-0.5 px-1 py-2.5">
+    <Link to={to} className="pressable pressable-tile flex min-h-16 flex-col items-center justify-center gap-0.5 px-1 py-2.5">
       <span className="num text-22 font-semibold leading-7">{n ?? DASH}</span>
       <span className="flex items-center gap-1.5 text-xs text-fg-2">
         {dot && <StatusDot tone={dot} size={9} status={label} />}
@@ -304,11 +325,12 @@ const CountTile = memo(function CountTile({ to, n, label, dot }: { to: string; n
 
 const ConsumerRow = memo(function ConsumerRow({ row }: { row: ConsumerRowData }) {
   return (
-    <Link to={row.path} className="pressable flex min-h-12 items-center gap-3 px-gutter py-2">
+    <Link to={row.path} className="group pressable flex min-h-12 items-center gap-2.5 px-gutter py-2">
       <span className="w-6 shrink-0 font-mono text-2xs text-fg-3">{row.kind}</span>
       <span className="min-w-0 flex-1 truncate text-15 font-medium">{row.name}</span>
       <Meter value={row.value} label={row.name} className="w-16 shrink-0" />
       <span className="num w-[68px] shrink-0 text-right text-sm">{row.text}</span>
+      <ChevronRight size={16} className="-mr-1 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden />
     </Link>
   );
 });
@@ -353,9 +375,11 @@ const TopConsumers = memo(function TopConsumers() {
     >
       <Card pad="none">
         {!top ? (
-          <div className="space-y-4 p-4">
+          <div className="divide-y divide-line">
             {[0, 1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-4 w-full" />
+              <div key={i} className="flex h-12 items-center px-gutter">
+                <Skeleton className="h-4 w-full" />
+              </div>
             ))}
           </div>
         ) : top.length === 0 ? (
@@ -401,9 +425,8 @@ const TaskSection = memo(function TaskSection() {
           tasks.isError ? (
             <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />
           ) : (
-            <div className="space-y-4 p-4">
-              <Skeleton className="h-4 w-2/3" />
-              <Skeleton className="h-4 w-1/2" />
+            <div className="px-gutter py-4">
+              <Skeleton className="h-5 w-2/3" />
             </div>
           )
         ) : running.length + failed.length === 0 ? (
@@ -424,13 +447,39 @@ const PageActions = () => (
   </div>
 );
 
+/** "3 hosts · 1 down · 21 of 26 guests running". A phone's header has room for less: the
+ *  host count goes first when a host is down (the cards show them all), then "guests". */
+function HostsSubtitle({ line }: { line: HostsLine }) {
+  return (
+    <span className="num">
+      <span className={line.down ? "max-sm:hidden" : undefined}>
+        {line.hosts}
+        {(line.down || line.running) && <Gap />}
+      </span>
+      {line.down}
+      {line.down && line.running && <Gap />}
+      {line.running && (
+        <>
+          {line.running} <span className="max-sm:hidden">guests </span>running
+        </>
+      )}
+    </span>
+  );
+}
+
 /** Every host at once: a card per host, the favourites and what needs attention. */
 function AllHostsHome() {
   // Only the subtitle here: the sections subscribe to the overview themselves, so a poll that
   // changes data they do not show does not re-render this page (or its header links).
   const summary = useOverview({ select: hostsLine }).data;
   return (
-    <Page wide title={<HostSwitcher allHosts />} subtitle={summary ?? hostsLine(undefined)} actions={<PageActions />}>
+    <Page
+      wide
+      title="All hosts"
+      subtitle={summary ? <HostsSubtitle line={summary} /> : "Checking hosts…"}
+      actions={<PageActions />}
+      toolbar={<HostBar allHosts />}
+    >
       <AllFavourites />
       <HostCards />
       <NeedsAttention />
@@ -438,18 +487,24 @@ function AllHostsHome() {
   );
 }
 
-// With several hosts Home opens on "All hosts"; a host card or the title's host menu
-// show one host. Only the chosen view is mounted, so the other one does not poll.
+// With several hosts Home opens on "All hosts" (/); opening a host pushes /?view=host so
+// Back returns to All hosts naturally. Only the chosen view is mounted, so the other one does not poll.
 export default function Home() {
   const me = useSession();
-  const view = useHomeView();
+  const [params] = useSearchParams();
   const several = (me?.hosts?.length ?? 0) > 1;
-  return several && view === "all" ? <AllHostsHome /> : <HostHome />;
+  const isHostView = !several || params.get("view") === "host";
+
+  useEffect(() => {
+    if (several) setHomeView(isHostView ? "host" : "all");
+  }, [several, isHostView]);
+
+  return isHostView ? <HostHome several={several} /> : <AllHostsHome />;
 }
 
 // HostHome re-renders when its header text changes. The sections subscribe to their own
 // queries, so they are memoised to skip those re-renders.
-function HostHome() {
+function HostHome({ several }: { several: boolean }) {
   const node = useNodeName();
   // The header text only (version, uptime): samples in the same answer do not
   // re-render the page and its header actions.
@@ -463,17 +518,27 @@ function HostHome() {
   return (
     <Page
       wide
-      title={<HostSwitcher leading={<StatusDot tone={s ? "ok" : status.isError ? "err" : "off"} status={s ? "online" : "unknown"} />} />}
+      back={several ? "/" : false}
+      inSidebar
+      quickSearch
+      title={
+        <span className="flex min-w-0 items-center gap-2">
+          <StatusDot tone={s ? "ok" : status.isError ? "err" : "off"} status={s ? "online" : "unknown"} />
+          <span className="truncate">{hostName ?? "PocketPVE"}</span>
+        </span>
+      }
       subtitle={
         s ? (
           <span className="num">
-            {node && node !== hostName ? `${node} · ` : ""}PVE {s.version} {"·"} up {s.uptime}
+            {node && node !== hostName ? <>{node}<Gap /></> : null}
+            <span className={several ? "max-desk:hidden" : undefined}>PVE {s.version}<Gap /></span>up {s.uptime}
           </span>
         ) : (
           "Connecting…"
         )
       }
       actions={<PageActions />}
+      toolbar={several ? <HostBar /> : undefined}
     >
       {hostId && <HostDownCard hostId={hostId} />}
       <HostFavourites />

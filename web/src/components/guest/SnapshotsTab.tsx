@@ -9,7 +9,7 @@ import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Section, SheetAction, SkeletonRows, Switch, TextField, Textarea } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField } from "../ui/index.ts";
 import { defaultSnapshotName, orderSnapshots, snapshotNameError } from "./parse.ts";
 import { Notice } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -73,7 +73,7 @@ function CreateSheet({
       onClose={onClose}
       locked={busy}
       title="Take snapshot"
-      subtitle={`${guestName(g)} · ${kind.short} ${g.vmid}`}
+      subtitle={<Meta items={[guestName(g), `${kind.short} ${g.vmid}`]} />}
       footer={
         <div className="flex gap-3">
           <Button full onClick={onClose} disabled={busy}>
@@ -226,7 +226,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
                     </span>
                     <span className="num block truncate text-13 leading-snug text-fg-2">
                       {formatDateTime(s.snaptime)}
-                      {r.from ? ` · from ${r.from}` : ""}
+                      {r.from ? <><Gap />from {r.from}</> : null}
                     </span>
                     {s.description?.trim() && <span className="block truncate text-13 leading-snug text-fg-2">{s.description.trim()}</span>}
                   </span>
@@ -245,7 +245,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
         open={!!picked}
         onClose={() => setPicked(undefined)}
         title={<span className="font-mono">{p?.name}</span>}
-        subtitle={p ? `${formatDateTime(p.snaptime)}${p.vmstate ? " · includes RAM" : ""}` : undefined}
+        subtitle={p ? <Meta items={[formatDateTime(p.snaptime), p.vmstate && "includes RAM"]} /> : undefined}
       >
         {p?.description?.trim() && <p tabIndex={-1} className="select-text whitespace-pre-wrap break-words px-gutter pb-2 text-sm text-fg-2">{p.description.trim()}</p>}
         {block && <Notice tone="blocked" className="mx-gutter mb-2">{block}</Notice>}
@@ -273,7 +273,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
           onConfirm={() => run()}
           title={c.what === "rollback" ? "Roll back to this snapshot?" : "Delete this snapshot?"}
           subject={<span className="font-mono">{c.snap.name}</span>}
-          subjectDetail={`${name} · ${idLabel} · ${formatDateTime(c.snap.snaptime)}`}
+          subjectDetail={<Meta items={[name, idLabel, formatDateTime(c.snap.snaptime)]} />}
           message={
             c.what === "rollback" ? (
               <>

@@ -61,14 +61,14 @@ export interface StatusBadgeProps {
   className?: string;
 }
 
-/** Pill with glyph + word: "● running". */
+/** Glyph + word. A pill only for a state to notice; the normal one ("ok") is plain text. */
 export function StatusBadge({ status, tone, label, className }: StatusBadgeProps) {
   const t = tone ?? statusTone(status);
   return (
     <span
       className={cx(
-        "inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs font-medium",
-        TONE_SOFT[t],
+        "inline-flex h-6 items-center gap-1.5 text-xs",
+        t === "ok" ? "text-fg-2" : cx("rounded-full px-2 font-medium", TONE_SOFT[t]),
         className,
       )}
     >

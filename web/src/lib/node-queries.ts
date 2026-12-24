@@ -1,11 +1,12 @@
 /** Node screen: PVE shapes, queries and pure helpers. The PVE schema is loose, so every
  *  field is optional and numbers that may arrive as strings go through `toNum`. */
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
 import type { PveChanges } from "./api.ts";
 import type { NodeStatus } from "./pve-types.ts";
-import { POLL_MS, SLOW_POLL_MS, qk } from "./queries.ts";
+import { POLL_MS, SLOW_POLL_MS, nodeRrdQuery, nodeStatusQuery, qk, rebootRequiredQuery, sensorsQuery } from "./queries.ts";
 import { toNum } from "./storage-queries.ts";
 
 // ---------------------------------------------------------------------------------------
@@ -220,14 +221,20 @@ export type RrdRow = { time: number } & Record<string, number | null | undefined
 // Queries
 // ---------------------------------------------------------------------------------------
 
+type QueryParams = Record<string, string | number>;
+
+const nodeGetQuery = <T>(node: string, path: string[], params?: QueryParams) => ({
+  queryKey: ["pve", "nodes", node, ...path, params ?? {}],
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<T>(pvePath("nodes", node, ...path), params, signal),
+});
+
 function useNodeGet<T>(
   node: string | undefined,
   path: string[],
-  opts: { interval?: number | false; staleTime?: number; enabled?: boolean; params?: Record<string, string | number> } = {},
+  opts: { interval?: number | false; staleTime?: number; enabled?: boolean; params?: QueryParams } = {},
 ): UseQueryResult<T> {
   return useQuery({
-    queryKey: ["pve", "nodes", node ?? "", ...path, opts.params ?? {}],
-    queryFn: ({ signal }) => pve.get<T>(pvePath("nodes", node ?? "", ...path), opts.params, signal),
+    ...nodeGetQuery<T>(node ?? "", path, opts.params),
     enabled: !!node && opts.enabled !== false,
     refetchInterval: opts.interval ?? false,
     ...(opts.staleTime !== undefined ? { staleTime: opts.staleTime } : {}),
@@ -274,10 +281,13 @@ export const useLvmThin = (node: string | undefined) =>
   useNodeGet<LvmThinPool[]>(node, ["disks", "lvmthin"], { staleTime: MIN, interval: MIN });
 /** `nodes/<node>/network` with the pending-changes diff from its response headers, as ONE
  *  cache entry: the diff always belongs to the interface list it came with. */
+export const networkQuery = (node: string) => ({
+  queryKey: ["pve", "nodes", node, "network", {}],
+  queryFn: ({ signal }: QueryFunctionContext): Promise<NetworkResult> => pve.getWithChanges<NetIface[]>(pvePath("nodes", node, "network"), undefined, signal),
+});
 function useNetworkQuery<T>(node: string | undefined, select: (r: NetworkResult) => T): UseQueryResult<T> {
   return useQuery({
-    queryKey: ["pve", "nodes", node ?? "", "network", {}],
-    queryFn: ({ signal }) => pve.getWithChanges<NetIface[]>(pvePath("nodes", node ?? "", "network"), undefined, signal),
+    ...networkQuery(node ?? ""),
     enabled: !!node,
     refetchInterval: MIN,
     staleTime: MIN,
@@ -315,10 +325,14 @@ export const useNodeRrdFull = (node: string | undefined, timeframe: string): Use
     placeholderData: keepPreviousData,
   });
 
+const clusterGetQuery = <T>(path: string[]) => ({
+  queryKey: ["pve", "cluster", ...path],
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<T>(pvePath("cluster", ...path), undefined, signal),
+});
+
 function useClusterGet<T>(path: string[], staleTime: number, interval: number | false = false): UseQueryResult<T> {
   return useQuery({
-    queryKey: ["pve", "cluster", ...path],
-    queryFn: ({ signal }) => pve.get<T>(pvePath("cluster", ...path), undefined, signal),
+    ...clusterGetQuery<T>(path),
     staleTime,
     refetchInterval: interval,
     placeholderData: keepPreviousData,
@@ -327,6 +341,38 @@ function useClusterGet<T>(path: string[], staleTime: number, interval: number | 
 export const useBackupJobs = () => useClusterGet<BackupJob[]>(["backup"], MIN, 5 * MIN);
 export const useNotBackedUp = () => useClusterGet<NotBackedUp[]>(["backup-info", "not-backed-up"], MIN, 5 * MIN);
 export const useClusterStatus = () => useClusterGet<ClusterStatusItem[]>(["status"], MIN, MIN);
+
+/** What a tab of the Node screen asks for first (lib/ahead.ts). Not the log, which is a stream,
+ *  nor the firewall (firewall-queries.ts). */
+export function nodeReads(node: string, tab: string, sensors: boolean): Reads {
+  const get = (...path: string[]) => nodeGetQuery(node, path);
+  switch (tab) {
+    case "overview":
+      return [
+        nodeStatusQuery(node),
+        get("certificates", "info"),
+        clusterGetQuery(["backup-info", "not-backed-up"]),
+        rebootRequiredQuery,
+        sensors && sensorsQuery,
+        clusterGetQuery(["backup"]),
+        get("subscription"),
+        nodeConfigQuery(node),
+        get("apt", "update"),
+      ];
+    case "metrics":
+      return [nodeRrdQuery(node, "hour")];
+    case "services":
+      return [get("services")];
+    case "disks":
+      return [get("disks", "list"), get("disks", "zfs"), get("disks", "lvmthin"), get("disks", "lvm")];
+    case "network":
+      return [networkQuery(node), get("dns"), get("time"), get("certificates", "info")];
+    case "updates":
+      return [get("apt", "update"), rebootRequiredQuery];
+    default:
+      return [];
+  }
+}
 
 export { POLL_MS };
 
@@ -544,26 +590,30 @@ export function flattenLvm(tree: LvmNode | undefined): VolumeGroupInfo[] {
 // Services
 // ---------------------------------------------------------------------------------------
 
-export type ServiceLevel = "failed" | "down" | "running" | "off" | "absent";
+export type ServiceLevel = "failed" | "down" | "running" | "unused" | "off" | "absent";
 
-/** failed: systemd says so. down: enabled but not running (worth a look; `corosync` is
- *  normal on a single node). off: disabled and stopped. absent: unit not installed. */
-export function serviceLevel(s: NodeService): ServiceLevel {
+/** Only have work to do in a cluster: stopped on a standalone node is how it should be. */
+const CLUSTER_ONLY = new Set(["corosync", "pve-ha-crm", "pve-ha-lrm"]);
+
+/** failed: systemd says so. down: enabled but not running (worth a look). unused: the same
+ *  for a cluster service on a standalone node, which is normal. off: disabled and stopped. absent: unit not installed. */
+export function serviceLevel(s: NodeService, standalone = false): ServiceLevel {
   const unit = s["unit-state"] ?? "";
   const active = s["active-state"] ?? "";
   if (active === "failed" || s.state === "failed") return "failed";
   if (unit === "not-found") return "absent";
   if (s.state === "running" || active === "active") return "running";
-  if (unit === "enabled" || unit === "enabled-runtime") return "down";
+  if (unit === "enabled" || unit === "enabled-runtime") return standalone && CLUSTER_ONLY.has(s.service) ? "unused" : "down";
   return "off";
 }
 
-const SERVICE_ORDER: Record<ServiceLevel, number> = { failed: 0, down: 1, running: 2, off: 3, absent: 4 };
+// "unused" sorts with the running ones, by name: nothing to look at.
+const SERVICE_ORDER: Record<ServiceLevel, number> = { failed: 0, down: 1, running: 2, unused: 2, off: 3, absent: 4 };
 export const serviceName = (s: NodeService): string => s.name || s.service;
 
-export function sortServices(list: NodeService[]): NodeService[] {
+export function sortServices(list: NodeService[], standalone = false): NodeService[] {
   return [...list].sort(
-    (a, b) => SERVICE_ORDER[serviceLevel(a)] - SERVICE_ORDER[serviceLevel(b)] || serviceName(a).localeCompare(serviceName(b)),
+    (a, b) => SERVICE_ORDER[serviceLevel(a, standalone)] - SERVICE_ORDER[serviceLevel(b, standalone)] || serviceName(a).localeCompare(serviceName(b)),
   );
 }
 
@@ -838,10 +888,14 @@ export interface NodeConfig {
 
 export const nodeConfigKey = (node: string) => ["pve", "node", node, "config"] as const;
 
+const nodeConfigQuery = (node: string) => ({
+  queryKey: nodeConfigKey(node),
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<NodeConfig>(pvePath("nodes", node, "config"), undefined, signal),
+});
+
 export function useNodeConfig(node: string): UseQueryResult<NodeConfig> {
   return useQuery({
-    queryKey: nodeConfigKey(node),
-    queryFn: ({ signal }) => pve.get<NodeConfig>(pvePath("nodes", node, "config"), undefined, signal),
+    ...nodeConfigQuery(node),
     staleTime: 10_000,
     refetchInterval: 60_000,
     placeholderData: keepPreviousData,

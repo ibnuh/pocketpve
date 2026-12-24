@@ -18,16 +18,16 @@ import {
 } from "../../lib/firewall.ts";
 import type { FirewallRule } from "../../lib/firewall.ts";
 import { useSecurityGroupRules } from "../../lib/firewall-queries.ts";
-import { BottomSheet, Card, KeyValue, ListRow, Skeleton, StatusBadge, TONE_SOFT } from "../ui/index.ts";
+import { BottomSheet, Card, KeyValue, ListRow, Meta, Skeleton, StatusBadge, TONE_SOFT } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
 
 /** ACCEPT / DROP / REJECT (or a group name) as a coloured word: never colour alone. */
-export function ActionBadge({ action, className }: { action: string; className?: string }) {
+export function ActionBadge({ action, muted, className }: { action: string; /** Grey: a rule that is off. */ muted?: boolean; className?: string }) {
   return (
     <span
       className={cx(
         "inline-flex h-5 shrink-0 items-center rounded-chip px-1.5 text-2xs font-semibold tracking-wide",
-        TONE_SOFT[actionTone(action)],
+        TONE_SOFT[muted ? "off" : actionTone(action)],
         className,
       )}
     >
@@ -36,11 +36,12 @@ export function ActionBadge({ action, className }: { action: string; className?:
   );
 }
 
-/** "DROP" with "(default)" when Proxmox falls back to it. */
+/** "DROP" with "(default)" when Proxmox falls back to it. Plain: dropping incoming traffic is
+ *  the normal policy, not something to act on. */
 export function PolicyValue({ value, isDefault }: { value: string; isDefault: boolean }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <ActionBadge action={value} />
+      <span className="font-mono">{value}</span>
       {isDefault && <span className="text-13 text-fg-3">default</span>}
     </span>
   );
@@ -55,26 +56,26 @@ function RuleRow({ r, onOpen }: { r: FirewallRule; onOpen?: (r: FirewallRule) =>
   const enabled = ruleEnabled(r);
   const group = isGroupRule(r);
   const addresses = ruleAddresses(r);
-  const sub = [addresses, r.comment].filter(Boolean).join(" · ");
+  const sub = [addresses, r.comment].filter(Boolean);
   return (
     <ListRow
       onClick={onOpen ? () => onOpen(r) : undefined}
       align="start"
       leading={
-        <span className={cx("mt-0.5 w-11 shrink-0 font-mono text-2xs leading-5 text-fg-2", !enabled && "opacity-55")}>
+        <span className={cx("mt-0.5 w-11 shrink-0 font-mono text-2xs leading-5", enabled ? "text-fg-2" : "text-fg-3")}>
           <span className="num block text-fg-3">#{r.pos}</span>
           {group ? "" : ruleDirection(r.type)}
         </span>
       }
       title={
-        <span className={cx("flex min-w-0 items-center gap-2", !enabled && "opacity-55")}>
-          <ActionBadge action={group ? "GROUP" : r.action} />
+        <span className={cx("flex min-w-0 items-center gap-2", !enabled && "text-fg-3")}>
+          <ActionBadge action={group ? "GROUP" : r.action} muted={!enabled} />
           <span className={cx("truncate", group ? "font-medium" : "font-mono text-14", !enabled && "line-through decoration-fg-3")}>
             {group ? r.action : ruleMatch(r)}
           </span>
         </span>
       }
-      subtitle={sub ? <span className={cx(!enabled && "opacity-55")}>{sub}</span> : undefined}
+      subtitle={sub.length ? <span className={cx(!enabled && "text-fg-3")}><Meta items={sub} /></span> : undefined}
       trailing={enabled ? undefined : <span className="text-13 text-fg-2">off</span>}
       chevron={!!onOpen}
     />
@@ -171,7 +172,7 @@ export function GroupList({ groups }: { groups: { name: string; comment?: string
     <>
       <Card pad="none">
         {groups.map((g) => (
-          <Expandable key={g.name} title={<span className="font-mono">{g.name}</span>} subtitle={[g.note, g.comment].filter(Boolean).join(" · ") || undefined}>
+          <Expandable key={g.name} title={<span className="font-mono">{g.name}</span>} subtitle={g.note || g.comment ? <Meta items={[g.note, g.comment]} /> : undefined}>
             {() => <GroupRules group={g.name} onOpen={(rule) => setPicked({ group: g.name, rule })} />}
           </Expandable>
         ))}

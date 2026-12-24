@@ -1,10 +1,11 @@
 import { Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError, errorMessage, pve } from "../../lib/api.ts";
 import { guestApi } from "../../lib/guest-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, IconButton, TextField, Textarea } from "../ui/index.ts";
+import { BottomSheet, Button, IconButton, Meta, Textarea, TextField } from "../ui/index.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { tagError } from "./parse.ts";
 import { isIpTag } from "../../lib/guests.ts";
@@ -67,7 +68,7 @@ export function NotesSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  subtitle: string;
+  subtitle: ReactNode;
   block: string | undefined;
   value: string;
   onSave: (text: string) => Promise<unknown>;
@@ -82,6 +83,7 @@ export function NotesSheet({
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Edit notes"
       subtitle={subtitle}
       footer={
@@ -125,7 +127,7 @@ export function EditNotesSheet({ open, onClose, gref, name, idLabel, block, valu
     <NotesSheet
       open={open}
       onClose={onClose}
-      subtitle={`${name} · ${idLabel}`}
+      subtitle={<Meta items={[name, idLabel]} />}
       block={block}
       value={value}
       onSave={(text) => putConfig(gref, `Notes of ${name} saved`, "description", text, true)}
@@ -176,8 +178,9 @@ export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Edit tags"
-      subtitle={`${name} · ${idLabel}`}
+      subtitle={<Meta items={[name, idLabel]} />}
       footer={
         <div className="flex gap-3">
           <Button full onClick={onClose} disabled={busy}>

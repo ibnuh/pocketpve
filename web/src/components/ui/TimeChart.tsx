@@ -11,6 +11,9 @@ export interface TimeChartSeries {
   /** Dashed line, for a projection beyond the measured data (null over the measured part,
    *  its first value at the newest measured point). The idle legend shows that point. */
   dash?: boolean;
+  /** A constant limit (a total, a maximum): a thin neutral dashed line, left out of the
+   *  average and peak. */
+  limit?: boolean;
 }
 
 export interface TimeChartProps {
@@ -30,6 +33,17 @@ export interface TimeChartProps {
   height?: number;
   /** Accessible summary, e.g. "CPU usage, last hour". */
   label: string;
+  /** Shared key to synchronize crosshairs across multiple charts. */
+  syncKey?: string;
+  /** Show compact avg/peak summary stats when idle (default true). */
+  showSummary?: boolean;
+  /** Heading shown in the chart's own header, with the average and peak beside it. */
+  title?: string;
+  titleAs?: "h2" | "h3";
+  /** What the title leaves out, e.g. "1 min". */
+  note?: string | undefined;
+  /** True peaks per series, where the plotted rows are averages that hide them. */
+  peaks?: (number | null)[];
   className?: string;
 }
 
@@ -48,9 +62,10 @@ export const preloadTimeChart = (): Promise<unknown> => load().catch(() => undef
 
 /** Time-series line chart (uPlot, loaded on demand). Responsive, theme-aware, with a
  *  touch crosshair; the legend above the plot shows the values under the finger, or the
- *  latest sample when idle. */
+ *  latest sample and summary stats when idle. */
 export function TimeChart(props: TimeChartProps) {
-  const h = (props.height ?? 180) + 28;
+  const showSummary = props.showSummary ?? true;
+  const h = (props.height ?? 180) + (props.title || showSummary ? 48 : 28);
   return (
     <div style={{ minHeight: h }} className={props.className}>
       {Loaded ? (

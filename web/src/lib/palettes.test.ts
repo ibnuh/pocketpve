@@ -49,6 +49,8 @@ describe("palettes", () => {
     expect(contrast(t["accent-fg"], t.accent), `${id} accent-fg on accent`).toBeGreaterThanOrEqual(AA);
     expect(contrast(t.accent, t.surface), `${id} accent text on surface`).toBeGreaterThanOrEqual(AA);
     expect(contrast(t.accent, t.bg), `${id} accent text on bg`).toBeGreaterThanOrEqual(AA);
+    // selected chips and nav items: accent text on --color-accent-soft (styles.css)
+    expect(contrast(t.accent, flatten(t.accent, t.surface, 0.1)), `${id} accent on its soft tint`).toBeGreaterThanOrEqual(AA);
   });
 
   it.each(variants)("$id: status colours are legible and recognisable", ({ id, t }) => {

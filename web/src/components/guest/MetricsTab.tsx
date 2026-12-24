@@ -4,7 +4,7 @@ import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatPercent, formatRate } from "../../lib/format.ts";
 import { useGuestRrd } from "../../lib/guest-queries.ts";
 import type { RrdTimeframe } from "../../lib/queries.ts";
-import { Card, EmptyState, ErrorState, Segmented, Skeleton, TimeChart } from "../ui/index.ts";
+import { Card, EmptyState, ErrorState, Freshness, Segmented, Skeleton, TimeChart } from "../ui/index.ts";
 import type { TimeChartSeries } from "../ui/index.ts";
 import { downsample, formatPressure, hasField } from "./parse.ts";
 import type { GuestTabProps } from "./shared.tsx";
@@ -36,9 +36,9 @@ const FIELDS = [
 
 interface ChartDef {
   title: string;
-  /** Unit note next to the title. */
-  unit: string;
-  fields: { key: (typeof FIELDS)[number]; label: string }[];
+  /** Said next to the title when the values alone do not. */
+  note?: string;
+  fields: { key: (typeof FIELDS)[number]; label: string; limit?: boolean }[];
   format: (v: number) => string;
   yUnit?: "bytes" | "bytes/s";
   yMax?: number;
@@ -47,13 +47,12 @@ interface ChartDef {
 }
 
 const CHARTS: ChartDef[] = [
-  { title: "CPU", unit: "of allocated cores", fields: [{ key: "cpu", label: "CPU" }], format: (v) => formatPercent(v, v > 0 && v < 0.01 ? 2 : undefined), fill: true },
+  { title: "CPU", note: "of allocated cores", fields: [{ key: "cpu", label: "CPU" }], format: (v) => formatPercent(v, v > 0 && v < 0.01 ? 2 : undefined), fill: true },
   {
     title: "Memory",
-    unit: "bytes",
     fields: [
       { key: "mem", label: "Used" },
-      { key: "maxmem", label: "Max" },
+      { key: "maxmem", label: "Max", limit: true },
       { key: "memhost", label: "On host" },
     ],
     format: (v) => formatBytes(v),
@@ -61,7 +60,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Network",
-    unit: "per second",
     fields: [
       { key: "netin", label: "In" },
       { key: "netout", label: "Out" },
@@ -71,7 +69,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Disk IO",
-    unit: "per second",
     fields: [
       { key: "diskread", label: "Read" },
       { key: "diskwrite", label: "Write" },
@@ -81,7 +78,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "CPU pressure",
-    unit: "% of time stalled",
     fields: [
       { key: "pressurecpusome", label: "Some" },
       { key: "pressurecpufull", label: "Full" },
@@ -91,7 +87,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "IO pressure",
-    unit: "% of time stalled",
     fields: [
       { key: "pressureiosome", label: "Some" },
       { key: "pressureiofull", label: "Full" },
@@ -101,7 +96,6 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Memory pressure",
-    unit: "% of time stalled",
     fields: [
       { key: "pressurememorysome", label: "Some" },
       { key: "pressurememoryfull", label: "Full" },
@@ -115,6 +109,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
   const q = useGuestRrd(gref, timeframe);
   const rows = q.data;
   const long = TIMEFRAMES.find((t) => t.value === timeframe)?.long ?? "";
+  const syncKey = `guest-metrics-${gref.type}-${gref.vmid}`;
 
   const charts = useMemo(() => {
     if (!rows) return [];
@@ -129,6 +124,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         label: f.label,
         color: ((i % 4) + 1) as 1 | 2 | 3 | 4,
         ...(def.fill && present.length === 1 ? { fill: true } : {}),
+        ...(f.limit ? { limit: true } : {}),
       }));
       return [{ def, x: s.x, y: present.map((f) => s.y[f.key] ?? []), series }];
     });
@@ -136,18 +132,24 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
 
   return (
     <>
-      <Segmented
-        label="Timeframe"
-        className="mb-4 flex w-full desk:max-w-md"
-        items={TIMEFRAMES.map((t) => ({ value: t.value, label: t.label }))}
-        value={timeframe}
-        onChange={onTimeframe}
-      />
+      <div className="mb-4">
+        <Segmented
+          label="Timeframe"
+          className="flex w-full desk:max-w-md"
+          items={TIMEFRAMES.map((t) => ({ value: t.value, label: t.label }))}
+          value={timeframe}
+          onChange={onTimeframe}
+        />
+        <div className="mt-1.5 flex justify-between px-1 text-xs text-fg-3">
+          <span>Averages over the {long}</span>
+          <Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />
+        </div>
+      </div>
       {!rows ? (
         q.isError ? (
           <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         ) : (
-          <div className="space-y-2.5 desk:grid desk:grid-cols-2 desk:gap-3 desk:space-y-0">
+          <div className="space-y-3 desk:grid desk:grid-cols-2 desk:gap-4 desk:space-y-0">
             <Skeleton className="h-[250px] w-full rounded-card" />
             <Skeleton className="h-[250px] w-full rounded-card" />
           </div>
@@ -159,14 +161,13 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
           description={`Nothing was recorded over the ${long}: the guest was probably not running. Try a longer period.`}
         />
       ) : (
-        <div className={cx("space-y-2.5 transition-opacity desk:grid desk:grid-cols-2 desk:gap-3 desk:space-y-0", q.isPlaceholderData && "opacity-60")}>
+        <div className={cx("space-y-3 transition-opacity desk:grid desk:grid-cols-2 desk:gap-4 desk:space-y-0", q.isPlaceholderData && "opacity-60")}>
           {charts.map(({ def, x, y, series }) => (
             <Card key={def.title} pad="sm" className="pb-2">
-              <div className="mb-1 flex items-baseline justify-between gap-3 px-1">
-                <h2 className="text-sm font-semibold">{def.title}</h2>
-                <span className="text-xs text-fg-3">{def.unit}</span>
-              </div>
               <TimeChart
+                title={def.title}
+                note={def.note}
+                syncKey={syncKey}
                 label={`${def.title}, ${long}`}
                 x={x}
                 y={y}

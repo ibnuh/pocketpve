@@ -10,11 +10,26 @@ export interface EmptyStateProps {
   description?: ReactNode;
   /** A Button to get out of the empty state (clear filters, create). */
   action?: ReactNode;
+  /** One quiet row instead of a centred block: for a section that is normally empty
+   *  ("Nothing resolved this week"), where a big message would outweigh the real content. */
+  compact?: boolean;
   className?: string;
 }
 
 /** Centered message for "nothing here" (no results, no snapshots yet). */
-export function EmptyState({ icon, title, description, action, className }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action, compact, className }: EmptyStateProps) {
+  if (compact) {
+    return (
+      <div className={cx("flex min-h-14 items-center gap-3 px-gutter py-3", className)}>
+        <span className="flex shrink-0 text-fg-3">{icon ?? <Inbox size={18} aria-hidden />}</span>
+        <div className="min-w-0 flex-1">
+          <div className="text-13 text-fg-2">{title}</div>
+          {description && <p className="mt-0.5 text-xs leading-relaxed text-fg-3">{description}</p>}
+        </div>
+        {action}
+      </div>
+    );
+  }
   return (
     <div className={cx("flex flex-col items-center px-6 py-10 text-center", className)}>
       <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-surface-2 text-fg-3">

@@ -3,14 +3,17 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { LogViewer } from "../components/tasks/LogViewer.tsx";
 import { TaskStatusBadge } from "../components/tasks/TaskStatus.tsx";
-import { Button, Card, ConfirmSheet, EmptyState, ErrorState, KeyValue, Page, SkeletonRows } from "../components/ui/index.ts";
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, KeyValue, Meta, Page, SkeletonRows } from "../components/ui/index.ts";
 import { ApiError, pve, pvePath } from "../lib/api.ts";
 import { formatDateTime, formatDuration } from "../lib/format.ts";
 import { useNow } from "../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
 import { taskInfo, taskOutcome } from "../lib/task-names.ts";
-import { useTaskEndTime, useTaskLog, useTaskStatus } from "../lib/task-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { taskReads, useTaskEndTime, useTaskLog, useTaskStatus } from "../lib/task-queries.ts";
 import { parseUpid, runTask } from "../lib/tasks.ts";
+
+export const reads: PageReads = ({ params }) => taskReads(params.upid ?? "");
 
 export default function TaskDetail() {
   const { upid = "" } = useParams();
@@ -55,7 +58,7 @@ export default function TaskDetail() {
       title={info.title}
       subtitle={
         <span className="num">
-          {[info.guest?.name?.trim() ? info.guestLabel : undefined, formatDateTime(start)].filter(Boolean).join(" · ")}
+          {<Meta items={[info.guest?.name?.trim() ? info.guestLabel : undefined, formatDateTime(start)]} />}
         </span>
       }
       flush
@@ -90,8 +93,8 @@ export default function TaskDetail() {
                   info.vmid !== undefined && {
                     label: "Guest",
                     value: info.guestPath ? (
-                      <Link to={info.guestPath} className="font-medium text-accent">
-                        {info.guest?.name?.trim() ? `${info.guest.name.trim()} · ${info.guestLabel}` : info.guestLabel}
+                      <Link to={info.guestPath} className="tap-area font-medium text-accent">
+                        {info.guest?.name?.trim() ? <Meta items={[info.guest.name.trim(), info.guestLabel]} /> : info.guestLabel}
                       </Link>
                     ) : (
                       `${info.guestLabel} (no longer exists)`

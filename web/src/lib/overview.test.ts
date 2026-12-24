@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "./api.ts";
 import { setHostId } from "./host.ts";
-import { hostCardView, hostCardViews, needsAttention, onHost, overviewKey, type HostUp, type Overview } from "./overview.ts";
+import { hostCardView, hostCardViews, hostsLine, needsAttention, onHost, overviewKey, topStorages, type HostUp, type Overview } from "./overview.ts";
 import { qk, queryClient } from "./queries.ts";
 import { switchHost } from "./switch-host.ts";
 
@@ -47,6 +47,18 @@ describe("needsAttention", () => {
       ["B", "Host unreachable", "/?host=b"],
       ["A", "local full", "/storage/local?host=a"],
       ["A", "db is stopped but starts at boot", "/guests/lxc/101?host=a"],
+    ]);
+  });
+  it("keeps the alert's time and drops the host name an alert about the host repeats", () => {
+    const alert = (rule: string, title: string) => ({ id: rule, rule, severity: "warning" as const, title, url: "/", firstSeen: 5 });
+    const items = needsAttention({
+      generatedAt: 0,
+      hosts: [up("a", { name: "lab", alerts: { open: 3, critical: 0, items: [alert("rebootRequired", "lab needs a reboot"), alert("unreachable", "lab is unreachable"), alert("guestStopped", "lab stopped unexpectedly")] } })],
+    });
+    expect(items.map((i) => [i.title, i.since, i.namesHost])).toEqual([
+      ["lab needs a reboot", 5, true],
+      ["lab is unreachable", 5, true],
+      ["lab stopped unexpectedly", 5, false],
     ]);
   });
   it("is empty without data", () => {
@@ -139,5 +151,29 @@ describe("switching hosts", () => {
     setHostId("b");
     release();
     await expect(read).resolves.toEqual({ generatedAt: 2, hosts: [] });
+  });
+});
+
+describe("hostsLine", () => {
+  const down = { id: "c", name: "C", ok: false as const, error: "down", alerts: null };
+  it("totals the guests of the hosts that answer and names the ones that do not", () => {
+    const hosts = [up("a", { guests: { running: 14, total: 17 } }), up("b", { guests: { running: 7, total: 9 } })];
+    expect(hostsLine({ generatedAt: 0, hosts })).toEqual({ hosts: "2 hosts", down: null, running: "21 of 26" });
+    expect(hostsLine({ generatedAt: 0, hosts: [...hosts, down] })).toEqual({ hosts: "3 hosts", down: "1 down", running: "21 of 26" });
+    expect(hostsLine({ generatedAt: 0, hosts: [down] })).toEqual({ hosts: "1 host", down: "1 down", running: null });
+  });
+});
+
+describe("topStorages", () => {
+  const st = (storage: string, pct: number, status = "available") => ({ storage, disk: pct, maxdisk: 100, status });
+  const level = (s: { disk: number }) => (s.disk >= 90 ? "crit" : s.disk >= 75 ? "warn" : "normal");
+  const names = (list: ReturnType<typeof st>[], n = 3) => topStorages(list, n, level).map((s) => s.storage);
+
+  it("shows the unavailable and warned ones first, then the fullest", () => {
+    expect(names([st("a", 10), st("b", 50), st("c", 80), st("d", 95), st("e", 0, "inactive")], 4)).toEqual(["e", "d", "c", "b"]);
+  });
+  it("keeps its order while the numbers wobble", () => {
+    expect(names([st("b", 41), st("a", 40)])).toEqual(["a", "b"]);
+    expect(names([st("b", 40), st("a", 41)])).toEqual(["a", "b"]);
   });
 });

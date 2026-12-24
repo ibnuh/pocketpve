@@ -8,7 +8,7 @@ import { FINE_POINTER_QUERY, useFinePointer } from "../../lib/media.ts";
 import { qk, queryClient } from "../../lib/queries.ts";
 import { TermSocket, termSocketPath, wsUrl } from "../../lib/term-socket.ts";
 import type { SocketLike, TermState, TermTarget } from "../../lib/term-socket.ts";
-import { BottomSheet, Button, IconButton, SheetAction, Textarea } from "../ui/index.ts";
+import { BottomSheet, Button, IconButton, Meta, SheetAction, Textarea } from "../ui/index.ts";
 import { copyText, readClipboard } from "./clipboard.ts";
 import { ConsoleFrame, ConsoleOverlay } from "./ConsoleFrame.tsx";
 import { KeyBar } from "./KeyBar.tsx";
@@ -29,6 +29,10 @@ export interface TerminalViewProps {
   title: string;
   detail: string;
   backTo: string;
+  /** Enable the in-console quick switcher. */
+  allowSwitch?: boolean | undefined;
+  /** Active console identifier for the switcher checkmark. */
+  currentKey?: string | undefined;
   /** Link to the graphical console (VMs). */
   vncPath?: string | undefined;
   /** A command that runs once (the upgrade), not a shell: when it ends there is no Reconnect,
@@ -38,6 +42,8 @@ export interface TerminalViewProps {
 
 const FONT_MIN = LIMITS.fontSize.min;
 const FONT_MAX = LIMITS.fontSize.max;
+/** Bounded backoff (seconds) for automatic reconnects after an unexpected drop. */
+const RECONNECT_DELAYS = [3, 6, 12] as const;
 
 /** xterm options that follow the preferences (everything except the font family, which
  *  waits for a bundled font to load). */
@@ -57,7 +63,7 @@ function prefOptions(p: TermPrefs, colors: TermColors) {
 
 /** xterm.js terminal on the PocketPVE terminal websocket, built for a phone: sized to the
  *  visible viewport, with an accessory key bar on top of the on-screen keyboard. */
-export default function TerminalView({ target, title, detail, backTo, vncPath, oneShot }: TerminalViewProps) {
+export default function TerminalView({ target, title, detail, backTo, allowSwitch, currentKey, vncPath, oneShot }: TerminalViewProps) {
   const navigate = useNavigate();
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | undefined>(undefined);
@@ -93,6 +99,12 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
   // pressed, which looks like a dead black screen. Offer an Enter after a quiet moment.
   const gotOutput = useRef(false);
   const [quiet, setQuiet] = useState(false);
+  // Bounded auto-reconnect after an unexpected drop (never for oneShot or user disconnect).
+  const userDisconnectedRef = useRef(false);
+  const hadConnectedRef = useRef(false);
+  const autoAttemptsRef = useRef(0);
+  const [retry, setRetry] = useState<{ seconds: number; attempt: number } | undefined>(undefined);
+  const [autoExhausted, setAutoExhausted] = useState(false);
 
   const setMods = useCallback((next: Mods) => {
     modsRef.current = next;
@@ -118,6 +130,11 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
   useEffect(() => {
     let disposed = false;
     let cleanup: (() => void) | undefined;
+    userDisconnectedRef.current = false;
+    hadConnectedRef.current = false;
+    autoAttemptsRef.current = 0;
+    setRetry(undefined);
+    setAutoExhausted(false);
     setState({ status: "connecting" });
 
     // Deferred by a tick so that React StrictMode's mount/unmount/mount in development
@@ -477,11 +494,19 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
     else setTextSheet(text); // no clipboard access: show it for manual selection
   };
 
-  const reconnect = () => {
+  const reconnect = useCallback(() => {
     setMenu(false);
+    setRetry(undefined);
+    setAutoExhausted(false);
+    userDisconnectedRef.current = false;
+    autoAttemptsRef.current = 0;
     term.current?.write("\r\n\x1b[2m--- reconnecting ---\x1b[0m\r\n");
     sock.current?.connect();
-  };
+  }, []);
+
+  const cancelAutoReconnect = useCallback(() => {
+    setRetry(undefined);
+  }, []);
 
   const closed = state.status === "closed" ? state : undefined;
   const [hideEnded, setHideEnded] = useState(false);
@@ -490,6 +515,46 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
   useEffect(() => {
     if (closed) onEnd.current?.();
   }, [closed]);
+
+  // Reset attempt counter on successful connection; schedule bounded backoff on unexpected drop.
+  useEffect(() => {
+    if (state.status === "connected") {
+      hadConnectedRef.current = true;
+      autoAttemptsRef.current = 0;
+      setRetry(undefined);
+      setAutoExhausted(false);
+      return;
+    }
+    if (state.status !== "closed") return;
+    if (oneShot || !sock.current || userDisconnectedRef.current) return;
+    // Clean shell exit (e.g. user ran `exit`) should stay closed.
+    if (state.wasConnected && state.reason === "Session ended") return;
+    // Only auto-reconnect after an established session dropped unexpectedly.
+    if (!hadConnectedRef.current) return;
+    const idx = autoAttemptsRef.current;
+    if (idx < RECONNECT_DELAYS.length) {
+      setRetry({ seconds: RECONNECT_DELAYS[idx]!, attempt: idx + 1 });
+    } else {
+      setRetry(undefined);
+      setAutoExhausted(true);
+    }
+  }, [state, oneShot]);
+
+  // 1-second countdown driver for scheduled auto-reconnect.
+  useEffect(() => {
+    if (!retry) return;
+    if (retry.seconds <= 0) {
+      setRetry(undefined);
+      autoAttemptsRef.current = retry.attempt;
+      term.current?.write("\r\n\x1b[2m--- reconnecting ---\x1b[0m\r\n");
+      sock.current?.connect();
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setRetry((cur) => (cur ? { ...cur, seconds: cur.seconds - 1 } : undefined));
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [retry]);
   const afterSheet = () => {
     // Give the keyboard back to the terminal on desktop; on phones the user taps.
     if (window.matchMedia(FINE_POINTER_QUERY).matches) term.current?.focus();
@@ -502,6 +567,8 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
         detail={size && connected ? `${detail} · ${size.cols}×${size.rows}` : detail}
         state={state.status === "idle" ? "connecting" : state.status}
         backTo={backTo}
+        allowSwitch={allowSwitch}
+        currentKey={currentKey}
         actions={
           <>
             {hasSelection && (
@@ -603,11 +670,32 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
                   <div className="min-w-0 flex-1">
                     <h2 className="text-15 font-semibold">{closed.wasConnected ? "Disconnected" : "Could not connect"}</h2>
                     <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
+                    {retry && (
+                      <p role="status" className="num mt-1.5 text-13 font-medium text-fg">
+                        Reconnecting in {retry.seconds} s (attempt {retry.attempt} of {RECONNECT_DELAYS.length})
+                      </p>
+                    )}
+                    {!retry && autoExhausted && (
+                      <p className="num mt-1.5 text-13 text-fg-3">
+                        Automatic reconnect stopped after {RECONNECT_DELAYS.length} attempts.
+                      </p>
+                    )}
                   </div>
                 </div>
-                <Button variant="primary" full className="mt-3" icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>
-                  Reconnect
-                </Button>
+                {retry ? (
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <Button variant="secondary" full onClick={cancelAutoReconnect}>
+                      Stop retrying
+                    </Button>
+                    <Button variant="primary" full icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>
+                      Reconnect now
+                    </Button>
+                  </div>
+                ) : (
+                  <Button variant="primary" full className="mt-3" icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>
+                    Reconnect
+                  </Button>
+                )}
               </ConsoleOverlay>
             )}
           </>
@@ -622,7 +710,7 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
           afterSheet();
         }}
         title="Terminal"
-        subtitle={`${title} · ${detail}`}
+        subtitle={<Meta items={[title, detail]} />}
       >
         <div className="flex items-center gap-3 px-gutter py-2">
           <span className="min-w-0 flex-1 text-15">
@@ -639,13 +727,11 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
         <SheetAction
           icon={<Settings2 size={18} />}
           label="Terminal settings"
-          description="Colours, font, cursor, key bar, behaviour"
           onClick={() => openSettings("look")}
         />
         <SheetAction
           icon={<SquareTerminal size={18} />}
           label="Snippets"
-          description="Send a saved command"
           onClick={() => {
             setMenu(false);
             setSnippetsOpen(true);
@@ -690,8 +776,10 @@ export default function TerminalView({ target, title, detail, backTo, vncPath, o
           <SheetAction
             icon={<Unplug size={18} />}
             label="Disconnect"
-            description="Closes this console session; the guest keeps running"
+            description={target.kind === "node" ? "Closes this shell session" : "Closes this console session; the guest keeps running"}
             onClick={() => {
+              userDisconnectedRef.current = true;
+              setRetry(undefined);
               setMenu(false);
               sock.current?.disconnect("You disconnected");
             }}

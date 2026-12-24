@@ -230,6 +230,9 @@ function homeHost(now: number): DemoHost {
     g("qemu", 9000, "debian-13-cloud", false, { template: true, memGiB: 2, tags: "template", description: "Cloud-init template. Clone it to make a new VM.", onboot: false, diskGiB: 8 }),
   ];
   const byId = (id: number) => guests.find((x) => x.vmid === id)!;
+  // An old disk left over from a move.
+  byId(105).config.unused0 = "local-lvm:vm-105-disk-1";
+  byId(100).config.net1 = `virtio=${macFor(100, 1)},bridge=vmbr1`;
   // Serial consoles: the terminal works for these VMs too.
   byId(100).config.serial0 = "socket";
   byId(103).config.serial0 = "socket";
@@ -261,6 +264,7 @@ function homeHost(now: number): DemoHost {
     },
     { storage: "local-lvm", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 794 * GiB, base: 660 * GiB, growth: 2.4 * GiB, growthT0: now, volumes: [] },
     { storage: "backup-nas", nodes: [N], plugintype: "nfs", content: "backup", shared: 1, total: 3.58 * 1024 * GiB, base: 1.1 * 1024 * GiB, growth: 6 * GiB, growthT0: now, volumes: [] },
+    { storage: "sata-data", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 931 * GiB, base: 214 * GiB, growth: 0, growthT0: now, volumes: [] },
   ];
   const nas = storages[2]!;
   const sizes: Record<number, number> = { 100: 1.2 * GiB, 101: 6.4 * GiB, 110: 410 * MiB, 112: 2.1 * GiB, 113: 1.4 * GiB, 114: 220 * MiB, 115: 690 * MiB, 116: 4.8 * GiB, 117: 380 * MiB, 118: 3.3 * GiB };
@@ -309,6 +313,9 @@ function labHost(now: number): DemoHost {
     g("lxc", 213, "pve3", "old-wiki", false, { hastate: "stopped", onboot: false }),
     g("lxc", 214, "pve2", "k3s-agent", true, { memGiB: 4, cores: 4, cpu: 0.12, ip: "10.30.0.71", tags: "k8s" }),
   ];
+  // A VM set up with cloud-init, so its addresses can be edited.
+  const db = guests.find((x) => x.vmid === 202)!;
+  Object.assign(db.config, { ide2: "ceph-vm:vm-202-cloudinit,media=cdrom", ipconfig0: "ip=10.30.0.40/24,gw=10.30.0.1" });
   const nodes = [
     node("pve1", "10.30.0.11", { cpuModel: "AMD EPYC 4344P 8-Core Processor", memTotal: 64 * GiB, bootedAt: now - 1_900_000_000 }, now),
     node("pve2", "10.30.0.12", { cpuModel: "AMD EPYC 4344P 8-Core Processor", memTotal: 64 * GiB, bootedAt: now - 1_900_000_000 }, now),
@@ -402,6 +409,7 @@ export const defaultAlertSettings = (): AlertSettings => ({
   backupDegraded: { enabled: true },
   notifyResolved: false,
   muted: [],
+  quietHours: { enabled: false, start: "22:00", end: "07:00" },
 });
 
 function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" | "host">, names: Record<string, string>, now: number): Alert {
@@ -426,7 +434,7 @@ function seedAlerts(now: number): Alert[] {
   return [
     alert({ id: "home:guestStopped:lxc/120", rule: "guestStopped", severity: "warning", title: "CT 120 immich is stopped", body: "It is set to start at boot but is not running.", url: "/guests/lxc/120?host=home", host: "home", firstSeen: now - 3 * 86_400_000, subjectLabel: "CT 120 immich" }, names, now),
     alert({ id: "home:taskFailed:104", rule: "taskFailed", severity: "warning", title: "Start VM 104 failed", body: "start failed: QEMU exited with code 1", url: "/guests/qemu/104?host=home", host: "home", firstSeen: now - 3600_000, event: true, subjectLabel: "VM 104 windows-11-ltsc" }, names, now),
-    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 83 % full", body: "local-lvm on proxmox: 660 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, names, now),
+    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 83% full", body: "local-lvm on proxmox: 660 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, names, now),
     alert({ id: "lab:rebootRequired:reboot", rule: "rebootRequired", severity: "warning", title: "lab needs a reboot", body: "A new kernel (6.17.4-1-pve) is installed.", url: "/node?host=lab", host: "lab", firstSeen: now - 2 * 86_400_000, subjectLabel: "reboot" }, names, now),
     alert({ id: "lab:temperature:nvme-pci-0400/Composite", rule: "temperature", severity: "warning", title: "nvme Composite is at 79 °C", body: "Above its high mark of 76 °C on pve2.", url: "/node?host=lab", host: "lab", firstSeen: now - 50 * 60_000, ackedAt: now - 40 * 60_000, subjectLabel: "nvme-pci-0400/Composite" }, names, now),
     alert({ id: "offsite:unreachable", rule: "unreachable", severity: "critical", title: "offsite is unreachable", body: "No answer from https://192.168.50.2:8006 for 3 checks.", url: "/?host=offsite", host: "offsite", firstSeen: now - 9 * 3600_000, mutable: false }, names, now),

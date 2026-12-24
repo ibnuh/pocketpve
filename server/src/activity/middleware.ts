@@ -129,6 +129,12 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
       const action = !channel[1] ? "settings.notify" : channel[2] ? "channel.test" : c.req.method === "DELETE" ? "channel.remove" : "channel.update";
       return { kind: "settings", action, ...base, ...who, ...(Object.keys(fields).length ? { fields } : {}) };
     }
+    // Names of the changed fields only: the ping URL is a secret.
+    if (path === "/api/alerts/ping") {
+      const changed = capValue(note?.fields?.changed, 100);
+      return { kind: "settings", action: "settings.ping", ...base, ...who, ...(changed !== undefined ? { fields: { changed } } : {}) };
+    }
+    if (path === "/api/alerts/ping/test") return { kind: "settings", action: "ping.test", ...base, ...who };
     if (path === "/api/alerts/summary/test") return { kind: "settings", action: "summary.test", ...base, ...who };
 
     const alert = /^\/api\/alerts\/([a-z]+)$/.exec(path);
@@ -165,7 +171,13 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
       if (!target) return null;
       return { kind: "power", action: "wol.send", ...base, ...who, host: target.id, hostName: target.name };
     }
+    const test = /^\/api\/backup-tests(?:\/[^/]+\/(cancel|retry|forget))?$/.exec(path);
+    // A started test is recorded by the job itself (with its result and cleanup); only refusals here.
+    if (test && (test[1] || failed))
+      return { kind: "backup", action: `backup-test.${test[1] ?? "start"}`, ...base, ...who, ...at, ...(note?.fields ? { fields: note.fields } : {}) };
     if (path === "/api/host/sensors/install") return { kind: "config", action: "sensors.install", ...base, ...who, ...at };
+    // The route's note wins: it knows the guest's name, and whether apt itself failed.
+    if (/^\/api\/host\/updates\/\d+\/check$/.test(path)) return { kind: "config", action: "guest.apt-update", ...base, ...at, ...who, ...note };
     return null;
   }
 

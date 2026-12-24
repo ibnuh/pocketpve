@@ -3,7 +3,8 @@
  *  datacenter firewall stay read-only. Keys live under ["pve", ...] so runTask's
  *  invalidation refreshes them. No keepPreviousData across guests. */
 import { useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
 import type { Params } from "./api.ts";
 import { BLOCK_SET, blockRuleBody, findBlockRule, findBlockSetRule, sameCidr } from "./firewall-edit.ts";
@@ -15,6 +16,8 @@ import { runTask } from "./tasks.ts";
 
 /** Where a firewall lives: a guest, the node or the datacenter. */
 export type FirewallScope = { kind: "guest"; g: GuestRef } | { kind: "node"; node: string } | { kind: "cluster" };
+
+const CLUSTER: FirewallScope = { kind: "cluster" };
 
 const scopeKey = (s: FirewallScope): readonly unknown[] =>
   s.kind === "guest" ? [...guestKeys.all(s.g), "firewall"] : s.kind === "node" ? ["pve", "nodes", s.node, "firewall"] : ["pve", "cluster", "firewall"];
@@ -28,11 +31,23 @@ const scopePath = (s: FirewallScope, ...rest: (string | number)[]): string =>
 
 const POLL = 30_000;
 
+const firewallQuery = <T>(s: FirewallScope, part: (string | number)[]) => ({
+  queryKey: [...scopeKey(s), ...part],
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<T>(scopePath(s, ...part), undefined, signal),
+});
+
+/** What the Firewall tab of a guest or a node asks for first (lib/ahead.ts). */
+export const firewallReads = (s: FirewallScope): Reads => [
+  firewallQuery(s, ["options"]),
+  firewallQuery(s, ["rules"]),
+  ...(s.kind === "guest" ? [firewallQuery(s, ["aliases"]), firewallQuery(s, ["ipset"])] : []),
+  firewallQuery(CLUSTER, ["options"]),
+  firewallQuery(CLUSTER, ["groups"]),
+];
+
 function useFirewallGet<T>(scope: FirewallScope | undefined, part: (string | number)[], enabled = true): UseQueryResult<T> {
-  const s: FirewallScope = scope ?? { kind: "cluster" };
   return useQuery({
-    queryKey: [...scopeKey(s), ...part],
-    queryFn: ({ signal }) => pve.get<T>(scopePath(s, ...part), undefined, signal),
+    ...firewallQuery<T>(scope ?? CLUSTER, part),
     enabled: !!scope && enabled,
     staleTime: 10_000,
     refetchInterval: POLL,
@@ -46,7 +61,6 @@ export const useFirewallIpsets = (scope: FirewallScope | undefined) => useFirewa
 export const useIpsetEntries = (scope: FirewallScope | undefined, name: string, enabled: boolean) =>
   useFirewallGet<FirewallIpsetEntry[]>(scope, ["ipset", name], enabled);
 
-const CLUSTER: FirewallScope = { kind: "cluster" };
 export const useSecurityGroups = () => useFirewallGet<SecurityGroup[]>(CLUSTER, ["groups"]);
 export const useSecurityGroupRules = (group: string, enabled: boolean) => useFirewallGet<FirewallRule[]>(CLUSTER, ["groups", group], enabled);
 export const useClusterFirewallOptions = () => useFirewallOptions(CLUSTER);

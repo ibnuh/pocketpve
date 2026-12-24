@@ -381,7 +381,7 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   }
 
   // Boot and options
-  const startup = take("startup");
+  take("startup"); // next to "Start at boot"
   const agent = take("agent");
   const os = take("ostype");
   const bios = take("bios");
@@ -390,7 +390,6 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   const unpriv = take("unprivileged");
   push(type === "qemu" ? "Boot and options" : "Options", [
     type === "qemu" && row("Boot order", has(left.get("boot")) ? describeBoot(left.get("boot")) : undefined, { mono: true }),
-    row("Startup order", has(startup) ? describeStartup(startup) : undefined),
     row("OS type", has(os) ? (type === "qemu" ? (OS_TYPES[str(os)] ?? str(os)) : str(os)) : undefined),
     type === "lxc" && row("Architecture", take("arch")),
     type === "lxc" && { label: "Unprivileged", value: yesNo(unpriv ?? 0) },
@@ -670,6 +669,18 @@ export function normaliseInterfaces(raw: unknown): GuestInterface[] {
     out.push(iface);
   }
   return out;
+}
+
+/** The address people mean: a routable one, IPv4 first, and not a bridge the guest made for
+ *  its own containers or tunnels unless nothing else has one. */
+export function mainAddress(list: readonly GuestInterface[]): string | undefined {
+  const own = list.filter((i) => !/^(docker|veth|br-|virbr|cni|flannel|cali|tailscale|wg|tun)/.test(i.name));
+  for (const ifaces of [own, list]) {
+    const found = ifaces.flatMap((i) => i.addresses).filter((a) => !a.minor);
+    const best = found.find((a) => a.family === 4) ?? found[0];
+    if (best) return best.address;
+  }
+  return undefined;
 }
 
 // --- misc -----------------------------------------------------------------------------

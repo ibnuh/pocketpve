@@ -4,7 +4,7 @@ import { FONTS } from "../console/term-fonts.ts";
 import { useTermPrefs } from "../console/term-prefs.ts";
 import { SCHEMES } from "../console/term-schemes.ts";
 import { TerminalSettingsSheet } from "../console/TerminalSettingsSheet.tsx";
-import { Card, ListRow, Section } from "../ui/index.ts";
+import { Card, ListRow, Meta, Section } from "../ui/index.ts";
 
 /** Settings entry for the terminal preferences (the same sheet the terminal's menu opens). */
 export function TerminalSettings() {
@@ -22,7 +22,7 @@ export function TerminalSettings() {
             </span>
           }
           title="Terminal settings"
-          subtitle={`${scheme} · ${font} ${prefs.fontSize} px · ${prefs.snippets.length} snippet${prefs.snippets.length === 1 ? "" : "s"}`}
+          subtitle={<Meta items={[scheme, `${font} ${prefs.fontSize} px`, `${prefs.snippets.length} snippet${prefs.snippets.length === 1 ? "" : "s"}`]} />}
           chevron
           onClick={() => setOpen(true)}
         />

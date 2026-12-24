@@ -6,7 +6,7 @@ import { useLocalNode } from "../../lib/cluster-queries.ts";
 import { formatBytesPair, formatPercent, formatUptime, ratio } from "../../lib/format.ts";
 import { useClusterStatus } from "../../lib/node-queries.ts";
 import { useResources } from "../../lib/queries.ts";
-import { Card, Meter, Section, StatusBadge, StatusDot } from "../ui/index.ts";
+import { Card, Gap, Meter, Section, StatusBadge, StatusDot } from "../ui/index.ts";
 
 /**
  * Home in a cluster: one row per node with CPU, memory and guests, from the shared resources
@@ -51,7 +51,7 @@ function Nodes({ nodes }: { nodes: NodeSummary[] }) {
                 <span className="num shrink-0 text-xs text-fg-2">
                   {n.online ? (
                     <>
-                      {n.guests.running}/{n.guests.total} guests · up {formatUptime(n.uptime, true)}
+                      {n.guests.running}/{n.guests.total} guests<Gap />up {formatUptime(n.uptime, true)}
                     </>
                   ) : (
                     "offline"

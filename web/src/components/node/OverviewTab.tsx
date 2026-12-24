@@ -1,5 +1,6 @@
 import { ArchiveX, CalendarClock, Download, Power, RotateCw, ShieldAlert, SquareTerminal, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { app, errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
@@ -35,14 +36,17 @@ import { SectionButton } from "../guest/shared.tsx";
 import {
   Button,
   Card,
-  Markdown,
   ConfirmSheet,
   ErrorState,
   KeyValue,
   ListRow,
+  Markdown,
+  Meta,
   MeterRow,
   Section,
   Skeleton,
+  SkeletonKeyValue,
+  SkeletonMeters,
   SkeletonRows,
   StatusBadge,
 } from "../ui/index.ts";
@@ -66,11 +70,13 @@ function Live({ node }: { node: string }) {
           {status.isError ? (
             <ErrorState error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
           ) : (
-            <div className="space-y-5 p-4">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
+            <>
+              <SkeletonMeters count={4} />
+              {/* The load average. */}
+              <div className="flex h-[62px] items-center justify-center border-t border-line">
+                <Skeleton className="h-4 w-40" />
+              </div>
+            </>
           )}
         </Card>
       </Section>
@@ -139,16 +145,17 @@ function Live({ node }: { node: string }) {
             detailRight={`${formatBytes(s.rootfs?.avail ?? s.rootfs?.free)} free`}
           />
         </div>
-        <div className="grid grid-cols-[3fr_2fr] divide-x divide-line">
-          <Mini label="Load average 1 · 5 · 15 min" value={`${loadText(0)} · ${loadText(1)} · ${loadText(2)}`} level={loadHigh ? "warn" : "normal"} />
-          <Mini label="KSM shared" value={formatBytes(s.ksm?.shared)} />
+        <div className={cx("grid divide-x divide-line", s.ksm?.shared ? "grid-cols-[3fr_2fr]" : "grid-cols-1")}>
+          <Mini label="Load average 1 · 5 · 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} level={loadHigh ? "warn" : "normal"} />
+          {/* Nothing shared (the usual case): not worth a cell. */}
+          {!!s.ksm?.shared && <Mini label="KSM shared" value={formatBytes(s.ksm.shared)} />}
         </div>
       </Card>
     </Section>
   );
 }
 
-function Mini({ label, value, level = "normal" }: { label: string; value: string; level?: UsageLevel }) {
+function Mini({ label, value, level = "normal" }: { label: string; value: ReactNode; level?: UsageLevel }) {
   return (
     <div className="min-w-0 px-2 py-3 text-center">
       <div className={cx("num truncate text-15 font-semibold", level === "crit" ? "text-err" : level === "warn" ? "text-warn" : "")}>
@@ -363,16 +370,17 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
   // The reboot check runs on the node behind SSH_TARGET (or PVE_URL): it says nothing about others.
   const rebootQ = useRebootRequired().data;
   const reboot = isLocal ? rebootQ : undefined;
+  const hasExpiredCert = expiring.some(({ days }) => days !== undefined && days < 0);
   if (guests.length === 0 && expiring.length === 0 && !reboot?.required) return null;
   return (
     <Section title="Needs attention">
       {reboot?.required && (
-        <Card className="mb-3">
+        <Card tone="warn" className="mb-3">
           <RebootBanner status={reboot} />
         </Card>
       )}
       {guests.length > 0 && (
-        <Card pad="none" className="mb-3">
+        <Card pad="none" tone="warn" className="mb-3">
           <div className="flex items-start gap-3 bg-warn-soft px-gutter py-3 text-warn">
             <ArchiveX size={18} className="mt-0.5 shrink-0" aria-hidden />
             <div className="min-w-0">
@@ -401,7 +409,7 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
         </Card>
       )}
       {expiring.length > 0 && (
-        <Card pad="none">
+        <Card pad="none" tone={hasExpiredCert ? "err" : "warn"}>
           {expiring.map(({ c, days }) => (
             <ListRow
               key={c.filename ?? c.fingerprint}
@@ -409,7 +417,7 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
               chevron
               leading={<ShieldAlert size={18} className={days !== undefined && days < 0 ? "text-err" : "text-warn"} aria-hidden />}
               title={days !== undefined && days < 0 ? "Certificate has expired" : `Certificate expires in ${days} days`}
-              subtitle={`${c.filename ?? "certificate"} · ${certCommonName(c.subject) ?? ""}`}
+              subtitle={<Meta items={[c.filename ?? "certificate", certCommonName(c.subject) ?? ""]} />}
             />
           ))}
         </Card>
@@ -430,7 +438,7 @@ function System({ node }: { node: string }) {
     <Section title="System">
       <Card pad="none">
         {!s ? (
-          <SkeletonRows count={5} />
+          <SkeletonKeyValue count={7} />
         ) : (
           <KeyValue
             items={[
@@ -464,7 +472,7 @@ function BackupJobs() {
   const list = jobs.data;
   return (
     <Section title="Backup jobs" to="/backups?tab=jobs" toLabel="Manage">
-      <Card pad="none">
+      <Card pad="none" tone={list && list.length === 0 ? "warn" : "default"}>
         {!list ? (
           jobs.isError ? (
             <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} retrying={jobs.isFetching} />
@@ -493,9 +501,9 @@ function BackupJobs() {
                   <dt className="text-fg-2">Next run</dt>
                   <dd className="text-right">{on ? formatDateTime(j["next-run"]) : "never (disabled)"}</dd>
                   <dt className="text-fg-2">Storage</dt>
-                  <dd className="min-w-0 truncate text-right">
+                  <dd className="min-w-0 break-words text-right">
                     {j.storage ? (
-                      <Link to={`/storage/${encodeURIComponent(j.storage)}`} className="font-medium text-accent">
+                      <Link to={`/storage/${encodeURIComponent(j.storage)}`} className="tap-area font-medium text-accent">
                         {j.storage}
                       </Link>
                     ) : (

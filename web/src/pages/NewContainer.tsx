@@ -4,15 +4,20 @@ import { Link, useSearchParams } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
+  CreateBar,
   DiskFields,
+  FormJumpStrip,
   FormSection,
+  HostHeadroom,
   MemoryStepper,
+  PresetStrip,
   ReviewSheet,
   VmidField,
   scrollToFirstError,
   useNewVmid,
   useNodeLimits,
 } from "../components/guest/CreateParts.tsx";
+import type { CreatePreset, JumpSection } from "../components/guest/CreateParts.tsx";
 import {
   DEFAULT_NET,
   bridgesOf,
@@ -25,18 +30,38 @@ import {
   roomiestStorage,
   sshKeyLines,
   storagesFor,
+  templateOptions,
   volumeFile,
 } from "../components/guest/create.ts";
 import type { Ip4Mode, Ip6Mode, NetForm } from "../components/guest/create.ts";
 import { formatMiB } from "../components/guest/resources.ts";
 import { Notice } from "../components/guest/shared.tsx";
 import { pve, pvePath } from "../lib/api.ts";
-import { useContentOnStorages } from "../lib/download-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { formatBytes } from "../lib/format.ts";
-import { useNetwork } from "../lib/node-queries.ts";
-import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
-import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
-import { Button, EmptyState, IconButton, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
+import { networkQuery, useNetwork } from "../lib/node-queries.ts";
+import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
+import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { Button, EmptyState, ErrorState, IconButton, Meta, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
+
+interface CtPreset extends CreatePreset {
+  cores: number;
+  memory: number;
+  swap: number;
+  diskGiB: number;
+}
+
+const CT_PRESETS: readonly CtPreset[] = [
+  { id: "micro", title: "Micro", spec: ["1 core", "512 MiB", "8 GiB"], note: "512 MiB swap", cores: 1, memory: 512, swap: 512, diskGiB: 8 },
+  { id: "service", title: "Service", spec: ["2 cores", "2 GiB", "16 GiB"], note: "512 MiB swap", cores: 2, memory: 2048, swap: 512, diskGiB: 16 },
+  { id: "app-heavy", title: "App / Heavy", spec: ["4 cores", "4 GiB", "32 GiB"], note: "1 GiB swap", cores: 4, memory: 4096, swap: 1024, diskGiB: 32 },
+];
+
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), networkQuery(node), ...libraryReads(node, "vztmpl")] : [];
+};
 
 /**
  * New container: one scrolling form in sections (template, identity, access, resources,
@@ -122,15 +147,84 @@ export default function NewContainer() {
   const keys = sshKeyLines(sshKeys).length;
   const picked = diskStores.find((s) => s.storage === storage);
 
+  const clampCores = (c: number) => Math.max(1, Math.min(c, limits.cpus));
+  const clampMem = (m: number) => Math.max(64, Math.min(m, limits.memMiB));
+  const clampSwap = (s: number) => Math.max(0, Math.min(s, Math.min(limits.memMiB, 65536)));
+  const activePreset = CT_PRESETS.find(
+    (p) =>
+      cores === clampCores(p.cores) &&
+      memory === clampMem(p.memory) &&
+      swap === clampSwap(p.swap) &&
+      diskGiB === p.diskGiB,
+  )?.id;
+  const applyPreset = (id: string) => {
+    const p = CT_PRESETS.find((x) => x.id === id);
+    if (!p) return;
+    setCores(clampCores(p.cores));
+    setMemory(clampMem(p.memory));
+    setSwap(clampSwap(p.swap));
+    setDiskGiB(p.diskGiB);
+  };
+
+  const hasNetErr = Boolean(errors.bridge || errors.address4 || errors.gateway4 || errors.address6 || errors.gateway6);
+  const netTouched = Boolean(netForm.address4 || netForm.gateway4 || netForm.address6 || netForm.gateway6);
+  const hasCredErr = Boolean(errors.password || errors.confirm || errors.keys);
+  const credTouched = Boolean(password || confirm || sshKeys);
+
+  const jumpSections: JumpSection[] = useMemo(
+    () => [
+      {
+        id: "ct-template",
+        label: "Template",
+        status: errors.template ? (attempted ? "error" : "incomplete") : "ok",
+      },
+      {
+        id: "ct-identity",
+        label: "Identity",
+        status: errors.vmid || errors.hostname ? (attempted || hostname ? "error" : "incomplete") : "ok",
+      },
+      {
+        id: "ct-access",
+        label: "Access",
+        status: hasCredErr ? (attempted || credTouched ? "error" : "incomplete") : "ok",
+      },
+      { id: "ct-resources", label: "Resources", status: "ok" },
+      {
+        id: "ct-disk",
+        label: "Disk",
+        status: errors.storage || errors.disk ? (attempted ? "error" : "incomplete") : "ok",
+      },
+      {
+        id: "ct-network",
+        label: "Network",
+        status: hasNetErr ? (attempted || netTouched ? "error" : "incomplete") : "ok",
+      },
+      { id: "ct-finish", label: "Finish", status: "ok" },
+    ],
+    [errors.template, errors.vmid, errors.hostname, errors.storage, errors.disk, hasCredErr, credTouched, hasNetErr, netTouched, attempted, hostname],
+  );
+
+  // Without the storages there is nothing to pick a disk or a template from.
+  if (!storagesQ.data && storagesQ.isError) {
+    return (
+      <Page back="/guests" title="New container">
+        <ErrorState error={storagesQ.error} onRetry={() => void storagesQ.refetch()} retrying={storagesQ.isFetching} />
+      </Page>
+    );
+  }
+
   return (
-    <Page back="/guests" title="New container" subtitle={node ? `on ${node}` : undefined}>
+    <Page back="/guests" title="New container" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
       {block && (
         <Notice tone="blocked" className="mb-4">
           {block}
         </Notice>
       )}
 
-      <FormSection title="Template">
+      <PresetStrip presets={CT_PRESETS} activeId={activePreset} onSelect={applyPreset} />
+      <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} />
+
+      <FormSection id="ct-template" title="Template">
         {templatesLoading ? (
           <Skeleton className="h-12 w-full" />
         ) : templates.length === 0 ? (
@@ -145,12 +239,12 @@ export default function NewContainer() {
             label="Template"
             value={ostemplate}
             onChange={setOstemplate}
-            options={templates.map((t) => ({ value: t, label: volumeFile(t) }))}
+            options={templateOptions(templates)}
             error={show("template", false)}
             hint={
               <>
-                On {ostemplate.split(":")[0]}.{" "}
-                <Link to="/storage/library/templates" className="font-medium text-accent">
+                <span className="font-mono [overflow-wrap:anywhere]">{volumeFile(ostemplate)}</span> on {ostemplate.split(":")[0]}.{" "}
+                <Link to="/storage/library/templates" className="tap-area font-medium text-accent">
                   More templates
                 </Link>
               </>
@@ -159,7 +253,7 @@ export default function NewContainer() {
         )}
       </FormSection>
 
-      <FormSection title="Identity">
+      <FormSection id="ct-identity" title="Identity">
         <VmidField v={vmid} show={attempted} />
         <TextField
           label="Hostname"
@@ -173,7 +267,7 @@ export default function NewContainer() {
         />
       </FormSection>
 
-      <FormSection title="Access">
+      <FormSection id="ct-access" title="Access">
         <TextField
           label="Root password"
           type={showPw ? "text" : "password"}
@@ -218,13 +312,13 @@ export default function NewContainer() {
         <Switch label="Nesting" description="Lets systemd and Docker run properly inside. PVE turns it on for new containers." checked={nesting} onChange={setNesting} />
       </FormSection>
 
-      <FormSection title="Resources">
+      <FormSection id="ct-resources" title="Resources">
         <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
         <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
         <MemoryStepper label="Swap" value={swap} onChange={setSwap} min={0} max={Math.min(limits.memMiB, 65536)} />
       </FormSection>
 
-      <FormSection title="Root disk">
+      <FormSection id="ct-disk" title="Root disk">
         <DiskFields
           storages={diskStores}
           storage={storage}
@@ -232,11 +326,11 @@ export default function NewContainer() {
           sizeGiB={diskGiB}
           onSize={setDiskGiB}
           storageError={attempted ? errors.storage : undefined}
-          emptyHint={`No storage on ${node ?? "this node"} holds container volumes.`}
+          emptyHint={storagesQ.data ? `No storage on ${node ?? "this node"} holds container volumes.` : "Reading the storages…"}
         />
       </FormSection>
 
-      <FormSection title="Network">
+      <FormSection id="ct-network" title="Network">
         <Select
           label="Bridge"
           value={netForm.bridge}
@@ -285,22 +379,19 @@ export default function NewContainer() {
             <TextField label="IPv6 gateway (optional)" value={netForm.gateway6} onChange={(v) => setN({ gateway6: v })} placeholder="2001:db8::1" mono error={show("gateway6", netForm.gateway6 !== "")} autoCapitalize="off" />
           </>
         )}
-        <Switch label="Firewall" description="Apply the container's Proxmox firewall rules to this interface." checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />
+        <Switch label="Firewall" checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />
       </FormSection>
 
-      <FormSection title="Finish">
-        <Switch label="Start after creating" description="Boot the container as soon as it is created." checked={start} onChange={setStart} />
+      <FormSection id="ct-finish" title="Finish">
+        <Switch label="Start after creating" checked={start} onChange={setStart} />
       </FormSection>
 
-      <Button variant="primary" size="lg" full disabled={!!block} onClick={openReview}>
-        Review
-      </Button>
-      {attempted && invalid && (
-        <p role="alert" className="mt-2 text-center text-13 text-err">
-          Fix the marked fields first.
-        </p>
-      )}
-      <div className="h-6" aria-hidden />
+      <CreateBar
+        summary={<Meta items={[`${cores} ${cores === 1 ? "core" : "cores"}`, formatMiB(memory), `${diskGiB} GiB`]} />}
+        invalid={attempted && invalid}
+        disabled={!!block}
+        onReview={openReview}
+      />
       <DockSpacer />
 
       <ReviewSheet

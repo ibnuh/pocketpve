@@ -3,6 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { Config } from "./config.ts";
+import { CT_UPGRADE_LABEL } from "./ct-updates.ts";
 import type { Host, Hosts } from "./hosts.ts";
 import { NODE_NAME, clientIp, forwardedHost, hostAllowed, isHttps, parseVmid } from "./http.ts";
 import { whoFromHeaders } from "./activity/device.ts";
@@ -10,6 +11,7 @@ import type { Activity } from "./activity/log.ts";
 import type { ActivityGuest } from "./activity/types.ts";
 import { PveError } from "./pve.ts";
 import { COOKIE_NAME, readCookie, verifySession, type Session } from "./session.ts";
+import { sshShellCommand } from "./shell.ts";
 import type { AppLock } from "./auth/applock.ts";
 
 const KEEPALIVE_MS = 30_000;
@@ -27,7 +29,7 @@ const HEARTBEAT_MS = 30_000;
 /** Heartbeats a socket paused for backpressure may miss before it is dropped anyway. */
 const MAX_PAUSED_BEATS = 4;
 
-export type TermKind = "node" | "upgrade" | "lxc" | "qemu";
+export type TermKind = "node" | "upgrade" | "ct-upgrade" | "lxc" | "qemu";
 export interface TermTarget {
   kind: TermKind;
   node: string;
@@ -37,7 +39,7 @@ export interface TermTarget {
 export function parseTermTarget(params: URLSearchParams): TermTarget | null {
   const kind = params.get("kind");
   const node = params.get("node") ?? "";
-  if ((kind !== "node" && kind !== "upgrade" && kind !== "lxc" && kind !== "qemu") || !NODE_NAME.test(node)) return null;
+  if ((kind !== "node" && kind !== "upgrade" && kind !== "ct-upgrade" && kind !== "lxc" && kind !== "qemu") || !NODE_NAME.test(node)) return null;
   if (kind === "node" || kind === "upgrade") return params.has("vmid") ? null : { kind, node, vmid: null };
   const vmid = parseVmid(params.get("vmid"));
   return vmid === null ? null : { kind, node, vmid };
@@ -106,7 +108,8 @@ export interface ConsoleLimits {
  * its URL points at (the machine its SSH target reaches); every other terminal goes through PVE
  * termproxy. A host's `upgrades` serve `kind=upgrade` (apt-get dist-upgrade over SSH) for that
  * node only: PVE's own termproxy `cmd=upgrade` gives an API token nothing but a login prompt, so
- * there is no fallback. The websocket names its host in the `host` query parameter.
+ * there is no fallback. A host's `ctUpgrades` serve `kind=ct-upgrade` (the same inside a container,
+ * over `pct exec`), also without one. The websocket names its host in the `host` query parameter.
  */
 export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimits = {}, activity: Activity | null = null, lock: AppLock | null = null) {
   const { maxConsoles = MAX_CONSOLES, maxPendingVnc = MAX_PENDING_VNC, heartbeatMs = HEARTBEAT_MS } = limits;
@@ -191,6 +194,13 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
    * that is looked up (the first resize) are held; `replay` hands them to whoever attached since.
    */
   async function localNodeHolding(browser: WebSocket, { pve }: Host): Promise<{ local: string | null; replay: () => void }> {
+    const early = holding(browser);
+    const local = await pve.localNode();
+    early.stop();
+    return { local, replay: early.replay };
+  }
+
+  function holding(browser: WebSocket): { stop: () => void; replay: () => void } {
     const early: [RawData, boolean][] = [];
     let earlyBytes = 0;
     const hold = (data: RawData, isBinary: boolean) => {
@@ -198,14 +208,13 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       if (earlyBytes <= MAX_QUEUED_BYTES) early.push([data, isBinary]);
     };
     browser.on("message", hold);
-    const local = await pve.localNode();
-    browser.off("message", hold);
-    return { local, replay: () => early.forEach(([data, isBinary]) => browser.emit("message", data, isBinary)) };
+    return { stop: () => void browser.off("message", hold), replay: () => early.forEach(([data, isBinary]) => browser.emit("message", data, isBinary)) };
   }
 
   async function openTerm(browser: WebSocket, host: Host, target: TermTarget): Promise<void> {
     const { shells } = host;
     if (target.kind === "upgrade") return openUpgrade(browser, host, target.node);
+    if (target.kind === "ct-upgrade") throw new Error("ct-upgrade terminals are opened by openCtUpgrade");
     if (target.kind !== "node" || !shells) return bridgeTerm(browser, host, target);
     const { local, replay } = await localNodeHolding(browser, host);
     if (local === null || local === target.node) shells.attach(browser, `shell nodes/${target.node}`);
@@ -225,6 +234,35 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     if (local !== null && local !== node) return refuse(`Only ${local}, the node behind SSH_TARGET, can be upgraded from here.`);
     upgrades.attach(browser, `upgrade nodes/${node}`);
     replay();
+  }
+
+  /**
+   * apt-get dist-upgrade inside a container. The guards come first, then the container is
+   * looked up in the host's own answer: the command is built from that row's id.
+   */
+  async function openCtUpgrade(browser: WebSocket, host: Host, node: string, vmid: number, opened: (name: string) => void): Promise<void> {
+    const refuse = (message: string) => {
+      if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify({ type: "error", message }));
+      stop(browser);
+    };
+    const { ctUpgrades, ctUpdates } = host;
+    if (!ctUpgrades) return refuse("Updating from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine).");
+    if (host.config.protectedVmids.includes(vmid)) return refuse(`CT ${vmid} is protected (PROTECTED_VMIDS): PocketPVE only reads it.`);
+    const early = holding(browser);
+    const ct = await ctUpdates.find(vmid).catch(() => null);
+    early.stop();
+    const args = ct && ct.node === node ? ctUpdates.upgradeArgs(ct.vmid) : null;
+    if (!ct || !args) return refuse(`CT ${vmid} is not a running container on the node behind SSH_TARGET.`);
+    if (browser.readyState !== WebSocket.OPEN) return;
+    opened(ct.name);
+    const invalidate = () => ctUpdates.invalidate(ct.vmid);
+    ctUpgrades.attach(browser, `upgrade lxc/${ct.vmid}`, {
+      command: sshShellCommand(host.config.sshTarget!, host.config.sshPort, args.join(" ")),
+      reportExit: `${CT_UPGRADE_LABEL} in CT ${ct.vmid}`,
+      onEnd: invalidate,
+    });
+    invalidate();
+    early.replay();
   }
 
   async function bridgeTerm(browser: WebSocket, { pve }: Host, target: TermTarget): Promise<void> {
@@ -453,8 +491,12 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       if (!target || !host) return refuse(400, "Bad Request");
       return wss.handleUpgrade(req, socket, head, (ws) => {
         accept(ws, session);
-        logSession(ws, req, host, target.kind, target.node, target.vmid !== null && (target.kind === "lxc" || target.kind === "qemu") ? { type: target.kind, vmid: target.vmid } : null);
-        void openTerm(ws, host, target).catch((e) => {
+        const guest: ActivityGuest | null = target.vmid === null ? null : { type: target.kind === "qemu" ? "qemu" : "lxc", vmid: target.vmid };
+        const log = (name?: string) => logSession(ws, req, host, target.kind, target.node, guest && name ? { ...guest, name } : guest);
+        // A container upgrade is recorded once the container is known, with its name.
+        if (target.kind !== "ct-upgrade") log();
+        const opening = target.kind === "ct-upgrade" ? openCtUpgrade(ws, host, target.node, target.vmid!, log) : openTerm(ws, host, target);
+        void opening.catch((e) => {
           console.warn(`console term failed: ${errorMessage(e)}`);
           ws.terminate();
         });
@@ -482,6 +524,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     for (const host of hosts.list) {
       host.shells?.closeAll();
       host.upgrades?.closeAll();
+      host.ctUpgrades?.closeAll();
     }
   }
 

@@ -15,7 +15,7 @@ import {
 } from "../lib/auth.ts";
 import { qk, queryClient, useMe } from "../lib/queries.ts";
 import { toast } from "../lib/toast.ts";
-import { Button, IconButton, TextField } from "../components/ui/index.ts";
+import { Button, Card, IconButton, TextField } from "../components/ui/index.ts";
 
 function loginError(e: unknown, step: "password" | "code"): string {
   if (e instanceof ApiError) {
@@ -146,141 +146,152 @@ export default function Login() {
   };
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-[400px] flex-col justify-center px-6 pb-[max(var(--sab),24px)] pt-[max(var(--sat),24px)]">
-      <div className="mb-8 flex flex-col items-center text-center">
-        <img src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width={72} height={72} className="mb-4 rounded-[18px] border border-line" />
+    <main className="mx-auto flex min-h-dvh w-full max-w-[420px] flex-col justify-center px-4 pb-[max(var(--sab),24px)] pt-[max(var(--sat),24px)] sm:px-6">
+      <div className="mb-6 flex flex-col items-center text-center">
+        <div className="mb-4 flex items-center justify-center">
+          <img
+            src={`${import.meta.env.BASE_URL}icons/icon.svg`}
+            alt=""
+            width={72}
+            height={72}
+            className="rounded-[18px] border border-line-strong shadow-card"
+          />
+        </div>
         <h1 className="text-2xl font-semibold tracking-[-0.02em]">PocketPVE</h1>
         <p className="mt-1 text-sm text-fg-2">Sign in to manage your Proxmox host</p>
+      </div>
+
+      <Card elevated pad="lg">
         {import.meta.env.VITE_DEMO && (
-          <p className="mt-3 rounded-control bg-accent-soft px-3 py-2 text-13 text-fg-2">
+          <p className="mb-4 rounded-control border border-accent/25 bg-accent-soft px-3 py-2 text-center text-13 text-fg-2">
             Demo: any password signs you back in. Passkeys and single sign-on are not available here.
           </p>
         )}
-      </div>
 
-      {canPassword && (
-        <form onSubmit={(e) => void submit(e)} className="space-y-4" noValidate>
-          {/* Lets password managers file the credential under a stable account name. */}
-          <input
-            type="text"
-            name="username"
-            autoComplete="username"
-            value="pocketpve"
-            readOnly
-            hidden
-            aria-hidden
-            tabIndex={-1}
-          />
-          {step === "password" ? (
-            <TextField
-              label="Password"
-              id="password"
-              name="password"
-              type={show ? "text" : "password"}
-              // "webauthn" lets the browser offer passkeys in this field's suggestions.
-              autoComplete={canPasskey ? "current-password webauthn" : "current-password"}
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="go"
-              required
-              autoFocus
-              value={password}
-              onChange={(v) => {
-                setPassword(v);
-                if (error && !error.locked) setError(undefined);
-              }}
-              error={error?.text}
-              trailing={
-                <IconButton
-                  label={show ? "Hide password" : "Show password"}
-                  aria-pressed={show}
-                  icon={show ? <EyeOff size={20} /> : <Eye size={20} />}
-                  onClick={() => setShow((s) => !s)}
-                />
-              }
+        {canPassword && (
+          <form onSubmit={(e) => void submit(e)} className="space-y-4" noValidate>
+            {/* Lets password managers file the credential under a stable account name. */}
+            <input
+              type="text"
+              name="username"
+              autoComplete="username"
+              value="pocketpve"
+              readOnly
+              hidden
+              aria-hidden
+              tabIndex={-1}
             />
-          ) : (
-            <TextField
-              label="Authentication code"
-              id="code"
-              name="code"
-              autoComplete="one-time-code"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="go"
-              required
-              autoFocus
-              mono
-              value={code}
-              onChange={(v) => {
-                setCode(v);
-                if (error && !error.locked) setError(undefined);
-              }}
-              hint="The 6-digit code from your authenticator app, or one of your recovery codes."
-              error={error?.text}
-            />
-          )}
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            full
-            loading={busy}
-            disabled={step === "password" ? !password : !code.trim()}
-            icon={<LockKeyhole size={18} aria-hidden />}
-          >
-            {step === "password" ? "Sign in" : "Verify"}
-          </Button>
-          {step === "code" && (
-            <Button variant="ghost" full onClick={back} icon={<ArrowLeft size={18} aria-hidden />}>
-              Back
-            </Button>
-          )}
-        </form>
-      )}
-
-      {step === "password" && (canPasskey || oidc) && (
-        <>
-          {canPassword && (
-            <div className="my-5 flex items-center gap-3 text-xs text-fg-3" aria-hidden>
-              <span className="h-px flex-1 bg-line" />
-              or
-              <span className="h-px flex-1 bg-line" />
-            </div>
-          )}
-          <div className="space-y-3">
-            {oidc && (
-              <Button
-                variant={canPassword ? "secondary" : "primary"}
-                size="lg"
-                full
-                loading={oidcBusy}
-                onClick={() => {
-                  setOidcBusy(true);
-                  startOidc();
+            {step === "password" ? (
+              <TextField
+                label="Password"
+                id="password"
+                name="password"
+                type={show ? "text" : "password"}
+                // "webauthn" lets the browser offer passkeys in this field's suggestions.
+                autoComplete={canPasskey ? "current-password webauthn" : "current-password"}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                required
+                autoFocus
+                value={password}
+                onChange={(v) => {
+                  setPassword(v);
+                  if (error && !error.locked) setError(undefined);
                 }}
-                icon={<LogIn size={18} aria-hidden />}
-              >
-                Sign in with {oidc.name}
+                error={error?.text}
+                trailing={
+                  <IconButton
+                    label={show ? "Hide password" : "Show password"}
+                    aria-pressed={show}
+                    icon={show ? <EyeOff size={20} /> : <Eye size={20} />}
+                    onClick={() => setShow((s) => !s)}
+                  />
+                }
+              />
+            ) : (
+              <TextField
+                label="Authentication code"
+                id="code"
+                name="code"
+                autoComplete="one-time-code"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                required
+                autoFocus
+                mono
+                value={code}
+                onChange={(v) => {
+                  setCode(v);
+                  if (error && !error.locked) setError(undefined);
+                }}
+                hint="The 6-digit code from your authenticator app, or one of your recovery codes."
+                error={error?.text}
+              />
+            )}
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              full
+              loading={busy}
+              disabled={step === "password" ? !password : !code.trim()}
+              icon={<LockKeyhole size={18} aria-hidden />}
+            >
+              {step === "password" ? "Sign in" : "Verify"}
+            </Button>
+            {step === "code" && (
+              <Button variant="ghost" full onClick={back} icon={<ArrowLeft size={18} aria-hidden />}>
+                Back
               </Button>
             )}
-            {canPasskey && (
-              <Button size="lg" full loading={passkeyBusy} onClick={() => void passkey()} icon={<KeyRound size={18} aria-hidden />}>
-                Sign in with a passkey
-              </Button>
-            )}
-          </div>
-          {!canPassword && error && (
-            <p role="alert" tabIndex={-1} className="mt-3 select-text text-center text-sm text-err">
-              {error.text}
-            </p>
-          )}
-        </>
-      )}
+          </form>
+        )}
 
-      <p className="mt-8 text-center text-xs leading-relaxed text-fg-3">
+        {step === "password" && (canPasskey || oidc) && (
+          <>
+            {canPassword && (
+              <div className="my-5 flex items-center gap-3 text-xs text-fg-3" aria-hidden>
+                <span className="h-px flex-1 bg-line" />
+                or
+                <span className="h-px flex-1 bg-line" />
+              </div>
+            )}
+            <div className="space-y-3">
+              {oidc && (
+                <Button
+                  variant={canPassword ? "secondary" : "primary"}
+                  size="lg"
+                  full
+                  loading={oidcBusy}
+                  onClick={() => {
+                    setOidcBusy(true);
+                    startOidc();
+                  }}
+                  icon={<LogIn size={18} aria-hidden />}
+                >
+                  Sign in with {oidc.name}
+                </Button>
+              )}
+              {canPasskey && (
+                <Button size="lg" full loading={passkeyBusy} onClick={() => void passkey()} icon={<KeyRound size={18} aria-hidden />}>
+                  Sign in with a passkey
+                </Button>
+              )}
+            </div>
+            {!canPassword && error && (
+              <p role="alert" tabIndex={-1} className="mt-3 select-text text-center text-sm text-err">
+                {error.text}
+              </p>
+            )}
+          </>
+        )}
+      </Card>
+
+      <p className="mt-6 text-center text-xs leading-relaxed text-fg-3">
         {canPassword ? "The password is the APP_PASSWORD set on the server. " : ""}Your Proxmox API token never leaves it.
       </p>
     </main>

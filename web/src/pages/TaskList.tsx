@@ -2,15 +2,16 @@ import { History, ListChecks, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { TaskRow } from "../components/tasks/TaskRow.tsx";
-import { Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, Page, SkeletonRows } from "../components/ui/index.ts";
+import { Button, Card, Chip, EmptyState, ErrorState, Freshness, Gap, IconButton, Page, SkeletonRows } from "../components/ui/index.ts";
 import { errorMessage } from "../lib/api.ts";
 import { dayLabel } from "../lib/activity.ts";
 import { useNow } from "../lib/hooks.ts";
 import type { PveTask } from "../lib/pve-types.ts";
-import { isConsoleTask, isRunningTask, useGuests, useNodeName } from "../lib/queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { isConsoleTask, isRunningTask, selectedNodeName, useGuests, useNodeName, useSession } from "../lib/queries.ts";
 import { taskInfo } from "../lib/task-names.ts";
-import { useTaskHistory } from "../lib/task-queries.ts";
-import type { TaskFilter } from "../lib/task-queries.ts";
+import { taskListReads, useTaskHistory } from "../lib/task-queries.ts";
+import type { TaskFilter, TaskHistoryParams } from "../lib/task-queries.ts";
 
 const FILTERS: { value: TaskFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -30,12 +31,9 @@ function dayKey(epochSeconds: number | undefined): string {
 
 function GroupHeader({ children, count, live }: { children: string; count?: number; live?: boolean }) {
   return (
-    <h2 className="flex items-center gap-2 px-gutter pb-1.5 pt-4 text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">
+    <h2 className="flex items-center gap-2 px-gutter pb-1.5 pt-4 text-13 font-semibold text-fg-2">
       {live && (
-        <span className="relative flex size-2" aria-hidden>
-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
-          <span className="relative inline-flex size-2 rounded-full bg-accent" />
-        </span>
+        <span className="size-2 rounded-full bg-accent" aria-hidden />
       )}
       <span>{children}</span>
       {count !== undefined && <span className="num font-medium text-fg-3">{count}</span>}
@@ -45,17 +43,30 @@ function GroupHeader({ children, count, live }: { children: string; count?: numb
 
 const LIST_CARD = "rounded-none border-x-0 sm:mx-gutter sm:rounded-card sm:border-x";
 
+/** The part of the address the server filters on. */
+function historyParams(params: URLSearchParams): TaskHistoryParams {
+  const filter = params.get("f");
+  const vmid = params.get("vmid");
+  return {
+    filter: isFilter(filter) ? filter : "all",
+    vmid: vmid && /^\d{1,9}$/.test(vmid) ? Number(vmid) : undefined,
+    typefilter: params.get("type") ?? undefined,
+  };
+}
+
+export const reads: PageReads = ({ search }) => {
+  const node = selectedNodeName();
+  return node ? taskListReads(node, historyParams(search)) : [];
+};
+
 export default function TaskList() {
   const node = useNodeName();
+  const ownUser = useSession()?.pve.tokenId;
   const guests = useGuests().data;
   const [params, setParams] = useSearchParams();
 
-  const fParam = params.get("f");
-  const filter: TaskFilter = isFilter(fParam) ? fParam : "all";
+  const { filter, vmid, typefilter } = historyParams(params);
   const showConsoles = params.get("consoles") === "1";
-  const vmidParam = params.get("vmid");
-  const vmid = vmidParam && /^\d{1,9}$/.test(vmidParam) ? Number(vmidParam) : undefined;
-  const typefilter = params.get("type") ?? undefined;
 
   const setParam = useCallback(
     (key: string, value: string | undefined) => {
@@ -125,17 +136,17 @@ export default function TaskList() {
       title="Tasks"
       subtitle={
         all ? (
-          <span className="num">
-            {running.length > 0 ? `${running.length} running · ` : ""}
+          <>
+            {running.length > 0 && <span className="num">{running.length} running<Gap /></span>}
             <Freshness updatedAt={history.dataUpdatedAt} stale={history.isError} />
-          </span>
+          </>
         ) : undefined
       }
       flush
       desk
       actions={<IconButton label="Activity log" icon={<History size={20} aria-hidden />} to="/activity" />}
       toolbar={
-        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-gutter pb-2 pt-0.5">
+        <div className="no-scrollbar -mt-0.5 flex items-center gap-2 overflow-x-auto px-gutter pb-2 pt-1">
           {FILTERS.map((f) => (
             <Chip
               key={f.value}
@@ -152,7 +163,8 @@ export default function TaskList() {
             icon={<SquareTerminal size={14} aria-hidden />}
             onClick={() => setParam("consoles", showConsoles ? undefined : "1")}
           >
-            Console sessions
+            {/* Short enough to fit at 360 px; the full name stays for screen readers. */}
+            Console<span className="sr-only"> sessions</span>
           </Chip>
           {vmid !== undefined && (
             <Chip selected icon={<X size={14} aria-hidden />} onClick={() => setParam("vmid", undefined)}>
@@ -203,7 +215,7 @@ export default function TaskList() {
               </GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {running.map((t) => (
-                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} now={now} />
+                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} now={now} ownUser={ownUser} />
                 ))}
               </Card>
             </section>
@@ -213,7 +225,7 @@ export default function TaskList() {
               <GroupHeader>{(day.first ? dayLabel(day.first * 1000, nowMs) : "Unknown date")}</GroupHeader>
               <Card pad="none" className={LIST_CARD}>
                 {day.tasks.map((t) => (
-                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} />
+                  <TaskRow key={t.upid} task={t} info={taskInfo(t, guests)} ownUser={ownUser} />
                 ))}
               </Card>
             </section>

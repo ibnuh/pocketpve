@@ -17,7 +17,7 @@ export function RemoteNodeNote({ node, local }: { node: string; local: string | 
       <p className="min-w-0">
         Temperatures, the reboot check, the root shell and upgrades work over SSH, which reaches{" "}
         {local ? (
-          <Link to="/node" className="font-mono font-medium text-accent">
+          <Link to="/node" className="tap-area font-mono font-medium text-accent">
             {local}
           </Link>
         ) : (

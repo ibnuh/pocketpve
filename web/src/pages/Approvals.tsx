@@ -2,17 +2,17 @@
  * Requests from agent tokens that wait for the owner. Approve runs exactly the stored
  * request, once, on the server; deny drops it. Pending ones first, then the recent decisions.
  */
-import { Check, Hand, X } from "lucide-react";
+import { Check, ChevronRight, Hand, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { errorMessage } from "../lib/api.ts";
-import { RISKY_ACTIONS, useApprovals, useDecideApproval, type Approval, type ApprovalStatus } from "../lib/agents.ts";
+import { RISKY_ACTIONS, approvalTimeLeft, useApprovals, useDecideApproval, type Approval, type ApprovalStatus } from "../lib/agents.ts";
 import { formatRelative } from "../lib/format.ts";
 import type { Tone } from "../lib/guests.ts";
 import { useNow } from "../lib/hooks.ts";
 import { toast } from "../lib/toast.ts";
 import { cx } from "../lib/cx.ts";
-import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Page, Section, SkeletonRows, StatusBadge } from "../components/ui/index.ts";
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Page, Section, SkeletonRows, StatusBadge } from "../components/ui/index.ts";
 
 const STATUS: Record<ApprovalStatus, { tone: Tone; label: string }> = {
   pending: { tone: "warn", label: "waiting" },
@@ -25,13 +25,6 @@ const STATUS: Record<ApprovalStatus, { tone: Tone; label: string }> = {
 };
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-function timeLeft(ms: number): string {
-  if (ms <= 0) return "timing out";
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s left`;
-  return `${Math.ceil(s / 60)} min left`;
-}
 
 function taskLink(a: Approval): string | null {
   const upid = a.result?.upid;
@@ -74,23 +67,36 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
   };
 
   const st = STATUS[a.status];
+  // The host has its own line, so a summary that ends with it is cut there.
+  const suffix = ` on ${a.hostName}`;
+  const what = sentence(a.summary.endsWith(suffix) ? a.summary.slice(0, -suffix.length) : a.summary);
   return (
     <Card className={cx(highlight && "ring-2 ring-accent")}>
       <div className="space-y-2">
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-15 font-medium leading-snug">{sentence(a.summary)}</p>
-            <p className="mt-0.5 text-13 text-fg-2">
-              Agent “{a.tokenName}” · {formatRelative(a.createdAt, now)}
-              {pending && <> · <span className="num">{timeLeft(a.expiresAt - now)}</span></>}
-            </p>
-          </div>
-          <StatusBadge tone={st.tone} label={st.label} className="shrink-0" />
+          <p className="min-w-0 text-15 font-semibold leading-snug [overflow-wrap:anywhere]">{what}</p>
+          {/* The section already says these wait; a badge is for how it ended. */}
+          {!pending && <StatusBadge tone={st.tone} label={st.label} className="shrink-0" />}
         </div>
-        <p tabIndex={-1} className="select-text font-mono text-xs break-all text-fg-2">
-          {a.method} {a.path}
-          {a.paramKeys.length > 0 && <span className="text-fg-3"> ({a.paramKeys.join(", ")})</span>}
-        </p>
+        <div className="text-13 text-fg-2">
+          <p>
+            On <span className="font-medium text-fg">{a.hostName}</span>
+            {pending && <span className="num"><Gap />{approvalTimeLeft(a.expiresAt - now)}</span>}
+          </p>
+          <p>
+            Asked by agent “{a.tokenName}”, {formatRelative(a.createdAt, now)}
+          </p>
+        </div>
+        <details className="group text-xs text-fg-3">
+          <summary className="-my-2 flex min-h-touch cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={14} className="shrink-0 group-open:rotate-90" aria-hidden />
+            Request details
+          </summary>
+          <p tabIndex={-1} className="select-text pt-1 font-mono break-all">
+            {a.method} {a.path}
+            {a.paramKeys.length > 0 && ` (${a.paramKeys.join(", ")})`}
+          </p>
+        </details>
         <Result a={a} />
         {pending && (
           <div className="grid grid-cols-2 gap-2 pt-1">
@@ -113,8 +119,8 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
         open={confirming}
         onClose={() => setConfirming(false)}
         title="Approve this request?"
-        subject={sentence(a.summary)}
-        subjectDetail={`Agent “${a.tokenName}” · ${a.hostName}`}
+        subject={what}
+        subjectDetail={<Meta items={[`Agent “${a.tokenName}”`, a.hostName]} />}
         message="The server runs exactly this request, once, now. The server's guards still apply."
         confirmLabel="Approve"
         onConfirm={() => run("approve")}
@@ -133,7 +139,7 @@ export default function Approvals() {
   const done = list.filter((a) => a.status !== "pending" && a.status !== "approved").slice(0, 50);
 
   return (
-    <Page title="Approvals" subtitle={q.data ? (q.data.pending ? `${q.data.pending} waiting` : "Nothing waiting") : undefined} back="/settings" inSidebar>
+    <Page title="Approvals" back="/settings" inSidebar>
       {!q.data && q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       ) : !q.data ? (
@@ -149,6 +155,10 @@ export default function Approvals() {
                   <ApprovalCard key={a.id} a={a} now={now} highlight={a.id === focus} />
                 ))}
               </div>
+            ) : done.length > 0 ? (
+              <Card pad="none">
+                <EmptyState compact icon={<Hand size={18} aria-hidden />} title="Nothing to approve" />
+              </Card>
             ) : (
               <EmptyState
                 icon={<Hand size={22} />}

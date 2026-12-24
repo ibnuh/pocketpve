@@ -8,8 +8,8 @@ import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from 
 import type { PowerAction } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
-import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, SheetAction } from "../ui/index.ts";
+import { runTask, useStarting } from "../../lib/tasks.ts";
+import { BottomSheet, Button, ConfirmSheet, Meta, SheetAction } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
 
 /** Power actions of the detail screen: the four shared ones plus the qemu-only extras. */
@@ -55,14 +55,17 @@ function fire(g: GuestResource, action: Action): Promise<unknown> {
 }
 
 function Tile({ def, onClick, disabled }: { def: ActionDef; onClick: () => void; disabled: boolean }) {
+  const isStop = def.danger && def.label === "Stop";
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       className={cx(
-        "pressable flex h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-control border border-line bg-surface-2 text-13 font-medium disabled:opacity-45",
-        def.danger && def.label === "Stop" ? "text-err" : "text-fg",
+        "pressable-tile flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-control border text-13 font-medium transition-[background-color,border-color,transform,opacity] duration-120 disabled:opacity-45",
+        isStop
+          ? "border-err/25 bg-err-soft/50 text-err hover:bg-err-soft active:bg-err-soft"
+          : "pressable border-line bg-surface-2 text-fg",
       )}
     >
       {def.icon}
@@ -80,7 +83,7 @@ export interface PowerPanelProps {
   block: string | undefined;
 }
 
-/** The thumb-reachable controls at the top of Summary: power, then the console(s). */
+/** The thumb-reachable controls at the top of Summary: primary CTA (Console, Start, or Resume), then power controls. */
 export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
   const [confirm, setConfirm] = useState<Action | undefined>();
   const [more, setMore] = useState(false);
@@ -90,10 +93,12 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
   const kind = GUEST_KIND[g.type];
   const idLabel = `${kind.short} ${g.vmid}`;
   const running = isRunning(g) || paused;
+  const starting = useStarting(g.vmid);
   const off = !!block;
   // READ_ONLY refuses consoles too (protected guests still get one).
   const consoleBlock = mutationBlock(useSession(), g.vmid, "console");
   const noConsole = !running || !!consoleBlock;
+  const consolePrimary = running && !paused;
 
   const ask = (a: Action) => {
     setMore(false);
@@ -104,55 +109,86 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
   const console_ =
     g.type === "qemu" ? (
       <div className={cx("grid gap-2.5", hasSerial ? "grid-cols-2" : "grid-cols-1")}>
-        <Button full disabled={noConsole} icon={<Monitor size={18} aria-hidden />} to={`/console/qemu/${g.vmid}?mode=vnc`}>
+        <Button
+          variant={consolePrimary ? "primary" : "secondary"}
+          size={consolePrimary ? "lg" : "md"}
+          full
+          disabled={noConsole}
+          icon={<Monitor size={18} aria-hidden />}
+          to={`/console/qemu/${g.vmid}?mode=vnc`}
+        >
           Console
         </Button>
         {hasSerial && (
-          <Button full disabled={noConsole} icon={<SquareTerminal size={18} aria-hidden />} to={`/console/qemu/${g.vmid}?mode=serial`}>
+          <Button
+            variant="secondary"
+            size={consolePrimary ? "lg" : "md"}
+            full
+            disabled={noConsole}
+            icon={<SquareTerminal size={18} aria-hidden />}
+            to={`/console/qemu/${g.vmid}?mode=serial`}
+          >
             Serial terminal
           </Button>
         )}
       </div>
     ) : (
-      <Button full disabled={noConsole} icon={<SquareTerminal size={18} aria-hidden />} to={`/console/lxc/${g.vmid}`}>
+      <Button
+        variant={consolePrimary ? "primary" : "secondary"}
+        size={consolePrimary ? "lg" : "md"}
+        full
+        disabled={noConsole}
+        icon={<SquareTerminal size={18} aria-hidden />}
+        to={`/console/lxc/${g.vmid}`}
+      >
         Console
       </Button>
     );
+
+  const powerRow = (
+    <div role="group" aria-label="Power" className={cx("grid gap-2", g.type === "qemu" ? "grid-cols-4" : "grid-cols-3")}>
+      <Tile def={ACTIONS.shutdown} disabled={off} onClick={() => ask("shutdown")} />
+      <Tile def={ACTIONS.reboot} disabled={off} onClick={() => ask("reboot")} />
+      <Tile def={ACTIONS.stop} disabled={off} onClick={() => ask("stop")} />
+      {g.type === "qemu" && (
+        <Tile def={{ label: "More", icon: <Ellipsis size={20} aria-hidden /> }} disabled={off} onClick={() => setMore(true)} />
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-2.5">
       {block && <Notice tone="blocked">{block}</Notice>}
       {!running ? (
-        <Button variant="primary" size="lg" full disabled={off} icon={ACTIONS.start.icon} onClick={() => ask("start")}>
-          Start
-        </Button>
+        <>
+          <Button variant="primary" size="lg" full disabled={off} loading={starting} icon={ACTIONS.start.icon} onClick={() => ask("start")}>
+            {starting ? "Starting…" : "Start"}
+          </Button>
+          {console_}
+        </>
+      ) : paused ? (
+        <>
+          <Button variant="primary" size="lg" full disabled={off} icon={ACTIONS.resume.icon} onClick={() => ask("resume")}>
+            Resume
+          </Button>
+          {console_}
+          {powerRow}
+        </>
       ) : (
         <>
-          {paused && (
-            <Button variant="primary" size="lg" full disabled={off} icon={ACTIONS.resume.icon} onClick={() => ask("resume")}>
-              Resume
-            </Button>
-          )}
-          <div role="group" aria-label="Power" className={cx("grid gap-2.5", g.type === "qemu" ? "grid-cols-4" : "grid-cols-3")}>
-            <Tile def={ACTIONS.shutdown} disabled={off} onClick={() => ask("shutdown")} />
-            <Tile def={ACTIONS.reboot} disabled={off} onClick={() => ask("reboot")} />
-            <Tile def={ACTIONS.stop} disabled={off} onClick={() => ask("stop")} />
-            {g.type === "qemu" && (
-              <Tile def={{ label: "More", icon: <Ellipsis size={20} aria-hidden /> }} disabled={off} onClick={() => setMore(true)} />
-            )}
-          </div>
+          {console_}
+          {powerRow}
         </>
       )}
-      {console_}
       {consoleBlock ? (
         <p className="px-1 text-xs text-fg-3">The console is not available in read-only mode.</p>
       ) : (
         !running && <p className="px-1 text-xs text-fg-3">The console is available while the guest is running.</p>
       )}
 
-      <BottomSheet pad="none" open={more} onClose={() => setMore(false)} title="More power actions" subtitle={`${guestName(g)} · ${idLabel}`}>
+      <BottomSheet pad="none" open={more} onClose={() => setMore(false)} title="More power actions" subtitle={<Meta items={[guestName(g), idLabel]} />}>
         {paused ? (
-          <SheetAction icon={<Play size={18} aria-hidden />} label="Resume" description="Continue the paused VM" onClick={() => ask("resume")} />
+          <SheetAction icon={<Play size={18} aria-hidden />} label="Resume" onClick={() => ask("resume")} />
         ) : (
           <SheetAction
             icon={<Pause size={18} aria-hidden />}

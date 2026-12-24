@@ -5,12 +5,13 @@ import { useDebouncedUrlParam, useUrlParam } from "../components/node/url.ts";
 import { Notice } from "../components/guest/shared.tsx";
 import { OciImagePanel } from "../components/storage/OciImagePanel.tsx";
 import { pve, pvePath } from "../lib/api.ts";
-import { useAplinfo, useDownloadAccess, useStorageContentOf } from "../lib/download-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { libraryReads, useAplinfo, useDownloadAccess, useStorageContentOf } from "../lib/download-queries.ts";
 import { applianceTitle, downloadTargets, groupAppliances, safeInfoPage, sectionLabel, templatesOnStorage } from "../lib/downloads.ts";
 import type { Appliance } from "../lib/downloads.ts";
 import { formatBytes } from "../lib/format.ts";
-import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
-import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
+import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
 import {
   BottomSheet,
@@ -20,6 +21,7 @@ import {
   ErrorState,
   KeyValue,
   ListRow,
+  Meta,
   Page,
   SearchInput,
   Section,
@@ -113,6 +115,11 @@ function TemplateSheet({
   );
 }
 
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), ...libraryReads(node, "vztmpl")] : [];
+};
+
 export default function Templates() {
   const node = useNodeName();
   const me = useSession();
@@ -145,8 +152,10 @@ export default function Templates() {
       toolbar={
         <>
           <Tabs label="Template sources" items={[...TABS]} value={tab} onChange={setTab} />
-          {tab === "catalogue" && total > 0 && (
-            <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, OS, description" label="Search templates" />
+          {tab === "catalogue" && (total > 0 || apl.isPending) && (
+            <div className="px-gutter py-2 desk:px-4">
+              <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, OS, description" label="Search templates" />
+            </div>
           )}
         </>
       }
@@ -208,7 +217,7 @@ export default function Templates() {
           const all = expanded.has(g.section) || dq.trim() !== "";
           const shown = all ? g.items : g.items.slice(0, SECTION_PREVIEW);
           return (
-            <Section key={g.section} title={<span className="num">{sectionLabel(g.section)} · {g.items.length}</span>}>
+            <Section key={g.section} title={<span className="num">{sectionLabel(g.section)}</span>}>
               <Card pad="none">
                 {shown.map((a) => {
                   const here = present.has(a.template);
@@ -220,11 +229,9 @@ export default function Templates() {
                       subtitle={
                         <>
                           <span className="num font-mono">
-                            {[a.os, a.version, a.architecture && a.architecture !== "amd64" ? a.architecture : undefined]
-                              .filter(Boolean)
-                              .join(" · ")}
+                            <Meta items={[a.os, a.version, a.architecture !== "amd64" && a.architecture]} />
                           </span>
-                          {a.description && <span className="block truncate">{a.description}</span>}
+                          {a.description && a.description !== a.headline && <span className="block truncate">{a.description}</span>}
                         </>
                       }
                       trailing={here ? <StatusBadge tone="ok" label={`on ${storage}`} /> : <Download size={18} className="text-fg-3" aria-label="Not downloaded" />}

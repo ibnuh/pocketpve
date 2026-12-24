@@ -3,9 +3,10 @@
  *
  * Every host is read in parallel under one deadline (OVERVIEW_TIMEOUT_MS): cluster/resources
  * first, then the node status, the reboot-required check and the `onboot` flag of stopped
- * guests. A host that fails or misses the deadline is `{ ok: false, error }` and never holds
- * up the others. The whole answer is cached for OVERVIEW_TTL_MS and concurrent calls share
- * one run, so many open phones cost one round of requests.
+ * guests. A host that fails or misses the deadline is `{ ok: false, error }`. It is remembered
+ * as down and retried in the background from then on, so a powered-off host does not make
+ * every answer wait for the deadline. The whole answer is cached for OVERVIEW_TTL_MS and
+ * concurrent calls share one run, so many open phones cost one round of requests.
  */
 import type { Pve } from "./pve.ts";
 import type { RebootStatus } from "./reboot.ts";
@@ -13,6 +14,10 @@ import { activeStorages, soonestFull, type StorageForecasts } from "./forecast-s
 
 export const OVERVIEW_TIMEOUT_MS = 3000;
 export const OVERVIEW_TTL_MS = 5000;
+/** A "down" result older than this is from before anyone was looking: the retry gets a short grace. */
+export const STALE_DOWN_MS = 15_000;
+/** How long a build waits in total for such a retry before it answers with the old result. */
+export const DOWN_GRACE_MS = 500;
 /**
  * cluster/resources and the node status are read through the host's shared read cache and
  * may be this old: an answer the alert checker or a phone on the host's Home got a moment ago
@@ -133,6 +138,7 @@ export interface OverviewDeps {
   now?: () => number;
   timeoutMs?: number;
   ttlMs?: number;
+  graceMs?: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -151,6 +157,13 @@ function until<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
       (e: unknown) => (signal.removeEventListener("abort", stop), reject(e)),
     );
   });
+}
+
+/** Waits for `p`, but no longer than `ms`. */
+async function atMost(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([p, new Promise<void>((resolve) => (timer = setTimeout(resolve, Math.max(0, ms)).unref()))]);
+  clearTimeout(timer);
 }
 
 const usage = (used: unknown, total: unknown): OverviewUsage | null => {
@@ -226,6 +239,15 @@ function alertSummary(all: OverviewAlertInput[] | null, hostId: string): Overvie
   };
 }
 
+const downEntry = (source: OverviewSource, error: string, alerts: OverviewAlertInput[] | null): OverviewHostDown => ({
+  id: source.id,
+  name: source.name,
+  ok: false,
+  error,
+  wol: !!source.wake,
+  alerts: alertSummary(alerts, source.id),
+});
+
 async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
   const queue = [...items];
   await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, async () => {
@@ -233,11 +255,15 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>
   }));
 }
 
-export function createOverview({ hosts, openAlerts = () => null, handledGuests = () => new Set(), forecasts, now = Date.now, timeoutMs = OVERVIEW_TIMEOUT_MS, ttlMs = OVERVIEW_TTL_MS }: OverviewDeps) {
+export function createOverview({ hosts, openAlerts = () => null, handledGuests = () => new Set(), forecasts, now = Date.now, timeoutMs = OVERVIEW_TIMEOUT_MS, ttlMs = OVERVIEW_TTL_MS, graceMs = DOWN_GRACE_MS }: OverviewDeps) {
   let cached: { at: number; value: Overview } | null = null;
   let inflight: Promise<Overview> | null = null;
   /** `<host>/<type>/<vmid>` -> onboot flag and when it was read. */
   const onboot = new Map<string, { at: number; on: boolean }>();
+  /** Host id -> why and when Proxmox last did not answer; null once it has answered again. */
+  const down = new Map<string, { at: number; error: string } | null>();
+  /** Background reads of hosts that are down, at most one per host. */
+  const retries = new Map<string, Promise<OverviewHost>>();
 
   /** Deleted guests leave the onboot cache, so it never holds more than the hosts' guests. */
   function forgetGone(hostId: string, guests: readonly OverviewGuest[]): void {
@@ -275,7 +301,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       resources = (await until(source.pve.request("GET", "cluster/resources", { timeoutMs, maxAgeMs: SHARED_MAX_AGE_MS }), signal)).data;
     } catch (e) {
       const error = e instanceof Deadline ? "Proxmox did not answer in time" : (e as Error).message;
-      return { id: source.id, name: source.name, ok: false, error, wol: !!source.wake, alerts: alertInfo };
+      return downEntry(source, error, alerts);
     }
     let soonest: OverviewForecast | null = null;
     if (forecasts) {
@@ -332,6 +358,28 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     return { ...base, alerts: alertInfo, rebootRequired: reboot?.available ? reboot.required : null, stoppedOnboot, soonestFull: soonest };
   }
 
+  /** Reads one host and remembers whether it answered. Never rejects. */
+  async function readHost(source: OverviewSource, alerts: OverviewAlertInput[] | null): Promise<OverviewHost> {
+    try {
+      const result = await hostSummary(source, alerts);
+      down.set(source.id, result.ok ? null : { at: now(), error: result.error });
+      return result;
+    } catch (e) {
+      // Not Proxmox failing to answer: nothing to remember, the next build reads the host again.
+      down.delete(source.id);
+      return downEntry(source, (e as Error).message || "Failed", alerts);
+    }
+  }
+
+  function retry(source: OverviewSource, alerts: OverviewAlertInput[] | null): Promise<OverviewHost> {
+    let run = retries.get(source.id);
+    if (!run) {
+      run = readHost(source, alerts).finally(() => retries.delete(source.id));
+      retries.set(source.id, run);
+    }
+    return run;
+  }
+
   async function build(): Promise<Overview> {
     let alerts: OverviewAlertInput[] | null = null;
     try {
@@ -339,17 +387,38 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     } catch {
       alerts = null;
     }
-    const list = await Promise.all(
-      hosts.map((h) =>
-        hostSummary(h, alerts).catch((e: unknown): OverviewHost => ({ id: h.id, name: h.name, ok: false, error: (e as Error).message || "Failed", wol: !!h.wake, alerts: alertSummary(alerts, h.id) })),
-      ),
-    );
+    const started = performance.now();
+    const results = new Map<string, OverviewHost>();
+    const lastErrors = new Map<string, string>();
+    const awaited: Promise<void>[] = [];
+    const stale: Promise<void>[] = [];
+    for (const source of hosts) {
+      const memory = down.get(source.id);
+      const run = (memory ? retry(source, alerts) : readHost(source, alerts)).then((r) => void results.set(source.id, r));
+      if (!memory) {
+        awaited.push(run);
+        continue;
+      }
+      // A host that was down is not waited for: its old result stands in until the retry ends.
+      lastErrors.set(source.id, memory.error);
+      if (now() - memory.at > STALE_DOWN_MS) stale.push(run);
+    }
+    await Promise.all(awaited);
+    if (stale.length) await atMost(Promise.all(stale), graceMs - (performance.now() - started));
+    const list = hosts.map((h): OverviewHost => {
+      const result = results.get(h.id);
+      // Alerts are always this build's: a retry may have started in an earlier one.
+      return result ? { ...result, alerts: alertSummary(alerts, h.id) } : downEntry(h, lastErrors.get(h.id)!, alerts);
+    });
     return { generatedAt: now(), hosts: list };
   }
 
+  /** It says "down" for a host that has answered since, also while it was being built. */
+  const outdated = (value: Overview): boolean => value.hosts.some((h) => !h.ok && down.get(h.id) === null);
+
   return {
     read(): Promise<Overview> {
-      if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
+      if (cached && now() - cached.at < ttlMs && !outdated(cached.value)) return Promise.resolve(cached.value);
       inflight ??= build()
         .then((value) => {
           cached = { at: now(), value };

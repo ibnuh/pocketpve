@@ -4,13 +4,16 @@
 export const ARM_MS = 30_000;
 
 let armedAt = 0;
+let armedFor = "node";
 
-export function armUpgrade(now = Date.now()): void {
+/** `target`: "node" for the host, `ct:<vmid>` for a container. */
+export function armUpgrade(now = Date.now(), target = "node"): void {
   armedAt = now;
+  armedFor = target;
 }
 
-export function upgradeArmed(now = Date.now()): boolean {
-  return armedAt > 0 && now >= armedAt && now - armedAt < ARM_MS;
+export function upgradeArmed(now = Date.now(), target = "node"): boolean {
+  return armedFor === target && armedAt > 0 && now >= armedAt && now - armedAt < ARM_MS;
 }
 
 /** Called once the terminal has taken the confirmation: it is good for one run. */

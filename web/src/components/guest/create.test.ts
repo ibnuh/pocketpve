@@ -19,7 +19,7 @@ import {
   roomiestStorage,
   sshKeysError,
   storagesFor,
-  vmBody,
+  vmBody, templateLabel, templateOptions
 } from "./create.ts";
 import type { CtForm, VmForm } from "./create.ts";
 
@@ -235,5 +235,22 @@ describe("clone", () => {
     expect(cloneBody({ type: "lxc", newid: 9005, name: "copy", full: false, storage: "local-lvm" })).toEqual({ newid: 9005, full: 0, hostname: "copy" });
     expect(cloneBody({ type: "qemu", newid: 9005, name: " ", full: true, storage: "local-lvm" })).toEqual({ newid: 9005, full: 1, storage: "local-lvm" });
     expect(cloneBody({ type: "qemu", newid: 9005, name: "copy", full: true, storage: "" })).toEqual({ newid: 9005, full: 1, name: "copy" });
+  });
+});
+
+describe("templateLabel", () => {
+  it("reads Proxmox's template names", () => {
+    expect(templateLabel("ubuntu-24.04-standard_24.04-2_amd64.tar.zst")).toBe("Ubuntu 24.04 (standard)");
+    expect(templateLabel("alpine-3.22-default_20250617_amd64.tar.xz")).toBe("Alpine 3.22 (default)");
+    expect(templateLabel("debian-12-turnkey-wordpress_18.2-1_amd64.tar.gz")).toBe("Debian 12 (turnkey wordpress)");
+    expect(templateLabel("archlinux-base_20240911-1_amd64.tar.zst")).toBe("Arch Linux (base)");
+  });
+  it("leaves other files alone", () => {
+    expect(templateLabel("nginx_latest.tar")).toBe("nginx_latest.tar");
+  });
+  it("tells two releases of one template apart", () => {
+    const a = "local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst";
+    const b = "local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst";
+    expect(templateOptions([a, b]).map((o) => o.label)).toEqual(["local: debian-13-standard_13.1-1_amd64.tar.zst", "local: debian-13-standard_13.1-2_amd64.tar.zst"]);
   });
 });

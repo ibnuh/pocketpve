@@ -51,19 +51,21 @@
   --color-fg-3: var(--fg-3);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
-  --color-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  /* Tints are mixed into the card colour, not see-through: text on a tint then keeps the same
+     contrast on a card, a selected row or the page itself. */
+  --color-accent-soft: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --color-ok: var(--ok);
-  --color-ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+  --color-ok-soft: color-mix(in srgb, var(--ok) 14%, var(--surface));
   --color-warn: var(--warn);
-  --color-warn-soft: color-mix(in srgb, var(--warn) 15%, transparent);
+  --color-warn-soft: color-mix(in srgb, var(--warn) 15%, var(--surface));
   --color-serious: var(--serious);
   --color-err: var(--err);
   --color-err-solid: var(--err-solid);
-  --color-err-soft: color-mix(in srgb, var(--err) 14%, transparent);
+  --color-err-soft: color-mix(in srgb, var(--err) 14%, var(--surface));
   --color-paused: var(--paused);
-  --color-paused-soft: color-mix(in srgb, var(--paused) 15%, transparent);
+  --color-paused-soft: color-mix(in srgb, var(--paused) 15%, var(--surface));
   --color-off: var(--off);
-  --color-off-soft: color-mix(in srgb, var(--off) 15%, transparent);
+  --color-off-soft: color-mix(in srgb, var(--off) 15%, var(--surface));
   --color-track: var(--track);
   --color-scrim: var(--scrim);
 
@@ -85,6 +87,7 @@
 
   --shadow-sheet: var(--shadow-sheet);
   --shadow-pop: var(--shadow-pop);
+  --shadow-card: 0 1px 2px color-mix(in srgb, var(--scrim) 14%, transparent);
 
   --breakpoint-wide: 900px;
   --breakpoint-desk: 1200px;
@@ -118,15 +121,24 @@
   --text-26: calc(26px * var(--text-scale));
 
   --animate-sheet-in: sheet-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-drawer-in: drawer-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-fade-in: fade-in 160ms ease-out;
   --animate-pop-in: pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-toast-out: toast-out 180ms ease-in forwards;
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+  /* A placeholder shows itself only when there is something to wait for: an answer that comes
+     within the first tenth of a second replaces it unseen, instead of a grey flash. */
+  --animate-skeleton: shimmer 1.4s ease-in-out 300ms infinite, skeleton-in 200ms ease-out 100ms backwards;
   --animate-indeterminate: indeterminate 1.3s ease-in-out infinite;
 }
 
 @keyframes sheet-in {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
+}
+@keyframes drawer-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
 }
 @keyframes fade-in {
   from { opacity: 0; }
@@ -136,9 +148,17 @@
   from { opacity: 0; transform: translateY(8px) scale(0.98); }
   to { opacity: 1; transform: none; }
 }
+@keyframes toast-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(0.97); }
+}
 @keyframes shimmer {
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
+}
+@keyframes skeleton-in {
+  from { opacity: 0; }
+  to { opacity: 0.55; }
 }
 @keyframes indeterminate {
   0% { transform: translateX(-100%); }
@@ -233,7 +253,7 @@
   }
   /* Press feedback for tappable surfaces. */
   .pressable {
-    transition: background-color 120ms, transform 120ms, opacity 120ms;
+    transition: background-color 120ms ease-out, border-color 140ms ease-out, transform 120ms ease-out, opacity 120ms ease-out;
   }
   @media (hover: hover) and (pointer: fine) {
     .pressable:hover:not(:disabled) {
@@ -243,20 +263,37 @@
   .pressable:active:not(:disabled) {
     background-color: var(--surface-2);
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .pressable-tile:active:not(:disabled) {
+      transform: scale(0.992);
+    }
+  }
+  /* A control smaller than 44 px to look at but not to touch: the layer grows the tap area
+     around its centre without moving anything. A scrolling row clips it, so give that row
+     the missing height as padding (`-my-1 py-1` around 36 px chips). */
+  .tap-area {
+    position: relative;
+  }
+  .tap-area::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--spacing-touch));
+    height: max(100%, var(--spacing-touch));
+    translate: -50% -50%;
+  }
   .no-callout {
     -webkit-touch-callout: none;
     user-select: none;
   }
-  /* Long lists: skip layout/paint of off-screen rows (cheap virtualisation). */
+  /* Long lists: skip layout/paint of off-screen rows (cheap virtualisation). Until a row was
+     on screen once it is `--row-h` high (without its divider), and so is every row in the first
+     frame: give the real height at the default text size, or the list moves as it opens and
+     as it scrolls. */
   .row-cv {
     content-visibility: auto;
-    contain-intrinsic-size: auto 65px;
-  }
-  /* Guest rows are 60.625px of content (+1px divider, which the placeholder excludes) at
-     the default text size: a matching placeholder means revealing a row on scroll does not
-     resize it (no relayout of everything below). */
-  .row-cv-guest {
-    contain-intrinsic-size: auto 60.625px;
+    contain-intrinsic-size: auto var(--row-h, 60.5px);
   }
   .no-scrollbar {
     scrollbar-width: none;

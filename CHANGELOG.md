@@ -17,22 +17,42 @@ on your network holds the API token and serves an installable app.
   with peaks). Proxmox keeps none, so PocketPVE samples the sensors over SSH once a minute
   and keeps RRD-style rings in `DATA_DIR/temps.json`.
 - Several Proxmox hosts from one install (`HOSTS_FILE`), each with its own token,
-  certificate trust, SSH target, protected guests and Wake-on-LAN, with a host switcher and
-  an all-hosts Home (CPU, memory, guests, alerts, reboot required, full and soon-full
-  storage, stopped guests set to start at boot). Single-host `.env` setups work unchanged.
+  certificate trust, SSH target, protected guests and Wake-on-LAN. Every host is one tap away:
+  a strip on Home, the header of each section on phones, the sidebar on desktop. Opening a
+  host from the all-hosts Home and going Back returns to it. That Home shows each host's CPU,
+  memory, guests, and full and soon-full storage, then one list of what needs attention on any
+  of them: alerts, a pending reboot, stopped guests set to start at boot. Single-host `.env` setups work unchanged.
+- Switching hosts shows the other host at once: its last numbers are kept for ten minutes and
+  the first visit is loaded ahead, then everything refreshes. No placeholders in between.
+- The screens of the nav bar open filled in: they are read quietly once Home is done, and any
+  other screen is read from the moment its link is pressed. What still has to load keeps its
+  place, so the page does not jump under your thumb. Not done when the browser is asked to
+  save data.
+- The "Server unreachable" pill waits 2.5 seconds, so it no longer flashes when a phone wakes up.
 - Favourite guests, starred per device.
+- A host that is switched off does not hold up the others: Home and the sign-in check wait
+  for it once, then keep trying in the background.
 - Wake-on-LAN for a powered-off host, sent locally or through an SSH relay on the host's
   LAN, offered on Home, in the host switcher and in Settings.
 
 ### Guests
 
 - Guest list with filters, sorting and search by name, VMID, tag or IP tag.
+- A stopped guest starts from its row in the list, and a guest's main address is at the top
+  of its page: tap to copy.
 - Start, shut down, reboot and stop, with a confirmation that names the guest and node for
-  anything that can lose data, and a task pill that follows each action.
+  anything that can lose data, and a task pill that follows each action. The lists show the new
+  state as soon as the task ends.
 - Guest detail: summary with addresses, graphs, configuration, snapshots, backups,
   firewall and tasks; notes rendered as Markdown.
 - New container and New VM wizards, cloning, and deleting guests.
 - Editing start at boot, tags, notes, CPU, memory and disk size.
+- Moving a disk or container volume to another storage, with progress for VM disks, and
+  deleting unused disks.
+- Editing the startup order and the up and down delays.
+- Editing network interfaces: bridge, VLAN tag, firewall, container and cloud-init
+  addresses, VM model and link state; adding and removing interfaces, with old and new
+  values shown before saving.
 - Snapshots (take, roll back, delete), backups (run now, delete), and restoring a backup
   over its guest or as a new guest with its own VMID, storage, name and fresh MAC
   addresses.
@@ -43,6 +63,9 @@ on your network holds the API token and serves an installable app.
   with each failed guest. Backup jobs can be created, edited, enabled or disabled, run now
   and deleted, with schedule presets, the next runs in words and retention. Jobs that
   include a protected guest must use snapshot mode and keep its backups.
+- "Test this backup": the server restores it to a temporary guest without network, starts
+  it, checks that it stays up (and that the guest agent answers, when the VM has one), then
+  stops and deletes it. The result shows on the backup and on the guest's row in Backups.
 - Backup alerts: a guest not backed up in N days (default 2), only backups on a failing
   disk, and a failed job's run count in a row.
 - Guest firewall editing: rules (add, edit, move, delete, with macros, aliases and IP
@@ -65,6 +88,9 @@ on your network holds the API token and serves an installable app.
   pending updates with changelogs, the system journal, and host reboot and shutdown.
 - An upgrade terminal (`apt-get dist-upgrade` over SSH) and a reboot-required check after
   kernel or library updates.
+- Updates inside containers over SSH: pending and security updates per running Debian or
+  Ubuntu container, "Check for updates", and `apt-get dist-upgrade` in a terminal with a
+  snapshot first. Protected containers are only read.
 - Network changes: stage safe interface edits and new bridges, apply or revert pending
   changes; the server refuses changes that would cut a host off its management address.
 - Clusters: a node picker, node names on guests, a Cluster tab with quorum, HA and Ceph
@@ -94,6 +120,10 @@ on your network holds the API token and serves an installable app.
   mode 600); addresses must be `https` (or `http` to an allowed private address), loopback
   and link-local are refused after DNS, and redirects are not followed. An optional daily
   summary per host.
+- Quiet hours: only critical notifications go out, on push and every channel; the rest are
+  summed up in one message when quiet hours end.
+- Outage ping: an outside monitor's URL is requested after each alert check, so you hear
+  when PocketPVE or its host stops.
 - Tasks with their live log.
 - An activity log of everything done through PocketPVE (power actions, changes, consoles,
   sign-ins, security and alert changes, Wake-on-LAN) in `DATA_DIR/activity.jsonl`, with
@@ -139,9 +169,13 @@ on your network holds the API token and serves an installable app.
 
 ### The app
 
+- Quiet screens: each fact appears once, and a badge marks only what is out of the ordinary.
 - Installs to the home screen on iOS and Android; light and dark, nine colour themes,
   accent colours and a text size.
 - Pull to refresh.
+- Colour marks what needs action and nothing else; every state also has a word or a shape.
+  Text on tinted backgrounds meets WCAG AA in every theme's own colours, and small controls
+  take a 44 px tap.
 - A desktop layout from 1200 px: a labelled sidebar with the host menu, a sortable guest
   table, two-column detail screens, dialogs instead of sheets, "/" to search, and a console
   that uses the whole window. Phones and tablets keep their layout.
@@ -155,6 +189,10 @@ on your network holds the API token and serves an installable app.
   when needed; screens poll only for what they show. On the server, hosts are read in
   parallel through a shared cache, and static files are revalidated with ETags and served
   compressed.
+- Opens on a bad link: when the server does not answer within 2.5 seconds the stored app is
+  shown, and a clear "did not answer" screen with Retry follows. The first screen's data is
+  asked for together with the session check, and the guest screens load ahead of the first
+  tap (not with the browser's data saver on).
 
 ### Install
 

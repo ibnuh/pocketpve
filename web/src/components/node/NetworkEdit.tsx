@@ -458,10 +458,10 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
         {lock && <Notice tone="info">{lock}</Notice>}
         {block && <Notice tone="blocked">{block}</Notice>}
         <TextField label="Name" value={name} onChange={(v) => setName(v.trim())} mono error={name ? nameError : undefined} autoCapitalize="off" autoCorrect="off" />
-        <Switch label="VLAN aware" description="Guests on this bridge can use VLAN tags" checked={vlanAware} onChange={setVlanAware} />
-        <Switch label="Autostart" description="Bring the bridge up at boot" checked={autostart} onChange={setAutostart} />
+        <Switch label="Allow VLAN tags on this bridge" checked={vlanAware} onChange={setVlanAware} />
+        <Switch label="Start at boot" checked={autostart} onChange={setAutostart} />
         <PortPicker options={freePorts(ifaces, locks)} value={ports} onChange={setPorts} />
-        <TextField label="Comment" value={comments} onChange={setComments} maxLength={200} hint="Optional, e.g. isolated lab network" />
+        <TextField label="Comment" value={comments} onChange={setComments} maxLength={200} placeholder="isolated lab network" />
         {error && <p tabIndex={-1} className="select-text rounded-control bg-err-soft p-3 text-13 text-err [overflow-wrap:anywhere]">{error}</p>}
         <p className="text-xs text-fg-3">{STAGED}</p>
       </div>

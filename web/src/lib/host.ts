@@ -58,6 +58,8 @@ const store = createStore<string | null>(initial());
 /** The selected host id, or null for the server's first host. */
 export const getHostId = (): string | null => store.get();
 export const useHostId = (): string | null => useStore(store);
+/** Calls `fn` after every change of the selected host. */
+export const onHostChange = (fn: () => void): (() => void) => store.subscribe(fn);
 
 /** Stores the choice. Use `switchHost` (lib/switch-host.ts) from the UI: it also drops cached data. */
 export function setHostId(id: string | null): void {

@@ -1,9 +1,9 @@
 /** Storage fill forecasts (`GET /api/forecast/storage`, docs/app-api.md#storage-forecast):
  *  the query, the wording and the projected line on the usage chart. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app } from "./api.ts";
-import { useSession } from "./queries.ts";
+import { readAhead, useSession } from "./queries.ts";
 
 export interface StorageForecast {
   node: string;
@@ -30,11 +30,16 @@ export const HINT_DAYS = 60;
 /** Per host (the request names it): under ["host"], so a host switch drops it. */
 export const forecastKey = ["host", "forecast", "storage"] as const;
 
+export const forecastQuery = {
+  queryKey: forecastKey,
+  queryFn: ({ signal, meta }: QueryFunctionContext) =>
+    app.get<{ storages: StorageForecast[] }>("forecast/storage", signal, readAhead(meta)).then((r) => r.storages),
+};
+
 export function useStorageForecasts(): UseQueryResult<StorageForecast[]> {
   const me = useSession();
   return useQuery({
-    queryKey: forecastKey,
-    queryFn: ({ signal }) => app.get<{ storages: StorageForecast[] }>("forecast/storage", signal).then((r) => r.storages),
+    ...forecastQuery,
     enabled: !!me,
     // The server reads the RRD hourly; asking more often only re-sends the same answer.
     staleTime: 5 * 60_000,

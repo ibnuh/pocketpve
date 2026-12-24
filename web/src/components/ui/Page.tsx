@@ -1,8 +1,14 @@
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Search } from "lucide-react";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
+import { useDesk } from "../../lib/media.ts";
+import { openQuickSwitcher } from "../../lib/quick-open.ts";
+import { HostScope } from "../HostSwitcher.tsx";
 import { IconButton } from "./Button.tsx";
+
+/** Sections that show one host: their phone and tablet header names it (see HostScope). */
+const HOST_SECTIONS = ["/guests", "/storage", "/tasks", "/node", "/backups"];
 
 export interface PageProps {
   title: ReactNode;
@@ -15,6 +21,9 @@ export interface PageProps {
   inSidebar?: boolean;
   /** Right side of the header: IconButtons. */
   actions?: ReactNode;
+  /** Show the quick-search / command palette button on mobile and tablet (< desk).
+   *  Defaults to true on top-level non-back, non-fill pages; pass false to opt out. */
+  quickSearch?: boolean;
   /** Sticky strip under the header (search, filter chips, tabs). */
   toolbar?: ReactNode;
   /** Wider content column for dashboards (two columns at >= 900 px). */
@@ -36,8 +45,13 @@ export interface PageProps {
  *  shell sets --page-sal to 0 where its side rail already clears the left inset. */
 const SAFE_X = "pl-[var(--page-sal,var(--sal))] pr-[var(--sar)]";
 
-export function Page({ title, subtitle, back, inSidebar, actions, toolbar, wide, desk, fill, flush, children }: PageProps) {
+export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, toolbar, wide, desk, fill, flush, children }: PageProps) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const isDesk = useDesk();
+  const showSearch = !isDesk && (quickSearch ?? (!back && !fill));
+  const section = isDesk || fill ? undefined : HOST_SECTIONS.find((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const hasRight = showSearch || !!actions;
   const column = cx(wide ? "max-w-wide" : "max-w-page", (wide || desk) && "desk:max-w-desk");
 
   const goBack = () => {
@@ -52,11 +66,26 @@ export function Page({ title, subtitle, back, inSidebar, actions, toolbar, wide,
         <div className={cx("mx-auto flex h-header items-center gap-1", column, back ? (inSidebar ? "pl-1 desk:pl-8" : "pl-1 desk:pl-5") : "pl-gutter desk:pl-8", "pr-1 desk:pr-6")}>
           {back && <IconButton label="Back" icon={<ChevronLeft size={24} />} onClick={goBack} {...(inSidebar ? { className: "desk:hidden" } : {})} />}
           <div className="min-w-0 flex-1 py-1">
-            <h1 className="truncate text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
-            {subtitle && <div className="truncate text-xs leading-tight text-fg-2">{subtitle}</div>}
+            <h1 className="truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
+            {(section || subtitle) && (
+              <div className={cx("mt-0.5 flex min-w-0 items-center text-xs leading-tight text-fg-2", section === pathname ? "gap-1.5" : "gap-1", "[&:has(>div:only-child:empty)]:hidden")}>
+                {section && <HostScope menu={pathname === section} more={!!subtitle} />}
+                {subtitle && <div className="min-w-0 truncate">{subtitle}</div>}
+              </div>
+            )}
           </div>
-          <div className="flex shrink-0 items-center">{actions}</div>
-          {!actions && <div className="w-3" />}
+          <div className="flex shrink-0 items-center">
+            {showSearch && (
+              <IconButton
+                label="Search or run command"
+                icon={<Search size={20} />}
+                onClick={openQuickSwitcher}
+                aria-haspopup="dialog"
+              />
+            )}
+            {actions}
+          </div>
+          {!hasRight && <div className="w-3" />}
         </div>
         {toolbar && <div className={cx("mx-auto desk:px-4", column)}>{toolbar}</div>}
       </header>

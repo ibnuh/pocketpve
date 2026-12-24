@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { useColorKey } from "../../lib/theme.ts";
-import { BottomSheet, Button, Card, Chip, EmptyState, IconButton, Segmented, Select, Switch, Tabs, TextField, Textarea } from "../ui/index.ts";
+import { BottomSheet, Button, Card, Chip, EmptyState, Gap, IconButton, Segmented, Select, Switch, Tabs, Textarea, TextField } from "../ui/index.ts";
 import {
   KEY_GROUPS,
   MAX_CUSTOM_KEYS,
@@ -48,7 +48,7 @@ function Group({ title, children, action }: { title: string; children: ReactNode
   return (
     <section className="px-gutter pt-4">
       <div className="mb-2 flex min-h-6 items-center justify-between gap-3 px-1">
-        <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-2">{title}</h3>
+        <h3 className="text-14 font-semibold text-fg">{title}</h3>
         {action}
       </div>
       {children}
@@ -456,7 +456,7 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
                 </span>
                 <span className="min-w-0 flex-1 truncate pl-2 text-13 text-fg-2">
                   {def?.name}
-                  {fixed.has(id) && <span className="text-fg-3"> · fixed</span>}
+                  {fixed.has(id) && <span className="text-fg-3"><Gap />fixed</span>}
                 </span>
                 <IconButton label={`Move ${def?.name ?? id} up`} icon={<ArrowUp size={18} />} disabled={i === 0} onClick={() => setTermPrefs((p) => ({ keys: moveKey(p.keys, i, -1) }))} />
                 <IconButton

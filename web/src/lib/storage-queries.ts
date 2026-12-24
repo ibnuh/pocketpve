@@ -2,10 +2,12 @@
  *  Every field is optional in practice (the PVE schema is loose); go through `toNum`
  *  and lib/format.ts. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
-import type { GuestResource } from "./pve-types.ts";
-import { SLOW_POLL_MS } from "./queries.ts";
+import { isGuest, isStorage } from "./pve-types.ts";
+import type { ClusterResource, GuestResource } from "./pve-types.ts";
+import { SLOW_POLL_MS, qk, queryClient } from "./queries.ts";
 import type { RrdTimeframe } from "./queries.ts";
 
 /** PVE sends some numbers as strings ("1793501047", "5425") or as "N/A". */
@@ -64,13 +66,53 @@ export const storageKeys = {
   content: (node: string, storage: string) => ["pve", "nodes", node, "storage", storage, "content"] as const,
 };
 
+/** The storages of a node as the shared resources poll already knows them, to stand in while the
+ *  detailed list loads. That poll leaves out what is disabled, so a storage missing here may
+ *  still exist. */
+export function storagesSoFar(node: string | undefined, resources = queryClient.getQueryData<ClusterResource[]>(qk.resources)): NodeStorage[] | undefined {
+  const rows = resources?.filter(isStorage).filter((s) => s.node === node);
+  // Without its content types nothing could tell what a storage is for.
+  if (!rows?.length || rows.some((s) => s.content === undefined)) return undefined;
+  return rows.map((s) => {
+    const st: NodeStorage = { storage: s.storage, active: s.status === undefined || s.status === "available" ? 1 : 0 };
+    if (s.plugintype) st.type = s.plugintype;
+    if (s.content !== undefined) st.content = s.content;
+    if (s.disk !== undefined) st.used = s.disk;
+    if (s.maxdisk !== undefined) {
+      st.total = s.maxdisk;
+      st.avail = Math.max(0, s.maxdisk - (s.disk ?? 0));
+    }
+    if (s.shared !== undefined) st.shared = s.shared;
+    return st;
+  });
+}
+
+const storagesQuery = (node: string) => ({
+  queryKey: storageKeys.list(node),
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<NodeStorage[]>(pvePath("nodes", node, "storage"), undefined, signal),
+});
+const storageRrdQuery = (node: string, storage: string, timeframe: RrdTimeframe) => ({
+  queryKey: storageKeys.rrd(node, storage, timeframe),
+  queryFn: ({ signal }: QueryFunctionContext) =>
+    pve.get<StorageRrdPoint[]>(pvePath("nodes", node, "storage", storage, "rrddata"), { timeframe, cf: "AVERAGE" }, signal),
+});
+const storageContentQuery = (node: string, storage: string) => ({
+  queryKey: storageKeys.content(node, storage),
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<StorageVolume[]>(pvePath("nodes", node, "storage", storage, "content"), undefined, signal),
+});
+
+/** What the storage screens ask for first (lib/ahead.ts): the list, and one storage's own page. */
+export const storageReads = (node: string, storage?: string): Reads => [
+  storagesQuery(node),
+  ...(storage ? [storageContentQuery(node, storage), storageRrdQuery(node, storage, "day")] : []),
+];
+
 export function useNodeStorages(node: string | undefined): UseQueryResult<NodeStorage[]> {
   return useQuery({
-    queryKey: storageKeys.list(node ?? ""),
-    queryFn: ({ signal }) => pve.get<NodeStorage[]>(pvePath("nodes", node ?? "", "storage"), undefined, signal),
+    ...storagesQuery(node ?? ""),
     enabled: !!node,
     refetchInterval: SLOW_POLL_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: (prev) => prev ?? storagesSoFar(node),
     select: (d) => [...d].sort((a, b) => a.storage.localeCompare(b.storage)),
   });
 }
@@ -81,13 +123,7 @@ export function useStorageRrd(
   timeframe: RrdTimeframe,
 ): UseQueryResult<StorageRrdPoint[]> {
   return useQuery({
-    queryKey: storageKeys.rrd(node ?? "", storage ?? "", timeframe),
-    queryFn: ({ signal }) =>
-      pve.get<StorageRrdPoint[]>(
-        pvePath("nodes", node ?? "", "storage", storage ?? "", "rrddata"),
-        { timeframe, cf: "AVERAGE" },
-        signal,
-      ),
+    ...storageRrdQuery(node ?? "", storage ?? "", timeframe),
     enabled: !!node && !!storage,
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
@@ -100,9 +136,7 @@ export function useStorageRrd(
  *  and only refreshed on demand or after a mutation (runTask invalidates ["pve"]). */
 export function useStorageContent(node: string | undefined, storage: string | undefined): UseQueryResult<StorageVolume[]> {
   return useQuery({
-    queryKey: storageKeys.content(node ?? "", storage ?? ""),
-    queryFn: ({ signal }) =>
-      pve.get<StorageVolume[]>(pvePath("nodes", node ?? "", "storage", storage ?? "", "content"), undefined, signal),
+    ...storageContentQuery(node ?? "", storage ?? ""),
     enabled: !!node && !!storage,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
@@ -239,13 +273,30 @@ export function filterVolumes(
   });
 }
 
+/** One collator for all comparisons: localeCompare with options builds one per call, which
+ *  makes sorting a big storage more than ten times slower. */
+const volidOrder = new Intl.Collator(undefined, { numeric: true });
+
 /** Name ascending; size and date descending (biggest / newest first). Does not mutate. */
 export function sortVolumes(items: StorageVolume[], sort: VolumeSort): StorageVolume[] {
-  const byName = (a: StorageVolume, b: StorageVolume) => a.volid.localeCompare(b.volid, undefined, { numeric: true });
+  const byName = (a: StorageVolume, b: StorageVolume) => volidOrder.compare(a.volid, b.volid);
   const out = [...items];
   if (sort === "size") return out.sort((a, b) => (toNum(b.size) ?? -1) - (toNum(a.size) ?? -1) || byName(a, b));
   if (sort === "date") return out.sort((a, b) => (toNum(b.ctime) ?? -1) - (toNum(a.ctime) ?? -1) || byName(a, b));
   return out.sort(byName);
+}
+
+/** What the storage screens show of a guest. */
+export type GuestLabel = Pick<GuestResource, "vmid" | "type" | "name">;
+
+/** `useResources` select for those fields only. CPU, memory and uptime move on every poll;
+ *  without them React Query keeps the same array, so the volume list is not rebuilt. Sorted
+ *  because a different row order from PVE would count as a change. */
+export function selectGuestLabels(data: ClusterResource[]): GuestLabel[] {
+  return data
+    .filter(isGuest)
+    .map(({ vmid, type, name }) => (name === undefined ? { vmid, type } : { vmid, type, name }))
+    .sort((a, b) => a.vmid - b.vmid);
 }
 
 export interface VolumeGroup {
@@ -253,7 +304,7 @@ export interface VolumeGroup {
   key: string;
   vmid?: number;
   /** The guest out of the shared resources poll; undefined when no such guest exists. */
-  guest?: GuestResource;
+  guest?: GuestLabel;
   /** Content type of a non-guest group. */
   content?: string;
   items: StorageVolume[];
@@ -268,10 +319,10 @@ export interface VolumeGroup {
  *  ordered by vmid; pass `bySize` to put the biggest group first instead. */
 export function groupVolumes(
   items: StorageVolume[],
-  guests: GuestResource[] | undefined,
+  guests: readonly GuestLabel[] | undefined,
   bySize = false,
 ): VolumeGroup[] {
-  const byVmid = new Map<number, GuestResource>();
+  const byVmid = new Map<number, GuestLabel>();
   for (const g of guests ?? []) byVmid.set(g.vmid, g);
   const groups = new Map<string, VolumeGroup>();
   for (const v of items) {

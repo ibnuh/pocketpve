@@ -100,8 +100,8 @@ async function waitSignedIn(timeout = 15_000) {
   throw new Error("not signed in");
 }
 async function settingsSecurity() {
-  await page.goto(`${BASE}/settings`);
-  await page.getByRole("heading", { name: "Security" }).waitFor();
+  await page.goto(`${BASE}/settings?section=security`);
+  await page.getByRole("heading", { name: "Passkeys" }).waitFor();
 }
 /** Waits for the next 30 s step, so a code is never refused as a replay of the last one. */
 async function freshTotp(secret, lastStep) {
@@ -258,6 +258,7 @@ try {
   await page.getByRole("button", { name: "Set up authenticator app" }).waitFor();
   await page.getByRole("button", { name: "Edit Renamed key" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.locator("#security-password").fill(PASSWORD);
   await page.getByRole("button", { name: "Remove passkey" }).click();
   await page.locator("#root").getByText("Renamed key").waitFor({ state: "detached" });
   const after = await security();

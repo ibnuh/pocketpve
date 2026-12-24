@@ -18,7 +18,7 @@ import { EDITABLE_TYPES, useNetworkLocks, type NetLocks } from "../../lib/networ
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Notice } from "../guest/shared.tsx";
-import { Button, Card, EmptyState, ErrorState, KeyValue, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { After, Button, Card, EmptyState, ErrorState, Gap, KeyValue, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 import { ApplyStatus, DiffView, IfaceSheet, NewBridgeSheet, PendingActions } from "./NetworkEdit.tsx";
 
 function Line({ label, value, mono = true }: { label: string; value: string | undefined; mono?: boolean }) {
@@ -29,6 +29,10 @@ function Line({ label, value, mono = true }: { label: string; value: string | un
       <dd className={mono ? "num min-w-0 text-right font-mono [overflow-wrap:anywhere]" : "min-w-0 text-right [overflow-wrap:anywhere]"}>{value}</dd>
     </>
   );
+}
+
+function Property({ children }: { children: string }) {
+  return <span className="inline-flex h-6 items-center rounded-chip bg-surface-3 px-2 text-xs font-medium text-fg-2">{children}</span>;
 }
 
 function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() => void) | undefined }) {
@@ -45,16 +49,16 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
       <div className="flex items-center gap-2">
         <StatusDot tone={i.active ? "ok" : "off"} status={i.active ? "active" : "inactive"} />
         <span className="min-w-0 truncate font-mono text-15 font-medium">{i.iface}</span>
-        <span className="ml-auto flex shrink-0 flex-wrap justify-end gap-1.5">
-          {mgmt && <StatusBadge tone="accent" label="management" />}
-          {pending && <StatusBadge tone="warn" label="pending change" />}
-          {i.bridge_vlan_aware === 1 && <StatusBadge tone="accent" label="VLAN aware" />}
-          <span className="inline-flex h-6 items-center text-xs text-fg-2">
-            {i.active ? "active" : "inactive"}
-            {i.autostart ? " · autostart" : ""}
-          </span>
-        </span>
+        {!i.active && <span className="ml-auto shrink-0 text-xs text-fg-2">inactive</span>}
       </div>
+      {/* Their own line, so they never squeeze the name. Properties, not states: neutral. */}
+      {(mgmt || pending || i.bridge_vlan_aware === 1) && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5 pl-5">
+          {pending && <StatusBadge tone="warn" label="pending change" />}
+          {mgmt && <Property>management</Property>}
+          {i.bridge_vlan_aware === 1 && <Property>VLAN aware</Property>}
+        </div>
+      )}
       {detail ? (
         <dl tabIndex={onEdit ? undefined : -1} className={cx("mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pl-5 text-13", !onEdit && "select-text")}>
           <Line label="Address" value={v4} />
@@ -74,7 +78,7 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
       ) : (
         <p className="mt-1 pl-5 text-xs text-fg-3">
           {i.method === "manual" ? "No address (manual)" : "No address"}
-          {i.exists === 0 ? " · device not present" : ""}
+          {i.exists === 0 ? <><Gap />device not present</> : null}
         </p>
       )}
     </Row>
@@ -84,6 +88,14 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
 function Certificates({ node }: { node: string }) {
   const certs = useCertificates(node);
   const now = useNow(60_000);
+  if (certs.isPending)
+    return (
+      <Section title="Certificates">
+        <Card pad="none">
+          <SkeletonRows count={2} />
+        </Card>
+      </Section>
+    );
   if (!certs.data?.length) return null;
   return (
     <Section title="Certificates">
@@ -193,41 +205,49 @@ export function NetworkTab({ node }: { node: string }) {
             </>
           )}
         </div>
-        <div>
-          {dns.data && (
+        <After ready={!!groups || net.isError} className="desk:visible">
+          {!dns.isError && (
             <Section title="DNS">
               <Card pad="none">
-                <KeyValue
-                  items={[
-                    { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
-                    { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
-                    !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
-                    !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
-                  ]}
-                />
+                {!dns.data ? (
+                  <SkeletonKeyValue count={2} />
+                ) : (
+                  <KeyValue
+                    items={[
+                      { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
+                      { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
+                      !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
+                      !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
+                    ]}
+                  />
+                )}
               </Card>
             </Section>
           )}
 
-          {time.data && (
+          {!time.isError && (
             <Section title="Time">
               <Card pad="none">
-                <KeyValue
-                  items={[
-                    { label: "Time zone", value: time.data.timezone },
-                    { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
-                    drift !== undefined && {
-                      label: "Against this device",
-                      value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
-                    },
-                  ]}
-                />
+                {!time.data ? (
+                  <SkeletonKeyValue count={3} />
+                ) : (
+                  <KeyValue
+                    items={[
+                      { label: "Time zone", value: time.data.timezone },
+                      { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
+                      drift !== undefined && {
+                        label: "Against this device",
+                        value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
+                      },
+                    ]}
+                  />
+                )}
               </Card>
             </Section>
           )}
 
           <Certificates node={node} />
-        </div>
+        </After>
       </div>
     </>
   );

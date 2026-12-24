@@ -1,5 +1,6 @@
-import { memo, useId } from "react";
+import { memo } from "react";
 import { cx } from "../../lib/cx.ts";
+import type { UsageLevel } from "./Meter.tsx";
 
 export interface SparklineProps {
   /** Samples, oldest first. null/undefined are gaps. */
@@ -12,6 +13,8 @@ export interface SparklineProps {
   height?: number;
   /** Token colour: chart-1 (accent) by default. */
   color?: "accent" | "ok" | "warn" | "err" | "fg-2";
+  /** Optional usage threshold band; overrides color for warn/crit. */
+  level?: UsageLevel;
   /** Describes the trend for screen readers, e.g. "CPU last hour". */
   label: string;
   className?: string;
@@ -34,21 +37,23 @@ export const Sparkline = memo(function Sparkline({
   floor = 0,
   height = 28,
   color = "accent",
+  level,
   label,
   className,
 }: SparklineProps) {
-  const id = useId();
   const W = 100;
   const H = 100;
   const values = data.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
   const top = max ?? Math.max(floor, ...values, min + 1e-9);
   const span = top - min || 1;
   const n = data.length;
+  const resolvedColor = level === "crit" ? "err" : level === "warn" ? "warn" : color;
 
   // Build one path per run of consecutive samples so gaps stay gaps.
   const runs: string[] = [];
   const areas: string[] = [];
   let run: [number, number][] = [];
+  let lastPoint: [number, number] | undefined;
   const flush = () => {
     if (run.length > 1) {
       const line = run.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join("");
@@ -56,6 +61,10 @@ export const Sparkline = memo(function Sparkline({
       const last = run[run.length - 1];
       runs.push(line);
       if (first && last) areas.push(`${line}L${last[0].toFixed(2)} ${H}L${first[0].toFixed(2)} ${H}Z`);
+    } else if (run[0]) {
+      // One sample between two gaps: a zero-length line, which the round caps draw as a dot.
+      const [x, y] = run[0];
+      runs.push(`M${x.toFixed(2)} ${y.toFixed(2)}h0.01`);
     }
     run = [];
   };
@@ -63,46 +72,58 @@ export const Sparkline = memo(function Sparkline({
     if (typeof v !== "number" || !Number.isFinite(v)) return flush();
     const x = n > 1 ? (i / (n - 1)) * W : W;
     const y = H - Math.min(1, Math.max(0, (v - min) / span)) * (H - 6) - 3;
+    lastPoint = [x, y];
     run.push([x, y]);
   });
   flush();
 
   return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      preserveAspectRatio="none"
+    <span
       role="img"
       aria-label={label}
-      className={cx("block w-full overflow-visible", COLOR[color], className)}
+      className={cx("relative block w-full", COLOR[resolvedColor], className)}
       style={{ height }}
     >
-      <defs>
-        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="currentColor" stopOpacity="0.22" />
-          <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {runs.length === 0 ? (
-        <line x1="0" x2={W} y1={H - 3} y2={H - 3} stroke="var(--track)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      ) : (
-        <>
-          {areas.map((d, i) => (
-            <path key={`a${i}`} d={d} fill={`url(#${id})`} />
-          ))}
-          {runs.map((d, i) => (
-            <path
-              key={`l${i}`}
-              d={d}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        className="block size-full overflow-visible"
+      >
+        {runs.length === 0 ? (
+          <line x1="0" x2={W} y1={H - 3} y2={H - 3} stroke="var(--track)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+        ) : (
+          <>
+            {areas.map((d, i) => (
+              <path key={`a${i}`} d={d} fill="currentColor" fillOpacity="0.12" />
+            ))}
+            {runs.map((d, i) => (
+              <path
+                key={`l${i}`}
+                d={d}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </>
+        )}
+      </svg>
+      {lastPoint && (
+        <svg
+          aria-hidden="true"
+          viewBox="-4 -4 8 8"
+          width={8}
+          height={8}
+          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 overflow-visible"
+          style={{ left: `${lastPoint[0]}%`, top: `${lastPoint[1]}%` }}
+        >
+          <circle cx={0} cy={0} r={2.2} fill="currentColor" />
+        </svg>
       )}
-    </svg>
+    </span>
   );
 });

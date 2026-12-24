@@ -1,8 +1,9 @@
 import { ApiError, errorMessage, pve, pvePath } from "./api.ts";
 import { getHostId } from "./host.ts";
-import { parseDownloadProgress } from "./download-progress.ts";
-import type { TaskLogLine, TaskStatus } from "./pve-types.ts";
-import { queryClient } from "./queries.ts";
+import { parseCopyProgress, parseDownloadProgress } from "./download-progress.ts";
+import { forgetPowerTasks, notePowerTask, withPowerTasks } from "./power-state.ts";
+import type { ClusterResource, TaskLogLine, TaskStatus } from "./pve-types.ts";
+import { qk, queryClient } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
 import { toast } from "./toast.ts";
 
@@ -89,6 +90,7 @@ const TASK_NAMES: Record<string, string> = {
   prune: "Prune backups",
   resize: "Resize disk",
   move_volume: "Move volume",
+  qmmove: "Move disk",
 };
 
 /** "Shutdown CT 104" from a task type and id. */
@@ -124,20 +126,21 @@ export function dismissTask(upid: string): void {
 /** Stops following every task (their polls end on the next tick): used on a host switch. */
 export function clearTrackedTasks(): void {
   store.set([]);
+  forgetPowerTasks();
 }
 
-/** Task types whose log shows wget progress, and how far each log has been read. */
-const PROGRESS_TYPES = new Set(["download"]);
+/** How to read the progress out of a task's log, and how far each log has been read. */
+const PROGRESS_PARSERS: Record<string, (lines: string[]) => number | undefined> = { download: parseDownloadProgress, qmmove: parseCopyProgress };
 const logRead = new Map<string, number>();
 
-/** Reads the new log lines of a download and updates its percentage. Best effort. */
+/** Reads the new log lines of a task and updates its percentage. Best effort. */
 async function readProgress(upid: string, node: string): Promise<void> {
   const start = logRead.get(upid) ?? 0;
   try {
     const rows = await pve.get<TaskLogLine[]>(pvePath("nodes", node, "tasks", upid, "log"), { start, limit: 500 });
     if (rows.length === 0) return;
     logRead.set(upid, Math.max(start, ...rows.map((r) => Number(r.n) || 0)));
-    const pct = parseDownloadProgress(rows.map((r) => String(r.t ?? "")));
+    const pct = PROGRESS_PARSERS[parseUpid(upid)?.type ?? ""]?.(rows.map((r) => String(r.t ?? "")));
     if (pct !== undefined) patch(upid, { progress: pct });
   } catch {
     // the status poll reports real trouble
@@ -154,13 +157,16 @@ async function poll(upid: string, node: string, failures = 0): Promise<void> {
       const exit = s.exitstatus ?? "unknown";
       const good = exit === "OK" || /^WARNINGS/i.test(exit);
       patch(upid, { state: good ? "ok" : "error", exit });
+      const { type = "", id = "" } = parseUpid(upid) ?? {};
+      // Before the poll knows: the lists follow the pill at once.
+      if (good && notePowerTask(type, id)) queryClient.setQueryData<ClusterResource[]>(qk.resources, (rows) => rows && withPowerTasks(rows));
       // Everything PVE may have changed: guest state, task lists, snapshots...
       void queryClient.invalidateQueries({ queryKey: ["pve"] });
       if (good) setTimeout(() => dismissTask(upid), OK_LINGER);
       return;
     }
     failures = 0;
-    if (PROGRESS_TYPES.has(parseUpid(upid)?.type ?? "")) await readProgress(upid, node);
+    if (Object.hasOwn(PROGRESS_PARSERS, parseUpid(upid)?.type ?? "")) await readProgress(upid, node);
   } catch (e) {
     // A refusal (task unknown, session gone) will not change by asking again: stop.
     if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
@@ -235,3 +241,10 @@ export async function runTask<T>(
 }
 
 export const useTrackedTasks = (): TrackedTask[] => useStore(store);
+
+/** This guest is being started from here: its Start button waits. */
+export const useStarting = (vmid: number): boolean =>
+  useTrackedTasks().some((t) => {
+    const { type, id } = (t.state === "running" && parseUpid(t.upid)) || {};
+    return (type === "qmstart" || type === "vzstart") && id === String(vmid);
+  });

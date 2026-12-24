@@ -5,15 +5,13 @@ import { Link } from "react-router";
 import { headerState, selectable } from "../../lib/bulk.ts";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from "../../lib/format.ts";
+import type { GuestSort, SortDir } from "../../lib/guest-sort.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning, parseTags } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
+import { mutationBlock, type useSession } from "../../lib/queries.ts";
+import { StartButton } from "./StartButton.tsx";
 import type { TagStyle } from "../../lib/tag-colors.ts";
 import { Card, IconButton, Meter, StatusDot, TagList } from "../ui/index.ts";
-
-export type GuestSort = "name" | "vmid" | "cpu" | "mem";
-export type SortDir = "asc" | "desc";
-/** Names and ids read upwards; for load the busiest guests come first. */
-export const DEFAULT_DIR: Record<GuestSort, SortDir> = { name: "asc", vmid: "asc", cpu: "desc", mem: "desc" };
 
 const TH = "h-10 px-3 text-left text-xs font-medium text-fg-2 first:pl-gutter last:pr-2";
 const TD = "px-3 py-1.5 first:pl-gutter last:pr-2";
@@ -89,6 +87,8 @@ interface RowProps {
   showNode: boolean;
   /** Consoles are refused (read-only server). */
   noConsole: boolean;
+  /** Power actions are refused (read-only server, protected guest). */
+  noStart: boolean;
   onMore: (id: string) => void;
   tagStyle: TagStyle;
   selected: boolean;
@@ -97,7 +97,7 @@ interface RowProps {
 
 // The whole row is one real link (the name's `after:` layer covers it), so middle click and
 // "open in new tab" work; the buttons sit above that layer.
-const Row = memo(function Row({ g, isProtected, showNode, noConsole, onMore, tagStyle, selected, onSelect }: RowProps) {
+const Row = memo(function Row({ g, isProtected, showNode, noConsole, noStart, onMore, tagStyle, selected, onSelect }: RowProps) {
   const running = isRunning(g);
   const name = guestName(g);
   return (
@@ -140,7 +140,9 @@ const Row = memo(function Row({ g, isProtected, showNode, noConsole, onMore, tag
       </td>
       <td className={TD}>
         <span className="relative z-10 flex justify-end">
-          {!g.template && (
+          {g.status === "stopped" && !g.template && !noStart ? (
+            <StartButton g={g} name={name} size={18} className="size-9" />
+          ) : !g.template ? (
             <IconButton
               label={`Console of ${name}`}
               icon={<SquareTerminal size={18} />}
@@ -148,7 +150,7 @@ const Row = memo(function Row({ g, isProtected, showNode, noConsole, onMore, tag
               disabled={!running || noConsole}
               to={`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`}
             />
-          )}
+          ) : null}
           <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={18} />} className="size-9" onClick={() => onMore(g.id)} />
         </span>
       </td>
@@ -161,6 +163,7 @@ export interface GuestTableProps {
   protectedIds: ReadonlySet<number>;
   showNode: boolean;
   noConsole: boolean;
+  me: ReturnType<typeof useSession>;
   sort: GuestSort;
   dir: SortDir;
   onSort: (s: GuestSort) => void;
@@ -174,7 +177,7 @@ export interface GuestTableProps {
 }
 
 /** The guest list at the `desk:` breakpoint: every guest on one line, sorted by its headers. */
-export function GuestTable({ guests, protectedIds, showNode, noConsole, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll }: GuestTableProps) {
+export function GuestTable({ guests, protectedIds, showNode, noConsole, me, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll }: GuestTableProps) {
   const head = { sort, dir, onSort };
   const order = guests.filter(selectable).map((g) => g.id);
   const all = headerState(order, selected);
@@ -199,7 +202,7 @@ export function GuestTable({ guests, protectedIds, showNode, noConsole, sort, di
         </thead>
         <tbody>
           {guests.map((g) => (
-            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} noConsole={noConsole} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} />
+            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} />
           ))}
         </tbody>
       </table>

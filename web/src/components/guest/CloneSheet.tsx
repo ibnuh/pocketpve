@@ -215,7 +215,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
           <Notice tone="warn">The container is running. Proxmox may refuse to clone a running container; shut it down first if it does.</Notice>
         )}
 
-        <Switch label="Start after cloning" description="Boot the new guest when the clone task has finished." checked={start} onChange={setStart} />
+        <Switch label="Start after cloning" checked={start} onChange={setStart} />
       </div>
     </BottomSheet>
   );

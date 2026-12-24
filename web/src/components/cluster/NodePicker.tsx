@@ -17,7 +17,7 @@ export function NodePicker({
 }) {
   if (nodes.length < 2) return null;
   return (
-    <div role="group" aria-label="Node" className="no-scrollbar flex gap-2 overflow-x-auto px-gutter pb-2 pt-0.5">
+    <div role="group" aria-label="Node" className="no-scrollbar -mt-0.5 flex gap-2 overflow-x-auto px-gutter pb-2 pt-1">
       {nodes.map((n) => {
         const online = isOnline(n);
         return (

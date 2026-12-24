@@ -21,7 +21,7 @@ export function Chip({ selected, onClick, count, icon, children, className }: Ch
       aria-pressed={selected ?? false}
       onClick={onClick}
       className={cx(
-        "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors before:absolute before:-inset-y-1 before:inset-x-0",
+        "tap-area inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors",
         selected ? "border-transparent bg-fg text-bg" : "border-line bg-surface text-fg-2 hover:bg-surface-2 hover:text-fg",
         className,
       )}
@@ -46,12 +46,13 @@ export interface TagProps {
  *  addresses render in monospace without a fill so they read as data, not as a category. */
 export function Tag({ children, mono, tagStyle, className }: TagProps) {
   const ip = mono ?? isIpTag(children);
-  const color = ip ? undefined : tagColor(children, tagStyle);
+  const color = ip || tagStyle?.pending ? undefined : tagColor(children, tagStyle);
   return (
     <span
       className={cx(
         "inline-flex max-w-full shrink-0 items-center",
         ip ? "num h-[18px] font-mono text-2xs text-fg-2" : "h-4 rounded-[4px] px-1 text-10 leading-none font-medium",
+        !ip && !color && "bg-surface-3 text-fg-2",
         className,
       )}
       style={color && { backgroundColor: color.bg, color: color.fg }}

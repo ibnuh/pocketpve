@@ -43,7 +43,7 @@ export default [
     },
     expect: (p) => p.getByText("Root disk"),
   },
-  { name: "settings", path: "/settings", wait: 1200, act: (p) => scrollToText(p, "Security", 96), expect: (p) => p.getByText("Pixel phone") },
+  { name: "settings", path: "/settings?section=security", wait: 1200, expect: (p) => p.getByText("Pixel phone") },
   { name: "themes", path: "/settings", wait: 1200, act: (p) => scrollToText(p, "Appearance", 96), expect: (p) => p.getByText("Midnight") },
   { name: "activity", path: "/activity", wait: 1200, expect: (p) => p.getByText(/Rebooted VM 101/) },
 ];

@@ -101,6 +101,18 @@ export interface SummarySettings {
   channels: ChannelKind[];
 }
 
+/**
+ * The outage ping ("dead man's switch"): a URL of an outside monitor, requested after every
+ * alert check. The URL usually holds a token, so it is a secret like the channels'.
+ */
+export interface StoredPing {
+  enabled: boolean;
+  /** On the owner's LAN: allows http:// (to a private address only). */
+  lan: boolean;
+  secrets: { url?: string };
+  last: LastResult | null;
+}
+
 export interface ChannelsData {
   version: 1;
   /** The app's address as phones open it (`https://pve.example.com`), for links in messages. Empty: no links. */
@@ -110,6 +122,7 @@ export interface ChannelsData {
   /** Server-local date (`YYYY-MM-DD`) of the last daily summary, so a restart neither repeats nor skips it. */
   summaryLastDate: string | null;
   summaryLast: LastResult | null;
+  ping: StoredPing;
 }
 
 const common = (): ChannelCommon => ({ enabled: false, minSeverity: "warning", sendResolved: false });
@@ -140,6 +153,7 @@ export function defaultChannelsData(): ChannelsData {
     summary: { enabled: false, time: "08:00", channels: [] },
     summaryLastDate: null,
     summaryLast: null,
+    ping: { enabled: false, lan: false, secrets: {}, last: null },
   };
 }
 
@@ -410,6 +424,48 @@ export function applyGlobalPatch(current: ChannelsData, patch: unknown): { appUr
   return { appUrl, summary, changed };
 }
 
+/** A partial `{ enabled, lan, url }`; `url: null` (or "") forgets it, a missing key keeps it. */
+export function applyPingPatch(current: StoredPing, patch: unknown): { ping: StoredPing; changed: string[] } | { errors: Errors } {
+  if (!isRecord(patch)) return { errors: { body: "must be a JSON object" } };
+  const errors: Errors = {};
+  const changed: string[] = [];
+  const next = structuredClone(current);
+  for (const key of Object.keys(patch)) if (!["enabled", "lan", "url"].includes(key)) errors[key] = "unknown field";
+  for (const key of ["enabled", "lan"] as const) {
+    const v = patch[key];
+    if (v === undefined) continue;
+    if (typeof v !== "boolean") errors[key] = "must be true or false";
+    else if (v !== next[key]) {
+      next[key] = v;
+      changed.push(key);
+    }
+  }
+  if (patch.url !== undefined) {
+    const v = patch.url === null ? "" : typeof patch.url === "string" ? patch.url.trim() : null;
+    const problem = v === null ? "must be a string or null" : hasCtl(v) ? "must not contain control characters" : v ? checkUrl(v, "URL", true) : null;
+    if (problem) errors.url = problem;
+    else if (v !== (next.secrets.url ?? "")) {
+      if (v) next.secrets.url = v;
+      else delete next.secrets.url;
+      next.last = null;
+      changed.push("url");
+    }
+  }
+  if (!errors.url && next.secrets.url && /^http:/i.test(next.secrets.url) && !next.lan)
+    errors.url = 'http:// only for a server on your LAN (turn on "On my LAN"); otherwise use https://';
+  if (!errors.url && next.enabled && !next.secrets.url) errors.url = "is needed to turn the ping on";
+  if (Object.keys(errors).length) return { errors };
+  return { ping: next, changed };
+}
+
+function normalizePing(raw: unknown): StoredPing {
+  const off = defaultChannelsData().ping;
+  if (!isRecord(raw)) return off;
+  const url = isRecord(raw.secrets) ? raw.secrets.url : undefined;
+  const r = applyPingPatch(off, { lan: raw.lan === true, url: typeof url === "string" ? url : "", enabled: raw.enabled === true });
+  return "ping" in r ? { ...r.ping, last: normalizeLast(raw.last) } : off;
+}
+
 /** Stored data over the defaults; anything malformed falls back to its default. */
 export function normalizeChannelsData(raw: unknown): ChannelsData {
   const out = defaultChannelsData();
@@ -421,6 +477,7 @@ export function normalizeChannelsData(raw: unknown): ChannelsData {
   }
   if (typeof raw.summaryLastDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.summaryLastDate)) out.summaryLastDate = raw.summaryLastDate;
   out.summaryLast = normalizeLast(raw.summaryLast);
+  out.ping = normalizePing(raw.ping);
   const chans = isRecord(raw.channels) ? raw.channels : {};
   for (const kind of CHANNEL_KINDS) {
     const c = chans[kind];
@@ -468,6 +525,21 @@ export interface PublicChannels {
   appUrl: string;
   channels: PublicChannel[];
   summary: SummarySettings & { lastDate: string | null; last: LastResult | null };
+  ping: PublicPing;
+}
+
+export interface PublicPing {
+  enabled: boolean;
+  lan: boolean;
+  urlSet: boolean;
+  /** Scheme and host of the URL, never the path or query that hold the token. */
+  target: string | null;
+  last: LastResult | null;
+}
+
+export function publicPing({ enabled, lan, secrets, last }: StoredPing): PublicPing {
+  const url = secrets.url;
+  return { enabled, lan, urlSet: !!url, target: url ? new URL(url).origin : null, last };
 }
 
 export function publicChannel<K extends ChannelKind>(kind: K, ch: StoredChannel<K>): PublicChannel {
@@ -485,5 +557,6 @@ export function publicChannels(d: ChannelsData): PublicChannels {
     appUrl: d.appUrl,
     channels: CHANNEL_KINDS.map((k) => publicChannel(k, d.channels[k] as StoredChannel<typeof k>)),
     summary: { ...d.summary, lastDate: d.summaryLastDate, last: d.summaryLast },
+    ping: publicPing(d.ping),
   };
 }

@@ -16,6 +16,7 @@ import type { Body, Ctx } from "./router.ts";
 import { seedState } from "./seed.ts";
 import { applyEffect } from "./effects.ts";
 import { recordWrite } from "./activity.ts";
+import { registerCtUpdates } from "./ct-updates.ts";
 import { registerCore, wakeHosts } from "./routes-core.ts";
 import { registerGuest } from "./routes-guest.ts";
 import { registerExtras } from "./routes-extras.ts";
@@ -66,6 +67,7 @@ export class DemoServer {
       });
     this.store = opts.store;
     registerCore(this.router);
+    registerCtUpdates(this.router);
     registerGuest(this.router);
     registerExtras(this.router);
   }

@@ -14,50 +14,50 @@ const OUT = arg("out", "shots/demo-crawl");
 mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch({ executablePath: chromePath() });
-const context = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-const page = await context.newPage();
 const issues = new Map();
 const note = (k) => issues.set(k, (issues.get(k) ?? 0) + 1);
-let where = "";
-page.on("pageerror", (e) => note(`pageerror @${where}: ${e.message}`));
-page.on("console", (m) => {
-  if (m.type() === "error" || (m.type() === "warning" && m.text().includes("[demo]"))) note(`${m.type()} @${where}: ${m.text().slice(0, 200)}`);
-});
 
 const GUEST_TABS = ["summary", "metrics", "config", "firewall", "snapshots", "backups", "tasks"];
 const NODE_TABS = ["overview", "metrics", "services", "disks", "network", "firewall", "updates", "logs", "cluster"];
 const hosts = { home: { guests: ["qemu/100", "lxc/112", "qemu/104"], storages: ["local", "local-lvm", "backup-nas"] }, lab: { guests: ["qemu/202", "lxc/212"], storages: ["ceph-vm", "cephfs"] } };
 
-async function visit(path, shot) {
-  where = path;
-  await page.goto(`${BASE}#${path}`);
-  await page.waitForTimeout(1300);
-  if (shot) await page.screenshot({ path: join(OUT, `${shot}.png`) });
-}
-
-await visit("/", "home");
-for (const [host, h] of Object.entries(hosts)) {
+/** Visits [path, screenshot name] pairs on one host, in a browser context (and demo) of its own. */
+async function crawl(host, visits) {
+  const context = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  let where = "";
+  page.on("pageerror", (e) => note(`pageerror @${where}: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() === "error" || (m.type() === "warning" && m.text().includes("[demo]"))) note(`${m.type()} @${where}: ${m.text().slice(0, 200)}`);
+  });
+  const visit = async (path, shot) => {
+    where = path;
+    await page.goto(`${BASE}#${path}`);
+    await page.waitForTimeout(1300);
+    if (shot) await page.screenshot({ path: join(OUT, `${shot}.png`) });
+  };
+  await visit("/");
   await page.evaluate((id) => localStorage.setItem("pocketpve.host", id), host);
   await page.reload();
-  await visit("/", `${host}-home`);
-  await visit("/guests", `${host}-guests`);
-  for (const g of h.guests) for (const t of GUEST_TABS) await visit(`/guests/${g}?tab=${t}`, `${host}-${g.replace("/", "")}-${t}`);
-  await visit("/storage", `${host}-storage`);
-  for (const s of h.storages) await visit(`/storage/${s}`, `${host}-storage-${s}`);
-  for (const t of NODE_TABS) await visit(`/node?tab=${t}`, `${host}-node-${t}`);
-  await visit("/tasks", `${host}-tasks`);
-  await visit("/storage/library/iso", `${host}-iso`);
-  await visit("/storage/library/templates", `${host}-templates`);
-  await visit("/backups", `${host}-backups`);
-  await visit("/guests/new/ct", `${host}-new-ct`);
-  await visit("/guests/new/vm", `${host}-new-vm`);
+  for (const [path, shot] of visits) await visit(path, shot);
+  await context.close();
 }
-await visit("/alerts", "alerts");
-await visit("/activity", "activity");
-await visit("/settings", "settings");
-await visit("/approvals", "approvals");
-await visit("/console/node", "console-node");
-await visit("/console/qemu/100", "console-vnc");
+
+const runs = [
+  ["home", [["/", "home"], ["/alerts", "alerts"], ["/activity", "activity"], ["/settings", "settings"], ["/approvals", "approvals"], ["/console/node", "console-node"], ["/console/qemu/100", "console-vnc"]]],
+];
+for (const [host, h] of Object.entries(hosts)) {
+  for (const g of h.guests) runs.push([host, GUEST_TABS.map((t) => [`/guests/${g}?tab=${t}`, `${host}-${g.replace("/", "")}-${t}`])]);
+  runs.push([host, NODE_TABS.map((t) => [`/node?tab=${t}`, `${host}-node-${t}`])]);
+  runs.push([host, [
+    ["/", `${host}-home`], ["/guests", `${host}-guests`], ["/storage", `${host}-storage`], ...h.storages.map((s) => [`/storage/${s}`, `${host}-storage-${s}`]),
+    ["/tasks", `${host}-tasks`], ["/storage/library/iso", `${host}-iso`], ["/storage/library/templates", `${host}-templates`], ["/backups", `${host}-backups`],
+    ["/guests/new/ct", `${host}-new-ct`], ["/guests/new/vm", `${host}-new-vm`],
+  ]]);
+}
+await Promise.all(Array.from({ length: 4 }, async () => {
+  for (let r = runs.shift(); r; r = runs.shift()) await crawl(...r);
+}));
 
 for (const [k, n] of issues) console.log(`${n}x ${k}`);
 console.log(issues.size ? `${issues.size} distinct issues` : "no issues");

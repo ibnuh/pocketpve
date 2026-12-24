@@ -265,7 +265,7 @@ const SCENARIOS = [
     wait: 1200,
     setup: (s) => (s.taskResult = "running"),
     act: async (p) => {
-      await p.getByRole("button", { name: /Refresh package lists/ }).click();
+      await p.getByRole("button", { name: /Refresh lists/ }).click();
       await p.waitForTimeout(1200);
     },
   },
@@ -276,7 +276,7 @@ const SCENARIOS = [
     wait: 1200,
     realApt: true,
     act: async (p) => {
-      await p.getByRole("button", { name: /Refresh package lists/ }).click();
+      await p.getByRole("button", { name: /Refresh lists/ }).click();
       await p.waitForTimeout(1500);
       await p.screenshot({ path: join(OUT, "node-updates-refresh-real-running.png") });
       // Wait for the pill to report the end of the task (it lingers 4 s when OK).

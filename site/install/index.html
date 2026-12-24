@@ -34,9 +34,9 @@
     <a class="brand" href="../" aria-label="PocketPVE home"><img src="../assets/icon.svg" width="28" height="28" alt="">PocketPVE</a>
     <nav class="nav" aria-label="Site">
       <a href="../#features">Features</a>
-      <a href="../#console">Console</a>
       <a href="../#security">Security</a>
       <a href="./" aria-current="page">Install</a>
+      <a href="../#agents">Agents</a>
       <a href="../#faq">FAQ</a>
     </nav>
     <a class="icon-btn" href="https://github.com/ibnuh/pocketpve" aria-label="PocketPVE on GitHub">
@@ -51,17 +51,16 @@
 
 <main id="main" class="wrap guide">
   <div class="guide-head">
-    <p class="kicker">Installation guide</p>
     <h1>Install PocketPVE</h1>
-    <p class="lede">From nothing to an icon on your home screen: create a Proxmox API token, run the server, put HTTPS in front of it, and install it on your phone. Plan for about ten minutes.</p>
+    <p class="lede">Create a Proxmox API token, run the server, put HTTPS in front of it, and add it to your phone. It takes about ten minutes.</p>
   </div>
 
   <nav class="toc" aria-label="On this page">
     <b>On this page</b>
-    <ol>
+    <ul>
       <li><a href="#requirements">What you need</a></li>
       <li><a href="#quick">One command on the Proxmox host</a></li>
-      <li><a href="#agent">Or let an AI agent do it</a></li>
+      <li><a href="#agent">Install with an AI agent</a></li>
       <li><a href="#token">Create the API token</a></li>
       <li><a href="#run">Run PocketPVE</a></li>
       <li><a href="#https">HTTPS</a></li>
@@ -71,7 +70,7 @@
       <li><a href="#hosts">Several hosts</a></li>
       <li><a href="#update">Back up, update and remove</a></li>
       <li><a href="#troubleshooting">Troubleshooting</a></li>
-    </ol>
+    </ul>
   </nav>
 
   <div class="prose">
@@ -88,8 +87,8 @@
     </section>
 
     <section id="quick" aria-labelledby="h-quick">
-      <h2 id="h-quick">The easiest way: one command on the Proxmox host</h2>
-      <p>Run this <strong>on the Proxmox host as root</strong>. It does steps 1 and 2 below for you:</p>
+      <h2 id="h-quick">One command on the Proxmox host</h2>
+      <p>Run this <strong>on the Proxmox host as root</strong>. It creates the token and runs PocketPVE for you:</p>
       <div class="code"><pre><code>bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"</code></pre></div>
       <ul class="list">
         <li>It shows its plan first: a new unprivileged Debian container (1 core, 1 GiB of memory, 6 GiB of disk) with the next free ID, the storage and network bridge it picked, and the token it will create. Press Enter to accept or <code>e</code> to change it.</li>
@@ -98,11 +97,11 @@
         <li>Run it again to upgrade. <code>--uninstall</code> removes the container, its token and any SSH access it added. <code>--ssh</code> turns on temperatures and a root shell on the node; it is off by default.</li>
         <li>Every choice has a flag (<code>--ctid</code>, <code>--storage</code>, <code>--ip</code>, <code>--yes</code> and more): see <code>--help</code>.</li>
       </ul>
-      <p>Prefer Docker, an existing VM or doing it by hand? Follow the steps below instead.</p>
+      <p>For Docker, an existing VM or a manual install, follow the steps below.</p>
     </section>
 
     <section id="agent" aria-labelledby="h-agent">
-      <h2 id="h-agent">Or let an AI agent do it</h2>
+      <h2 id="h-agent">Install with an AI agent</h2>
       <p>An agent that can run shell commands (Claude Code, Codex, a homelab bot) can do the steps below for you. Copy this prompt into it. It asks where things should run and which guests to protect, creates a least-privilege token, installs with the same script, and checks a real login. It is told never to paste secrets into the chat, never to expose PocketPVE to the internet, and to stop and ask before anything destructive.</p>
       <div class="code prompt" data-copy="raw" data-copy-label="Copy prompt"><pre><code>Install PocketPVE (https://github.com/ibnuh/pocketpve), a phone-first web app for Proxmox VE, for me. Follow the guide written for agents:
 https://raw.githubusercontent.com/ibnuh/pocketpve/main/docs/install-with-agent.md
@@ -171,7 +170,7 @@ docker compose logs -f</code></pre></div>
       <p>It shows the certificate fingerprint of your Proxmox host and asks whether to trust it, checks that the token works, and prints the address and password at the end. By default it listens on all interfaces, so you can open it from your network straight away. Options go after <code>bash -s --</code>, for example to use Docker instead of a native install, or to listen on localhost only:</p>
       <div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | bash -s -- --docker
 curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | bash -s -- --listen 127.0.0.1</code></pre></div>
-      <p>Prefer to read before you run? Download it, open it, then <code>bash install.sh</code>. <code>--help</code> lists every option.</p>
+      <p>To read it first, download it and run <code>bash install.sh</code>. <code>--help</code> lists every option.</p>
 
       <h3 id="manual">Manual</h3>
       <p>Needs Node.js 24 or newer and pnpm. The server is TypeScript that Node runs directly; only the frontend is built.</p>
@@ -197,8 +196,8 @@ pnpm start</code></pre></div>
     reverse_proxy 127.0.0.1:8600
 }</code></pre></div>
       <p>When the proxy runs on another machine, as Nginx Proxy Manager usually does: let PocketPVE listen where the proxy can reach it (<code>HOST=0.0.0.0</code>, or <code>POCKETPVE_BIND=0.0.0.0</code> with Docker), put the proxy&#39;s IP in <code>TRUSTED_PROXIES</code> so the login rate limit sees real client addresses, and in NPM turn on <strong>Websockets Support</strong> and <strong>Force SSL</strong>. The <a href="https://github.com/ibnuh/pocketpve/blob/main/docs/install.md#step-3-https-and-your-phone">install guide</a> has nginx and more Caddy examples.</p>
-      <p>Using two addresses, say Tailscale and a LAN name? List both in <code>APP_ALLOWED_HOSTS</code>, and add a passkey on each: a passkey only works on the name it was made on.</p>
-      <p class="note">On a trusted home network you can try it over plain HTTP first at <code>http://&lt;address&gt;:8600</code>. The password then crosses the network unencrypted and the phone will not install it as an app, so treat that as a test, not a setup.</p>
+      <p>If you use two addresses, such as Tailscale and a LAN name, list both in <code>APP_ALLOWED_HOSTS</code>, and add a passkey on each: a passkey only works on the name it was made on.</p>
+      <p class="note">On a trusted home network you can try it over plain HTTP first at <code>http://&lt;address&gt;:8600</code>. The password then crosses the network unencrypted and the phone will not install it as an app, so use that only as a test.</p>
     </section>
 
     <section id="phone" aria-labelledby="h-phone">
@@ -219,7 +218,7 @@ pnpm start</code></pre></div>
     </section>
 
     <section id="ssh" aria-labelledby="h-ssh">
-      <h2 id="h-ssh">Optional: temperatures and a root shell on the node</h2>
+      <h2 id="h-ssh">Temperatures and a root shell on the node (optional)</h2>
       <p>Two things are not available to an API token: hardware temperatures, which are not in the Proxmox API at all, and a root shell on the host, where a token only ever gets a <code>login:</code> prompt. PocketPVE does both over SSH when you set <code>SSH_TARGET</code>. The same connection reads the sensors once a minute for the temperature history on the node&#39;s Metrics tab, and runs the upgrade terminal and the reboot-required check.</p>
       <p>PocketPVE uses a dedicated key without a passphrase and refuses host keys it does not already know. With the install script, the key already exists:</p>
       <div class="code"><pre><code><span class="c"># on the PocketPVE machine: show the public key</span>
@@ -319,9 +318,9 @@ docker compose up -d</code></pre></div>
         <div><dt>No temperatures on the dashboard</dt><dd><code>SSH_TARGET</code> is empty, SSH fails (the host key is not in <code>known_hosts</code>, or the key is not authorised), or <code>lm-sensors</code> is not installed on the Proxmox host. The server log has a <code>sensors:</code> line that says which.</dd></div>
         <div><dt>The container cannot resolve the name in <code>PVE_URL</code></dt><dd>mDNS and some VPN names do not resolve inside Docker. Pin the name to an address with <code>extra_hosts</code> in the compose file; the commented example is already there.</dd></div>
         <div><dt>The app cannot be installed on the phone</dt><dd>It is being opened over plain HTTP. Put HTTPS in front of it first.</dd></div>
-        <div><dt>Where are the logs?</dt><dd><code>journalctl -u pocketpve -f</code> with the install script, <code>docker compose logs -f</code> with Docker.</dd></div>
+        <div><dt>Finding the logs</dt><dd><code>journalctl -u pocketpve -f</code> with the install script, <code>docker compose logs -f</code> with Docker.</dd></div>
       </dl>
-      <p>Still stuck? <a href="https://github.com/ibnuh/pocketpve/issues">Open an issue</a> with the server log and your Proxmox VE version. Leave the token secret out.</p>
+      <p>For anything else, <a href="https://github.com/ibnuh/pocketpve/issues">open an issue</a> with the server log and your Proxmox VE version. Leave the token secret out.</p>
     </section>
 
   </div>

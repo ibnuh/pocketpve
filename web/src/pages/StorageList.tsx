@@ -1,66 +1,70 @@
-import { Archive, CalendarClock, Disc3, HardDrive, PackageOpen } from "lucide-react";
+import { Archive, CalendarClock, ChevronRight, Disc3, HardDrive, PackageOpen } from "lucide-react";
 import { Link } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
-import { ContentTags, StorageState } from "../components/storage/StorageBits.tsx";
+import { StorageContent, StorageState } from "../components/storage/StorageBits.tsx";
 import { FullHint } from "../components/storage/FullHint.tsx";
-import { findForecast, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { findForecast, forecastQuery, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
-import { useNodeName, useStorages } from "../lib/queries.ts";
-import { storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
+import { selectedNodeName, useNodeName, useStorages } from "../lib/queries.ts";
+import { storageReads, storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
 import type { NodeStorage } from "../lib/storage-queries.ts";
-import { Card, EmptyState, ErrorState, Freshness, ListRow, Meter, MeterRow, Page, Section, Skeleton, usageLevel } from "../components/ui/index.ts";
+import { Card, EmptyState, ErrorState, Freshness, Gap, ListRow, Meter, MeterRow, Page, Section, Skeleton } from "../components/ui/index.ts";
 
 function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForecast | undefined }) {
   const offline = st.enabled === 0 || st.active === 0;
+  const used = offline ? undefined : (st.used_fraction ?? ratio(st.used, st.total));
   return (
-    <Link to={`/storage/${encodeURIComponent(st.storage)}`} className="pressable block rounded-card border border-line bg-surface p-4">
-      <MeterRow
-        label={st.storage}
-        hint={st.type}
-        value={offline ? undefined : (st.used_fraction ?? ratio(st.used, st.total))}
-        detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
-        detailRight={
-          offline ? undefined : (
-            <>
-              {formatBytes(st.avail)} free
-              <FullHint f={forecast} />
-            </>
-          )
-        }
-      />
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <StorageState st={st} />
-        <ContentTags content={st.content} />
-      </div>
-    </Link>
+    // The meter carries a filling storage and the badge an offline one: no tinted card on top.
+    <Card pad="none" className="divide-y-0 transition-[transform,border-color] duration-150 pressable-tile hover:border-line-strong">
+      <Link to={`/storage/${encodeURIComponent(st.storage)}`} className="group pressable block p-4">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <MeterRow
+              label={st.storage}
+              hint={st.type}
+              value={used}
+              detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
+              detailRight={
+                offline ? undefined : (
+                  <>
+                    {formatBytes(st.avail)} free
+                    <FullHint f={forecast} />
+                  </>
+                )
+              }
+            />
+          </div>
+          <ChevronRight
+            size={18}
+            className="-mr-1 mt-0.5 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5"
+            aria-hidden
+          />
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
+          <StorageState st={st} />
+          <StorageContent st={st} />
+        </div>
+      </Link>
+    </Card>
   );
 }
+
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), forecastQuery] : [];
+};
 
 export default function StorageList() {
   const node = useNodeName();
   const q = useNodeStorages(node);
   const forecasts = useStorageForecasts().data;
-  // The shared poll already knows the storages: show them while the detailed list loads.
-  const shared = useStorages().data;
-  const list: NodeStorage[] | undefined =
-    q.data ??
-    shared?.map((s) => {
-      const st: NodeStorage = { storage: s.storage };
-      if (s.plugintype) st.type = s.plugintype;
-      if (s.content) st.content = s.content;
-      if (s.disk !== undefined) st.used = s.disk;
-      if (s.maxdisk !== undefined) {
-        st.total = s.maxdisk;
-        st.avail = Math.max(0, s.maxdisk - (s.disk ?? 0));
-      }
-      if (s.shared !== undefined) st.shared = s.shared;
-      st.active = s.status === undefined || s.status === "available" ? 1 : 0;
-      return st;
-    });
+  // While the list loads, the shared poll stands in for it (storagesSoFar): follow it.
+  useStorages();
+  const list = q.data;
 
   const totals = list ? storageTotals(list) : undefined;
   const used = totals ? ratio(totals.used, totals.total) : undefined;
-  const level = usageLevel(used);
 
   return (
     <Page
@@ -72,7 +76,7 @@ export default function StorageList() {
             {list.length} {list.length === 1 ? "storage" : "storages"} on {node}
             {q.isError && (
               <>
-                {" · "}
+               <Gap />
                 <Freshness updatedAt={q.dataUpdatedAt} stale />
               </>
             )}
@@ -91,7 +95,7 @@ export default function StorageList() {
           </div>
         )
       ) : list.length === 0 ? (
-        <EmptyState icon={<HardDrive size={22} aria-hidden />} title="No storage" description="This node has no storage configured." />
+        <EmptyState icon={<HardDrive size={22} aria-hidden />} title="This node has no storage" />
       ) : (
         <>
           {totals && (
@@ -102,15 +106,7 @@ export default function StorageList() {
                   <div className="num text-xs text-fg-2">{formatBytes(totals.avail)} free</div>
                 </div>
                 <div className="num mt-1 flex items-baseline gap-2">
-                  <span
-                    className={
-                      level === "crit"
-                        ? "text-26 font-semibold leading-8 tracking-[-0.02em] text-err"
-                        : level === "warn"
-                          ? "text-26 font-semibold leading-8 tracking-[-0.02em] text-warn"
-                          : "text-26 font-semibold leading-8 tracking-[-0.02em]"
-                    }
-                  >
+                  <span className="text-26 font-semibold leading-8 tracking-[-0.02em]">
                     {formatPercent(used, 0)}
                   </span>
                   <span className="text-sm text-fg-2">{formatBytesPair(totals.used, totals.total)} used</span>
@@ -155,7 +151,7 @@ export default function StorageList() {
               <ListRow
                 leading={<Disc3 size={20} className="text-fg-2" aria-hidden />}
                 title="ISO images"
-                subtitle="Installers on every storage, download from a URL"
+                subtitle="Installers on every storage, or from a URL"
                 chevron
                 to="/storage/library/iso"
               />

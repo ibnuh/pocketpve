@@ -1,8 +1,10 @@
 /* PocketPVE service worker (hand written, no build step).
  *
  * - /api/ is never touched: no respondWith, so the browser goes straight to the network.
- * - Navigations are network-first with the cached shell as offline fallback, so a new
- *   deploy is picked up on the next load and nobody is stranded on an old index.html.
+ * - Navigations are network-first, so a new deploy is picked up on the next load and nobody
+ *   is stranded on an old index.html. The cached shell answers when the network fails, or has
+ *   not delivered the whole page within NAV_TIMEOUT_MS (a server that stalls behind a live
+ *   link). A late page still replaces the cached shell, once its entry assets are cached.
  * - /assets/* are content-hashed by Vite: cache-first, capped (oldest entries dropped).
  * - Everything else same-origin (icons, manifest, theme.js): stale-while-revalidate.
  * - Web Push: `push` shows the alert ({ title, body, url }); tapping it focuses an open
@@ -13,10 +15,11 @@
  *
  * Bump VERSION only when this file's logic changes; app updates do not need it.
  */
-const VERSION = "v3";
+const VERSION = "v4";
 const SHELL = `pp-shell-${VERSION}`;
 const ASSETS = `pp-assets-${VERSION}`;
 const MAX_ASSETS = 120;
+const NAV_TIMEOUT_MS = 2500;
 /** "/" for the app, "/demo/" (or deeper) for the demo build. */
 const BASE = new URL("./", self.location.href).pathname;
 const SHELL_URLS = ["", "manifest.webmanifest", "theme.js", "icons/icon.svg", "icons/icon-192.png"].map((u) => BASE + u);
@@ -27,17 +30,24 @@ async function precache() {
   // Precache the hashed entry assets referenced by the shell so first offline start works.
   const res = await shell.match(BASE, { ignoreVary: true });
   if (!res) return;
-  const html = await res.text();
+  await cacheEntryAssets(await res.text());
+}
+
+/** Caches the assets an index.html loads at startup. Resolves false when the server refused
+ *  one, rejects when one could not be fetched: either way that page cannot start offline. */
+async function cacheEntryAssets(html) {
   // Root-relative in the app ("/assets/…"), relative in the demo ("./assets/…").
   const urls = [...html.matchAll(/(?:src|href)="(?:\.\/|\/)?(assets\/[^"]+)"/g)].map((m) => BASE + m[1]);
   const assets = await caches.open(ASSETS);
-  await Promise.all(
+  const cached = await Promise.all(
     urls.map(async (u) => {
-      if (await assets.match(u, { ignoreVary: true })) return;
+      if (await assets.match(u, { ignoreVary: true })) return true;
       const r = await fetch(u);
       if (r.ok) await assets.put(u, r);
+      return r.ok;
     }),
   );
+  return cached.every(Boolean);
 }
 
 self.addEventListener("install", (event) => {
@@ -62,18 +72,50 @@ self.addEventListener("message", (event) => {
   if (event.data === "skip-waiting") self.skipWaiting();
 });
 
+/** Only the SPA document may become the cached shell (not a manifest or image opened in a tab). */
+const isShell = (res) => res.ok && res.type === "basic" && (res.headers.get("content-type") ?? "").includes("text/html");
+
 /** `event.waitUntil` keeps the worker alive for cache writes that finish after the response. */
 async function navigation(request, event) {
   const shell = await caches.open(SHELL);
+  const cached = await shell.match(BASE, { ignoreVary: true });
+  // Remembered here: the rebuilt response below no longer says it was "basic".
+  let fromShell = false;
+  // A shell is read to its end first: fetch resolves on the headers, and a body that stalls
+  // must neither hang the page nor reach the cache.
+  const network = fetch(request).then(async (res) => {
+    if (!isShell(res)) return res;
+    fromShell = true;
+    return new Response(await res.arrayBuffer(), res);
+  });
+  let timer;
+  const late = new Promise((resolve) => {
+    // Nothing cached: only the network can answer, however long it takes.
+    if (cached) timer = setTimeout(resolve, NAV_TIMEOUT_MS, "late");
+  });
+  let first;
   try {
-    const res = await fetch(request);
-    // Only the SPA document may become the cached shell (not a manifest or image opened in a tab).
-    if (res.ok && res.type === "basic" && (res.headers.get("content-type") ?? "").includes("text/html"))
-      event.waitUntil(shell.put(BASE, res.clone()).catch(() => {}));
-    return res;
+    first = await Promise.race([network, late]);
   } catch {
-    return (await shell.match(BASE, { ignoreVary: true })) ?? Response.error();
+    return cached ?? Response.error();
+  } finally {
+    clearTimeout(timer);
   }
+  if (first !== "late") {
+    if (fromShell) event.waitUntil(shell.put(BASE, first.clone()).catch(() => {}));
+    return first;
+  }
+  // Refresh in the background. Nothing loads this page's assets now, so cache them before it
+  // replaces the shell; if one fails, the old shell stays.
+  event.waitUntil(
+    network
+      .then(async (res) => {
+        if (!fromShell) return;
+        if (await cacheEntryAssets(await res.clone().text())) await shell.put(BASE, res);
+      })
+      .catch(() => {}),
+  );
+  return cached;
 }
 
 async function hashedAsset(request) {

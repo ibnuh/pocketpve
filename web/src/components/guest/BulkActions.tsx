@@ -113,7 +113,8 @@ export default function BulkActions({ guests, selected, visible, me, showNode, o
     if (!bar) return;
     const report = () => {
       setHeight(bar.offsetHeight);
-      setBarInset(bar.offsetHeight);
+      // From the window's bottom: below desktop width the bar sits above the tab bar.
+      setBarInset(window.innerHeight - bar.getBoundingClientRect().top);
     };
     const ro = new ResizeObserver(report);
     ro.observe(bar);
@@ -132,12 +133,12 @@ export default function BulkActions({ guests, selected, visible, me, showNode, o
           <div style={{ height }} aria-hidden />
           <div
             ref={setBar}
-            className="pointer-events-none fixed bottom-0 right-0 left-[calc(var(--rail)+var(--sal))] z-30 flex justify-center px-gutter pb-[calc(var(--sab)+1rem)]"
+            className="pointer-events-none fixed bottom-[calc(var(--spacing-nav-outer)+var(--sab)+8px)] right-0 left-0 z-30 flex justify-center px-gutter wide:bottom-0 wide:left-[calc(var(--rail)+var(--sal))] wide:pb-[calc(var(--sab)+1rem)]"
           >
             <div
               role="region"
               aria-label="Bulk actions"
-              className="pointer-events-auto flex animate-pop-in flex-wrap items-center justify-center gap-2 rounded-card border border-line-strong bg-surface py-2 pl-4 pr-2 shadow-pop"
+              className="pointer-events-auto flex max-w-full animate-pop-in flex-wrap items-center justify-center gap-1.5 rounded-card border border-line-strong bg-surface px-3 py-2 shadow-pop wide:gap-2 wide:pl-4 wide:pr-2"
             >
               <span className="num mr-2 text-sm font-medium" role="status">
                 {n} selected

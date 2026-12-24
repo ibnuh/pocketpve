@@ -6,12 +6,24 @@ import { useHostId } from "../lib/host.ts";
 import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
 import { useDesk } from "../lib/media.ts";
-import { createStore, useStore } from "../lib/store.ts";
+import { keepHostsWarm } from "../lib/warm-host.ts";
+import {
+  closeQuickSwitcher,
+  closeShortcuts,
+  openQuickSwitcher,
+  quickSwitcherOpen,
+  shortcutsOpen,
+  toggleQuickSwitcher,
+  toggleShortcuts,
+  useQuickSwitcherOpen,
+  useShortcutsOpen,
+} from "../lib/quick-open.ts";
 import { toast } from "../lib/toast.ts";
 import { BottomNav, SidebarFrame } from "./BottomNav.tsx";
+import { useAllHostsView } from "./HostSwitcher.tsx";
 import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
-import { ErrorState } from "./ui/index.ts";
+import { BottomSheet, ErrorState } from "./ui/index.ts";
 
 export function Splash() {
   return (
@@ -51,28 +63,36 @@ function AppLockWatcher({ minutes }: { minutes: number | null }) {
   return null;
 }
 
-const quickSwitcher = createStore(false);
-const openQuickSwitcher = () => quickSwitcher.set(true);
-const closeQuickSwitcher = () => quickSwitcher.set(false);
-const APPLE = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+/** Loads the other hosts' Home in the background, so that switching to one shows it at once. */
+function HostWarmer() {
+  useEffect(() => keepHostsWarm(), []);
+  return null;
+}
 
-/** Ctrl+K (Cmd+K on Apple) and the dialog it opens. Mounted only where the shortcut may
+/** Screens about every host: the selected one changes nothing on them. */
+const HOSTLESS = new Set(["/alerts", "/approvals", "/activity"]);
+
+const APPLE = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+const KBD = "rounded-[4px] border border-line-strong bg-surface-2 px-1.5 py-0.5 font-mono text-12 leading-4 text-fg";
+
+/** Ctrl+K (Cmd+K on Apple) and the command palette it opens. Mounted only where the shortcut may
  *  work: signed in, unlocked, and not on a console, where Ctrl+K belongs to the shell.
  *  The dialog's code loads on first use. */
 function QuickSwitch() {
-  const open = useStore(quickSwitcher);
-  const [Switcher, setSwitcher] = useState<ComponentType<{ onClose: () => void }>>();
+  const open = useQuickSwitcherOpen();
+  const [Switcher, setSwitcher] = useState<ComponentType<{ open?: boolean; onClose: () => void }>>();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // By position too: a non-Latin layout types another letter on that key.
       const k = e.key.toLowerCase() === "k" || (e.code === "KeyK" && !/^[a-z]$/i.test(e.key));
       const mod = APPLE ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (!k || !mod || e.shiftKey || e.altKey || e.defaultPrevented) return;
-      const isOpen = quickSwitcher.get();
+      const isOpen = quickSwitcherOpen.get();
       // Another dialog owns the keyboard.
       if (!isOpen && document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return;
       e.preventDefault();
-      if (!e.repeat) quickSwitcher.set(!isOpen);
+      if (!e.repeat) toggleQuickSwitcher();
     };
     document.addEventListener("keydown", onKey);
     return () => {
@@ -87,11 +107,63 @@ function QuickSwitch() {
       (m) => setSwitcher(() => m.default),
       () => {
         closeQuickSwitcher();
-        toast("Could not open the quick switcher", { tone: "error", detail: "Check the connection, then reload." });
+        toast("Could not open the command palette", { tone: "error", detail: "Check the connection, then reload." });
       },
     );
   }, [open, Switcher]);
-  return open && Switcher ? <Switcher onClose={closeQuickSwitcher} /> : null;
+  // Keep mounted once loaded so a ConfirmSheet triggered by a destructive command stays open after the palette closes.
+  return Switcher ? <Switcher open={open} onClose={closeQuickSwitcher} /> : null;
+}
+
+const SHORTCUTS: { keys: string[]; label: string; detail: string }[] = [
+  { keys: APPLE ? ["⌘", "K"] : ["Ctrl", "K"], label: "Command palette", detail: "Jump to a guest, page, host, or run a command" },
+  { keys: ["/"], label: "Focus search", detail: "Move focus to the search field on the current page" },
+  { keys: ["Shift", "Enter"], label: "Open console", detail: "Launch the console for the selected guest in the command palette" },
+  { keys: ["?"], label: "Keyboard shortcuts", detail: "Show or hide this reference" },
+  { keys: ["Esc"], label: "Close or clear", detail: "Close the active dialog or clear the current selection" },
+];
+
+/** Global `?` shortcut and keyboard shortcuts reference dialog. */
+function KeyboardShortcuts() {
+  const open = useShortcutsOpen();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest(EDITABLE)) return;
+      const isOpen = shortcutsOpen.get();
+      // Another dialog owns the keyboard.
+      if (!isOpen && document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return;
+      e.preventDefault();
+      if (!e.repeat) toggleShortcuts();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      closeShortcuts();
+    };
+  }, []);
+
+  return (
+    <BottomSheet open={open} onClose={closeShortcuts} title="Keyboard shortcuts" subtitle="Available anywhere outside console screens">
+      <ul className="divide-y divide-line">
+        {SHORTCUTS.map((item) => (
+          <li key={item.label} className="flex items-center justify-between gap-4 py-3 first:pt-1 last:pb-1">
+            <div className="min-w-0">
+              <div className="text-15 font-medium text-fg">{item.label}</div>
+              <div className="text-13 text-fg-2">{item.detail}</div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {item.keys.map((k) => (
+                <kbd key={k} className={KBD}>
+                  {k}
+                </kbd>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </BottomSheet>
+  );
 }
 
 /** Root layout: auth gate, app lock, page outlet, bottom nav, floating dock. */
@@ -101,6 +173,7 @@ export function AppShell() {
   const { pathname } = useLocation();
   const fullscreen = pathname.startsWith("/console");
   const desk = useDesk();
+  const allHosts = useAllHostsView();
 
   if (me.isPending) return <Splash />;
   if (!me.data) {
@@ -124,11 +197,14 @@ export function AppShell() {
     );
 
   // Keyed by host: a switch remounts the screen, the nav badge and the dock, so no
-  // observer keeps showing the previous host's data.
+  // observer keeps showing the previous host's data. A screen about every host is not: opening
+  // a host from it would first draw that same screen anew.
+  const hostKey = hostId ?? "";
   return (
-    <Fragment key={hostId ?? ""}>
+    <>
       <NavProgress />
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
+      {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
       {DemoStrip && !fullscreen && (
         <Suspense fallback={null}>
           <DemoStrip />
@@ -140,20 +216,23 @@ export function AppShell() {
           !fullscreen && "pb-[calc(var(--spacing-nav)+var(--sab)+16px)] wide:pb-4 wide:pl-[calc(var(--rail)+var(--sal))] wide:[--page-sal:0px]",
         )}
       >
-        <Outlet />
+        <Fragment key={allHosts || HOSTLESS.has(pathname) ? "all" : `host:${hostKey}`}>
+          <Outlet />
+        </Fragment>
       </div>
-      {!fullscreen && <PullToRefresh />}
-      {!fullscreen &&
-        (desk ? (
+      {!fullscreen && !desk && <BottomNav />}
+      <Fragment key={hostKey}>
+        {!fullscreen && <PullToRefresh />}
+        {!fullscreen && desk && (
           <Suspense fallback={<SidebarFrame />}>
             <Sidebar onSearch={openQuickSwitcher} searchKey={APPLE ? "⌘K" : "Ctrl K"} />
           </Suspense>
-        ) : (
-          <BottomNav />
-        ))}
-      <Dock nav={!fullscreen} />
-      {!fullscreen && <QuickSwitch />}
+        )}
+        <Dock nav={!fullscreen} />
+        {!fullscreen && <QuickSwitch />}
+        {!fullscreen && <KeyboardShortcuts />}
+      </Fragment>
       <ScrollRestoration />
-    </Fragment>
+    </>
   );
 }

@@ -60,7 +60,7 @@ export function Stepper({ label, value, onChange, min, max, step = 1, format, qu
         </button>
       </div>
       {quick && quick.length > 0 && (
-        <div className="no-scrollbar -mx-gutter mt-2 flex gap-1.5 overflow-x-auto px-gutter" aria-label="Quick values">
+        <div className="no-scrollbar -mx-gutter -mb-1 mt-1 flex gap-1.5 overflow-x-auto px-gutter py-1" aria-label="Quick values">
           {quick.map((q) => (
             <button
               key={q.value}
@@ -69,10 +69,7 @@ export function Stepper({ label, value, onChange, min, max, step = 1, format, qu
               aria-pressed={q.value === value}
               onClick={() => onChange(q.value)}
               className={cx(
-                // 36px tall (42px wide for a one-digit label) with a 44px+ hit area:
-                // the before layer reaches 4px further than the chip on every side,
-                // still clear of the neighbour chip across the 6px gap.
-                "pressable num relative h-9 shrink-0 rounded-full border px-4 text-13 font-medium disabled:opacity-40 before:absolute before:-inset-y-1 before:-inset-x-0.5",
+                "pressable num tap-area h-9 shrink-0 rounded-full border px-4 text-13 font-medium disabled:opacity-40",
                 q.value === value ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface-2 text-fg-2",
               )}
             >

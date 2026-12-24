@@ -98,7 +98,7 @@ const PROTECTED_ALLOWED = new Set(["snapshot", "termproxy", "vncproxy"]);
 /** Bulk actions that take guests down; `vms` (comma list) limits them, absent means all. */
 const BULK_DOWN = new Set(["stopall", "suspendall", "migrateall", "shutdown", "suspend", "migrate"]);
 /** Guest config keys whose value is a volume (`scsi0`, `mp1`, `rootfs`, `unused2`, ...). */
-const DISK_KEY = /^(ide|sata|scsi|virtio|efidisk|tpmstate|unused|mp|rootfs)\d*$/;
+export const DISK_KEY = /^(ide|sata|scsi|virtio|efidisk|tpmstate|unused|mp|rootfs)\d*$/;
 /** Parameters that name a guest on routes outside `nodes/<node>/(qemu|lxc)/<vmid>`. */
 const GUEST_PARAMS = ["vmid", "newid", "target-vmid"];
 

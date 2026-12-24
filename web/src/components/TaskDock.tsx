@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { cx } from "../lib/cx.ts";
-import { useOnline } from "../lib/hooks.ts";
+import { useLasting, useOnline } from "../lib/hooks.ts";
 import { useDesk } from "../lib/media.ts";
 import { SLOW_POLL_MS, qk, useResources, useShellPoll } from "../lib/queries.ts";
 import { dismissTask, useTrackedTasks } from "../lib/tasks.ts";
@@ -46,7 +46,7 @@ function TaskPill({ task }: { task: TrackedTask }) {
       {!running && (
         <button
           type="button"
-          aria-label="Dismiss"
+          aria-label={`Dismiss ${task.label}`}
           onClick={() => dismissTask(task.upid)}
           className="flex w-11 shrink-0 items-center justify-center border-l border-line text-fg-3 active:bg-surface-3"
         >
@@ -66,8 +66,9 @@ function TaskPill({ task }: { task: TrackedTask }) {
   );
 }
 
-/** Pills shown at `desk:`, where a bulk action can start one per guest. */
-const MAX_PILLS = 4;
+/** Maximum task pills stacked in the dock before collapsing the rest into MorePill. */
+const MAX_PILLS_MOBILE = 2;
+const MAX_PILLS_DESK = 4;
 
 /** The pills to draw: failures first claim a place, then the newest; order is kept. */
 function visiblePills(tasks: TrackedTask[], max: number): TrackedTask[] {
@@ -83,7 +84,7 @@ function MorePill({ hidden }: { hidden: TrackedTask[] }) {
   return (
     <Link
       to="/tasks"
-      className="pointer-events-auto flex min-h-9 w-full max-w-[420px] items-center justify-center rounded-card border border-line-strong bg-surface-2 px-3 text-13 font-medium text-fg-2 shadow-pop"
+      className="pointer-events-auto relative flex min-h-9 w-full max-w-[420px] items-center justify-center rounded-card border border-line-strong bg-surface-2 px-3 text-13 font-medium text-fg-2 shadow-pop before:absolute before:inset-x-0 before:-inset-y-1"
     >
       <span className="num">
         {hidden.length} more {hidden.length === 1 ? "task" : "tasks"}
@@ -92,6 +93,9 @@ function MorePill({ hidden }: { hidden: TrackedTask[] }) {
     </Link>
   );
 }
+
+/** A failure shorter than this is not worth a word: the next try is under way. */
+const UNREACHABLE_AFTER_MS = 2500;
 
 /** "Server unreachable / offline" pill. Data on screen stays; this says how old it is. */
 function ConnectionPill() {
@@ -102,7 +106,7 @@ function ConnectionPill() {
   useShellPoll(qk.resources, SLOW_POLL_MS);
   const failing = res.isError || (res.failureCount > 0 && res.isFetching);
   // With no data at all the page itself shows an ErrorState; do not say it twice.
-  if (online && (!failing || !res.data)) return null;
+  if (!useLasting(!online || (failing && !!res.data), UNREACHABLE_AFTER_MS)) return null;
   return (
     <div
       role="status"
@@ -118,14 +122,14 @@ function ConnectionPill() {
           {online ? "Server unreachable" : "You are offline"}
         </span>
         <span className="block truncate text-xs leading-snug text-fg-2">
-          {res.dataUpdatedAt ? <Freshness updatedAt={res.dataUpdatedAt} className="text-fg-2" /> : "No data yet"}
+          {res.dataUpdatedAt ? <Freshness updatedAt={res.dataUpdatedAt} afterMs={0} className="text-fg-2" /> : "No data yet"}
         </span>
       </span>
       <button
         type="button"
         onClick={() => void res.refetch()}
         disabled={res.isFetching}
-        className="h-9 shrink-0 rounded-control px-3 text-13 font-medium text-accent active:bg-surface-3 disabled:opacity-50"
+        className="relative h-9 shrink-0 rounded-control px-3 before:absolute before:inset-x-0 before:-inset-y-1 text-13 font-medium text-accent active:bg-surface-3 disabled:opacity-50"
       >
         {res.isFetching ? "Retrying…" : "Retry"}
       </button>
@@ -158,7 +162,7 @@ const RAIL = "wide:left-[calc(var(--rail)+var(--sal))]";
 export function Dock({ nav }: { nav: boolean }) {
   const tasks = useTrackedTasks();
   const desk = useDesk();
-  const pills = desk ? visiblePills(tasks, MAX_PILLS) : tasks;
+  const pills = visiblePills(tasks, desk ? MAX_PILLS_DESK : MAX_PILLS_MOBILE);
   const bar = useBarInset();
   const area = useVisualViewport();
   const bottom = dockBottom(nav, bar, area);

@@ -1,19 +1,21 @@
 import { ArrowDown, ArrowUp, Copy, Cpu, HardDrive, MemoryStick, Repeat } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { cx } from "../../lib/cx.ts";
-import { DASH, formatBytes, formatBytesPair, formatRate, formatUptime, rate, ratio } from "../../lib/format.ts";
-import { useGuestConfig, useGuestInterfaces, useGuestStatus } from "../../lib/guest-queries.ts";
+import { DASH, formatBytes, formatBytesPair, formatRate, rate, ratio } from "../../lib/format.ts";
+import { useGuestConfig, useGuestRrd, useGuestStatus } from "../../lib/guest-queries.ts";
 import type { GuestStatus } from "../../lib/guest-queries.ts";
-import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
-import { Card, ErrorState, KeyValue, Markdown, Meter, Section, Skeleton, Sparkline, Stat, TapWord, usageLevel } from "../ui/index.ts";
+import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
+import { Card, ErrorState, Gap, KeyValue, Markdown, Meter, Section, Skeleton, SkeletonRows, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
 import { useDesk } from "../../lib/media.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
-import { agentEnabled, formatPressure, normaliseInterfaces, pressureValue } from "./parse.ts";
+import { normaliseInterfaces, pressureValue } from "./parse.ts";
 import type { GuestInterface } from "./parse.ts";
-import { SectionButton, copyText } from "./shared.tsx";
+import { SectionButton, copyText, useGuestAddresses } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
+
+const GuestUpdates = lazy(() => import("./CtUpdates.tsx").then((m) => ({ default: m.GuestUpdates })));
 
 interface Sample {
   t: number;
@@ -39,24 +41,35 @@ function useSamples(status: GuestStatus | undefined, updatedAt: number): Sample[
 
 function Rates({ down, up, downLabel, upLabel }: { down: number | undefined; up: number | undefined; downLabel: string; upLabel: string }) {
   return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-x-3">
-      <span className="inline-flex items-center gap-1">
-        <ArrowDown size={13} className="text-fg-3" aria-label={downLabel} />
+    <span className="inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-0.5">
+      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+        <ArrowDown size={13} className="shrink-0 text-fg-3" aria-label={downLabel} />
         {formatRate(down)}
       </span>
-      <span className="inline-flex items-center gap-1">
-        <ArrowUp size={13} className="text-fg-3" aria-label={upLabel} />
+      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+        <ArrowUp size={13} className="shrink-0 text-fg-3" aria-label={upLabel} />
         {formatRate(up)}
       </span>
     </span>
   );
 }
 
-function pressureText(some: unknown, full: unknown): string | undefined {
-  const s = pressureValue(some);
-  const f = pressureValue(full);
-  if (s === undefined && f === undefined) return undefined;
-  return `${formatPressure(s)} some · ${formatPressure(f)} full`;
+/** Share of the time some task was stalled on each resource; Metrics has the rest. Always one
+ *  row: a row per resource, there only while it stalls, would move everything below it with
+ *  every poll. Proxmox VE 8 does not report it. */
+function pressureItem(s: GuestStatus | undefined): KeyValueItem | false {
+  if (!s) return { label: "Pressure", value: <Skeleton className="h-3.5 w-40" /> };
+  const parts = (
+    [
+      ["CPU", s.pressurecpusome],
+      ["IO", s.pressureiosome],
+      ["RAM", s.pressurememorysome],
+    ] as const
+  ).flatMap(([name, some]) => {
+    const v = pressureValue(some);
+    return v === undefined ? [] : [`${name} ${v ? v.toFixed(1) : "0"}%`];
+  });
+  return parts.length > 0 && { label: "Pressure", value: parts.join(" · "), wrap: true };
 }
 
 function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean }) {
@@ -81,7 +94,7 @@ function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean
             </span>
             <span className="num block truncate text-xs leading-snug text-fg-2">
               {i.name}
-              {i.mac ? <span className="font-mono text-fg-3"> {"·"} {i.mac}</span> : null}
+              {i.mac ? <span className="font-mono text-fg-3"><Gap />{i.mac}</span> : null}
             </span>
           </span>
           <Copy size={16} className="shrink-0 text-fg-3" aria-hidden />
@@ -105,20 +118,26 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const s = statusQ.data;
   const cfg = configQ.data;
   const running = isRunning(g);
-  const paused = g.type === "qemu" && (s?.qmpstatus === "paused" || g.status === "paused");
+  const { paused, hasAgent, wantIps, ifQ, pending: ipsPending } = useGuestAddresses(g, gref);
   const template = !!g.template;
   const kind = GUEST_KIND[g.type];
 
   const samples = useSamples(s, statusQ.dataUpdatedAt);
   const prev = samples[samples.length - 2];
   const cur = samples[samples.length - 1];
+  const rrdQ = useGuestRrd(running ? gref : undefined, "hour");
+  // A rate needs two polls; until then, the newest point of the hour history stands in.
   const r = (k: "netin" | "netout" | "diskread" | "diskwrite") =>
-    rate(prev && { t: prev.t, value: prev[k] }, cur && { t: cur.t, value: cur[k] });
-  const cpuTrend = samples.map((x) => x.cpu);
+    prev
+      ? rate({ t: prev.t, value: prev[k] }, cur && { t: cur.t, value: cur[k] })
+      : rrdQ.data?.findLast((p) => p[k] !== undefined)?.[k];
+  const rrdCpu = useMemo(() => {
+    const pts = (rrdQ.data ?? []).map((p) => p.cpu);
+    while (pts.length > 0 && pts[pts.length - 1] === undefined) pts.pop();
+    return pts;
+  }, [rrdQ.data]);
+  const liveCpuSamples = samples.map((x) => x.cpu);
 
-  const hasAgent = g.type === "qemu" && (agentEnabled(cfg?.agent) || s?.agent === 1);
-  const wantIps = running && !paused && (g.type === "lxc" || hasAgent);
-  const ifQ = useGuestInterfaces(gref, wantIps);
   const interfaces = useMemo(() => normaliseInterfaces(ifQ.data), [ifQ.data]);
   const [showAll, setShowAll] = useState(false);
   const minorCount = interfaces.reduce((n, i) => n + i.addresses.filter((a) => a.minor).length, 0);
@@ -128,11 +147,55 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const desk = useDesk();
   const notes = typeof cfg?.description === "string" ? cfg.description.replace(/\s+$/, "") : "";
 
+  // Until the guest itself has answered, the numbers the lists already show.
+  const n: GuestStatus = s ?? g;
   const cpus = s?.cpus ?? g.maxcpu;
-  const cpu = s?.cpu ?? g.cpu;
-  const mem = ratio(s?.mem ?? g.mem, s?.maxmem ?? g.maxmem);
-  const disk = ratio(s?.disk, s?.maxdisk);
-  const swap = ratio(s?.swap, s?.maxswap);
+  const cpu = n.cpu;
+  const cpuTrend = rrdCpu.length > 0 ? [...rrdCpu, cpu] : liveCpuSamples;
+  const mem = ratio(n.mem, n.maxmem);
+  const disk = ratio(n.disk, n.maxdisk);
+  const swap = ratio(n.swap, n.maxswap);
+  const metricsHref = `${guestPath(g)}?tab=metrics`;
+
+  // Rows that only repeat the header or say "nothing here" are left out, and the section with them.
+  const lock = s?.lock;
+  const failed = !s && statusQ.isError;
+  const facts: (KeyValueItem | false | undefined)[] = failed
+    ? []
+    : [
+        !running && { label: "Cores", value: cpus },
+        !running && { label: "Memory", value: formatBytes(n.maxmem ?? g.maxmem) },
+        !running && { label: g.type === "lxc" ? "Root disk" : "Boot disk", value: formatBytes(n.maxdisk ?? g.maxdisk) },
+        g.type === "qemu" &&
+          !!s?.qmpstatus &&
+          !["running", "stopped", "paused"].includes(s.qmpstatus) && { label: "QEMU state", value: s.qmpstatus },
+        g.type === "qemu" &&
+          (s ? s["running-qemu"] !== undefined : running) && {
+            label: "QEMU version",
+            value: s ? `${s["running-qemu"]}${s["running-machine"] ? ` · ${s["running-machine"]}` : ""}` : <Skeleton className="h-3.5 w-28" />,
+            wrap: true,
+          },
+        g.type === "qemu" && {
+          label: "Guest agent",
+          value:
+            !hasAgent && configQ.isPending ? (
+              <Skeleton className="h-3.5 w-20" />
+            ) : !hasAgent ? (
+              "not enabled"
+            ) : !running ? (
+              "enabled"
+            ) : ifQ.isSuccess ? (
+              "enabled · responding"
+            ) : ifQ.isError ? (
+              "enabled · not responding"
+            ) : (
+              "enabled"
+            ),
+        },
+        !!s?.ha?.managed && { label: "HA", value: s.ha.state ?? "managed" },
+        // The header chip already shows the lock the list knows about.
+        !!lock && !g.lock && { label: "Lock", value: lock },
+      ];
 
   const controls = (
     <>
@@ -146,15 +209,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   );
   const live = (
     <>
-      {!s && statusQ.isError ? (
+      {failed ? (
         <ErrorState error={statusQ.error} onRetry={() => void statusQ.refetch()} retrying={statusQ.isFetching} />
-      ) : !s ? (
-        <Section title="Now">
-          <div className="grid grid-cols-2 gap-2.5">
-            <Skeleton className="h-[116px] rounded-card" />
-            <Skeleton className="h-[116px] rounded-card" />
-          </div>
-        </Section>
       ) : running ? (
         <Section title="Now">
           <div className={cx("grid grid-cols-2 gap-2.5", g.type === "lxc" && "desk:grid-cols-4")}>
@@ -165,8 +221,14 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
               unit="%"
               level={usageLevel(cpu, 0.8, 0.95)}
               sub={cpus ? `of ${cpus} ${cpus === 1 ? "core" : "cores"}` : undefined}
+              to={metricsHref}
             >
-              <Sparkline data={cpuTrend} floor={0.25} label="CPU usage since this screen opened" />
+              <Sparkline
+                data={cpuTrend}
+                floor={0.25}
+                level={usageLevel(cpu, 0.8, 0.95)}
+                label="CPU usage over the last hour"
+              />
             </Stat>
             <Stat
               label="Memory"
@@ -174,7 +236,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
               value={mem === undefined ? DASH : (mem * 100).toFixed(0)}
               unit="%"
               level={usageLevel(mem, 0.85, 0.95)}
-              sub={formatBytesPair(s.mem, s.maxmem)}
+              sub={formatBytesPair(n.mem, n.maxmem)}
+              to={metricsHref}
             >
               <div className="flex h-7 items-end">
                 <Meter value={mem} label="Memory" warnAt={0.85} critAt={0.95} size="md" />
@@ -188,7 +251,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
                   value={disk === undefined ? DASH : (disk * 100).toFixed(0)}
                   unit="%"
                   level={usageLevel(disk, 0.8, 0.92)}
-                  sub={formatBytesPair(s.disk, s.maxdisk)}
+                  sub={formatBytesPair(n.disk, n.maxdisk)}
+                  to={metricsHref}
                 >
                   <div className="flex h-3 items-end">
                     <Meter value={disk} label="Root disk" warnAt={0.8} critAt={0.92} size="md" />
@@ -197,10 +261,11 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
                 <Stat
                   label="Swap"
                   icon={<Repeat size={14} aria-hidden />}
-                  value={swap === undefined ? DASH : (swap * 100).toFixed(0)}
+                  value={!s ? <Skeleton className="my-1 h-6 w-10" /> : swap === undefined ? DASH : (swap * 100).toFixed(0)}
                   unit={swap === undefined ? undefined : "%"}
                   level={usageLevel(swap, 0.5, 0.9)}
-                  sub={s.maxswap ? formatBytesPair(s.swap, s.maxswap) : "no swap"}
+                  sub={!s ? "" : s.maxswap ? formatBytesPair(s.swap, s.maxswap) : "no swap"}
+                  to={metricsHref}
                 >
                   <div className="flex h-3 items-end">
                     <Meter value={swap} label="Swap" warnAt={0.5} size="md" />
@@ -212,59 +277,20 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <Card pad="none" className="mt-2.5">
             <KeyValue
               items={[
-                { label: "Uptime", value: formatUptime(s.uptime) },
-                { label: "Network", value: <Rates down={r("netin")} up={r("netout")} downLabel="in" upLabel="out" /> },
-                { label: "Disk IO", value: <Rates down={r("diskread")} up={r("diskwrite")} downLabel="read" upLabel="write" /> },
-                g.type === "qemu" && s.memhost !== undefined && { label: "Host memory", value: formatBytes(s.memhost) },
-                pressureText(s.pressurecpusome, s.pressurecpufull) !== undefined && {
-                  label: "CPU pressure",
-                  value: pressureText(s.pressurecpusome, s.pressurecpufull),
-                },
-                pressureText(s.pressureiosome, s.pressureiofull) !== undefined && {
-                  label: "IO pressure",
-                  value: pressureText(s.pressureiosome, s.pressureiofull),
-                },
-                pressureText(s.pressurememorysome, s.pressurememoryfull) !== undefined && {
-                  label: "Memory pressure",
-                  value: pressureText(s.pressurememorysome, s.pressurememoryfull),
-                },
+                { label: "Network", value: <Rates down={r("netin")} up={r("netout")} downLabel="in" upLabel="out" />, wrap: true },
+                { label: "Disk IO", value: <Rates down={r("diskread")} up={r("diskwrite")} downLabel="read" upLabel="write" />, wrap: true },
+                g.type === "qemu" && s?.memhost !== undefined && { label: "Host memory", value: formatBytes(s.memhost) },
+                pressureItem(s),
               ]}
             />
           </Card>
         </Section>
       ) : null}
 
-      {s && (
+      {facts.some(Boolean) && (
         <Section title={running ? "State" : "Resources"}>
           <Card pad="none">
-            <KeyValue
-              items={[
-                !running && { label: "Cores", value: cpus },
-                !running && { label: "Memory", value: formatBytes(s.maxmem ?? g.maxmem) },
-                !running && { label: g.type === "lxc" ? "Root disk" : "Boot disk", value: formatBytes(s.maxdisk ?? g.maxdisk) },
-                g.type === "qemu" && { label: "QEMU state", value: s.qmpstatus ?? s.status },
-                g.type === "qemu" &&
-                  s["running-qemu"] !== undefined && {
-                    label: "QEMU version",
-                    value: `${s["running-qemu"]}${s["running-machine"] ? ` · ${s["running-machine"]}` : ""}`,
-                    wrap: true,
-                  },
-                g.type === "qemu" && {
-                  label: "Guest agent",
-                  value: !hasAgent
-                    ? "not enabled"
-                    : !running
-                      ? "enabled"
-                      : ifQ.isSuccess
-                        ? "enabled · responding"
-                        : ifQ.isError
-                          ? "enabled · not responding"
-                          : "enabled",
-                },
-                { label: "HA", value: s.ha?.managed ? (s.ha.state ?? "managed") : "not managed" },
-                (s.lock ?? g.lock) !== undefined && { label: "Lock", value: s.lock ?? g.lock },
-              ]}
-            />
+            <KeyValue items={facts} />
           </Card>
         </Section>
       )}
@@ -280,34 +306,49 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           }
         >
           <Card pad="none">
-            {!wantIps ? (
+            {ipsPending ? (
+              // As high as one address.
+              <div role="status" aria-label="Loading" className="flex min-h-13 flex-col justify-center gap-2 px-gutter py-2">
+                <Skeleton className="h-3.5 w-2/5" />
+                <Skeleton className="h-3 w-3/5" />
+              </div>
+            ) : !wantIps ? (
               <p className="px-gutter py-4 text-sm text-fg-2">
                 {paused ? "The VM is paused." : "Enable the QEMU guest agent in this VM to see its addresses here."}
               </p>
             ) : ifQ.data !== undefined ? (
               <Addresses list={interfaces} showAll={showAll} />
-            ) : ifQ.isError ? (
+            ) : (
               // Normal for a VM whose agent is not running (yet): say it quietly.
               <p className="px-gutter py-4 text-sm text-fg-2">
                 {g.type === "qemu" ? "The guest agent is not responding, so addresses are unknown." : "Addresses could not be read."}
               </p>
-            ) : (
-              <div className="space-y-3 p-4">
-                <Skeleton className="h-4 w-2/5" />
-                <Skeleton className="h-3 w-1/4" />
-              </div>
             )}
           </Card>
-          {wantIps && visibleCount > 0 && <p className="mt-1.5 px-1 text-xs text-fg-3"><TapWord /> an address to copy it.</p>}
+          {(ipsPending || (wantIps && visibleCount > 0)) && <p className="mt-1.5 px-1 text-xs text-fg-3"><TapWord /> an address to copy it.</p>}
         </Section>
       );
+  // Only containers have updates to show, and only while running.
+  const updates = !template && g.type === "lxc" && running && (
+    <Suspense
+      fallback={
+        <Section title="Updates">
+          <Card>
+            <SkeletonRows count={2} />
+          </Card>
+        </Section>
+      }
+    >
+      <GuestUpdates vmid={g.vmid} name={guestName(g)} node={g.node} running={running} type={g.type} />
+    </Suspense>
+  );
   const notesSection = (
     <Section title="Notes" action={cfg ? <SectionButton onClick={() => setEditNotes(true)}>{notes ? "Edit" : "Add"}</SectionButton> : undefined}>
       {!cfg ? (
         configQ.isError ? (
           <ErrorState error={configQ.error} onRetry={() => void configQ.refetch()} retrying={configQ.isFetching} />
         ) : (
-          <Skeleton className="h-16 w-full rounded-card" />
+          <Skeleton className="h-[54px] w-full rounded-card" />
         )
       ) : notes ? (
         <Notes text={notes} />
@@ -330,6 +371,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <div>
             {controls}
             {addresses}
+            {updates}
           </div>
         </div>
       ) : (
@@ -338,6 +380,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {live}
           {addresses}
           {notesSection}
+          {/* Last: it is read over SSH, which takes longest, and must not push the rest down. */}
+          {updates}
         </>
       )}
 

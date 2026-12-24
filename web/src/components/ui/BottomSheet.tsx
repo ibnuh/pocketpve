@@ -36,6 +36,8 @@ const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 const EXIT_MS = 180;
 
+export type BottomSheetDesktopMode = "dialog" | "drawer";
+
 export interface BottomSheetProps {
   open: boolean;
   onClose: () => void;
@@ -50,6 +52,8 @@ export interface BottomSheetProps {
    *  fields never touch the screen edges. "none" is for edge-to-edge content (KeyValue
    *  lists, sticky Tabs, menus of SheetActions): inset anything else in it with px-gutter. */
   pad?: "gutter" | "none";
+  /** Desktop presentation (>= 1200 px): centred "dialog" (default) or right-edge slide-over "drawer". */
+  desktopMode?: BottomSheetDesktopMode;
   children?: ReactNode;
 }
 
@@ -87,7 +91,7 @@ function useVisibleArea(active: boolean): { top: number; height: number } | unde
 /** Modal sheet anchored to the bottom (centred column on wide screens, a centred dialog on desktop).
  *  Drag the header down to dismiss; Escape and scrim tap close it; focus is trapped inside
  *  and restored to the opener; the page behind does not scroll. */
-export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pad = "gutter", children }: BottomSheetProps) {
+export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pad = "gutter", desktopMode = "dialog", children }: BottomSheetProps) {
   const [mounted, setMounted] = useState(open);
   const [closing, setClosing] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
@@ -203,9 +207,14 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
     else setDragY(0);
   };
 
+  const isDrawer = desk && desktopMode === "drawer";
+
   return createPortal(
     <div
-      className="fixed inset-x-0 top-0 z-50 flex h-full items-end justify-center overscroll-contain desk:items-center"
+      className={cx(
+        "fixed inset-x-0 top-0 z-50 flex h-full overscroll-contain",
+        isDrawer ? "items-stretch justify-end" : "items-end justify-center desk:items-center",
+      )}
       style={visible ? { top: visible.top, height: visible.height } : undefined}
     >
       <div
@@ -224,13 +233,29 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
         aria-labelledby={title ? titleId : undefined}
         tabIndex={-1}
         className={cx(
-          "relative flex max-h-[88%] w-full max-w-[560px] flex-col rounded-t-sheet border border-b-0 border-line bg-surface shadow-sheet outline-none",
-          "wide:mb-6 wide:rounded-sheet wide:border-b desk:mb-0 desk:max-h-[80%]",
-          !closing && dragY === 0 && "animate-sheet-in desk:animate-pop-in",
-          (closing || dragY === 0) && "transition-transform duration-200 ease-out desk:transition-opacity desk:duration-150",
-          closing && "desk:opacity-0",
+          "relative flex w-full flex-col border border-line bg-surface shadow-sheet outline-none",
+          isDrawer
+            ? "h-full max-h-none max-w-[480px] rounded-none rounded-l-sheet border-y-0 border-r-0"
+            : "max-h-[88%] max-w-[560px] rounded-t-sheet border-b-0 wide:mb-6 wide:rounded-sheet wide:border-b desk:mb-0 desk:max-h-[80%]",
+          isDrawer
+            ? !closing && "animate-drawer-in"
+            : !closing && dragY === 0 && "animate-sheet-in desk:animate-pop-in",
+          isDrawer
+            ? "transition-transform duration-200 ease-out"
+            : (closing || dragY === 0) && "transition-transform duration-200 ease-out desk:transition-opacity desk:duration-150",
+          !isDrawer && closing && "desk:opacity-0",
         )}
-        style={{ transform: closing ? (desk ? undefined : "translateY(110%)") : dragY ? `translateY(${dragY}px)` : undefined }}
+        style={{
+          transform: closing
+            ? isDrawer
+              ? "translateX(100%)"
+              : desk
+                ? undefined
+                : "translateY(110%)"
+            : dragY
+              ? `translateY(${dragY}px)`
+              : undefined,
+        }}
       >
         <div
           className="shrink-0 cursor-grab touch-none select-none desk:cursor-auto desk:pt-1"

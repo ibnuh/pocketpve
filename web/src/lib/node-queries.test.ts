@@ -172,6 +172,18 @@ describe("services", () => {
     expect(serviceLevel(svc("x", "failed", "failed", "enabled"))).toBe("failed");
     expect(serviceLevel(svc("journald", "running", "active", "static"))).toBe("running");
   });
+  it("treats stopped cluster services as normal on a standalone node, but not failures", () => {
+    const corosync = svc("corosync", "dead", "inactive", "enabled");
+    const lrm = svc("pve-ha-lrm", "failed", "failed", "enabled");
+    const cron = svc("cron", "dead", "inactive", "enabled");
+    const zed = svc("zed", "running", "active", "enabled");
+    expect(serviceLevel(corosync, true)).toBe("unused");
+    expect(serviceLevel(corosync, false)).toBe("down");
+    expect(serviceLevel(lrm, true)).toBe("failed");
+    expect(serviceLevel(cron, true)).toBe("down");
+    expect(sortServices([zed, corosync, cron, lrm], true).map((s) => s.service)).toEqual(["pve-ha-lrm", "cron", "corosync", "zed"]);
+  });
+
   it("puts problems first and missing units last", () => {
     const sorted = sortServices([
       svc("chrony", "running", "active", "enabled"),

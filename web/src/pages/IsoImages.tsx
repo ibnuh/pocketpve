@@ -3,14 +3,20 @@ import { useMemo, useState } from "react";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { DownloadUrlSheet } from "../components/storage/DownloadUrlSheet.tsx";
 import { VolumeSheet } from "../components/storage/VolumeSheet.tsx";
-import { useContentOnStorages } from "../lib/download-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { ISO_PRESETS, downloadTargets } from "../lib/downloads.ts";
 import type { IsoPreset } from "../lib/downloads.ts";
 import { formatBytes, formatDateTime } from "../lib/format.ts";
-import { mutationBlock, useGuests, useNodeName, useSession } from "../lib/queries.ts";
-import { parseVolid, toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { mutationBlock, selectedNodeName, useGuests, useNodeName, useSession } from "../lib/queries.ts";
+import { parseVolid, storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import type { StorageVolume } from "../lib/storage-queries.ts";
-import { Button, Card, EmptyState, ErrorState, IconButton, ListRow, Page, Section, SkeletonRows } from "../components/ui/index.ts";
+import { After, Button, Card, EmptyState, ErrorState, ListRow, Page, Section, SkeletonRows } from "../components/ui/index.ts";
+
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), ...libraryReads(node, "iso")] : [];
+};
 
 /** Every ISO image on the node's storages, plus "Download from URL" and the common images. */
 export default function IsoImages() {
@@ -40,7 +46,6 @@ export default function IsoImages() {
       back="/storage"
       title="ISO images"
       subtitle={storages.data ? <span className="num">{count} on {node}</span> : undefined}
-      actions={<IconButton label="Download from URL" icon={<Download size={20} aria-hidden />} disabled={!!block} onClick={() => download()} />}
     >
       <Section>
         <Button full className="desk:w-auto desk:px-6" variant="primary" icon={<Download size={18} aria-hidden />} disabled={!!block || isoStorages.length === 0} onClick={() => download()}>
@@ -98,27 +103,29 @@ export default function IsoImages() {
         })
       )}
 
-      <Section title="Common images">
-        <Card pad="none">
-          {ISO_PRESETS.map((p) => (
-            <ListRow
-              key={p.id}
-              title={p.name}
-              subtitle={
-                <>
-                  <span className="num font-mono">{p.version}</span> · {p.note}
-                </>
-              }
-              trailing={<Download size={18} className="text-accent" aria-hidden />}
-              disabled={!!block || isoStorages.length === 0}
-              onClick={() => download(p)}
-            />
-          ))}
-        </Card>
-        <p className="mt-2 px-1 text-xs leading-snug text-fg-3">
-          Official download links. Checksums are not built in: the form links to each publisher's list so you can paste one.
-        </p>
-      </Section>
+      <After ready={storages.isError || (!!storages.data && !lists.some((l) => l.isPending))}>
+        <Section title="Common images">
+          <Card pad="none">
+            {ISO_PRESETS.map((p) => (
+              <ListRow
+                key={p.id}
+                title={p.name}
+                subtitle={
+                  <>
+                    <span className="num font-mono">{p.version}</span> · {p.note}
+                  </>
+                }
+                trailing={<Download size={18} className="text-accent" aria-hidden />}
+                disabled={!!block || isoStorages.length === 0}
+                onClick={() => download(p)}
+              />
+            ))}
+          </Card>
+          <p className="mt-2 px-1 text-xs leading-snug text-fg-3">
+            Official download links. Checksums are not built in: the form links to each publisher's list so you can paste one.
+          </p>
+        </Section>
+      </After>
 
       {node && (
         <DownloadUrlSheet open={!!sheet} onClose={() => setSheet(undefined)} node={node} content="iso" preset={sheet?.preset} />

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, PackageCheck, RefreshCw, ScrollText, SquareTerminal, TriangleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
 import { changelogView, hasKernelUpdate, upgradeSummary, useAptChangelog, useAptUpdates, useAptVersions } from "../../lib/node-queries.ts";
@@ -9,8 +9,10 @@ import type { AptPackage } from "../../lib/node-queries.ts";
 import { mutationBlock, useRebootRequired, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { armUpgrade } from "../../lib/upgrade.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, ErrorState, Freshness, Section, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { After, BottomSheet, Button, Card, ConfirmSheet, ErrorState, Freshness, Section, Skeleton, SkeletonRows } from "../ui/index.ts";
 import { RebootBanner } from "./RebootBanner.tsx";
+
+const CtUpdatesSection = lazy(() => import("../guest/CtUpdates.tsx").then((m) => ({ default: m.CtUpdatesSection })));
 
 function PackageRow({ p, onOpen }: { p: AptPackage; onOpen: () => void }) {
   return (
@@ -18,7 +20,7 @@ function PackageRow({ p, onOpen }: { p: AptPackage; onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       aria-label={`${p.Package}: changelog`}
-      className="row-cv pressable block w-full px-gutter py-2.5 text-left"
+      className="row-cv pressable block [--row-h:80px] w-full px-gutter py-2.5 text-left"
     >
       <div className="flex items-baseline gap-2">
         <span className="min-w-0 flex-1 font-mono text-sm font-medium [overflow-wrap:anywhere]">{p.Package}</span>
@@ -171,7 +173,13 @@ export function UpdatesTab({ node }: { node: string }) {
                 updates.isError ? (
                   <ErrorState error={updates.error} onRetry={() => void updates.refetch()} retrying={updates.isFetching} className="py-4" />
                 ) : (
-                  <SkeletonRows count={1} />
+                  <div role="status" aria-label="Loading" className="flex items-center gap-3">
+                    <Skeleton className="size-11 rounded-control" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-4 w-2/5" />
+                      <Skeleton className="h-3 w-4/5" />
+                    </div>
+                  </div>
                 )
               ) : (
                 <div className="flex items-center gap-3">
@@ -188,7 +196,6 @@ export function UpdatesTab({ node }: { node: string }) {
                     <div className="text-17 font-semibold leading-snug">
                       {list.length === 0 ? "Up to date" : <><span className="num">{list.length}</span> {list.length === 1 ? "update" : "updates"} available</>}
                     </div>
-                    <div className="text-13 text-fg-2">As of the last package list refresh on the node.</div>
                   </div>
                 </div>
               )}
@@ -199,14 +206,15 @@ export function UpdatesTab({ node }: { node: string }) {
                   <span>Includes a new kernel: the node has to reboot after upgrading to run it.</span>
                 </p>
               )}
-              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {/* One row; they only wrap when large text leaves no room. */}
+              <div className="mt-4 flex flex-wrap gap-2.5 [&>*]:w-auto [&>*]:grow">
                 <Button full icon={<RefreshCw size={17} aria-hidden />} loading={busy} disabled={!!block} onClick={() => void refresh()}>
-                  Refresh package lists
+                  Refresh lists
                 </Button>
                 {canUpgrade ? (
                   <Button
                     full
-                    variant="primary"
+                    variant={list && list.length > 0 ? "primary" : "secondary"}
                     icon={<SquareTerminal size={18} aria-hidden />}
                     disabled={!!block || !list || list.length === 0}
                     onClick={() => setConfirm(true)}
@@ -215,7 +223,7 @@ export function UpdatesTab({ node }: { node: string }) {
                   </Button>
                 ) : (
                   <Button full to={`/console/node${nodeQuery(node, local)}`} icon={<SquareTerminal size={18} aria-hidden />}>
-                    Upgrade in the shell
+                    Open shell
                   </Button>
                 )}
               </div>
@@ -242,6 +250,13 @@ export function UpdatesTab({ node }: { node: string }) {
             </Card>
           </Section>
 
+          {updates.isPending && (
+            <Section title="Pending updates">
+              <Card pad="none">
+                <SkeletonRows count={4} />
+              </Card>
+            </Section>
+          )}
           {list && list.length > 0 && (
             <Section title="Pending updates" action={<Freshness className="text-xs" updatedAt={updates.dataUpdatedAt} stale={updates.isError} />}>
               <Card pad="none">
@@ -252,7 +267,12 @@ export function UpdatesTab({ node }: { node: string }) {
             </Section>
           )}
         </div>
-        <Versions node={node} />
+        <After ready={!updates.isPending} className="desk:visible">
+          <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-card" />}>
+            <CtUpdatesSection node={node} />
+          </Suspense>
+          <Versions node={node} />
+        </After>
       </div>
 
       <Changelog node={node} p={changelog} onClose={() => setChangelog(undefined)} />
