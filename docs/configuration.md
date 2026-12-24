@@ -105,7 +105,7 @@ open provider can never let all of its users in. Setting other `OIDC_*` variable
 |---|---|---|---|
 | `PORT` | | `8600` | Listen port |
 | `HOST` | | `127.0.0.1` | Listen address. `0.0.0.0` for all interfaces; the container image and the install script set it |
-| `APP_ALLOWED_HOSTS` | | any | Comma list of `host` or `host:port` the app answers to. Other `Host` headers get `421` (DNS-rebinding protection), except `/api/health`. Required for OIDC without `OIDC_REDIRECT_URI`, and it limits the names passkeys can be made for |
+| `APP_ALLOWED_HOSTS` | | any | Comma list of `host` or `host:port` the app answers to. Other `Host` headers get `421` (DNS-rebinding protection), except `/api/health`. Required for OIDC without `OIDC_REDIRECT_URI`, and it limits the names passkeys can be made for. A passkey added on one port works on another only when that `host:port` is listed |
 | `TRUSTED_PROXIES` | | none | Comma list of reverse-proxy IP addresses (e.g. Nginx Proxy Manager on another machine; with Docker and a proxy on the same machine, the Docker gateway) whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` headers are trusted (for rate limits, `Secure` cookies, HSTS, OIDC redirect URIs and console origins). Loopback is always trusted |
 | `STATIC_DIR` | | `dist/` next to the server | Directory of the built frontend |
 

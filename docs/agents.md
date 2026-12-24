@@ -182,7 +182,8 @@ An action PocketPVE does not know is treated as `admin`, and needs approval.
   alerts whose guest cannot be told, and it cannot acknowledge, snooze or dismiss
   alerts (which guest an alert action is about is not known before it runs). What the node
   says as a whole is not filtered and can name other guests: syslog, the cluster log, the log
-  of a backup job, backup job settings, HA rules and groups.
+  of a backup job, backup job settings, HA rules and groups. The temporary copy a backup test
+  makes is outside every such limit, whatever its id and tags.
 - **Rate limit**: requests a minute (default 60; an MCP call counts once, whatever the
   tool does inside). Over it: `429` with `Retry-After`.
 
@@ -192,7 +193,7 @@ Each token has a policy of which kinds of action wait for the owner. The default
 
 | Waits for approval | Runs at once |
 |---|---|
-| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting one (an unused disk, or any with `force`; these wait when either delete or config changes do), removing old backups, a backup that may stop its guest, remove old ones or reach past the named guests (anything but `mode=snapshot` with `remove=0` and harmless options; waits when any of backup, delete or stop does; with `stop`, which aborts the node's running backups, also when config changes do), a protected backup (`protected=1`, for every token whatever its policy, since retention never removes it), host power (reboot/shutdown, stop all, bulk actions, Wake-on-LAN), any other change | start, snapshot create, back up now (snapshot mode, old backups kept), alert acknowledge/snooze, every read |
+| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting one (an unused disk, or any with `force`; these wait when either delete or config changes do), HA changes (also when stop does), changing a node's disks and any other delete (both also when delete does), removing old backups, a backup that may stop its guest, remove old ones or reach past the named guests (anything but `mode=snapshot` with `remove=0` and harmless options; waits when any of backup, delete or stop does; with `stop`, which aborts the node's running backups, also when config changes do), a protected backup (`protected=1`, for every token whatever its policy, since retention never removes it), host power (reboot/shutdown, stop all, bulk actions, Wake-on-LAN), any other change | start, snapshot create, back up now (snapshot mode, old backups kept), alert acknowledge/snooze, every read |
 
 You can change it per token in Settings > Agents. Then:
 
