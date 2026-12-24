@@ -106,16 +106,28 @@ export interface Approval {
 
 export const agentKeys = { tokens: ["agents"] as const, approvals: ["approvals"] as const };
 
+const tokensQuery = {
+  queryKey: agentKeys.tokens,
+  queryFn: ({ signal }: { signal: AbortSignal }) => app.get<AgentsState>("agents", signal),
+};
+
 export function useAgents() {
-  return useQuery({ queryKey: agentKeys.tokens, queryFn: ({ signal }) => app.get<AgentsState>("agents", signal) });
+  return useQuery(tokensQuery);
 }
 
-/** Polls every 10 s while the app is visible (react-query pauses hidden tabs). */
+/** Only a live token can ask for an approval: without one the badge looks far less often.
+ *  Until the tokens are known it keeps the normal pace. */
+export const approvalsPollMs = (tokens: Pick<AgentsState, "tokens"> | undefined, pending: number): number =>
+  pending === 0 && tokens && !tokens.tokens.some((t) => t.status === "active") ? 60_000 : 10_000;
+
+/** Polls while the app is visible (react-query pauses hidden tabs) and on return to it. */
 export function useApprovals() {
+  // Read again on return: a token may have been made on another device.
+  const tokens = useQuery({ ...tokensQuery, staleTime: 60_000 }).data;
   return useQuery({
     queryKey: agentKeys.approvals,
     queryFn: ({ signal }) => app.get<{ approvals: Approval[]; pending: number }>("approvals", signal),
-    refetchInterval: 10_000,
+    refetchInterval: (q) => approvalsPollMs(tokens, q.state.data?.pending ?? 0),
   });
 }
 
