@@ -21,7 +21,12 @@ All notable changes to PocketPVE are listed here. The format follows
   limited out of is answered the same whether or not the host exists.
 - A webhook address and an ntfy topic can hold a secret, so Settings no longer shows the saved one.
 - `pve-setup.sh` keeps a role made with `--strict` strict when it runs again; `--no-strict` widens
-  it. On Proxmox VE 8, `--strict` also leaves out `VM.Monitor`, which allows commands inside VMs.
+  it.
+- **Proxmox VE 8**: the default role no longer has `VM.Monitor`, which reaches files and commands
+  on the host. Running `pve-setup.sh` again takes it away, and VM addresses from the guest agent
+  are then not shown; `--vm-monitor` keeps it. Until then an existing token keeps the right.
+- With OpenID Connect, sessions and the passkeys added from them need a sign-in through the
+  provider every 30 days, so that someone removed only there does not stay in.
 - While any device has the app lock on, every OpenID Connect sign-in asks the provider for a
   fresh login.
 - A passkey works only at the address it was added at. If you moved PocketPVE to another port of
@@ -35,7 +40,9 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Added
 
-- Settings > Security: **Sign out other devices**, for a lost phone or a removed passkey.
+- Settings > Security: **Sign out other devices**, for a lost phone or a removed passkey. It also
+  takes them off push notifications, and passkeys of OpenID Connect users then need one sign-in
+  through the provider.
 - Settings > Notifications lists the devices that get push notifications, and removes them.
 
 ### Security
@@ -56,21 +63,23 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 - Wrong authenticator codes are limited across all addresses, not only per address.
 - App lock: tasks, logs and consoles left open in the background no longer keep it from locking,
   nor does another page on the same site, input that arrives after the timeout is dropped, and
-  coming back to the app does not start the time again. Locking and signing out also clear what
-  the app still held in memory.
+  coming back to the app or reloading it does not start the time again. Locking and signing out
+  also clear what the app still held in memory.
 - `PROTECTED_VMIDS` now also covers pool changes, HA groups, bulk actions without a readable guest
-  list, resizing or copying a protected guest's disk through another guest, and switching on or
-  rescheduling a stored backup job that would stop a protected guest or prune its backups.
-- The network guard follows Open vSwitch ports and a host name in `PVE_URL`.
+  list, resizing or copying a protected guest's disk through another guest, switching on or
+  rescheduling a stored backup job that would stop a protected guest or prune its backups, and
+  changing or deleting an HA rule that holds one.
+- The network guard follows Open vSwitch ports and a host name in `PVE_URL`, and refuses to give
+  another interface an address inside the management network.
 - Agent tokens limited to some guests or hosts can no longer wake a whole host, reach another
   guest's attached disk, read other guests' task logs, or learn counts, ids and host names
   outside their limit, also from HA rules. A token revoked while its request is under way is refused.
 - Approvals show paths as they read and values in full, spell out invisible characters, and
   ignore a tap on Approve right after the list moved.
-- A guest can no longer stall the server or the app: with crafted backup log lines, endless or
-  odd guest agent answers, or notes that are slow to show (those are now plain text). Text a guest
-  reports as its IP address is checked before you can copy it, and a note cannot draw a window over
-  the app.
+- A guest can no longer stall the server or the app: with crafted backup log lines (which
+  could also show another guest's backup as failed), endless or odd guest agent answers, or notes
+  that are slow to show (those are now plain text). Text a guest reports as its IP address is
+  checked before you can copy it, and a note cannot draw a window over the app.
 - Another service on a port of PocketPVE's host name can no longer sign in with a passkey you use
   on its page.
 - A recovery code that cannot be saved as used is not accepted, so it never works twice.
@@ -79,7 +88,7 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
   already blocking the address, and warns wherever the block would not apply.
 - Nobody can push the history out of the activity log with refused requests, or forge lines in
   the server log. Every action records the client address, a started backup test names the device,
-  and push devices are logged.
+  and push devices are logged, and so is a right password that did not sign anyone in.
 - An SSH key taken off the host stops working within 10 minutes, however busy the connection is.
 - Webhooks and other notifications cannot be sent to cloud metadata addresses, and a mail server
   that never finishes cannot hold up the daily summary.
