@@ -7,8 +7,9 @@ export type SortDir = "asc" | "desc";
 /** Names and ids read upwards; for load the busiest guests come first. */
 export const DEFAULT_DIR: Record<GuestSort, SortDir> = { name: "asc", vmid: "asc", cpu: "desc", mem: "desc" };
 
-const byName = (a: GuestResource, b: GuestResource) =>
-  guestName(a).localeCompare(guestName(b), undefined, { numeric: true }) || a.vmid - b.vmid;
+// One collator for every comparison: building one per call is most of what a sort by name costs.
+const collator = new Intl.Collator(undefined, { numeric: true });
+const byName = (a: GuestResource, b: GuestResource) => collator.compare(guestName(a), guestName(b)) || a.vmid - b.vmid;
 
 const ASCENDING_OR_BUSIEST: Record<GuestSort, (a: GuestResource, b: GuestResource) => number> = {
   name: byName,
