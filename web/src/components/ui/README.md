@@ -41,7 +41,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `StatusDot` | `<StatusDot status="running" />` or `tone="ok|off|paused|warn|err|accent"` (shape changes with state) |
 | `StatusBadge` | `<StatusBadge status={g.status} />` or `<StatusBadge tone="warn" label="read-only" />`; only exceptions get a pill, `tone="ok"` is a plain glyph and text |
 | `Meta` / `Gap` | `<Meta items={["CT 112", up && `up ${up}`]} />`: short facts on one line, with a dot between them; empty items are left out, but `0` is shown, so write `!!flag && "…"` for PVE's 0/1 flags |
-| `Meter` | `<Meter value={0.42} label="Memory" />`; pass a width in `className` (`"w-16 shrink-0"`) or it fills the row; `neutral`, `warnAt`, `critAt`, `size="md"` |
+| `Meter` | `<Meter value={0.42} label="Memory" />`; pass a width in `className` (`"w-16 shrink-0"`) or it fills the row; `neutral`, `warnAt`, `critAt`, `size="md"`. No width transition: it costs a layout per frame after every poll |
 | `MeterRow` | `<MeterRow label="local-lvm" hint="lvmthin" value={ratio(used,total)} detail={formatBytesPair(used,total)} detailRight="27 GiB free" />` |
 | `Stat` | `<Stat label="CPU" icon={<Cpu size={14}/>} value="14" unit="%" sub="IO wait 0.3%" level={usageLevel(cpu)}><Sparkline .../></Stat>` |
 | `Tabs` | `<Tabs label="Guest sections" items={[{value:"summary",label:"Summary"}]} value={tab} onChange={setTab} />` in `Page.toolbar` |
@@ -59,7 +59,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `EmptyState` | `<EmptyState icon={<Camera size={22}/>} title="No snapshots" description="…" action={<Button>Create</Button>} />`; `compact` is one quiet row, for a section that is normally empty |
 | `ErrorState` | `<ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />` (only when there is no data at all) |
 | `KeyValue` | `<Card pad="none"><KeyValue items={[{ label: "Kernel", value: k, mono: true, wrap: true }, cond && {...}]} /></Card>` |
-| `SearchInput` | `<SearchInput value={q} onChange={setQ} placeholder="Name, ID or tag" />`; "/" focuses it from anywhere on the page; a filter kept in `?q=` uses `const [q, setQ, flushQ] = useDebouncedUrlParam("q")` (`components/node/url.ts`) with `onBlur={flushQ}` and filters on `useDeferredValue(q)`: never write the URL per keystroke |
+| `SearchInput` | `<SearchInput value={q} onChange={setQ} placeholder="Name, ID, tag, IP" />`; "/" focuses it from anywhere on the page; a filter kept in `?q=` uses `const [q, setQ, flushQ] = useDebouncedUrlParam("q")` (`components/node/url.ts`) with `onBlur={flushQ}` and filters on `useDeferredValue(q)`: never write the URL per keystroke |
 | `Freshness` | `<Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />` renders "updated just now" / "updated 20 s ago" / "updated 3 min ago" (10 s steps; all instances share one 10 s clock that pauses while the app is hidden). Shows nothing until the data is 2 minutes old or stale; `afterMs={0}` shows it always |
 | `TapWord` | `<TapWord /> an address to copy it.` reads "Tap" on touch and "Click" with a mouse |
 | `Sparkline` | `<Sparkline data={samples} max={1} label="CPU last hour" />` (inline SVG, no axes; pair with the value as text) |

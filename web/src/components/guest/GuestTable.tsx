@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { headerState, selectable } from "../../lib/bulk.ts";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from "../../lib/format.ts";
+import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../../lib/guest-row.ts";
 import type { GuestSort, SortDir } from "../../lib/guest-sort.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning, parseTags } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
@@ -98,7 +99,7 @@ interface RowProps {
 
 // The whole row is one real link (the name's `after:` layer covers it), so middle click and
 // "open in new tab" work; the buttons sit above that layer.
-const Row = memo(function Row({ g, isProtected, showNode, noConsole, noStart, onMore, tagStyle, selected, onSelect, address }: RowProps) {
+function GuestTableRow({ g, isProtected, showNode, noConsole, noStart, onMore, tagStyle, selected, onSelect, address }: RowProps) {
   const running = isRunning(g);
   const name = guestName(g);
   return (
@@ -124,10 +125,10 @@ const Row = memo(function Row({ g, isProtected, showNode, noConsole, noStart, on
       {running ? (
         <>
           <td className={TD}>
-            <Usage value={g.cpu} label={`CPU of ${name}`} warnAt={0.8} critAt={0.95} />
+            <Usage value={g.cpu} label={`CPU of ${name}`} {...CPU_LEVELS} />
           </td>
           <td className={TD}>
-            <Usage value={ratio(g.mem, g.maxmem)} label={`Memory of ${name}`} text={formatBytesPair(g.mem, g.maxmem)} textClass={room(showNode).memText} warnAt={0.85} critAt={0.95} />
+            <Usage value={ratio(g.mem, g.maxmem)} label={`Memory of ${name}`} text={formatBytesPair(g.mem, g.maxmem)} textClass={room(showNode).memText} {...MEM_LEVELS} />
           </td>
         </>
       ) : (
@@ -158,7 +159,22 @@ const Row = memo(function Row({ g, isProtected, showNode, noConsole, noStart, on
       </td>
     </tr>
   );
-});
+}
+
+const Row = memo(
+  GuestTableRow,
+  (a, b) =>
+    a.isProtected === b.isProtected &&
+    a.showNode === b.showNode &&
+    a.noConsole === b.noConsole &&
+    a.noStart === b.noStart &&
+    a.onMore === b.onMore &&
+    a.tagStyle === b.tagStyle &&
+    a.selected === b.selected &&
+    a.onSelect === b.onSelect &&
+    a.address === b.address &&
+    sameGuestRow(a.g, b.g, true),
+);
 
 export interface GuestTableProps {
   guests: GuestResource[];

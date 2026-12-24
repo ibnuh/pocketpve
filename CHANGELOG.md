@@ -30,6 +30,8 @@ on your network holds the API token and serves an installable app.
   save data.
 - The connection pill names who is not answering, the host or PocketPVE, and waits 2.5
   seconds, so it does not flash when a phone wakes up.
+- A screen left open uses little CPU and battery: it redraws only what changed, and usage bars
+  move without an animation. The guest list stays smooth with hundreds of guests.
 - Favourite guests, starred per device.
 - A host that is switched off does not hold up the app: the hosts are asked as soon as the
   server starts, and one that did not answer is tried again in the background.

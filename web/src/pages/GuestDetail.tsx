@@ -247,29 +247,10 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
   );
 }
 
-export default function GuestDetail() {
-  const { type, vmid } = useParams();
-  const id = Number(vmid);
-  const valid = isGuestType(type) && Number.isInteger(id) && id > 0;
+/** No such guest in the list (yet). Apart from the screen, so that the list's loading and error
+ *  state is only followed while it decides what is shown. */
+function NoGuest({ type, vmid, valid }: { type: string | undefined; vmid: string | undefined; valid: boolean }) {
   const guests = useGuests();
-  const listed = useGuest(valid ? type : undefined, valid ? id : undefined);
-  const gref = useMemo<GuestRef | undefined>(
-    () => (listed ? { node: listed.node, type: listed.type, vmid: listed.vmid } : undefined),
-    [listed?.node, listed?.type, listed?.vmid],
-  );
-  // cluster/resources lags up to ~10 s behind a power action; status/current does not, and it
-  // is refetched when a task ends. Prefer its state so the buttons match the guest right away.
-  const live = useGuestStatus(gref).data;
-  const g = useMemo(
-    () =>
-      listed && live?.status
-        ? { ...listed, status: live.status, uptime: live.uptime ?? listed.uptime }
-        : listed,
-    [listed, live?.status, live?.uptime],
-  );
-
-  if (g && gref) return <Body key={g.id} g={g} gref={gref} />;
-
   const label = isGuestType(type) ? `${GUEST_KIND[type].short} ${vmid ?? ""}` : "Guest";
   return (
     <Page desk back="/guests" title={label}>
@@ -296,4 +277,29 @@ export default function GuestDetail() {
       )}
     </Page>
   );
+}
+
+export default function GuestDetail() {
+  const { type, vmid } = useParams();
+  const id = Number(vmid);
+  const valid = isGuestType(type) && Number.isInteger(id) && id > 0;
+  const listed = useGuest(valid ? type : undefined, valid ? id : undefined);
+  const gref = useMemo<GuestRef | undefined>(
+    () => (listed ? { node: listed.node, type: listed.type, vmid: listed.vmid } : undefined),
+    [listed?.node, listed?.type, listed?.vmid],
+  );
+  // cluster/resources lags up to ~10 s behind a power action; status/current does not, and it
+  // is refetched when a task ends. Prefer its state so the buttons match the guest right away.
+  const live = useGuestStatus(gref).data;
+  const g = useMemo(
+    () =>
+      listed && live?.status
+        ? { ...listed, status: live.status, uptime: live.uptime ?? listed.uptime }
+        : listed,
+    [listed, live?.status, live?.uptime],
+  );
+
+  if (g && gref) return <Body key={g.id} g={g} gref={gref} />;
+
+  return <NoGuest type={type} vmid={vmid} valid={valid} />;
 }

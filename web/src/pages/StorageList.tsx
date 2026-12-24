@@ -6,7 +6,7 @@ import { FullHint } from "../components/storage/FullHint.tsx";
 import type { PageReads } from "../lib/ahead.ts";
 import { findForecast, forecastQuery, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
-import { selectedNodeName, useNodeName, useStorages } from "../lib/queries.ts";
+import { selectedNodeName, useNodeName, useResources } from "../lib/queries.ts";
 import { storageReads, storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
 import type { NodeStorage } from "../lib/storage-queries.ts";
 import { Card, EmptyState, ErrorState, Freshness, Gap, ListRow, Meter, MeterRow, Page, Section, Skeleton } from "../components/ui/index.ts";
@@ -50,6 +50,8 @@ function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForec
   );
 }
 
+const ignore = () => null;
+
 export const reads: PageReads = () => {
   const node = selectedNodeName();
   return node ? [...storageReads(node), forecastQuery] : [];
@@ -59,9 +61,10 @@ export default function StorageList() {
   const node = useNodeName();
   const q = useNodeStorages(node);
   const forecasts = useStorageForecasts().data;
-  // While the list loads, the shared poll stands in for it (storagesSoFar): follow it.
-  useStorages();
   const list = q.data;
+  // While the list loads, the shared poll stands in for it (storagesSoFar): follow it until then.
+  // The props are named because a result nobody reads re-renders on every change of the poll.
+  useResources(list && !q.isPlaceholderData ? ignore : undefined, { notifyOnChangeProps: ["data"] });
 
   const totals = list ? storageTotals(list) : undefined;
   const used = totals ? ratio(totals.used, totals.total) : undefined;

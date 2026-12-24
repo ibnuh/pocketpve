@@ -10,6 +10,7 @@ import { cx } from "../lib/cx.ts";
 import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
+import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../lib/guest-row.ts";
 import { DEFAULT_DIR, sortGuests, type GuestSort, type SortDir } from "../lib/guest-sort.ts";
 import { useLongPress } from "../lib/hooks.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
@@ -111,13 +112,31 @@ const GuestRow = memo(
   function GuestRow({ g, isProtected, noConsole, noStart, onMore, showNode, tagStyle, selecting, selected, onSelect, address }: RowProps) {
     const running = isRunning(g);
     const name = guestName(g);
-    const tags = parseTags(g.tags);
     const canPick = selectable(g);
     const press = useLongPress(() => {
       if (!selecting) onMore(g.id);
     });
     const showConsole = running && !g.template && !noConsole;
     const showStart = g.status === "stopped" && !g.template && !noStart;
+    // Kept while only the numbers move: these are most of what a row costs to draw.
+    const tags = useMemo(() => <TagList tags={parseTags(g.tags)} tagStyle={tagStyle} inline />, [g.tags, tagStyle]);
+    const actions = useMemo(
+      () =>
+        selecting ? undefined : (
+          <div className="flex items-center">
+            {showStart && <StartButton g={g} name={name} />}
+            {showConsole && (
+              <IconButton
+                label={`Console of ${name}`}
+                icon={<SquareTerminal size={19} />}
+                to={`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`}
+              />
+            )}
+            <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={20} />} onClick={() => onMore(g.id)} />
+          </div>
+        ),
+      [selecting, showStart, showConsole, name, g.id, g.type, g.vmid, g.node, onMore],
+    );
     return (
       <ListRow
         className={cx("row-cv [--row-h:64px]", selecting && selected && "bg-accent-soft")}
@@ -163,34 +182,20 @@ const GuestRow = memo(
               {running && g.uptime ? <span className="text-fg-3"><Gap />{formatUptime(g.uptime, true)}</span> : null}
               {address && <><Gap />{address}</>}
             </span>
-            <TagList tags={tags} tagStyle={tagStyle} inline />
+            {tags}
           </span>
         }
         trailing={
           running ? (
             <div className="space-y-1.5">
-              <MiniMetric label="CPU" value={g.cpu} warnAt={0.8} critAt={0.95} />
-              <MiniMetric label="MEM" value={ratio(g.mem, g.maxmem)} warnAt={0.85} critAt={0.95} />
+              <MiniMetric label="CPU" value={g.cpu} {...CPU_LEVELS} />
+              <MiniMetric label="MEM" value={ratio(g.mem, g.maxmem)} {...MEM_LEVELS} />
             </div>
           ) : (
             <span className="text-xs text-fg-3">{g.template ? "template" : (g.status ?? "unknown")}</span>
           )
         }
-        action={
-          selecting ? undefined : (
-            <div className="flex items-center">
-              {showStart && <StartButton g={g} name={name} />}
-              {showConsole && (
-                <IconButton
-                  label={`Console of ${name}`}
-                  icon={<SquareTerminal size={19} />}
-                  to={`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`}
-                />
-              )}
-              <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={20} />} onClick={() => onMore(g.id)} />
-            </div>
-          )
-        }
+        action={actions}
       />
     );
   },
@@ -205,18 +210,7 @@ const GuestRow = memo(
     a.selected === b.selected &&
     a.onSelect === b.onSelect &&
     a.address === b.address &&
-    a.g.node === b.g.node &&
-    a.g.id === b.g.id &&
-    a.g.status === b.g.status &&
-    a.g.name === b.g.name &&
-    a.g.cpu === b.g.cpu &&
-    a.g.mem === b.g.mem &&
-    a.g.maxmem === b.g.maxmem &&
-    a.g.tags === b.g.tags &&
-    a.g.lock === b.g.lock &&
-    a.g.template === b.g.template &&
-    // uptime ticks every poll; only its rendered text matters
-    formatUptime(a.g.uptime, true) === formatUptime(b.g.uptime, true),
+    sameGuestRow(a.g, b.g),
 );
 
 /** The list itself is polled all the time. */

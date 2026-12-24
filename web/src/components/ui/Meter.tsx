@@ -28,7 +28,8 @@ export interface MeterProps {
   className?: string;
 }
 
-/** Thin usage bar. Width animates; the track keeps its size when the value is missing. */
+/** Thin usage bar; the track keeps its size when the value is missing. No width transition:
+ *  it costs a layout per frame for every bar on screen after every poll. */
 export function Meter({ value, label, warnAt, critAt, neutral, size = "sm", className }: MeterProps) {
   const known = value !== undefined && Number.isFinite(value);
   const v = known ? Math.min(1, Math.max(0, value)) : 0;
@@ -44,7 +45,7 @@ export function Meter({ value, label, warnAt, critAt, neutral, size = "sm", clas
       className={cx("overflow-hidden rounded-full bg-track", size === "sm" ? "h-1" : "h-1.5", className ?? "w-full")}
     >
       <div
-        className={cx("h-full rounded-full transition-[width] duration-500 ease-out", FILL[level])}
+        className={cx("h-full rounded-full", FILL[level])}
         style={{ width: `${v > 0 ? Math.max(2, v * 100) : 0}%` }}
       />
     </div>

@@ -20,4 +20,8 @@ describe("sortGuests", () => {
     expect(names(sortGuests(list, "cpu", "desc"))).toEqual(["jellyfin", "pihole", "debian-cloud"]);
     expect(list[0]!.name).toBe("debian-cloud");
   });
+  it("reads numbers in names as numbers, ignores case order, and settles equal names by id", () => {
+    const l = [g(3, "web-10"), g(2, "Web-2"), g(5, "db"), g(4, "db")];
+    expect(sortGuests(l, "name", "asc").map((x) => x.vmid)).toEqual([4, 5, 2, 3]);
+  });
 });
