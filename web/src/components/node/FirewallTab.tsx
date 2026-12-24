@@ -24,10 +24,10 @@ const VIEWS: readonly View[] = ["rules", "log"];
 export function FirewallTab({ node }: { node: string }) {
   const [view, setView] = useUrlParam<View>("fw", "rules", VIEWS);
   const me = useSession();
-  const guests = useGuests();
+  const guests = useGuests().data;
   const [blocking, setBlocking] = useState<{ target: BlockTarget; ip: string; block: string | undefined } | undefined>();
 
-  const guestOf = (l: FwLogLine) => (l.vmid ? guests.data?.find((x) => x.vmid === l.vmid && x.node === node) : undefined);
+  const guestOf = (l: FwLogLine) => (l.vmid ? guests?.find((x) => x.vmid === l.vmid && x.node === node) : undefined);
   const blockFor = (l: FwLogLine) => {
     const g = guestOf(l);
     if (!g) return undefined;

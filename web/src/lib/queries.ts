@@ -295,11 +295,12 @@ export async function shellPollTick(client: QueryClient, queryKey: QueryKey, ms:
  *  Screens poll it every POLL_MS; the shell passes `interval: false` and uses `useShellPoll`. */
 export function useResources<T = ClusterResource[]>(
   select?: (data: ClusterResource[]) => T,
-  { interval = POLL_MS }: { interval?: number | false } = {},
+  { interval = POLL_MS, notifyOnChangeProps }: { interval?: number | false; notifyOnChangeProps?: (keyof UseQueryResult)[] } = {},
 ): UseQueryResult<T> {
   return useQuery({
     ...resourcesQuery,
     refetchInterval: interval,
+    ...(notifyOnChangeProps ? { notifyOnChangeProps } : {}),
     placeholderData: keepPreviousData,
     ...(select ? { select } : {}),
   });

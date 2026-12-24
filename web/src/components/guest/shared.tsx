@@ -21,14 +21,14 @@ export interface GuestTabProps {
  *  The header chip and the Summary tab share these queries. */
 export function useGuestAddresses(g: GuestResource, gref: GuestRef) {
   const status = useGuestStatus(gref).data;
-  const config = useGuestConfig(gref);
+  const { data: config, isPending: configPending } = useGuestConfig(gref);
   const paused = g.type === "qemu" && (status?.qmpstatus === "paused" || g.status === "paused");
-  const hasAgent = g.type === "qemu" && (agentEnabled(config.data?.agent) || status?.agent === 1);
+  const hasAgent = g.type === "qemu" && (agentEnabled(config?.agent) || status?.agent === 1);
   const up = isRunning(g) && !paused;
   const wantIps = up && (g.type === "lxc" || hasAgent);
   const ifQ = useGuestInterfaces(gref, wantIps);
   // Until the configuration is here, "no agent" is not known either.
-  const agentUnknown = g.type === "qemu" && !hasAgent && config.isPending;
+  const agentUnknown = g.type === "qemu" && !hasAgent && configPending;
   /** The addresses may still come: neither "none" nor "enable the agent" can be said yet. */
   const pending = up && (agentUnknown || (wantIps && ifQ.isPending));
   return { paused, hasAgent, wantIps, ifQ, pending };
