@@ -109,11 +109,12 @@ const STOP_WORDS = { failed: "Start failed", shutdown: "Shut down", stop: "Stopp
 
 /** One line above Start when a task explains why the guest is stopped. */
 function WhyStopped({ gref }: { gref: GuestTabProps["gref"] }) {
-  const why = stopReason(useGuestTasks(gref).data ?? []);
-  if (!why) return null;
+  const tasks = useGuestTasks(gref);
+  const why = stopReason(tasks.data ?? []);
+  if (!why) return tasks.isPending ? <div className="mt-2 min-h-touch" /> : null;
   const { task, kind } = why;
   return (
-    <Link to={`/tasks/${encodeURIComponent(task.upid)}`} className="pressable mb-2 flex min-h-touch items-center gap-2 rounded-control px-1 text-13 leading-snug text-fg-2">
+    <Link to={`/tasks/${encodeURIComponent(task.upid)}`} className="pressable mt-2 flex min-h-touch items-center gap-2 rounded-control px-1 text-13 leading-snug text-fg-2">
       <span className="num min-w-0 flex-1 [overflow-wrap:anywhere]">
         {kind === "failed" && task.type.endsWith("reboot") ? "Reboot failed" : STOP_WORDS[kind]} {formatRelative((task.endtime ?? 0) * 1000)}
         <Gap />
@@ -243,8 +244,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
     <>
       {!template && (
         <Section>
-          {!running && <WhyStopped gref={gref} />}
           <PowerPanel g={g} paused={paused} hasSerial={cfg?.serial0 !== undefined} consoleUnknown={g.type === "qemu" && configQ.isPending} block={block} />
+          {/* Below the buttons: it comes late, and Start must not move under a finger. */}
+          {!running && <WhyStopped gref={gref} />}
         </Section>
       )}
       <GuestHa g={g} />

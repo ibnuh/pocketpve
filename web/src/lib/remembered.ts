@@ -18,3 +18,15 @@ export function rememberCount(list: string, count: number): void {
     // Storage blocked: the fallback is used.
   }
 }
+
+/** Everything the screens keep on this device to hold room for what they load. */
+const SIZES = ["pocketpve.rows.", "pocketpve.guestCounts.", "pocketpve.alert-counts", "pocketpve.height."];
+
+/** On sign-out and app lock: how many guests or alerts a host has is not for the next person. */
+export function forgetSizes(): void {
+  try {
+    for (const k of Object.keys(localStorage)) if (SIZES.some((s) => k.startsWith(s))) localStorage.removeItem(k);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}

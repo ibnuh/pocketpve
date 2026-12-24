@@ -1,5 +1,5 @@
 /** How many open alerts each host had when this device last heard: only the numbers, so the
- *  host strip can keep their room before the overview answers. Dropped on sign-out and app lock (host-memory.ts). */
+ *  host strip can keep their room before the overview answers. Dropped on sign-out and app lock (remembered.ts). */
 import type { HostSummary } from "./overview.ts";
 
 const KEY = "pocketpve.alert-counts";
@@ -37,13 +37,5 @@ export function writeAlertCounts(hosts: readonly HostSummary[]): void {
     window.localStorage.setItem(KEY, JSON.stringify(nextAlertCounts(readAlertCounts(), hosts)));
   } catch {
     /* private mode or storage disabled */
-  }
-}
-
-export function forgetAlertCounts(): void {
-  try {
-    window.localStorage.removeItem(KEY);
-  } catch {
-    /* as above */
   }
 }

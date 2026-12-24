@@ -43,6 +43,11 @@ const tab = (label) => (page) => page.getByRole("tab", { name: label }).first().
 
 const SCENARIOS = [
   load("/", "all"),
+  load("/?view=host"),
+  load("/?view=host", "lab"),
+  // Stopped, and managed by HA: each has a line of its own that arrives late.
+  load("/guests/qemu/104?tab=summary"),
+  load("/guests/qemu/200?tab=summary", "lab"),
   ...["/guests", "/storage", "/storage/local", "/storage/local-lvm", "/storage/backup-nas", "/storage/library/iso", "/storage/library/templates", "/backups", "/tasks", "/alerts", "/activity", "/approvals", "/settings", "/settings?section=notifications", "/settings?section=security", "/settings?section=connection", "/guests/new/ct", "/guests/new/vm"].map((p) => load(p)),
   ...["qemu/100", "lxc/112"].flatMap((g) => GUEST_TABS.map((t) => load(`/guests/${g}?tab=${t}`))),
   ...NODE_TABS.map((t) => load(`/node?tab=${t}`)),

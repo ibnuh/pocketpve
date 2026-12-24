@@ -255,8 +255,8 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
   const tests = useBackupTests();
   const results = tests.data?.results;
   // A test result adds a line to its guest's row: the rows wait for them, or they would move.
-  // Not where there were none last time, the usual case: nothing would be added.
-  const known = !tests.isPending || rememberedCount("testResults", 1) === 0;
+  // Not on a first visit, nor where there were none last time: the rows are worth more then.
+  const known = !tests.isPending || rememberedCount("testResults", 0) === 0;
   const resultCount = results?.length;
   useEffect(() => {
     if (resultCount !== undefined) rememberCount("testResults", resultCount);
@@ -660,7 +660,7 @@ export default function Backups() {
               }
             />
           </div>
-          <After ready={!tests.isPending || rememberedCount("testResults", 1) === 0}>
+          <After ready={!tests.isPending || rememberedCount("testResults", 0) === 0}>
             <Orphans c={c} />
             <Storages c={c} />
             <Freshness className="px-1 text-13" updatedAt={q.dataUpdatedAt} stale={q.isError} />
