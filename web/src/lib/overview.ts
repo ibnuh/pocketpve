@@ -6,7 +6,7 @@ import { forecastLevel, fullHint } from "./forecast.ts";
 import { formatUptime } from "./format.ts";
 import { currentHost, useHostId } from "./host.ts";
 import type { GuestType } from "./pve-types.ts";
-import { POLL_MS, useSession } from "./queries.ts";
+import { POLL_MS, queryClient, readAhead, useSession } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
 
 export interface Usage {
@@ -81,8 +81,11 @@ export const overviewKey = ["overview"] as const;
 /** Shared by `useOverview` and the early request at startup, which sets `meta.early`. */
 export const overviewQuery = {
   queryKey: overviewKey,
-  queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Overview>("overview", signal, { noAuthRedirect: !!meta?.early }),
+  queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Overview>("overview", signal, readAhead(meta)),
 };
+
+/** The last overview says this host does not answer. False when there is no overview yet. */
+export const hostKnownDown = (id: string): boolean => queryClient.getQueryData<Overview>(overviewKey)?.hosts.find((h) => h.id === id)?.ok === false;
 
 export function useOverview<T = Overview>(
   options: { enabled?: boolean; interval?: number | false; select?: (data: Overview) => T } = {},

@@ -16,6 +16,7 @@ import { app, setLockedHandler } from "./api.ts";
 import { loadWebAuthn, passkeysSupported } from "./auth.ts";
 import type { LockState, LockedMe, Me } from "./pve-types.ts";
 import { qk, queryClient } from "./queries.ts";
+import { forgetHosts } from "./host-memory.ts";
 import { clearTrackedTasks } from "./tasks.ts";
 
 export const LOCK_CHOICES = [1, 5, 15, 60] as const;
@@ -57,6 +58,7 @@ export function showLocked(opts?: { refetch?: boolean }): void {
   const notMe = (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "me";
   void queryClient.cancelQueries({ predicate: notMe });
   queryClient.removeQueries({ predicate: notMe });
+  forgetHosts();
   clearTrackedTasks();
   if (opts?.refetch !== false) void queryClient.invalidateQueries({ queryKey: qk.me });
 }

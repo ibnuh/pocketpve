@@ -66,6 +66,40 @@ await step("1 loads the demo with its badge", async () => {
   await shot("1-home");
 });
 
+// 1b. Opening a host and switching between hosts: one change on screen, no placeholders.
+await step("1b switching hosts shows no placeholders and keeps the tab bar", async () => {
+  const cards = page.getByRole("button", { name: /Open this host/ });
+  const strip = page.getByRole("navigation", { name: "Hosts" });
+  await cards.nth(1).waitFor();
+  await page.waitForTimeout(2500); // the hosts are loaded ahead one second after the start
+  const watch = async (act, title) => {
+    await page.evaluate(() => {
+      const w = (window.__watch = { titles: [], placeholders: 0, on: true, nav: document.querySelector('nav[aria-label="Main"]') });
+      const frame = () => {
+        if (!w.on) return;
+        const h1 = document.querySelector("h1")?.textContent;
+        if (w.titles.at(-1) !== h1) w.titles.push(h1);
+        w.placeholders = Math.max(w.placeholders, document.querySelectorAll("main .animate-shimmer").length);
+        requestAnimationFrame(frame);
+      };
+      frame();
+    });
+    await act();
+    await page.getByRole("heading", { level: 1, name: title }).waitFor();
+    await page.waitForTimeout(400);
+    const seen = await page.evaluate(() => {
+      const w = window.__watch;
+      w.on = false;
+      return { titles: w.titles.length, placeholders: w.placeholders, sameNav: w.nav === document.querySelector('nav[aria-label="Main"]') };
+    });
+    if (seen.titles !== 2 || seen.placeholders || !seen.sameNav) throw new Error(`${title}: ${JSON.stringify(seen)}`);
+  };
+  await watch(() => cards.nth(0).click(), /home/);
+  await watch(() => strip.getByRole("button", { name: /lab/ }).click(), /lab/);
+  await watch(() => strip.getByRole("button", { name: /home/ }).click(), /home/);
+  await page.goto(BASE);
+});
+
 // 2. Stop a running guest; the task runs, finishes, and the status flips.
 let memBefore;
 await step("2 stops CT 112 through a task and the status flips", async () => {

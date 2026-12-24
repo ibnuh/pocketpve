@@ -22,6 +22,8 @@ on your network holds the API token and serves an installable app.
   host from the all-hosts Home and going Back returns to it. That Home shows each host's CPU,
   memory, guests, alerts, reboot required, full and soon-full storage, and the stopped guests
   set to start at boot. Single-host `.env` setups work unchanged.
+- Switching hosts shows the other host at once: its last numbers are kept for ten minutes and
+  the first visit is loaded ahead, then everything refreshes. No placeholders in between.
 - Favourite guests, starred per device.
 - A host that is switched off does not hold up the others: Home and the sign-in check wait
   for it once, then keep trying in the background.

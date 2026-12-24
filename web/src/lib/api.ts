@@ -56,6 +56,8 @@ export interface RequestOptions {
   /** Time limit of a GET, body included. Writes never have one: they change the hypervisor,
    *  and giving up here would hide what happened. */
   timeoutMs?: number;
+  /** Reads from this host instead of the selected one (loading a host ahead, lib/warm-host.ts). */
+  host?: string;
   /** Called with the response headers of a successful request, before it resolves. */
   onHeaders?: (headers: Headers) => void;
 }
@@ -125,7 +127,7 @@ async function exchange(url: string, init: RequestInit, timeoutMs: number | unde
 export async function request<T>(method: string, url: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   // Every request names the selected Proxmox host; none means the server's first.
-  const host = getHostId();
+  const host = opts.host ?? getHostId();
   if (host) headers[HOST_HEADER] = host;
   const init: RequestInit = { method, headers, credentials: "same-origin" };
   if (opts.signal) init.signal = opts.signal;
@@ -142,8 +144,8 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   // A read that was sent to the previous host must not land in the cache of the new one.
   // (Writes still resolve: they did happen, on the host they were sent to.) Only reads of
   // the selected host are dropped; the rest (session, overview, alerts, agents...) are the
-  // same whichever host was selected.
-  if (method === "GET" && getHostId() !== host && hostScoped(url)) throw new DOMException("The Proxmox host was switched", "AbortError");
+  // same whichever host was selected. A read that named its host was never for the cache.
+  if (method === "GET" && opts.host === undefined && getHostId() !== host && hostScoped(url)) throw new DOMException("The Proxmox host was switched", "AbortError");
   let data: unknown = undefined;
   if (text) {
     try {
@@ -196,7 +198,7 @@ export function pvePath(...segments: (string | number)[]): string {
   return segments.map((s) => encodeURIComponent(String(s))).join("/");
 }
 
-type ReadOptions = Pick<RequestOptions, "noAuthRedirect" | "timeoutMs">;
+export type ReadOptions = Pick<RequestOptions, "noAuthRedirect" | "timeoutMs" | "host">;
 
 const pveUrl = (path: string) => `/api/pve/${path.replace(/^\/+/, "")}`;
 

@@ -6,6 +6,7 @@ import { useHostId } from "../lib/host.ts";
 import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
 import { useDesk } from "../lib/media.ts";
+import { keepHostsWarm } from "../lib/warm-host.ts";
 import {
   closeQuickSwitcher,
   closeShortcuts,
@@ -19,6 +20,7 @@ import {
 } from "../lib/quick-open.ts";
 import { toast } from "../lib/toast.ts";
 import { BottomNav, SidebarFrame } from "./BottomNav.tsx";
+import { useAllHostsView } from "./HostSwitcher.tsx";
 import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
 import { BottomSheet, ErrorState } from "./ui/index.ts";
@@ -60,6 +62,15 @@ function AppLockWatcher({ minutes }: { minutes: number | null }) {
   }, [minutes]);
   return null;
 }
+
+/** Loads the other hosts' Home in the background, so that switching to one shows it at once. */
+function HostWarmer() {
+  useEffect(() => keepHostsWarm(), []);
+  return null;
+}
+
+/** Screens about every host: the selected one changes nothing on them. */
+const HOSTLESS = new Set(["/alerts", "/approvals", "/activity"]);
 
 const APPLE = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
@@ -162,6 +173,7 @@ export function AppShell() {
   const { pathname } = useLocation();
   const fullscreen = pathname.startsWith("/console");
   const desk = useDesk();
+  const allHosts = useAllHostsView();
 
   if (me.isPending) return <Splash />;
   if (!me.data) {
@@ -185,11 +197,14 @@ export function AppShell() {
     );
 
   // Keyed by host: a switch remounts the screen, the nav badge and the dock, so no
-  // observer keeps showing the previous host's data.
+  // observer keeps showing the previous host's data. A screen about every host is not: opening
+  // a host from it would first draw that same screen anew.
+  const hostKey = hostId ?? "";
   return (
-    <Fragment key={hostId ?? ""}>
+    <>
       <NavProgress />
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
+      {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
       {DemoStrip && !fullscreen && (
         <Suspense fallback={null}>
           <DemoStrip />
@@ -201,21 +216,23 @@ export function AppShell() {
           !fullscreen && "pb-[calc(var(--spacing-nav)+var(--sab)+16px)] wide:pb-4 wide:pl-[calc(var(--rail)+var(--sal))] wide:[--page-sal:0px]",
         )}
       >
-        <Outlet />
+        <Fragment key={allHosts || HOSTLESS.has(pathname) ? "all" : `host:${hostKey}`}>
+          <Outlet />
+        </Fragment>
       </div>
-      {!fullscreen && <PullToRefresh />}
-      {!fullscreen &&
-        (desk ? (
+      {!fullscreen && !desk && <BottomNav />}
+      <Fragment key={hostKey}>
+        {!fullscreen && <PullToRefresh />}
+        {!fullscreen && desk && (
           <Suspense fallback={<SidebarFrame />}>
             <Sidebar onSearch={openQuickSwitcher} searchKey={APPLE ? "⌘K" : "Ctrl K"} />
           </Suspense>
-        ) : (
-          <BottomNav />
-        ))}
-      <Dock nav={!fullscreen} />
-      {!fullscreen && <QuickSwitch />}
-      {!fullscreen && <KeyboardShortcuts />}
+        )}
+        <Dock nav={!fullscreen} />
+        {!fullscreen && <QuickSwitch />}
+        {!fullscreen && <KeyboardShortcuts />}
+      </Fragment>
       <ScrollRestoration />
-    </Fragment>
+    </>
   );
 }

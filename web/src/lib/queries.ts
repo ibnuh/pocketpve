@@ -2,7 +2,9 @@ import { QueryClient, focusManager, keepPreviousData, useQuery, useQueryClient }
 import type { QueryFunctionContext, QueryKey, UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import { ApiError, app, pve, pvePath, setUnauthorizedHandler } from "./api.ts";
-import { getHostId, reconcileHost, useHostId, withHost } from "./host.ts";
+import type { ReadOptions } from "./api.ts";
+import { currentHost, getHostId, reconcileHost, useHostId, withHost } from "./host.ts";
+import { forgetHosts } from "./host-memory.ts";
 import type {
   AuthedMe,
   ClusterResource,
@@ -73,6 +75,7 @@ const notMe = (q: { queryKey: QueryKey }) => q.queryKey[0] !== "me";
 export function clearSession(client: QueryClient = queryClient): void {
   void client.cancelQueries({ predicate: notMe });
   client.removeQueries({ predicate: notMe });
+  forgetHosts();
   clearTrackedTasks();
   saveHostsHint(null);
   client.setQueryData<Me>(qk.me, { authenticated: false });
@@ -158,11 +161,45 @@ export function prefetchMe(client: QueryClient = queryClient): Promise<void> {
   return client.prefetchQuery(meQuery);
 }
 
-/** Shared by `useResources` and the early request at startup, which sets `meta.early`. */
+/** The selected host's id, outside React; undefined while signed out or locked. */
+export function selectedHostId(client: QueryClient = queryClient): string | undefined {
+  const me = client.getQueryData<Me>(qk.me);
+  return me?.authenticated && !me.locked ? currentHost(me, getHostId())?.id : undefined;
+}
+
+/** What a read ahead of need puts in `meta`: `early` for one sent quietly (no sign-out on a
+ *  401), `host` for one that goes to another host than the selected one. */
+export const readAhead = (meta: QueryFunctionContext["meta"]): ReadOptions => ({
+  noAuthRedirect: !!meta?.early,
+  ...(typeof meta?.host === "string" ? { host: meta.host } : {}),
+});
+
+/* What Home reads, shared by its hooks and the reads ahead of need (early.ts, warm-host.ts). */
+
 export const resourcesQuery = {
   queryKey: qk.resources,
+  queryFn: ({ signal, meta }: QueryFunctionContext) => pve.get<ClusterResource[]>("cluster/resources", undefined, signal, readAhead(meta)),
+};
+
+export const nodeStatusQuery = (node: string) => ({
+  queryKey: qk.nodeStatus(node),
+  queryFn: ({ signal, meta }: QueryFunctionContext) => pve.get<NodeStatus>(pvePath("nodes", node, "status"), undefined, signal, readAhead(meta)),
+});
+
+export const nodeRrdQuery = (node: string, timeframe: RrdTimeframe) => ({
+  queryKey: qk.nodeRrd(node, timeframe),
   queryFn: ({ signal, meta }: QueryFunctionContext) =>
-    pve.get<ClusterResource[]>("cluster/resources", undefined, signal, { noAuthRedirect: !!meta?.early }),
+    pve.get<NodeRrdPoint[]>(pvePath("nodes", node, "rrddata"), { timeframe, cf: "AVERAGE" }, signal, readAhead(meta)),
+});
+
+export const clusterTasksQuery = {
+  queryKey: qk.clusterTasks,
+  queryFn: ({ signal, meta }: QueryFunctionContext) => pve.get<PveTask[]>("cluster/tasks", undefined, signal, readAhead(meta)),
+};
+
+export const sensorsQuery = {
+  queryKey: qk.sensors,
+  queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Sensors>("host/sensors", signal, readAhead(meta)),
 };
 
 export function useMe(): UseQueryResult<Me> {
@@ -268,8 +305,7 @@ export function useNodeName(): string | undefined {
  *  value, so a poll that changes none of it does not notify. Pass a stable (module-level) one. */
 export function useNodeStatus<T = NodeStatus>(node: string | undefined, select?: (s: NodeStatus) => T): UseQueryResult<T> {
   return useQuery({
-    queryKey: qk.nodeStatus(node ?? ""),
-    queryFn: ({ signal }) => pve.get<NodeStatus>(pvePath("nodes", node ?? "", "status"), undefined, signal),
+    ...nodeStatusQuery(node ?? ""),
     enabled: !!node,
     refetchInterval: POLL_MS,
     placeholderData: keepPreviousData,
@@ -298,9 +334,7 @@ export type RrdTimeframe = "hour" | "day" | "week" | "month" | "year";
 
 export function useNodeRrd(node: string | undefined, timeframe: RrdTimeframe = "hour"): UseQueryResult<NodeRrdPoint[]> {
   return useQuery({
-    queryKey: qk.nodeRrd(node ?? "", timeframe),
-    queryFn: ({ signal }) =>
-      pve.get<NodeRrdPoint[]>(pvePath("nodes", node ?? "", "rrddata"), { timeframe, cf: "AVERAGE" }, signal),
+    ...nodeRrdQuery(node ?? "", timeframe),
     enabled: !!node,
     staleTime: 30_000,
     refetchInterval: timeframe === "hour" ? 60_000 : 5 * 60_000,
@@ -313,8 +347,7 @@ const sortTasks = (d: PveTask[]): PveTask[] => [...d].sort((a, b) => (b.starttim
 
 export function useClusterTasks({ interval = POLL_MS }: { interval?: number | false } = {}): UseQueryResult<PveTask[]> {
   return useQuery({
-    queryKey: qk.clusterTasks,
-    queryFn: ({ signal }) => pve.get<PveTask[]>("cluster/tasks", undefined, signal),
+    ...clusterTasksQuery,
     refetchInterval: interval,
     placeholderData: keepPreviousData,
     // Stable, so the sort runs once per answer instead of on every render of every observer.
@@ -325,8 +358,7 @@ export function useClusterTasks({ interval = POLL_MS }: { interval?: number | fa
 export function useSensors(): UseQueryResult<Sensors> {
   const me = useSession();
   return useQuery({
-    queryKey: qk.sensors,
-    queryFn: ({ signal }) => app.get<Sensors>("host/sensors", signal),
+    ...sensorsQuery,
     enabled: !!me?.features.sensors,
     refetchInterval: SLOW_POLL_MS,
     placeholderData: keepPreviousData,

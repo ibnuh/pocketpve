@@ -4,6 +4,7 @@
 import { ExternalLink, FlaskConical, MonitorX, RotateCcw, SquareTerminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { forgetHosts } from "../lib/host-memory.ts";
 import { queryClient } from "../lib/queries.ts";
 import { clearTrackedTasks } from "../lib/tasks.ts";
 import { toast } from "../lib/toast.ts";
@@ -41,6 +42,7 @@ export async function resetDemo(): Promise<void> {
     // storage blocked: nothing to clear
   }
   clearTrackedTasks();
+  forgetHosts();
   queryClient.clear();
 }
 

@@ -8,6 +8,7 @@ import type { Tone } from "../lib/guests.ts";
 import type { HostInfo } from "../lib/pve-types.ts";
 import { POLL_MS, SLOW_POLL_MS, useSession } from "../lib/queries.ts";
 import { switchHost } from "../lib/switch-host.ts";
+import { warmHost } from "../lib/warm-host.ts";
 import { useHostOnline, useWake } from "../lib/wake.ts";
 import { BottomSheet, SheetAction } from "./ui/BottomSheet.tsx";
 import { Card } from "./ui/Card.tsx";
@@ -49,19 +50,24 @@ export function useHosts(): {
 
   const choose = (next: string) => {
     const alreadyHostView = pathname === "/" && new URLSearchParams(search).get("view") === "host";
+    const change = () => {
+      if (next !== current?.id) switchHost(next);
+    };
     setHomeView("host");
-    if (next !== current?.id) {
-      switchHost(next);
-    }
-    if (pathname === "/") {
-      // Push from All hosts so Back returns there; replace when jumping between sibling hosts.
-      void navigate("/?view=host", { replace: alreadyHostView });
-      window.scrollTo({ top: 0 });
+    // Keep section-level pages; bounce host-specific detail routes back to their parent section.
+    const target = pathname === "/" ? undefined : hostSwitchTarget(pathname);
+    if (target) {
+      // Leave first, in one paint with the switch: the other host has no such guest, or another
+      // one with the same number.
+      void Promise.resolve(navigate(target, { flushSync: true })).then(change);
       return;
     }
-    // Keep section-level pages; bounce host-specific detail routes back to their parent section.
-    const target = hostSwitchTarget(pathname);
-    if (target) void navigate(target);
+    change();
+    if (pathname === "/") {
+      // Push from All hosts so Back returns there; replace when jumping between sibling hosts.
+      void navigate("/?view=host", { replace: alreadyHostView, flushSync: true });
+      window.scrollTo({ top: 0 });
+    }
   };
 
   const openAllHosts = () => {
@@ -254,6 +260,7 @@ export function HostBar({ allHosts }: { allHosts?: boolean }) {
               ref={active ? selected : undefined}
               type="button"
               aria-current={active ? "page" : undefined}
+              onPointerDown={() => void warmHost(h.id)}
               onClick={() => choose(h.id)}
               className={pillClass(active)}
             >
@@ -334,7 +341,7 @@ function HostOption({
   const down = wol && (online === false || summary?.ok === false || (wake !== undefined && wake.phase !== "online"));
   const tone = hostTone(summary, online === false ? "err" : online === true ? "ok" : "off");
   return (
-    <div>
+    <div onPointerDown={() => void warmHost(host.id)}>
       <SheetAction
         icon={
           // The description says it in words; the button is named after the host.

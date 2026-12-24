@@ -7,6 +7,7 @@ import { formatPercent, formatRelative, ratio } from "../../lib/format.ts";
 import { alertTitle, hostCardViews, needsAttention, setHomeView, useOverview, type AttentionItem, type HostCardView, type Usage } from "../../lib/overview.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { switchHost } from "../../lib/switch-host.ts";
+import { warmHost } from "../../lib/warm-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
 import { Card, EmptyState, ErrorState, ListRow, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
 
@@ -25,11 +26,12 @@ function Gauge({ label, value, detail }: { label: string; value: number | undefi
 
 const usage = (u: Usage | null) => (u ? ratio(u.used, u.total) : undefined);
 
-/** Opens one host's Home: pushes /?view=host so Back returns straight to All hosts. */
+/** Opens one host's Home: pushes /?view=host so Back returns straight to All hosts. In one
+ *  paint with the switch, so the sidebar does not name the host before its screen is there. */
 function openHost(id: string, navigate: ReturnType<typeof useNavigate>): void {
   setHomeView("host");
   switchHost(id);
-  void navigate("/?view=host");
+  void navigate("/?view=host", { flushSync: true });
   window.scrollTo({ top: 0 });
 }
 
@@ -102,6 +104,7 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
     >
       <button
         type="button"
+        onPointerDown={() => void warmHost(h.id)}
         onClick={() => openHost(h.id, navigate)}
         aria-label={`${h.name}: ${h.ok ? "reachable" : "down"}. Open this host`}
         aria-describedby={bodyId}

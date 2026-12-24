@@ -53,8 +53,9 @@ export default function StorageList() {
   const node = useNodeName();
   const q = useNodeStorages(node);
   const forecasts = useStorageForecasts().data;
-  // The shared poll already knows the storages: show them while the detailed list loads.
-  const shared = useStorages().data;
+  // The shared poll already knows the storages: show them while the detailed list loads. In a
+  // cluster it has those of every node.
+  const shared = useStorages().data?.filter((s) => s.node === node);
   const list: NodeStorage[] | undefined =
     q.data ??
     shared?.map((s) => {

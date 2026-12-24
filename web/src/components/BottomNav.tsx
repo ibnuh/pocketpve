@@ -2,6 +2,7 @@ import { Boxes, Database, Gauge, ListChecks, Server } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { cx } from "../lib/cx.ts";
+import { useHostId } from "../lib/host.ts";
 import { setHomeView, useHomeView } from "../lib/overview.ts";
 import { POLL_MS, SLOW_POLL_MS, isConsoleTask, isRunningTask, qk, useClusterTasks, useSession, useShellPoll } from "../lib/queries.ts";
 import { useOpenAlertCount } from "../lib/alerts.ts";
@@ -38,9 +39,24 @@ export function SidebarFrame({ children }: { children?: ReactNode }) {
   );
 }
 
-/** Bottom tab bar on phones, left rail at >= 900 px. At >= 1200 px the shell shows Sidebar instead. */
-export function BottomNav() {
+function RunningBadge() {
   const running = useRunningTaskCount();
+  if (!running) return null;
+  return (
+    <span
+      className="num absolute -top-1 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-10 font-bold text-accent-fg"
+      aria-label={`${running} running`}
+    >
+      {running}
+    </span>
+  );
+}
+
+/** Bottom tab bar on phones, left rail at >= 900 px. At >= 1200 px the shell shows Sidebar instead.
+ *  It stays mounted through a host switch, so only the badge, which reads the selected host,
+ *  is keyed by it. */
+export function BottomNav() {
+  const hostId = useHostId();
   const alerts = useOpenAlertCount();
   const me = useSession();
   const view = useHomeView();
@@ -102,14 +118,7 @@ export function BottomNav() {
                         {alerts.count}
                       </span>
                     )}
-                    {d.to === "/tasks" && running > 0 && (
-                      <span
-                        className="num absolute -top-1 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-10 font-bold text-accent-fg"
-                        aria-label={`${running} running`}
-                      >
-                        {running}
-                      </span>
-                    )}
+                    {d.to === "/tasks" && <RunningBadge key={hostId ?? ""} />}
                   </span>
                   <span>{d.label}</span>
                 </>

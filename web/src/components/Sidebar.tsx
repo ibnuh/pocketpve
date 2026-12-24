@@ -29,6 +29,7 @@ import { setHomeView, useOverview } from "../lib/overview.ts";
 import { isGuest, isNode } from "../lib/pve-types.ts";
 import type { ClusterResource, GuestResource } from "../lib/pve-types.ts";
 import { SLOW_POLL_MS, useResources, useSession } from "../lib/queries.ts";
+import { warmHost } from "../lib/warm-host.ts";
 import { SidebarFrame, useRunningTaskCount } from "./BottomNav.tsx";
 import { HostAlertCount, HostSwitcher, MAX_INLINE_HOSTS, hostTone, useAllHostsView, useHosts } from "./HostSwitcher.tsx";
 import { StatusDot } from "./ui/index.ts";
@@ -245,6 +246,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
                   <li key={h.id}>
                     <button
                       type="button"
+                      onPointerDown={() => void warmHost(h.id)}
                       onClick={() => choose(h.id)}
                       aria-current={selected ? "true" : undefined}
                       className={cx(

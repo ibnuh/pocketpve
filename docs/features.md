@@ -23,6 +23,9 @@ were not all exercised with a least-privilege token.
 - **All-hosts Home**: one card per host with CPU, memory, guests, open alerts, reboot
   required, full storages, the storage that fills up first and stopped guests that should
   be running; every host one tap away on Home, in section headers and in the sidebar; `?host=<id>` links.
+- **Switching without a blink**: a host opens on the numbers it last showed (kept in memory for
+  ten minutes, gone on sign-out and app lock) and refreshes right away. The Home of the other
+  hosts is loaded ahead in the background; a host that is down is not, and never looks up.
 - **Favourite guests**, starred per device and shown first.
 - **Wake-on-LAN**: "Wake host" on a host that does not answer, sent from the PocketPVE
   machine or through an always-on relay on the host's LAN over SSH; the app waits up to 3
