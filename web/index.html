@@ -19,7 +19,9 @@
     <script src="/theme.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Splash of components/AppShell.tsx, painted as soon as the stylesheet is here, while the
+         scripts still download. splash.test.ts keeps the two alike. -->
+    <div id="root"><div class="flex min-h-dvh items-center justify-center" role="status" aria-label="Loading"><img src="/icons/icon.svg" alt="" width="56" height="56" class="animate-shimmer rounded-card" /></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
