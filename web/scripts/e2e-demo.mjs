@@ -348,7 +348,13 @@ await step("e4 the new guest forms keep what was set while you fetch a template 
   };
   await p.goto(BASE);
   await open(/New container/);
-  const vmid = await p.getByLabel("VMID").inputValue();
+  // The suggested id arrives a moment after the form, on every visit.
+  const suggestedId = async () => {
+    const field = p.getByLabel("VMID");
+    await p.waitForFunction((el) => el.value !== "", await field.elementHandle());
+    return field.inputValue();
+  };
+  const vmid = await suggestedId();
   await p.getByLabel("Hostname").fill("kept");
   await p.getByLabel("Root password").fill("secret123");
   const disk = p.getByRole("group", { name: "Disk size" }).getByRole("textbox");
@@ -358,7 +364,7 @@ await step("e4 the new guest forms keep what was set while you fetch a template 
   await p.getByRole("heading", { level: 1, name: /templates/i }).waitFor();
   await p.getByRole("button", { name: "Back", exact: true }).tap();
   await p.getByRole("button", { name: "Start over" }).waitFor();
-  const seen = [await p.getByLabel("Hostname").inputValue(), await p.getByLabel("Root password").inputValue(), await disk.inputValue(), await p.getByLabel("VMID").inputValue()];
+  const seen = [await p.getByLabel("Hostname").inputValue(), await p.getByLabel("Root password").inputValue(), await disk.inputValue(), await suggestedId()];
   if (seen.join() !== ["kept", "secret123", "100 GiB", vmid].join()) throw new Error(`came back with ${seen.join()}`);
   const stored = await p.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
   if (stored.includes("secret123")) throw new Error("the password reached storage");
