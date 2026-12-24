@@ -26,9 +26,9 @@ This page describes how PocketPVE protects that access and what it expects from 
   their session, their passkeys, their notifications and the agent tokens they made (shown as
   blocked). Tokens made before that was kept, or in a password session, stay: revoke them in
   Settings, and look at the notification channels there too. Someone removed only at the provider
-  (from a group there, or disabled) keeps their session until you use **Sign out other devices**
-  or change `SESSION_SECRET`. After **Sign out other devices** the passkeys they added work only
-  once they sign in through the provider again. Their agent tokens, and passkeys added in a
+  (from a group there, or disabled) keeps their session and passkeys for at most 30 days after
+  the provider last vouched for them; **Sign out other devices** ends both at once (or change
+  `SESSION_SECRET`, which ends sessions but not passkeys). Their agent tokens, and passkeys added in a
   password session or before owners were kept, you have to remove yourself.
 - **If the password leaked.** Changing `APP_PASSWORD` and `SESSION_SECRET` ends every session, but
   passkeys and agent tokens keep working: remove the ones you do not know in Settings, and look

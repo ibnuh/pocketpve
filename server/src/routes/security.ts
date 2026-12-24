@@ -32,7 +32,7 @@ import { fail, isHttps, requestHost } from "../http.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import type { AlertsDep } from "./alerts.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { claimsOf, newSid, safeEqual, sessionCookie } from "../session.ts";
+import { claimsOf, newSid, safeEqual } from "../session.ts";
 
 export const MAX_PASSKEYS = 50;
 /** How long a TOTP secret shown for enrolment waits for its first code. */
@@ -173,7 +173,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const sid = session.sid ?? newSid();
     const saved = sessions.endOthers(sid);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
-    c.header("Set-Cookie", sessionCookie(sessions.sign({ ...claimsOf(session), sid }), secure), { append: true });
+    c.header("Set-Cookie", sessions.cookie({ ...claimsOf(session), sid }, secure), { append: true });
     await saved;
     if (alerts && !("unavailable" in alerts)) {
       const keep = typeof body.endpoint === "string" ? body.endpoint : undefined;
@@ -247,7 +247,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
       lastUsedAt: null,
       backedUp: credentialBackedUp,
       // When the provider last vouched for them: adding a passkey is no new word from it.
-      ...(owner ? { owner, ownerConfirmedAt: Math.max(ownerAt, kit.ownerSeen.get(owner.sub) ?? 0) } : {}),
+      ...(owner ? { owner, ownerConfirmedAt: ownerAt } : {}),
     };
     const couldBefore = passwordSignsIn();
     try {

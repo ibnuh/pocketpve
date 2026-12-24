@@ -15,7 +15,7 @@ agent token (`Authorization: Bearer ppa_…`, no cookie, no `X-Requested-With`);
 
 | Route | Notes |
 |---|---|
-| `POST /api/auth/login` | Body `{ "password": string, "code"?: string }` (at most 4 KiB, else `413`). `200 { ok: true }` and sets the `pp_session` cookie (HttpOnly, SameSite=Strict, `Secure` when the request arrived over HTTPS, 30 day rolling). When TOTP is on and the password is right but `code` is missing: `200 { ok: false, need: "totp" }`, no cookie, no failure counted; send the password again with `code`, either a 6-digit TOTP code (one step of clock drift either side; each code works once) or a recovery code (dashes, spaces and case ignored; each works once). A recovery-code sign-in answers `{ ok: true, recoveryCodesLeft: number }`. `401` on a wrong password (`"Wrong password"`) or code (`"Wrong code"`). `500` when a recovery code cannot be saved as used; it is not accepted then. `403` when `AUTH_REQUIRE_2FA=1` and passkeys exist but no TOTP (checked only after a right password), and always with `OIDC_ONLY=1` (`"Password sign-in is turned off on this server (OIDC_ONLY)"`, no failure counted). `429` (with `Retry-After`) after 5 failures in 5 minutes from one client (IPv6 clients count per /64; when 10,000 clients are being tracked, new ones share one bucket). Wrong passwords, wrong codes, failed passkey sign-ins and wrong passwords re-entered in Settings all count against the same limit. Wrong TOTP codes sent with the right password are also counted across all clients: after 10 in 15 minutes every TOTP code gets `429` until the window has passed, while recovery codes, passkeys and OIDC keep working. Passwords have no such shared limit, so nobody can lock you out. |
+| `POST /api/auth/login` | Body `{ "password": string, "code"?: string }` (at most 4 KiB, else `413`). `200 { ok: true }` and sets the `pp_session` cookie (HttpOnly, SameSite=Strict, `Secure` when the request arrived over HTTPS, 30 day rolling; see [OpenID Connect](#openid-connect) for the limit on its users). When TOTP is on and the password is right but `code` is missing: `200 { ok: false, need: "totp" }`, no cookie, no failure counted; send the password again with `code`, either a 6-digit TOTP code (one step of clock drift either side; each code works once) or a recovery code (dashes, spaces and case ignored; each works once). A recovery-code sign-in answers `{ ok: true, recoveryCodesLeft: number }`. `401` on a wrong password (`"Wrong password"`) or code (`"Wrong code"`). `500` when a recovery code cannot be saved as used; it is not accepted then. `403` when `AUTH_REQUIRE_2FA=1` and passkeys exist but no TOTP (checked only after a right password), and always with `OIDC_ONLY=1` (`"Password sign-in is turned off on this server (OIDC_ONLY)"`, no failure counted). `429` (with `Retry-After`) after 5 failures in 5 minutes from one client (IPv6 clients count per /64; when 10,000 clients are being tracked, new ones share one bucket). Wrong passwords, wrong codes, failed passkey sign-ins and wrong passwords re-entered in Settings all count against the same limit. Wrong TOTP codes sent with the right password are also counted across all clients: after 10 in 15 minutes every TOTP code gets `429` until the window has passed, while recovery codes, passkeys and OIDC keep working. Passwords have no such shared limit, so nobody can lock you out. |
 | `POST /api/auth/passkey/options` | Body `{}`. WebAuthn `PublicKeyCredentialRequestOptionsJSON` for this host name: empty `allowCredentials` (discoverable passkeys), `userVerification: "required"`, a single-use challenge valid 2 minutes. See [Passkeys](#passkeys) for how the origin is checked. `400` when the page origin cannot carry a passkey. |
 | `POST /api/auth/passkey/login` | Body `{ response: AuthenticationResponseJSON }` (at most 16 KiB). `200 { ok: true }` and the session cookie (method `passkey`; no TOTP asked). `401` when the challenge is unknown, used or expired, the passkey is not registered for this host name, the signature does not verify, or the OIDC user who added it no longer passes the access rules; counts against the login limit. |
 | `POST /api/auth/logout` | Ends the session: the server remembers its id in `DATA_DIR/sessions.json` (up to 5000, each for 30 days), so a copy of the cookie stops working too, and clears the cookie. If the file cannot be written this holds until a restart. Changing `SESSION_SECRET`, `APP_PASSWORD` or a sign-in setting (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_ALLOWED_*`, `OIDC_GROUPS_CLAIM`, `OIDC_ONLY`, `AUTH_REQUIRE_2FA`) invalidates every session at the next start (the signing key is derived from them). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail, and the OIDC user behind it (also for a passkey that user added); cookies from before passkeys count as `password`), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey or turning TOTP on or off never ends a session by itself, including sessions signed in with a credential that was since removed: use `POST /api/security/sign-out-others`. |
@@ -105,6 +105,14 @@ and similar), set up with `OIDC_*` ([install guide](install.md#openid-connect-si
   the same subject since (`"Sign in with <name> once to use this passkey again"`); that sign-in
   updates what the passkey remembers. A passkey sign-in, or adding a passkey from one, does not
   count. Agent tokens are not affected by this.
+- The provider's word counts for 30 days. A session with an OIDC user behind it (signed in with
+  OIDC, or with a passkey that user added) ends that long after the provider last vouched for
+  them, however much it is used; `Max-Age` never goes past that. Their passkey is refused then
+  too, with the same message. A sign-in or unlock through the provider by the same subject in
+  between moves it, and the next request of each of their sessions gets a new cookie. A cookie
+  from before this counts from its own issue time. A passkey from before this counts from when
+  it was added. Password sessions, passkeys without an owner, agent tokens and servers without
+  OIDC have no such limit.
 - `OIDC_ONLY=1` turns password sign-in (and password unlock) off; passkeys still work. Settings actions that ask for the password again (adding a passkey, TOTP) ask for a verification in the last 5 minutes instead (`403 { need: "verify" }`).
 
 ### App lock
@@ -1058,7 +1066,9 @@ Recorded:
   sign-in, and a refused OIDC callback that has a valid transaction cookie, with its reason),
   with the client address from `X-Forwarded-For` when the peer is loopback or in
   `TRUSTED_PROXIES`, as for the rate limit. Rate-limited attempts (`429`) and "a code is
-  needed" answers are not recorded. Sign-out, and signing out all other devices;
+  needed" answers to a change in Settings are not recorded. Sign-out, and signing out all other devices;
+- a right password answered with "a code is needed" at sign-in or unlock
+  (`password.code-asked`; the sign-in or unlock that follows with the code is its own entry);
 - passkeys added, renamed and removed (with the passkey's name), TOTP turned on or off,
   new recovery codes;
 - a right password entered in Settings where nothing above records it: the first step of adding a
@@ -1082,7 +1092,8 @@ Recorded:
 
 Requests refused because there is no session or the device is locked (`401`, `423`) are not
 recorded. So that nobody can push the history out of the log, failed sign-ins and OIDC
-callbacks share one budget with what a locked device gets refused (and its sign-outs): 30
+callbacks share one budget with what a locked device gets refused (and its sign-outs) and with
+`password.code-asked`: 30
 events an hour from all clients together. Past that they are only counted, and one
 `signin.refused` event ("N more refused sign-in attempts", `fields.count`) is written when the
 hour ends. The refused requests (`4xx`) of each agent token have the same budget, summed up in

@@ -539,6 +539,22 @@ describe("activity through the app", () => {
     ]);
   });
 
+  it("records a right password answered with \"a code is needed\", within the refusals' budget", async () => {
+    const auth = AuthStore.memory();
+    auth.data.totp = { secret: "JBSWY3DPEHPK3PXP", enabledAt: 1, lastCounter: null };
+    const { send, activity, settle } = await setup({}, undefined, undefined, auth);
+    const password = "correct horse battery";
+    expect((await send("POST", "/api/lock/unlock", { password })).status).toBe(200);
+    await settle(1);
+    for (let i = 0; i < REFUSALS_MAX * 2; i++) expect((await send("POST", "/api/auth/login", { password }, false)).status).toBe(200);
+    await settle(REFUSALS_MAX);
+    await new Promise((r) => setTimeout(r, 30));
+    const events = (await activity.query({ limit: 200 })).events;
+    expect(events).toHaveLength(REFUSALS_MAX);
+    expect(events.every((e) => e.action === "password.code-asked" && e.summary === "Right password, code asked" && e.ip === "203.0.113.7")).toBe(true);
+    expect(JSON.stringify(events)).not.toContain(password);
+  });
+
   it("records a right password that only led to \"verify first\" or a refusal", async () => {
     const auth = AuthStore.memory();
     auth.data.totp = { secret: "JBSWY3DPEHPK3PXP", enabledAt: 1, lastCounter: null };

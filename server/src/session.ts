@@ -2,6 +2,11 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const COOKIE_NAME = "pp_session";
 export const SESSION_TTL_S = 30 * 24 * 3600;
+/**
+ * How long the OpenID Connect provider's word about a user counts, for their sessions and their
+ * passkeys: someone removed at the provider only is out at the latest this long after.
+ */
+export const OIDC_VOUCH_TTL_S = 30 * 24 * 3600;
 /** A session older than this gets a fresh cookie, which is what makes the 30 days rolling. */
 export const RENEW_AFTER_S = 24 * 3600;
 
@@ -57,7 +62,7 @@ export const claimsOf = (s: Session): SessionClaims => ({
   ...(s.email ? { email: s.email } : {}),
   ...(s.lock ? { lock: s.lock } : {}),
   ...(s.owner ? { owner: s.owner } : {}),
-  ...(s.ownerAt ? { ownerAt: s.ownerAt } : {}),
+  ...(s.ownerAt !== undefined ? { ownerAt: s.ownerAt } : {}),
 });
 
 /** A fresh session id: 9 random bytes, 12 base64url characters. */
@@ -96,18 +101,20 @@ export function signSession(
   method: AuthMethod = "password",
   sid: string = newSid(),
   extra: Pick<Session, "sub" | "email" | "lock" | "owner" | "ownerAt"> = {},
+  /** The cookie expires no later than this (epoch s). */
+  until = Infinity,
 ): string {
   const sub = capClaim(extra.sub, SUB_MAX);
   const email = capClaim(extra.email);
   const lock = extra.lock && LOCK_MINUTES.includes(extra.lock) ? extra.lock : undefined;
-  const body = { iat: now, exp: now + SESSION_TTL_S, m: method, sid, ...(sub ? { sub } : {}), ...(email ? { em: email } : {}), ...(lock ? { lk: lock } : {}), ...(extra.owner ? { own: capIdentity(extra.owner) } : {}), ...(extra.ownerAt ? { oat: extra.ownerAt } : {}) };
+  const body = { iat: now, exp: Math.min(now + SESSION_TTL_S, until), m: method, sid, ...(sub ? { sub } : {}), ...(email ? { em: email } : {}), ...(lock ? { lk: lock } : {}), ...(extra.owner ? { own: capIdentity(extra.owner) } : {}), ...(extra.ownerAt !== undefined ? { oat: extra.ownerAt } : {}) };
   const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
   return `${payload}.${mac(secret, payload).toString("base64url")}`;
 }
 
 /** `signSession` from a set of claims (keeps the sid; a session without one gets a new one). */
-export const signClaims = (secret: string, claims: SessionClaims, now = nowS()): string =>
-  signSession(secret, now, claims.method, claims.sid ?? newSid(), { sub: claims.sub, email: claims.email, lock: claims.lock, owner: claims.owner, ownerAt: claims.ownerAt });
+export const signClaims = (secret: string, claims: SessionClaims, now = nowS(), until = Infinity): string =>
+  signSession(secret, now, claims.method, claims.sid ?? newSid(), { sub: claims.sub, email: claims.email, lock: claims.lock, owner: claims.owner, ownerAt: claims.ownerAt }, until);
 
 export function verifySession(secret: string, token: string | undefined, now = nowS()): Session | null {
   if (!token) return null;

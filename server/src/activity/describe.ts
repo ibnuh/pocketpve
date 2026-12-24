@@ -333,6 +333,8 @@ function summariseCore(e: ActivityEvent): string {
       const removed = f.count ? `, notifications off on ${String(f.count)} ${f.count === 1 ? "device" : "devices"}` : "";
       return done(e, ["sign out other devices", "Signed out all other devices"], "") + removed;
     }
+    case "password.code-asked":
+      return "Right password, code asked";
     case "password.check":
       return "Password entered in Settings";
     case "passkey.add":

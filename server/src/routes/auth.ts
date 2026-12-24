@@ -46,8 +46,8 @@ export function currentSession(c: Ctx, { config, lock, sessions }: Pick<AuthKit,
   if (stale && chosen) session.lock = chosen;
   else if (stale) delete session.lock;
   if (session.sid && session.lock) sessions.noteLock(session.sid, true);
-  const renew = !session.ending && (stale || Date.now() / 1000 - session.iat > RENEW_AFTER_S);
-  if (renew) c.header("Set-Cookie", sessionCookie(sessions.sign(claimsOf(session)), secure), { append: true });
+  const renew = !session.ending && (stale || session.revouched || Date.now() / 1000 - session.iat > RENEW_AFTER_S);
+  if (renew) c.header("Set-Cookie", sessions.cookie(claimsOf(session), secure), { append: true });
   const differs = c.req.path.startsWith(`${LOCK_COOKIE_PATH}/`) && signedOutLock(c, secret) !== session.lock;
   if (differs || (renew && session.lock)) keepLock(c, secret, session.lock, secure);
   return session;
@@ -102,7 +102,7 @@ export function startSession(
   if (verified) lock.verify(sid);
   if (previous) sessions.noteLock(sid, true);
   const claims: SessionClaims = { method, sid, ...extra, ...(previous ? { lock: previous } : {}) };
-  const cookie = sessionCookie(sessions.sign(claims), secure);
+  const cookie = sessions.cookie(claims, secure);
   c.header("Set-Cookie", cookie, { append: true });
   // Kept next to the session, which a navigation from another site does not send. An invalid one goes.
   if (previous || readCookie(cookies, LOCK_COOKIE) !== undefined) keepLock(c, config.sessionKey, previous, secure);

@@ -82,7 +82,7 @@ const lock = new AppLock();
 // it would let signed-out cookies in again.
 let sessions: Sessions;
 try {
-  sessions = await Sessions.open(resolve(config.dataDir), config.sessionKey);
+  sessions = await Sessions.open(resolve(config.dataDir), config.sessionKey, config.oidc !== null);
 } catch (e) {
   console.error(`Cannot load signed-out sessions: ${(e as Error).message}`);
   process.exit(1);

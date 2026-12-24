@@ -18,7 +18,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import * as client from "openid-client";
 import { logSafe } from "../activity/redact.ts";
 import type { OidcConfig } from "../config.ts";
-import type { OidcIdentity } from "../session.ts";
+import { OIDC_VOUCH_TTL_S, type OidcIdentity } from "../session.ts";
 import type { StoredPasskey } from "./store.ts";
 
 export const TX_COOKIE = "pp_oidc";
@@ -151,8 +151,9 @@ export const ownerConfirmedAt = (p: Pick<StoredPasskey, "ownerConfirmedAt" | "cr
 
 /**
  * Why a passkey may not sign in or unlock for its owner, or null. The rules are applied to what
- * was stored about them, which says nothing about someone removed at the provider only: after
- * "Sign out other devices" (`signedOutAt`, 0 when never) the provider has to vouch for them again.
+ * was stored about them, which says nothing about someone removed at the provider only: the
+ * provider has to have vouched for them within `OIDC_VOUCH_TTL_S`, and since "Sign out other
+ * devices" (`signedOutAt`, 0 when never).
  */
 export function passkeyOwnerRefusal(
   cfg: OidcConfig | null,
@@ -162,10 +163,10 @@ export function passkeyOwnerRefusal(
 ): string | null {
   if (!cfg || !passkey.owner) return null;
   const refusal = ownerRefusal(cfg, passkey.owner);
-  if (refusal || !signedOutAt) return refusal;
+  if (refusal) return refusal;
   const at = ownerConfirmedAt(passkey);
   // A time from the future is from a clock that was set back since: it proves nothing.
-  return at > signedOutAt && at <= now + 60 ? null : `Sign in with ${cfg.name} once to use this passkey again`;
+  return at > signedOutAt && at + OIDC_VOUCH_TTL_S > now && at <= now + 60 ? null : `Sign in with ${cfg.name} once to use this passkey again`;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);

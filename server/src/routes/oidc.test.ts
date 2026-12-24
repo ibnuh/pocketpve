@@ -11,7 +11,7 @@ import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
-import { COOKIE_NAME, LOCK_COOKIE, readCookie, signLockCookie, signSession, verifyLockCookie, verifySession } from "../session.ts";
+import { COOKIE_NAME, LOCK_COOKIE, OIDC_VOUCH_TTL_S, readCookie, signLockCookie, signSession, verifyLockCookie, verifySession } from "../session.ts";
 
 const HOST = "pp.test";
 const base = {
@@ -497,14 +497,14 @@ describe("a passkey added by an OIDC user", () => {
   const origin = "https://pocket.example.dev";
 
   /** A stored passkey with a software key, and its answer to a challenge. */
-  function authenticator(store: AuthStore, extra: { owner?: typeof owner }) {
+  function authenticator(store: AuthStore, extra: { owner?: typeof owner; createdAt?: number; ownerConfirmedAt?: number }) {
     const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const jwk = publicKey.export({ format: "jwk" });
     const xy = (v: string) => Buffer.from(v, "base64url");
     // COSE: kty EC2, alg ES256, crv P-256, x, y.
     const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
     const id = randomBytes(16).toString("base64url");
-    store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: 1, lastUsedAt: null, backedUp: false, ...extra });
+    store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: Date.now(), lastUsedAt: null, backedUp: false, ...extra });
     return (challenge: string, at = origin) => {
       const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin: at }));
       // rpIdHash, flags (present and verified), counter 0.
@@ -584,7 +584,7 @@ describe("a passkey added by an OIDC user", () => {
     const unowned = authenticator(t.store, {});
     const before = await t.signIn(answer);
     // The passkey sign-in is no word from the provider: the session says when that was.
-    expect(verifySession(t.config.sessionKey, cookieOf(before, COOKIE_NAME))?.ownerAt ?? 0).toBe(0);
+    expect(verifySession(t.config.sessionKey, cookieOf(before, COOKIE_NAME))?.ownerAt).toBe(Math.floor(t.store.data.passkeys[0]!.createdAt / 1000));
     const out = await t.app.request("/api/security/sign-out-others", {
       method: "POST",
       headers: { host: "pocket.example.dev", origin, cookie: t.session, "x-requested-with": "pocketpve", "content-type": "application/json" },
@@ -618,12 +618,39 @@ describe("a passkey added by an OIDC user", () => {
     // Never signed out: nothing to confirm. Without the field, `createdAt` (ms) counts.
     expect([ok(0), ok(999), ok(1000)]).toEqual([true, true, false]);
     expect([ok(2000, 2000), ok(2000, 2001), ok(2000, 9999)]).toEqual([false, true, false]);
+    // Older than the provider's word counts for, sign-out or not.
+    const month = OIDC_VOUCH_TTL_S;
+    const late = (at: number, now: number) => passkeyOwnerRefusal(cfg, { ...passkey, ownerConfirmedAt: at }, 0, now) === null;
+    expect([late(1000, 1000 + month - 1), late(1000, 1000 + month)]).toEqual([true, false]);
     expect(passkeyOwnerRefusal(null, passkey, 2000)).toBeNull();
+  });
+
+  it("lets a locked session whose passkey is too old unlock through the provider, with OIDC_ONLY too", async () => {
+    const t = app({ APP_ALLOWED_HOSTS: "pp.test,pocket.example.dev", OIDC_ONLY: "1" });
+    const old = Math.floor(Date.now() / 1000) - OIDC_VOUCH_TTL_S - 1;
+    const answer = authenticator(t.store, { owner, ownerConfirmedAt: old });
+    expect((await t.signIn(answer)).status).toBe(401);
+    // Signed in a little while ago, the app lock on and closed.
+    const cookie = `${COOKIE_NAME}=${signSession(t.config.sessionKey, undefined, "passkey", "sid-1", { owner, ownerAt: old + 3600, lock: 5 })}`;
+    const me = async (c: string) => t.get("/api/auth/me", c);
+    expect(await (await me(cookie)).json()).toMatchObject({ locked: true, unlock: { password: false, oidc: { name: expect.any(String) } } });
+    const refused = await t.unlock(answer, cookie);
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { message: string }).message).toMatch(/once to use this passkey again/);
+    expect((await flow(t, { cookie, purpose: "unlock" })).location).toBe("/");
+    // The first request after it gets a cookie with the new time, which outlives a restart.
+    const after = await me(cookie);
+    expect(await after.clone().json()).toMatchObject({ locked: false });
+    const renewed = verifySession(t.config.sessionKey, cookieOf(after, COOKIE_NAME))!;
+    expect(renewed.ownerAt).toBe(t.store.data.passkeys[0]!.ownerConfirmedAt);
+    expect(renewed.exp).toBeGreaterThan(Date.now() / 1000 + OIDC_VOUCH_TTL_S - 60);
+    expect((await t.unlock(answer, cookie)).status).toBe(200);
   });
 
   it("remembers the owner of the session that adds it", async () => {
     const t = app({ OIDC_ONLY: "1" });
-    const cookie = `${COOKIE_NAME}=${signSession(t.config.sessionKey, undefined, "passkey", "sid-1", { owner, ownerAt: 123 })}`;
+    const ownerAt = Math.floor(Date.now() / 1000) - 1000;
+    const cookie = `${COOKIE_NAME}=${signSession(t.config.sessionKey, undefined, "passkey", "sid-1", { owner, ownerAt })}`;
     t.lock.verify("sid-1");
     const send = async (path: string, body: unknown) =>
       t.app.request(path, {
@@ -652,7 +679,7 @@ describe("a passkey added by an OIDC user", () => {
     expect((await send("/api/security/passkeys", { response })).status).toBe(200);
     expect(t.store.data.passkeys[0]!.owner).toEqual(owner);
     // Adding it from a passkey session says nothing new about the owner.
-    expect(t.store.data.passkeys[0]!.ownerConfirmedAt).toBe(123);
+    expect(t.store.data.passkeys[0]!.ownerConfirmedAt).toBe(ownerAt);
   });
 
   it("gets its owner from the OIDC sign-in", async () => {

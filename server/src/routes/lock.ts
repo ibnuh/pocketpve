@@ -22,7 +22,7 @@ import { passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty } from "../auth/policy.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
-import { LOCK_MINUTES, claimsOf, newSid, sessionCookie, type Session } from "../session.ts";
+import { LOCK_MINUTES, claimsOf, newSid, type Session } from "../session.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { logSafe } from "../activity/redact.ts";
 import { currentSession, keepLock } from "./auth.ts";
@@ -141,7 +141,7 @@ export function lockRoutes(kit: AuthKit) {
     lock.start(next.sid!, minutes);
     kit.sessions.noteLock(next.sid!, minutes > 0);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
-    c.header("Set-Cookie", sessionCookie(kit.sessions.sign(claimsOf(next)), secure), { append: true });
+    c.header("Set-Cookie", kit.sessions.cookie(claimsOf(next), secure), { append: true });
     keepLock(c, config.sessionKey, next.lock, secure);
     return c.json(lock.state(next));
   });

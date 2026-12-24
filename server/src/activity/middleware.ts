@@ -33,6 +33,9 @@ export function addAudit(c: Ctx, note: AuditNote): void {
   c.set("audit", { ...current, ...note, ...(current?.fields || note.fields ? { fields: { ...current?.fields, ...note.fields } } : {}) });
 }
 
+/** The password was right and the answer asks for a code: all a guesser needs, so it is kept. */
+const CODE_ASKED = "password.code-asked";
+
 const ALERT_ACTIONS = new Set(["ack", "unack", "snooze", "unsnooze", "dismiss", "mute"]);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -83,6 +86,7 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
     // "a code is needed"), which share a budget.
     if (path === "/api/auth/login" || path === "/api/auth/passkey/login") {
       const passkey = path.endsWith("/passkey/login");
+      if (answer?.need === "totp") return { kind: "auth", action: CODE_ASKED, ...base, ip: ipOf(c), device: whoFromHeaders(config.sessionKey, undefined, ua).device };
       const setCookie = res.headers.get("set-cookie");
       const token = setCookie ? readCookie(setCookie.split(";")[0], COOKIE_NAME) : undefined;
       const session = sessions.verify(token);
@@ -123,6 +127,7 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
     const lockPath = /^\/api\/lock\/(lock|unlock|settings)$/.exec(path);
     if (lockPath) {
       // 429 would let anyone fill the log; "a code is needed" is not an answer yet.
+      if (answer?.need === "totp") return { kind: "auth", action: CODE_ASKED, ...base, ...who };
       if (status === 429 || answer?.need) return null;
       const action = lockPath[1] === "settings" ? "lock.settings" : lockPath[1]!;
       return { kind: "auth", action, ...base, ...who, ...(note?.fields ? { fields: note.fields } : {}) };
@@ -239,8 +244,8 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
     try {
       const res = c.res;
       // Cloned now, before the body is streamed out. Only errors (for `message`), alert
-      // actions (for the alert's title) and unlocks (for "a code is needed") are looked at.
-      const copy = res.status >= 400 || c.req.path.startsWith("/api/alerts/") || c.req.path === "/api/lock/unlock" ? res.clone() : null;
+      // actions (for the alert's title), sign-ins and unlocks (for "a code is needed") are looked at.
+      const copy = res.status >= 400 || c.req.path.startsWith("/api/alerts/") || c.req.path === "/api/lock/unlock" || c.req.path === "/api/auth/login" ? res.clone() : null;
       void build(c, res, copy, session !== null)
         .then((input) => {
           // An approved request names its approval.
@@ -252,7 +257,8 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
           // nothing, and the rest must not be able to fill the log.
           const refusable = locked && !agent;
           if (refusable && (input.action === "lock" || input.action === "lock.settings")) return;
-          const limited = input.action === "signin" ? !input.ok : refusable && !(input.action === "unlock" && input.ok);
+          // Anyone with the password could repeat "code asked" for ever: it shares the refusals' budget.
+          const limited = input.action === "signin" ? !input.ok : input.action === CODE_ASKED || (refusable && !(input.action === "unlock" && input.ok));
           if (agent && !approval && res.status >= 400 && res.status < 500) refusedAgent(agent).record(input);
           else if (limited) refusals.record(input);
           else activity.record(input);

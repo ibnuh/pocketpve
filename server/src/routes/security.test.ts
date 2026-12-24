@@ -478,3 +478,42 @@ describe("passkey sign-in", () => {
     expect((await t.send("/api/auth/passkey/login", { response: own }, headers)).status).toBe(401);
   });
 });
+
+describe("how long the OIDC provider's word about a user counts", () => {
+  const owner = { sub: "user-1", groups: [] };
+  const DAY = 86_400;
+  const nowS = () => Math.floor(Date.now() / 1000);
+  const oidc = () => setup({ OIDC_ISSUER: "https://id.example.lan", OIDC_CLIENT_ID: "pp", OIDC_ALLOWED_SUBJECTS: "user-1", APP_ALLOWED_HOSTS: "pocket.example.dev" });
+  const cookie = (t: ReturnType<typeof setup>, iat: number, extra: { owner?: typeof owner; ownerAt?: number }) =>
+    `pp_session=${signSession(t.config.sessionKey, iat, "oidc", "sid-1", extra)}`;
+  const get = (t: ReturnType<typeof setup>, c: string) => t.send("/api/security", undefined, { cookie: c });
+  const maxAge = (res: Response) => Number(/Max-Age=(\d+)/.exec(res.headers.get("set-cookie") ?? "")?.[1]);
+
+  it("ends a session with an owner 30 days after it, however much it is used", async () => {
+    const t = oidc();
+    const vouched = nowS() - 29 * DAY;
+    const c = cookie(t, nowS() - 2 * DAY, { owner, ownerAt: vouched });
+    const res = await get(t, c);
+    expect(res.status).toBe(200);
+    // Renewed, but no further than the limit.
+    expect(t.sessionOf(res)).toMatchObject({ ownerAt: vouched, exp: vouched + 30 * DAY });
+    expect(maxAge(res)).toBeLessThanOrEqual(DAY);
+    expect((await get(t, cookie(t, nowS(), { owner, ownerAt: nowS() - 30 * DAY }))).status).toBe(401);
+  });
+
+  it("counts an older cookie without the time from its own, and keeps that", async () => {
+    const t = oidc();
+    const iat = nowS() - 2 * DAY;
+    const res = await get(t, cookie(t, iat, { owner }));
+    expect(t.sessionOf(res)).toMatchObject({ ownerAt: iat, exp: iat + 30 * DAY });
+  });
+
+  it("leaves alone a password session, and a server without OIDC", async () => {
+    const t = oidc();
+    expect(t.sessionOf(await get(t, cookie(t, nowS() - 2 * DAY, {})))!.exp).toBeGreaterThan(nowS() + 29 * DAY);
+    const plain = setup();
+    const res = await get(plain, cookie(plain, nowS() - 2 * DAY, { owner, ownerAt: nowS() - 40 * DAY }));
+    expect(res.status).toBe(200);
+    expect(maxAge(res)).toBe(30 * DAY);
+  });
+});

@@ -778,6 +778,8 @@ login was; a provider that does not say (Google) is trusted at every sign-in.
 
 If sign-in fails, the server log says why (`OIDC signin refused: ...`). Signing out of
 PocketPVE does not sign you out at the provider.
+The provider has to vouch for you at least every 30 days (a sign-in or unlock through it), or
+your session and passkeys stop working until you do.
 
 ### App lock
 

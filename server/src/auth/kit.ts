@@ -48,11 +48,9 @@ export interface AuthKit {
   sessions: Sessions;
   /** OpenID Connect, when OIDC_ISSUER is set. */
   oidc: OidcClient | null;
-  /** When the provider last vouched for each subject since the server started (epoch s). */
-  ownerSeen: Map<string, number>;
 }
 
-export function createAuthKit(config: Config, store: AuthStore, lock = new AppLock(), sessions = Sessions.memory(config.sessionKey)): AuthKit {
+export function createAuthKit(config: Config, store: AuthStore, lock = new AppLock(), sessions = Sessions.memory(config.sessionKey, config.oidc !== null)): AuthKit {
   return {
     config,
     store,
@@ -63,7 +61,6 @@ export function createAuthKit(config: Config, store: AuthStore, lock = new AppLo
     lock,
     sessions,
     oidc: config.oidc ? new OidcClient(config.oidc) : null,
-    ownerSeen: new Map(),
   };
 }
 
@@ -82,7 +79,7 @@ export function saveQuietly(store: AuthStore): void {
  * work again after "Sign out other devices". A failed save does not fail the sign-in.
  */
 export function confirmOwner(kit: AuthKit, owner: OidcIdentity, at: number): void {
-  kit.ownerSeen.set(owner.sub, at);
+  kit.sessions.vouch(owner.sub, at);
   const theirs = kit.store.data.passkeys.filter((p) => p.owner?.sub === owner.sub);
   for (const p of theirs) Object.assign(p, { owner, ownerConfirmedAt: at });
   if (theirs.length) saveQuietly(kit.store);
