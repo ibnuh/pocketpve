@@ -177,7 +177,7 @@ in [docs/security.md](docs/security.md). To report a vulnerability, see
 - **SSH features cover one node per host**, the one `SSH_TARGET` points at.
 - **HTTPS is required** to install the app, receive push and use passkeys. On iOS, push only
   works in the app added to the Home Screen.
-- **Early software.** Version 0.1.0; expect rough edges. See [CHANGELOG.md](CHANGELOG.md).
+- **Early software.** Version 0.1.1; expect rough edges. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Configuration and several hosts
 
