@@ -399,6 +399,7 @@ await step("e5 a stopped guest says why, and the line leads to the task", async 
 await step("e6 Settings says where hosts are added", async () => {
   await go("/settings?section=connection");
   await page.getByText(/Hosts are added on the server/).waitFor();
+});
 
 // Trouble: a host that gives no answer (the demo's "offsite" is switched off).
 await step("8 a screen of a switched-off host says so and leads away from it", async () => {
