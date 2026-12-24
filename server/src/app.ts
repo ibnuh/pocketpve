@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import type { AppEnv, Deps } from "./http.ts";
-import { fail, forwardedHost, hostAllowed, isHttps, requestHost } from "./http.ts";
+import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost } from "./http.ts";
 import { HOST_HEADER } from "./hosts.ts";
 import { activityMiddleware } from "./activity/middleware.ts";
 import { activityRoutes } from "./routes/activity.ts";
@@ -30,8 +30,6 @@ import { AgentStore } from "./agents/tokens.ts";
 import { agentRoutes, ownerAgentRoutes } from "./routes/agents.ts";
 import { mcpRoutes } from "./agents/mcp.ts";
 
-export const CSRF_HEADER = "x-requested-with";
-export const CSRF_VALUE = "pocketpve";
 /** Request bodies: PVE parameters are small; the login body is a password. */
 export const MAX_BODY = 256 * 1024;
 export const MAX_LOGIN_BODY = 4 * 1024;

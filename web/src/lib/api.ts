@@ -133,14 +133,13 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   // Every request names the selected Proxmox host; none means the server's first.
   const host = opts.host ?? getHostId();
   if (host) headers[HOST_HEADER] = host;
+  // On reads too: the server asks for it on those that make the node connect somewhere.
+  headers["X-Requested-With"] = "pocketpve";
   const init: RequestInit = { method, headers, credentials: "same-origin" };
   if (opts.signal) init.signal = opts.signal;
-  if (method !== "GET") {
-    headers["X-Requested-With"] = "pocketpve";
-    if (opts.body !== undefined) {
-      headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(opts.body);
-    }
+  if (method !== "GET" && opts.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(opts.body);
   }
 
   const limit = method === "GET" ? (opts.timeoutMs ?? timeoutFor(url)) : undefined;

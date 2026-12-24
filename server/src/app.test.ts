@@ -58,7 +58,7 @@ function setup(extra: Record<string, string> = {}, respond: () => unknown = () =
       // The passthrough reads the raw request target, as the Node server provides it.
       { incoming: { url: path, headers: {}, socket: {} } as unknown as IncomingMessage },
     );
-  return { app, calls, send };
+  return { app, calls, send, cookie };
 }
 
 describe("a protected guest's disk attached to another guest", () => {
@@ -254,6 +254,14 @@ describe("app guards", () => {
     expect((await ro.send("GET", "/api/pve/nodes/proxmox/scan/lvm")).status).toBe(200);
     const rw = setup();
     expect((await rw.send("GET", "/api/pve/nodes/proxmox/query-url-metadata?url=https%3A%2F%2Fexample.org%2Fa.iso")).status).toBe(200);
+  });
+
+  it("refuses reads that make the node connect elsewhere without the app's header: an <img> on the same site has the cookie", async () => {
+    const { app, calls, cookie } = setup();
+    for (const path of ["nodes/proxmox/query-url-metadata?url=http%3A%2F%2F10.0.0.1%2F", "nodes/proxmox/scan/nfs?server=10.0.0.1"])
+      expect([path, (await app.request(`/api/pve/${path}`, { headers: { cookie } })).status]).toEqual([path, 403]);
+    expect(calls).toEqual([]);
+    expect((await app.request("/api/pve/version", { headers: { cookie } })).status).toBe(200);
   });
 
   it("refuses path tricks before they reach PVE", async () => {

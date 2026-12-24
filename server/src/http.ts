@@ -17,6 +17,10 @@ import type { RestoreTests } from "./restore-test-service.ts";
 import type { AgentCall, AgentPrincipal } from "./agents/service.ts";
 import type { AgentStore } from "./agents/tokens.ts";
 
+/** What the app sends along and a page on another origin cannot (it would need a CORS preflight, which nothing here answers). */
+export const CSRF_HEADER = "x-requested-with";
+export const CSRF_VALUE = "pocketpve";
+
 export interface Deps {
   config: Config;
   /** The Proxmox hosts; route handlers use the one picked for the request, `c.var.host`. */

@@ -33,7 +33,9 @@ session. Every non-GET request must carry the header `X-Requested-With: pocketpv
 header is checked before the session. A non-GET request whose `Origin` header (when
 present) does not name the `Host`/`X-Forwarded-Host` is refused with `403` as well, so a
 reverse proxy must pass the original `Host` through or set `X-Forwarded-Host` (otherwise
-login and every write answer `403`).
+login and every write answer `403`). The reads that make a Proxmox node connect to an address
+from the request (listed under `READ_ONLY` in [Guards](#proxmox-passthrough)) need the header
+too: an image or link on another service of the same domain carries the session cookie.
 Request bodies under `/api` are limited to 256 KiB (`413 { message }`). Responses under `/api` are `Cache-Control: no-store`
 and gzip-compressed when the client accepts it.
 
@@ -105,6 +107,9 @@ The server enforces it; the client sends nothing extra:
 
 - The timeout is signed into the session cookie. Per session id the server keeps, in memory,
   the last activity (any API call or console input while unlocked) and the last verification.
+  A second signed cookie, `pp_lock` (HttpOnly, `SameSite=Lax`, on `/api/auth` only), says that
+  this browser has the lock on, for the moments the session cookie is not there: after signing
+  out, and when an OIDC sign-in is started from another site.
   What a terminal page reports about itself (`2:` and `4:` frames, see [Consoles](#consoles))
   is not input, so a log running past does not keep a session unlocked.
 - A request more than the timeout after the last activity locks the session. A locked
@@ -130,8 +135,9 @@ The server enforces it; the client sends nothing extra:
 `Lock = { minutes: number | null, locked: boolean, unlockedUntil: number | null }` (ms).
 The app also remembers the timeout in `localStorage`, so signing in again on that device
 turns it back on. What it does not cover: someone who has the phone unlocked and the app
-open before the timeout; and signing out and back in through a provider whose own session
-is still open (the provider decides that).
+open before the timeout; and someone who deletes the site's data in the browser (or opens the
+app at another of its addresses) and signs in through a provider whose own session is still
+open. Nothing is left then that says the device had the lock on.
 
 ### Security settings
 
@@ -656,7 +662,10 @@ never overwritten: the server logs it, channels stay off and writes answer `503`
 
 **Secrets never leave the server.** Secret fields are written in `secrets` and read back only
 as `true`/`false`. On write, per secret: a string replaces it, `null` (or `""`) clears it, a
-missing key keeps it. Delivery errors are reported as fixed-form details (`HTTP 401`,
+missing key keeps it. A secret stays with the server it was entered for: when the origin of
+`server`/`url` or the mail `host` changes, the stored token, password or header value is
+forgotten unless a new one comes along (a channel that is on answers `400` for it), so
+pointing a channel elsewhere cannot read it out. The webhook's `hmacKey` is never sent and stays. Delivery errors are reported as fixed-form details (`HTTP 401`,
 `timeout`, `network error (ECONNREFUSED)`, `SMTP 535`, `EAUTH (login refused)`), never a
 server's reply text, a URL or a token. Bodies are never logged.
 
@@ -692,8 +701,8 @@ each connection, so a name that later resolves elsewhere is checked again:
 
 Redirects are never followed (a 3xx fails as `HTTP 301 (redirect not followed)`). Connecting
 times out after 5 s and the whole request after 10 s. Not a byte of a response body is read:
-only its status is used. Email is not behind this guard: the SMTP host is the owner's mail
-server, often a relay on the same machine.
+only its status is used. The SMTP connection is checked
+the same way, so a mail relay on this very machine has to be named by its LAN address.
 
 | Route | Notes |
 |---|---|
