@@ -293,6 +293,18 @@ await step("10 opened while PocketPVE cannot be reached, it loads by itself once
   await page.getByText("files").first().waitFor({ timeout: 6000 });
 });
 
+await step("11 an action that got no answer is not called failed", async (open) => {
+  const { page, go } = await open(SEVERAL, "home");
+  await go("/guests/lxc/101");
+  home.state.cutWrites = true;
+  await page.getByRole("button", { name: "Start", exact: true }).first().click();
+  await page.getByText("No answer: Start files").waitFor({ timeout: 8000 });
+  home.state.cutWrites = false;
+  await shot(page, "11-no-answer");
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await page.waitForURL("**/tasks");
+});
+
 await browser.close();
 for (const s of servers) s.kill();
 for (const f of [attic, home, rack]) f.close();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, GET_TIMEOUT_MS, app, decodePveChanges, errorMessage, explainError, hostScoped, pve, request, setLockedHandler, setUnauthorizedHandler } from "./api.ts";
+import { ApiError, GET_TIMEOUT_MS, app, decodePveChanges, errorMessage, explainError, hostScoped, noAnswer, pve, request, setLockedHandler, setUnauthorizedHandler } from "./api.ts";
 
 /** What the server does: base64 of the UTF-8 bytes. */
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -172,5 +172,22 @@ describe("explainError", () => {
 
   it("keeps what Proxmox says about each field", () => {
     expect(errorMessage(new ApiError(400, "Parameter verification failed.", { vmid: "taken\n" }))).toBe("Parameter verification failed. (vmid: taken)");
+  });
+});
+
+describe("noAnswer", () => {
+  const coded = (status: number, code: string) => Object.assign(new ApiError(status, "x"), { code });
+
+  it("is a write that left and was not answered", () => {
+    for (const e of [coded(504, "no-answer"), coded(502, "no-answer"), new ApiError(0, "Cannot reach the PocketPVE server"), new ApiError(504, "Gateway Timeout")]) expect(noAnswer(e)).toBe(true);
+  });
+  it("is not a refusal, or a request that never left", () => {
+    for (const e of [coded(502, "unreachable"), new ApiError(403, "Permission check failed"), new ApiError(500, "CT is locked"), new ApiError(502, "Proxmox rejected the API token: No ticket"), new Error("x")]) {
+      expect(noAnswer(e)).toBe(false);
+    }
+  });
+  it("is said as such wherever the error is shown", () => {
+    const e = Object.assign(coded(504, "no-answer"), { mayHaveRun: true });
+    expect(errorMessage(e)).toBe("No answer. It may still run. Check Tasks before trying again.");
   });
 });

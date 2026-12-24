@@ -1,4 +1,4 @@
-import { ApiError, errorMessage, pve, pvePath } from "./api.ts";
+import { ApiError, MAY_STILL_RUN, errorMessage, noAnswer, pve, pvePath } from "./api.ts";
 import { getHostId } from "./host.ts";
 import { parseCopyProgress, parseDownloadProgress } from "./download-progress.ts";
 import { forgetPowerTasks, notePowerTask, withPowerTasks } from "./power-state.ts";
@@ -234,8 +234,17 @@ export async function runTask<T>(
     }
     return result;
   } catch (e) {
+    const unanswered = noAnswer(e);
+    if (unanswered) {
+      (e as ApiError).mayHaveRun = true;
+      // It may have started: show what there is to see.
+      void queryClient.invalidateQueries({ queryKey: ["pve"] });
+    }
     if (opts.rethrow) throw e;
-    toast(`${label} failed`, { tone: "error", detail: errorMessage(e) });
+    if (unanswered) {
+      const openTasks = () => void import("../router.tsx").then(({ router }) => router.navigate("/tasks"));
+      toast(`No answer: ${label}`, { tone: "error", detail: MAY_STILL_RUN, durationMs: 12_000, action: { label: "Tasks", onClick: openTasks } });
+    } else toast(`${label} failed`, { tone: "error", detail: errorMessage(e) });
     return undefined;
   }
 }
