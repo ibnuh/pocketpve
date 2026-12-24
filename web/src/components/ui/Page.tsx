@@ -35,6 +35,9 @@ export interface PageProps {
   fill?: boolean;
   /** Remove the gutter and top padding (edge-to-edge lists directly under the header). */
   flush?: boolean;
+  /** A new key gives the body a new element: for a tab whose toolbar is taller, so that the
+   *  swap does not count as the old body moving down. */
+  bodyKey?: string;
   children?: ReactNode;
 }
 
@@ -45,7 +48,7 @@ export interface PageProps {
  *  shell sets --page-sal to 0 where its side rail already clears the left inset. */
 const SAFE_X = "pl-[var(--page-sal,var(--sal))] pr-[var(--sar)]";
 
-export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, toolbar, wide, desk, fill, flush, children }: PageProps) {
+export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, toolbar, wide, desk, fill, flush, bodyKey, children }: PageProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const isDesk = useDesk();
@@ -89,7 +92,7 @@ export function Page({ title, subtitle, back, inSidebar, actions, quickSearch, t
         </div>
         {toolbar && <div className={cx("mx-auto desk:px-4", column)}>{toolbar}</div>}
       </header>
-      <div className={cx(SAFE_X, fill && "flex min-h-0 flex-1 flex-col")}>
+      <div key={bodyKey} className={cx(SAFE_X, fill && "flex min-h-0 flex-1 flex-col")}>
         <main
           className={cx(
             "mx-auto w-full",
