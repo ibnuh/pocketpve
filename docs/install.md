@@ -61,13 +61,20 @@ bash pve-install.sh --ip 192.0.2.50/24 --gateway 192.0.2.1 --storage local-zfs
   then has a root shell on the host** ([SSH features](#ssh-features-root-shell-and-temperatures)).
 - **`--root`** and **`--strict`** choose another [kind of token](#what-each-kind-of-token-can-do).
 - **Running it again** offers to upgrade the container it made and keeps `.env`, the password
-  and the token. It recognises the container by its `pocketpve` tag and its
-  `pocketpve-<ctid>` token; if you removed or renamed that token, upgrade from inside the
-  container with [install.sh](#option-b-install-script). Pass `--ctid` when there are several.
+  and the token. It finds the container by its `pocketpve` tag, and checks that it is the one it
+  made: the `pocketpve-<ctid>` token and the container's notes carry the same random id (the
+  `pocketpve-install-id=` line, which you should leave in place). If you removed or renamed
+  that token, upgrade from inside the container with [install.sh](#option-b-install-script).
+  Pass `--ctid` when there are several.
+- **`--adopt --ctid <ctid>`** says that this container is your install when the script cannot
+  tell: it was made by an earlier version, or the two ids differ. In a terminal the upgrade
+  asks instead. `--yes` alone never adopts. Check the container first: an upgrade sends it
+  `GITHUB_TOKEN`, and with `--ssh` it gets root on the host.
 - **If it fails halfway**, it lists what it created and how to remove it. Nothing is removed
   by itself.
 - **`--uninstall`** shows what it will remove and asks. It destroys the container and deletes its
-  token and SSH key. The user `pocketpve@pve` and the role `PocketPVE` stay, because other
+  token and SSH key. It refuses a container whose id it cannot match (add `--adopt --ctid <ctid>`,
+  also for an install made by an earlier version and never upgraded since). The user `pocketpve@pve` and the role `PocketPVE` stay, because other
   installs may use them; `bash pve-setup.sh --remove` deletes them.
 
 **Tailscale in the container** needs `/dev/net/tun`:
@@ -107,7 +114,8 @@ to the `bash` at the end of the one-liner, or download the script and run it):
 | Option | Effect |
 |---|---|
 | (none) | Least-privilege user, role and token. Running it again changes nothing and keeps the token. |
-| `--strict` | The same without `Sys.Modify` (see [the table](#what-each-kind-of-token-can-do)). |
+| `--strict` | The same without `Sys.Modify`, and on PVE 8 without `VM.Monitor` (see [the table](#what-each-kind-of-token-can-do)). A strict role stays strict when you run the script again. |
+| `--no-strict` | Add `Sys.Modify` to a strict role. |
 | `--root` | A `root@pam!pocketpve` token instead. Everything works, including node reboot/shutdown and creating or reconfiguring guests. The trade-off: whoever gets this token, or the PocketPVE password, controls the whole host. |
 | `--rotate` | Replace the token with a new secret. The old one stops working immediately. |
 | `--remove` | Delete the token and, in the default mode, the ACL entry, user and role. With `--root`: only the root token. |
@@ -237,10 +245,12 @@ curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | b
 `--docker` runs the container image instead, and `--local PATH` installs a checkout. `--help`
 lists every flag and its environment variable.
 
-For an unattended install, pass the secret through the environment, not as an argument:
+For an unattended install, pass the secret and the password through the environment, not as
+arguments (every user of the machine can read a command line):
 
 ```sh
 export PVE_TOKEN_SECRET=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+export APP_PASSWORD=choose-a-long-password   # leave out to have one generated
 bash install.sh --yes \
   --pve-url https://pve.example.lan:8006 \
   --token-id 'pocketpve@pve!pocketpve' \
@@ -366,6 +376,16 @@ When the proxy runs on another machine, PocketPVE has to listen where it can be 
 `TRUSTED_PROXIES`. Without that its forwarded headers are ignored: all users share one login
 rate limit, cookies lose `Secure` and consoles answer `403`.
 
+With Docker this also applies to a proxy (or `tailscale serve`) on the same machine: the
+container sees the Docker gateway as the client, so put its address in `TRUSTED_PROXIES` and
+run `docker compose up -d`. To show the address:
+
+```sh
+docker inspect pocketpve -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}'
+```
+
+It can change if the Compose network is removed and created again (`docker compose down`).
+
 **Caddy** does all of this by itself:
 
 ```
@@ -429,11 +449,14 @@ cluster is one host: its nodes show up together, with a node picker.)
    one entry per host, and `chmod 600` it. It holds token secrets, like `.env`.
 3. Put it where the server can read it, and set `HOSTS_FILE` in `.env`:
    - **Docker**: `data/hosts.json` next to the compose file, owned by uid 1000
-     (`chown 1000:1000 data/hosts.json`), and `HOSTS_FILE=/data/hosts.json`. A `caFile` in
-     it is relative to the hosts file, so `data/pve-root-ca.pem` is `"caFile": "pve-root-ca.pem"`.
+     (`sudo install -o 1000 -g 1000 -m 600 hosts.json data/hosts.json`), and
+     `HOSTS_FILE=/data/hosts.json`. A `caFile` in it is relative to the hosts file, so
+     `data/pve-root-ca.pem` is `"caFile": "pve-root-ca.pem"`.
    - **Install script**: `/opt/pocketpve/data/hosts.json`, owned by `pocketpve`
-     (`chown pocketpve: /opt/pocketpve/data/hosts.json`), and
+     (`install -o pocketpve -g pocketpve -m 600 hosts.json /opt/pocketpve/data/hosts.json`), and
      `HOSTS_FILE=/opt/pocketpve/data/hosts.json`. The service cannot read `/home` or `/root`.
+     To change it later, edit your copy and run `install` again: it replaces the file, where an
+     editor run as root in the service's folder would follow a link put there.
    - **By hand**: anywhere the service user can read; `data/hosts.json` in the checkout
      with `HOSTS_FILE=./data/hosts.json` is simplest.
 4. Empty the per-host lines in `.env` (`PVE_*`, `SSH_TARGET`, `SSH_PORT`,
@@ -475,6 +498,10 @@ documented permissions and was not tried with every token.
 `--strict` exists because `Sys.Modify`, which Proxmox requires just to list pending updates,
 also allows changing the node's network, DNS and time.
 
+On PVE 8 the default role includes `VM.Monitor`, needed there to read VM addresses from the guest
+agent, and it also allows running guest agent commands in VMs. `--strict` leaves it out, so no VM
+addresses from the guest agent are shown.
+
 ## SSH features: root shell and temperatures
 
 Two things are not available through the Proxmox API with a token:
@@ -496,23 +523,25 @@ Use a key without a passphrase, and record the host's key: PocketPVE refuses unk
 
 ```sh
 # on the PocketPVE machine: show the public key
-cat /opt/pocketpve/data/.ssh/id_ed25519.pub
+runuser -u pocketpve -- cat /opt/pocketpve/data/.ssh/id_ed25519.pub
 # on the Proxmox host: append that line to /root/.ssh/authorized_keys
 # back on the PocketPVE machine:
-ssh-keyscan pve.example.lan >> /opt/pocketpve/data/.ssh/known_hosts
+ssh-keyscan pve.example.lan | runuser -u pocketpve -- tee -a /opt/pocketpve/data/.ssh/known_hosts >/dev/null
 echo 'SSH_TARGET=root@pve.example.lan' >> /opt/pocketpve/.env
 systemctl restart pocketpve
 ```
 
 **Docker.** The image is configured to use `/data/ssh/id_ed25519` and
-`/data/ssh/known_hosts` and to refuse hosts that are not listed there:
+`/data/ssh/known_hosts` and to refuse hosts that are not listed there. With the container
+running, make them from inside it (the data directory is the container's, so root should not
+write into it):
 
 ```sh
-mkdir -p data/ssh
-ssh-keygen -t ed25519 -N '' -C pocketpve -f data/ssh/id_ed25519
-ssh-keyscan pve.example.lan > data/ssh/known_hosts
-chown -R 1000:1000 data/ssh && chmod 600 data/ssh/id_ed25519
-# append data/ssh/id_ed25519.pub to /root/.ssh/authorized_keys on the Proxmox host
+docker compose exec -T pocketpve mkdir -p /data/ssh
+docker compose exec -T pocketpve ssh-keygen -q -t ed25519 -N '' -C pocketpve -f /data/ssh/id_ed25519
+docker compose exec -T pocketpve sh -c 'ssh-keyscan pve.example.lan > /data/ssh/known_hosts'
+docker compose exec -T pocketpve cat /data/ssh/id_ed25519.pub
+# append that line to /root/.ssh/authorized_keys on the Proxmox host
 echo 'SSH_TARGET=root@pve.example.lan' >> .env
 docker compose up -d
 ```
@@ -680,10 +709,13 @@ Both are optional and set up in Settings > Security.
   codes, shown once. From then on a password sign-in also needs a code; a passkey does not.
 - **`AUTH_REQUIRE_2FA=1`** turns off signing in with the password alone once a passkey or TOTP
   exists. It counts for every address, so set up TOTP, or a passkey on each address, first.
+- Once the password alone no longer signs in, changing passkeys or codes also asks you to
+  verify it is you (passkey, code or recovery code, or your identity provider).
 
 Both are stored in `DATA_DIR/auth.json`. Whoever can read that file can make codes, so protect
-it like `.env`. Changing these settings does not sign anyone out; to end every session, change
-`SESSION_SECRET`.
+it like `.env`. Adding or removing a passkey or codes does not sign anyone out; to do that, use
+**Sign out other devices** in Settings > Security, or change `SESSION_SECRET`. Changing `AUTH_REQUIRE_2FA` or an `OIDC_*` access setting does,
+at the next start.
 
 **Locked out** (lost phone, or no passkey for this address): stop PocketPVE, delete
 `DATA_DIR/auth.json` and start it again. The password alone then signs in, and every passkey
@@ -734,6 +766,10 @@ follows the user's "Email verified" flag.
 **Authelia, Pocket ID and others** work the same way: the issuer is the provider's base URL,
 with PKCE S256 and `client_secret_basic` (or `none` for a public client).
 
+With OIDC and the app lock, open PocketPVE on one address and set `OIDC_REDIRECT_URI`, because
+the app lock is kept per address. Actions that need a fresh check ask the provider when the
+login was; a provider that does not say (Google) is trusted at every sign-in.
+
 If sign-in fails, the server log says why (`OIDC signin refused: ...`). Signing out of
 PocketPVE does not sign you out at the provider.
 
@@ -742,6 +778,7 @@ PocketPVE does not sign you out at the provider.
 Settings > Security > App lock, per device: lock after 1, 5, 15 or 60 minutes without use, or
 right away with "Lock now". Unlock with a passkey, the password or a fresh OpenID Connect
 sign-in. The server enforces it, so a locked session gets nothing from the API or the consoles.
+While any device has it on, every OpenID Connect sign-in asks the provider for a fresh login.
 
 ## Backing up DATA_DIR
 
@@ -841,7 +878,9 @@ nginx) or set `X-Forwarded-Host` to the public name.
 If it is, the proxy replaces `Host`: add the name it sends as well.
 
 **Login answers 429.** Five wrong passwords (or codes) within five minutes from one client
-address; wait for the time in the `Retry-After` header. The client address is taken from
+address; wait for the time in the `Retry-After` header. Ten wrong authenticator codes from all
+addresses together within 15 minutes also stop authenticator codes for a while: sign in with a
+recovery code or a passkey instead, and change the password, because whoever sent them knew it. The client address is taken from
 `X-Forwarded-For` only when the proxy connects from loopback or from an address in
 `TRUSTED_PROXIES`. Behind a proxy on another machine without `TRUSTED_PROXIES`, or in
 Docker (where the Docker gateway is the peer; list it in `TRUSTED_PROXIES` if your proxy

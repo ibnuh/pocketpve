@@ -158,24 +158,28 @@ deny it in the app. The bot never retries a refused or denied action on its own.
 | Scope | May |
 |---|---|
 | `read` | Status, metrics (RRD), tasks and task logs, syslog, guest configs and snapshots, storage contents, alerts, the overview and storage forecasts. Only an allowlist of read paths ([`READ_PATHS`](../server/src/agents/policy.ts)); anything else needs `admin`. |
-| `operate` | `read`, plus start, shut down, reboot and resume a guest, create a snapshot, back up now (named guests, in snapshot mode, never removing or pruning old backups: `mode=snapshot` and `remove=0` have to be sent, because Proxmox prunes by the storage's retention when `remove` is left out), acknowledge and snooze alerts. |
+| `operate` | `read`, plus start, shut down, reboot and resume a guest, create a snapshot, back up now (named guests, in snapshot mode, never removing or pruning old backups: `mode=snapshot` and `remove=0` have to be sent, because Proxmox prunes by the storage's retention when `remove` is left out; `protected=1` always waits for approval), acknowledge and snooze alerts. |
 | `admin` | Also hard stop, suspend and reset a guest (a shutdown with `forceStop`, or a shutdown or reboot with a `timeout` under 60 seconds, can end in a kill and counts as a stop or reset), and everything the app can do through the API, still under every server guard (`READ_ONLY`, `PROTECTED_VMIDS`, the management-interface guard, no `access/*` writes) and never the things under [No shell](#ai-agents-and-bots). |
 
 An action PocketPVE does not know is treated as `admin`, and needs approval.
 
 ## Limits per token
 
-- **Expiry** (optional). An expired token is refused like a revoked one.
+- **Expiry** (optional). An expired token is refused like a revoked one. A write checks the
+  token again once its body has arrived, so revoking, expiry or narrowing also stops a
+  request that is still being sent.
 - **Hosts**: every host, or a list. Routes that span every host (`/api/overview`,
   `/api/activity`) are refused to a token limited to some hosts; `GET /api/alerts` lists
-  only its hosts' alerts.
+  only its hosts' alerts, and its counts, `checkedAt` and `pveReachable` cover those only.
 - **Guests**: every guest, or a list of VMIDs and/or Proxmox tags (a guest with any listed
   tag is in). Guest paths of other guests are refused, guest listings
   (`cluster/resources`, `nodes/<node>/qemu|lxc`, task lists, storage contents, pool members,
   HA resources, guests without a backup, network counters) leave them out, reads outside the read list are
   refused even to an `admin` token (the configuration inside a backup, for one), and a write that cannot be shown to touch only allowed guests (a node-wide action,
-  `vzdump --all`, a pool) is refused. `/api/overview` is refused to it; `GET /api/alerts`
-  leaves out alerts about other guests (stopped, without a backup, a failed task), and it cannot acknowledge, snooze or dismiss
+  `vzdump --all`, a `vzdump` with `stop`, `dumpdir` or `tmpdir`, a pool, waking a host) is refused. So is a read whose query names another
+  guest's `vmid` (`cluster/nextid?vmid=…`). `/api/overview` is refused to it; `GET /api/alerts`
+  leaves out alerts about other guests (stopped, without a backup, a failed task) and task
+  alerts whose guest cannot be told, and it cannot acknowledge, snooze or dismiss
   alerts (which guest an alert action is about is not known before it runs). What the node
   says as a whole is not filtered and can name other guests: syslog, the cluster log, the log
   of a backup job, backup job settings, HA rules and groups.
@@ -188,17 +192,21 @@ Each token has a policy of which kinds of action wait for the owner. The default
 
 | Waits for approval | Runs at once |
 |---|---|
-| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting one (an unused disk, or any with `force`; these wait when either delete or config changes do), removing old backups, a backup that may stop its guest or remove old ones (anything but `mode=snapshot` with `remove=0`; waits when any of backup, delete or stop does), host power (reboot/shutdown, stop all, bulk actions, Wake-on-LAN), any other change | start, snapshot create, back up now (snapshot mode, old backups kept), alert acknowledge/snooze, every read |
+| stop, shutdown, reboot, delete (guest, snapshot, volume), restore, snapshot rollback, network changes and apply (node or guest interfaces; a guest interface change waits when either network or config changes do), firewall changes, moving a disk and deleting one (an unused disk, or any with `force`; these wait when either delete or config changes do), removing old backups, a backup that may stop its guest, remove old ones or reach past the named guests (anything but `mode=snapshot` with `remove=0` and harmless options; waits when any of backup, delete or stop does; with `stop`, which aborts the node's running backups, also when config changes do), a protected backup (`protected=1`, for every token whatever its policy, since retention never removes it), host power (reboot/shutdown, stop all, bulk actions, Wake-on-LAN), any other change | start, snapshot create, back up now (snapshot mode, old backups kept), alert acknowledge/snooze, every read |
 
 You can change it per token in Settings > Agents. Then:
 
 1. The agent's call passes every check first (scope, limits, the Proxmox guards). A request
-   that would be refused anyway is refused, not queued.
+   that would be refused anyway is refused, not queued. So is one too long to be shown in
+   full (`413`): more than 200 parameters, over 32,000 characters of them together, or a path over 2,000.
 2. It is answered `202 { approvalId, status: "pending", expiresAt, message }`, and your
    devices get a push: "Agent 'hermes' wants to reboot CT 112 jellyfin on proxmox". The
    Approvals screen (a badge on Home, and Settings > Agents) shows it with every parameter it
-   sends (of a password or token only that it is set) and its method and path. The oldest
-   request is on top, so a new one does not move the buttons under your thumb.
+   sends, in full (of a password or token only that it is set), and its method and path. A
+   value over 2,000 characters starts shortened, and Approve waits until you have shown all of
+   it. The oldest
+   request is on top, so a new one does not move the buttons under your thumb. When a card leaves
+   or changes and the others move, Approve ignores presses for a moment.
 3. **Approve** runs the stored request, exactly as it was sent (method, path, query, body,
    host), once, as the token that asked, through every guard again, and records the task
    UPID. **Deny** drops it. Nobody deciding within the token's timeout (15 minutes by
@@ -280,6 +288,8 @@ REST answer: a refusal is a tool error with the server's message, and a held act
   quietly. Narrowing, renaming, revoking and deleting need no check. You are also notified
   (push and every channel) when a token is created ("New agent token 'x' (operate) created
   from Android Chrome"), its scope is raised, or it is revoked.
+- **A token made by an OIDC user follows that user.** Once the access rules no longer allow
+  them (after a restart), the token is refused and shown as blocked.
 - **Tokens outlive a password change.** Changing `APP_PASSWORD` or `SESSION_SECRET` ends
   every session but not agent tokens: revoke them too if you think the app was misused.
 - **Revoking.** Settings > Agents > Revoke ends a token on its next request and cancels its
