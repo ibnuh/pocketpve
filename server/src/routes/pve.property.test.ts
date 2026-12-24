@@ -21,6 +21,7 @@ const calls: string[] = [];
 const pve: Pve = {
   request: async (method, path) => {
     calls.push(`${method} ${path}`);
+    if (path === "cluster/ha/rules/r1") return { status: 200, data: { resources: "vm:103" } };
     if (path === "cluster/ha/resources") return { status: 200, data: [{ sid: "vm:103", group: "g1" }] };
     return { status: 200, data: "UPID:x" };
   },
@@ -61,6 +62,14 @@ describe("PVE passthrough HA groups", () => {
     for (const method of ["PUT", "DELETE"]) expect((await send(method, "/api/pve/cluster/ha/groups/g1")).status).toBe(403);
     expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
     expect((await send("DELETE", "/api/pve/cluster/ha/groups/g2")).status).toBe(200);
+  });
+});
+
+describe("PVE passthrough HA rules", () => {
+  it("never forwards a change to a rule that holds a protected guest, even one that names no guest", async () => {
+    calls.length = 0;
+    for (const method of ["PUT", "DELETE"]) expect((await send(method, "/api/pve/cluster/ha/rules/r1")).status).toBe(403);
+    expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
   });
 });
 

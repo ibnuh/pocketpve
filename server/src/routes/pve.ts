@@ -4,7 +4,7 @@ import type { AppEnv, Ctx, Deps } from "../http.ts";
 import { CSRF_HEADER, CSRF_VALUE, fail, failFrom } from "../http.ts";
 import type { Host } from "../hosts.ts";
 import type { PveResult } from "../pve.ts";
-import { backupJobRefusal, canonicalQuery, encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, toForm } from "../pvepath.ts";
+import { backupJobRefusal, canonicalQuery, encodePvePath, guardDecision, haRuleRefusal, isOutboundRead, mergeParams, parsePvePath, toForm } from "../pvepath.ts";
 import { describePve } from "../activity/describe.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { asUpid } from "../activity/redact.ts";
@@ -179,6 +179,8 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
       if (disk) return fail(c, 403, disk);
       const haGroup = await haGroupRefusal(pve, host.config.protectedVmids, method, segments);
       if (haGroup) return fail(c, 403, haGroup);
+      const haRule = await haRuleRefusal(pve, host.config.protectedVmids, method, segments);
+      if (haRule) return fail(c, 403, haRule);
       const job = await backupJobRefusal(pve, host.config.protectedVmids, method, segments, params);
       if (job) return fail(c, 403, job);
       // Every guard passed: a risky agent request now waits for the owner (202), and an approved
