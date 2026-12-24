@@ -169,6 +169,30 @@ describe("validation", () => {
     expect(JSON.stringify(pub)).not.toContain("tok-ONE-7f3a");
   });
 
+  it("never reads a webhook URL or an ntfy topic back, and keeps the stored form", () => {
+    const d = defaultChannelsData();
+    d.channels.webhook = ch("webhook", { url: "https://hooks.example.com:8443/in/url-token-4c1?key=query-token-9d2" });
+    d.channels.ntfy = ch("ntfy", { topic: "topic-token-7ab" });
+    const pub = publicChannels(d);
+    expect(JSON.stringify(pub)).not.toMatch(/url-token|query-token|topic-token/);
+    const hook = pub.channels.find((c) => c.kind === "webhook")!;
+    expect(hook).toMatchObject({ urlSet: true, target: "https://hooks.example.com:8443", missing: [] });
+    expect(hook).not.toHaveProperty("url");
+    expect(pub.channels.find((c) => c.kind === "ntfy")).toMatchObject({ topicSet: true });
+    expect(publicChannels(defaultChannelsData()).channels.find((c) => c.kind === "webhook")).toMatchObject({ urlSet: false, target: null });
+    const again = normalizeChannelsData(JSON.parse(JSON.stringify(d)));
+    expect(again.channels.webhook.url).toBe(d.channels.webhook.url);
+    expect(again.channels.ntfy.topic).toBe("topic-token-7ab");
+  });
+
+  it("forgets the ntfy topic when the server changes, but not while reading the file back", () => {
+    const a = ch("ntfy", { server: "https://ntfy.example.com", topic: "t", enabled: true });
+    expect(applyChannelPatch("ntfy", a, { server: "https://evil.example" })).toHaveProperty("errors.topic", expect.stringContaining("another server"));
+    expect(applyChannelPatch("ntfy", a, { server: "https://evil.example", topic: "u" })).toMatchObject({ channel: { topic: "u" } });
+    expect(applyChannelPatch("ntfy", { ...a, enabled: false }, { server: "https://evil.example" })).toMatchObject({ channel: { topic: "" } });
+    expect(normalizeChannelsData({ channels: { ntfy: { topic: "t", server: "https://ntfy.example.com" } } }).channels.ntfy.topic).toBe("t");
+  });
+
   it("global settings: app address and summary", () => {
     const d = defaultChannelsData();
     expect(applyGlobalPatch(d, { appUrl: "https://pve.example.com/", summary: { enabled: true, time: "07:30", channels: ["ntfy"] } })).toEqual({
@@ -180,12 +204,23 @@ describe("validation", () => {
     expect(applyGlobalPatch(d, { summary: { channels: ["sms"] } })).toHaveProperty(["errors", "summary.channels"]);
   });
 
+  it("secrets: one saved before there was a server does not go to the first one set", () => {
+    const patch = <K extends ChannelKind>(kind: K, c: StoredChannel<K>, p: unknown) => (applyChannelPatch(kind, c, p) as { channel: StoredChannel<K> }).channel;
+    const gotify = patch("gotify", defaultChannel("gotify"), { secrets: { appToken: "tk" } });
+    expect(patch("gotify", gotify, { url: "https://elsewhere.example" }).secrets).toEqual({});
+    expect(patch("gotify", gotify, { url: "https://g.example.com", secrets: { appToken: "tk2" } }).secrets).toEqual({ appToken: "tk2" });
+    const email = patch("email", defaultChannel("email"), { secrets: { password: "pw" } });
+    expect(patch("email", email, { host: "smtp.elsewhere.example" }).secrets).toEqual({});
+    const hook = patch("webhook", defaultChannel("webhook"), { headerName: "X-Key", secrets: { headerValue: "v", hmacKey: "hk" } });
+    expect(patch("webhook", hook, { url: "https://elsewhere.example/x" }).secrets).toEqual({ hmacKey: "hk" });
+  });
+
   it("secrets: never go to another server than the one they were entered for", () => {
     const patch = <K extends ChannelKind>(kind: K, c: StoredChannel<K>, p: unknown) => applyChannelPatch(kind, c, p) as { channel: StoredChannel; changed: string[]; errors?: Record<string, string> };
     const ntfy = ch("ntfy", { server: "https://ntfy.example.com/a", topic: "t", auth: "token", secrets: { token: "tk", password: "pw" } });
     // Turned on: refused until the token is given again. Off: saved without it.
-    expect(patch("ntfy", { ...ntfy, enabled: true }, { server: "https://evil.example" }).errors).toEqual({ "secrets.token": expect.stringContaining("another server") });
-    expect(patch("ntfy", { ...ntfy, enabled: true }, { server: "https://evil.example", secrets: { token: "new" } }).channel.secrets).toEqual({ token: "new" });
+    expect(patch("ntfy", { ...ntfy, enabled: true }, { server: "https://evil.example" }).errors).toEqual({ "secrets.token": expect.stringContaining("another server"), topic: expect.stringContaining("another server") });
+    expect(patch("ntfy", { ...ntfy, enabled: true }, { server: "https://evil.example", topic: "u", secrets: { token: "new" } }).channel.secrets).toEqual({ token: "new" });
     expect(patch("ntfy", { ...ntfy, enabled: false }, { server: "https://evil.example" })).toMatchObject({ channel: { secrets: {} }, changed: expect.arrayContaining(["server", "token"]) });
     for (const server of ["https://ntfy.example.com:8443", "http://ntfy.example.com"]) expect(patch("ntfy", { ...ntfy, enabled: false }, { server, lan: true }).channel.secrets, server).toEqual({});
     // The same server, whatever the path or the letter case.
@@ -620,5 +655,27 @@ describe("daily summary", () => {
     await again.updateGlobal({ summary: { time: "09:00" } }, late);
     await again.tick(late);
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe("a mail server that trickles its replies", () => {
+  it("fails like a timeout at the overall deadline and drops the connection", async () => {
+    let closed!: () => void;
+    const dropped = new Promise<void>((r) => (closed = r));
+    const server = createServer((sock: Socket) => {
+      const drip = setInterval(() => sock.write("220-wait\r\n"), 20);
+      sock.on("error", () => {});
+      sock.on("close", () => (clearInterval(drip), closed()));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const send = createNodemailerSend({ allowed: new Set(["public", "private", "blocked"]), deadlineMs: 300 });
+    try {
+      const c = emailTo("127.0.0.1", (server.address() as { port: number }).port);
+      const err = await send(plain(buildEmail(c, msg(), null))).catch((e: unknown) => e);
+      expect(err).toMatchObject({ message: "timeout", retry: true });
+      await dropped;
+    } finally {
+      server.close();
+    }
   });
 });

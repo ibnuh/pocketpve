@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
@@ -5,6 +6,8 @@ import type { AppEnv, Deps } from "./http.ts";
 import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost } from "./http.ts";
 import { HOST_HEADER } from "./hosts.ts";
 import { activityMiddleware } from "./activity/middleware.ts";
+import { logSafe } from "./activity/redact.ts";
+import { RefusalBudget } from "./activity/refusals.ts";
 import { activityRoutes } from "./routes/activity.ts";
 import { alertRoutes } from "./routes/alerts.ts";
 import { authRoutes, currentSession } from "./routes/auth.ts";
@@ -25,7 +28,7 @@ import { pveRoutes } from "./routes/pve.ts";
 import { sensorRoutes } from "./routes/sensors.ts";
 import { wolRoutes } from "./routes/wol.ts";
 import { serveSpa } from "./static.ts";
-import { createAgents, type Agents } from "./agents/service.ts";
+import { createAgents, hostRefusal, type AgentPrincipal, type Agents } from "./agents/service.ts";
 import { AgentStore } from "./agents/tokens.ts";
 import { agentRoutes, ownerAgentRoutes } from "./routes/agents.ts";
 import { mcpRoutes } from "./agents/mcp.ts";
@@ -69,7 +72,7 @@ export const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), pay
 export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: () => void } {
   const { config } = deps;
   const app = new Hono<AppEnv>();
-  const auth = createAuthKit(config, deps.auth ?? AuthStore.memory(), deps.lock);
+  const auth = createAuthKit(config, deps.auth ?? AuthStore.memory(), deps.lock, deps.sessions);
   const agents = createAgents({
     store: deps.agentStore ?? AgentStore.memory(),
     hosts: deps.hosts,
@@ -90,8 +93,8 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     // Only on a response that came over HTTPS (directly or through the proxy): browsers ignore it on http.
     if (isHttps(c.env?.incoming, config.trustedProxies)) c.header("Strict-Transport-Security", "max-age=31536000");
     if (c.req.path.startsWith("/api/")) c.header("Cache-Control", "no-store");
-    // Path only: query strings and bodies never reach the log.
-    if (c.res.status >= 400) console.warn(`${c.req.method} ${c.req.path} ${c.res.status} ${Date.now() - started}ms`);
+    // Path only: query strings and bodies never reach the log. It arrives percent-decoded.
+    if (c.res.status >= 400) console.warn(`${c.req.method} ${logSafe(c.req.path)} ${c.res.status} ${Date.now() - started}ms`);
   });
   app.use(compress());
 
@@ -105,7 +108,9 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   });
 
   app.onError((err, c) => {
-    console.error(`${c.req.method} ${c.req.path} failed:`, err);
+    // Line by line: a stack trace stays readable, and text from outside cannot start a line.
+    const trace = inspect(err).slice(0, 4000).split("\n").map((line) => logSafe(line));
+    console.error(`${c.req.method} ${logSafe(c.req.path)} failed: ${trace.join("\n    ")}`);
     return fail(c, 500, "Internal server error");
   });
 
@@ -130,9 +135,11 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.use("/api/auth/passkey/*", passkeyTooLarge);
   app.use("/api/lock/*", passkeyTooLarge);
   app.use("/api/*", tooLarge);
-  if (deps.activity) app.use("/api/*", activityMiddleware(deps.activity, deps));
+  // One budget for every refusal that needs no sign-in, however it came in.
+  const refusals = deps.activity ? new RefusalBudget(deps.activity) : null;
+  if (deps.activity) app.use("/api/*", activityMiddleware(deps.activity, { ...deps, lock: auth.lock, sessions: auth.sessions, refusals: refusals! }));
 
-  app.route("/api/auth/oidc", oidcRoutes(deps, auth));
+  app.route("/api/auth/oidc", oidcRoutes(deps, auth, refusals));
   const signIn = authRoutes(deps, auth);
   app.route("/api/auth", signIn);
   // Answers a locked session too: it is how one unlocks.
@@ -161,7 +168,13 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.route("/api/guests", guestRoutes(deps, overview.downSince));
   // Every route below works on one Proxmox host: the one the request names, or the first.
   app.use("/api/*", async (c, next) => {
-    const host = deps.hosts.pick(c.req.header(HOST_HEADER));
+    const named = c.req.header(HOST_HEADER);
+    // One answer for every host outside a token's limit, whether it exists or not. (An approved
+    // request carries the host it was made with.)
+    const agent = c.get("agent") as AgentPrincipal | undefined;
+    if (named && agent?.token.hosts && !agent.internal && !agent.token.hosts.includes(named))
+      return fail(c, 403, `${hostRefusal(named)}; name an allowed one in X-PocketPVE-Host`);
+    const host = deps.hosts.pick(named);
     if (!host) return fail(c, 400, "Unknown Proxmox host (X-PocketPVE-Host)");
     c.set("host", host);
     await next();

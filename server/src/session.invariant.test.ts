@@ -1,6 +1,7 @@
 // Invariants of session cookies and the login limiter (docs/invariants.md).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { Sessions } from "./auth/sessions.ts";
 import { LOCK_MINUTES, LoginLimiter, SESSION_TTL_S, claimsOf, limiterKey, signClaims, verifySession, type AuthMethod, type SessionClaims } from "./session.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
@@ -202,5 +203,33 @@ describe("LoginLimiter", () => {
     for (let i = 0; i < 3; i++) known.fail("10.9.9.9", 1000);
     expect(known.retryAfter("10.9.9.9", 1001)).toBeGreaterThan(0);
     expect(known.retryAfter("10.0.0.1", 1001)).toBe(0);
+  });
+});
+
+describe("ending sessions", () => {
+  it("never lets a cookie issued before \"sign out other devices\" back in, and lets every later one", () => {
+    const step = fc.record({ op: fc.constantFrom("signin" as const, "out" as const, "others" as const), pick: fc.nat(20), wait: fc.integer({ min: 0, max: 100 }) });
+    fc.assert(
+      fc.property(fc.array(step, { maxLength: 30 }), (steps) => {
+        const sessions = Sessions.memory(SECRET);
+        let now = NOW;
+        const made: { sid: string; token: string; dead: boolean }[] = [];
+        for (const { op, pick, wait } of steps) {
+          now += wait;
+          const one = made[pick % Math.max(1, made.length)];
+          if (op === "signin") {
+            const sid = `s${made.length}`;
+            made.push({ sid, token: sessions.sign({ method: "password", sid }, now), dead: false });
+          } else if (op === "out" && one) {
+            void sessions.revoke(one.sid, now);
+            one.dead = true;
+          } else if (op === "others") {
+            void sessions.endOthers("none", now);
+            for (const c of made) c.dead = true;
+          }
+          for (const c of made) expect(sessions.verify(c.token, now) === null).toBe(c.dead);
+        }
+      }),
+    );
   });
 });

@@ -5,6 +5,7 @@ import type { Config } from "./config.ts";
 import type { Host, Hosts } from "./hosts.ts";
 import { PveError } from "./pve.ts";
 import type { AlertsDep } from "./routes/alerts.ts";
+import type { Sessions } from "./auth/sessions.ts";
 import type { AuthStore } from "./auth/store.ts";
 import type { Session } from "./session.ts";
 import type { AuditNote } from "./activity/middleware.ts";
@@ -41,6 +42,8 @@ export interface Deps {
   restoreTests?: RestoreTests;
   /** The app lock state, shared with the consoles; tests without it get a fresh one. */
   lock?: AppLock;
+  /** Signed-out sessions (`DATA_DIR/sessions.json`), shared with the consoles; tests without it get an empty one. */
+  sessions?: Sessions;
   /** Agent API tokens (`DATA_DIR/agents.json`); tests without it get an empty in-memory store. */
   agentStore?: AgentStore;
   /** Sampled temperature history (`DATA_DIR/temps.json`); absent in tests that do not need it. */

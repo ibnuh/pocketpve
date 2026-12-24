@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, pathVolid, toForm, volumeOwners } from "./pvepath.ts";
+import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, pathVolid, toForm, volumeOwners, backupJobRefusal } from "./pvepath.ts";
 
 describe("parsePvePath", () => {
   it("allows hand-copied file names in storage content volume segments only", () => {
@@ -164,6 +164,14 @@ describe("guardDecision", () => {
     expect(check("POST", "cluster/bulk-action/guest/shutdown", { vms: "103" })).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/stopall", { vms: "100,101" })).toBeNull();
     expect(check("POST", "cluster/bulk-action/guest/start", {})).toBeNull();
+    // A list that names no guest, on every bulk path.
+    const paths = [
+      ...["stopall", "suspendall", "migrateall"].map((a) => `nodes/proxmox/${a}`),
+      ...["shutdown", "suspend", "migrate"].map((a) => `cluster/bulk-action/guest/${a}`),
+    ];
+    for (const path of paths) for (const vms of [",", " ", ";,; ", [], [""]]) expect(check("POST", path, { vms })).toMatch(/protected/);
+    // Anything but plain digits is not an id.
+    for (const vms of ["100,0x67", "1e2", "+100", "100.0", "100\u0000103"]) expect(check("POST", "nodes/proxmox/stopall", { vms })).toMatch(/protected/);
   });
 
   it("refuses the batch endpoint always: it could smuggle any call past the guard", () => {
@@ -302,6 +310,15 @@ describe("guardDecision", () => {
     expect(check("PUT", "nodes/proxmox/qemu/104/config", { scsi1: "local-lvm:vm-104-disk-1", description: "copy of vm-103-disk-0" })).toBeNull();
     expect(check("POST", "nodes/proxmox/storage/local/content", { vmid: 103, filename: "vm-103-disk-9" })).toMatch(/protected/);
     expect(check("POST", "pools", { poolid: "p", newid: 103 })).toMatch(/protected/);
+  });
+
+  it("refuses putting a protected guest into a pool, or taking it out", () => {
+    expect(check("PUT", "pools", { poolid: "p", vms: "104,103" })).toMatch(/protected/);
+    expect(check("PUT", "pools/p", { vms: "103", delete: "1" })).toMatch(/protected/);
+    expect(check("PUT", "pools/p", { vms: [103], "allow-move": "1" })).toMatch(/protected/);
+    expect(check("POST", "pools", { poolid: "p", vms: "junk" })).toMatch(/protected/);
+    expect(check("PUT", "pools", { poolid: "p", vms: "104,105" })).toBeNull();
+    expect(check("PUT", "pools", { poolid: "p", storage: "local", comment: "x" })).toBeNull();
   });
 
   it("lets resource edits, grows and reverts through on unprotected guests only", () => {
@@ -554,5 +571,52 @@ describe("guest editing requests", () => {
     const other = path.replace("103", "104");
     expect(check(method, other, body)).toBeNull();
     expect(check(method, other, body, { readOnly: true })).toMatch(/read-only/);
+  });
+});
+
+describe("backupJobRefusal", () => {
+  const judge = async (job: unknown, changes: Record<string, string>, path = "cluster/backup/job1") => {
+    const read: string[] = [];
+    const pve = {
+      request: async (_m: string, p: string) => {
+        read.push(p);
+        if (job instanceof Error) throw job;
+        return { status: 200, data: job };
+      },
+    };
+    return { refusal: await backupJobRefusal(pve, [103], "PUT", path.split("/"), changes), read };
+  };
+
+  it("refuses an edit that keeps a stored job stopping or pruning a protected guest", async () => {
+    for (const job of [
+      { vmid: "100,103", mode: "stop", remove: 0 },
+      { vmid: "103", mode: "snapshot" },
+      { all: 1, mode: "snapshot", remove: 1 },
+      { pool: "prod", mode: "suspend", remove: 0 },
+      {},
+    ])
+      expect((await judge(job, { enabled: "1" })).refusal, JSON.stringify(job)).toMatch(/PROTECTED_VMIDS/);
+  });
+
+  it("fails closed when the job cannot be read", async () => {
+    expect((await judge(new Error("down"), { schedule: "daily" })).refusal).toMatch(/could not read/);
+    expect((await judge(null, { schedule: "daily" })).refusal).toMatch(/could not read/);
+  });
+
+  it("keeps harmless edits working", async () => {
+    for (const job of [
+      { vmid: "100", mode: "stop" },
+      { all: 1, exclude: "103", mode: "stop" },
+      { vmid: "103", mode: "snapshot", remove: 0, "prune-backups": { "keep-last": "3" } },
+    ])
+      expect((await judge(job, { schedule: "daily" })).refusal, JSON.stringify(job)).toBeNull();
+    // Turning a job off, or one that stays off, runs nothing.
+    expect((await judge({ vmid: "103", mode: "stop" }, { enabled: "0" })).refusal).toBeNull();
+    expect((await judge({ vmid: "103", mode: "stop", enabled: 0 }, { comment: "x" })).refusal).toBeNull();
+  });
+
+  it("does not read the job when the edit is judged by what it sends", async () => {
+    expect((await judge({}, { vmid: "100" })).read).toEqual([]);
+    expect((await judge({}, { mode: "snapshot", remove: "0" })).read).toEqual([]);
   });
 });

@@ -1,10 +1,12 @@
 // The management-interface guard: PocketPVE must never cut a host off its own network.
 //
 // The interface that carries the node's IP (the one cluster/status reports, or the IP in
-// PVE_URL), and every device below it (bridge ports, bond members, a VLAN's parent), is
+// PVE_URL), and every device below it (bridge ports, bond members, a VLAN's parent; with Open
+// vSwitch also an internal port's bridge), is
 // "locked": it cannot be deleted, given to another bridge or bond, or changed in any way
 // except its comment. Writes go to /etc/network/interfaces.new only, but one tap on Apply
 // makes them live, and two of the hosts are a trip to another city away.
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { Pve } from "./pve.ts";
 
@@ -57,9 +59,9 @@ function ifaceIps(i: NetIfaceConfig): string[] {
     .filter((x): x is string => !!x);
 }
 
-/** Devices an interface sits on: bridge ports, bond members, a VLAN's parent. */
+/** Devices an interface sits on: bridge ports, bond members, a VLAN's parent, an Open vSwitch port's bridge. */
 function lowerDevices(i: NetIfaceConfig): string[] {
-  const out = [...list(i.bridge_ports), ...list(i.slaves), ...list(i.ovs_ports)];
+  const out = [...list(i.bridge_ports), ...list(i.slaves), ...list(i.ovs_ports), ...list(i.ovs_bonds), ...list(i.ovs_bridge)];
   if (typeof i["vlan-raw-device"] === "string") out.push(i["vlan-raw-device"]);
   // "eno1.20" is VLAN 20 on eno1.
   const dot = /^(.+)\.\d+$/.exec(i.iface);
@@ -78,6 +80,8 @@ export function computeLocks(ifaces: NetIfaceConfig[], ips: string[]): NetLocks 
     locked.add(name);
     const i = byName.get(name);
     if (i) for (const d of lowerDevices(i)) visit(d);
+    // An Open vSwitch port or bond names its bridge, whether or not the bridge lists it back.
+    for (const port of ifaces) if (list(port.ovs_bridge).includes(name)) visit(port.iface);
   };
   mgmt.forEach(visit);
   return { ips: [...wanted], mgmt, locked };
@@ -87,10 +91,10 @@ const truthy = (v: unknown) => v !== undefined && v !== null && v !== "" && !/^(
 
 /** Parameters that may change on a locked interface. Everything else must keep its value. */
 const FREE_ON_LOCKED = new Set(["comments", "comments6"]);
-const LIST_KEYS = new Set(["bridge_ports", "slaves", "ovs_ports", "bridge_vids"]);
+const LIST_KEYS = new Set(["bridge_ports", "slaves", "ovs_ports", "ovs_bonds", "bridge_vids"]);
 const BOOL_KEYS = new Set(["autostart", "bridge_vlan_aware"]);
 /** Parameters that would hand a device to the new or changed interface. */
-const PORT_KEYS = ["bridge_ports", "slaves", "ovs_ports", "ovs_bridge", "vlan-raw-device"];
+const PORT_KEYS = ["bridge_ports", "slaves", "ovs_ports", "ovs_bonds", "ovs_bridge", "vlan-raw-device"];
 
 function sameValue(key: string, sent: string, current: unknown): boolean {
   if (LIST_KEYS.has(key)) {
@@ -182,6 +186,11 @@ export function isNetIfaceWrite(method: string, segments: string[]): boolean {
 }
 
 const TTL_MS = 5 * 60_000;
+/** A host name in PVE_URL: how long its lookup may take, and how long the answer is used. */
+const RESOLVE_WAIT_MS = 2000;
+const RESOLVE_TTL_MS = 60_000;
+export type ResolveName = (name: string) => Promise<string[]>;
+const resolveWithDns: ResolveName = async (name) => (await lookup(name, { all: true })).map((a) => a.address);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export interface NetGuard {
@@ -191,9 +200,29 @@ export interface NetGuard {
   check(method: string, segments: string[], params: Record<string, string>): Promise<string | null>;
 }
 
-/** One per host. `pveUrl` adds its IP (when it is an IP) as a management address of the API's own node. */
-export function createNetGuard(pve: Pve, pveUrl: URL, now: () => number = Date.now): NetGuard {
+/** One per host. `pveUrl` adds its IP, or what its name resolves to, as management addresses of the API's own node. */
+export function createNetGuard(pve: Pve, pveUrl: URL, now: () => number = Date.now, resolveName: ResolveName = resolveWithDns): NetGuard {
   const cache = new Map<string, { at: number; locks: NetLocks }>();
+  let named: { at: number; ips: string[] } | undefined;
+
+  /** The addresses behind PVE_URL; after a failed lookup, the ones known from before (maybe none). */
+  async function urlAddresses(): Promise<string[]> {
+    const host = pveUrl.hostname.replace(/^\[|\]$/g, "");
+    const literal = canonicalIp(host);
+    if (literal) return [literal];
+    if (named && now() - named.at < RESOLVE_TTL_MS) return named.ips;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("lookup timed out")), RESOLVE_WAIT_MS)));
+      const found = await Promise.race([resolveName(host), late]);
+      named = { at: now(), ips: found.map(canonicalIp).filter((x): x is string => !!x) };
+    } catch {
+      // Keep what is known.
+    } finally {
+      clearTimeout(timer);
+    }
+    return named?.ips ?? [];
+  }
 
   async function resolve(node: string): Promise<NetLocks> {
     const status = await pve.request("GET", "cluster/status");
@@ -201,8 +230,7 @@ export function createNetGuard(pve: Pve, pveUrl: URL, now: () => number = Date.n
     const ips: string[] = [];
     const statusIp = canonicalIp(entry?.ip);
     if (statusIp) ips.push(statusIp);
-    const urlIp = canonicalIp(pveUrl.hostname.replace(/^\[|\]$/g, ""));
-    if (urlIp && (entry ? Number(entry.local) === 1 : (await pve.localNode()) === node)) ips.push(urlIp);
+    if (entry ? Number(entry.local) === 1 : (await pve.localNode()) === node) ips.push(...(await urlAddresses()));
     if (!ips.length) throw new Error(`no IP is known for node ${node}`);
     const net = await pve.request("GET", `nodes/${encodeURIComponent(node)}/network`);
     const ifaces = (Array.isArray(net.data) ? net.data.filter(isRecord) : []).filter((i): i is NetIfaceConfig => typeof i.iface === "string");

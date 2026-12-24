@@ -14,9 +14,9 @@ import { signSession } from "../session.ts";
 import { AppLock } from "../auth/applock.ts";
 import type { ActivityInput } from "../activity/types.ts";
 import type { ActivityLog } from "../activity/log.ts";
-import { AgentStore, parseSettings, type TokenSettings } from "./tokens.ts";
+import { AgentStore, emptyAgentsData, normalizeAgentsData, parseSettings, type TokenSettings } from "./tokens.ts";
 import { Approvals } from "./approvals.ts";
-import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
+import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal, taskGuest } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
 
 const env = {
@@ -48,7 +48,7 @@ const settings = (over: Partial<TokenSettings> = {}): TokenSettings => ({
   ...over,
 });
 
-function setup(extra: Record<string, string> = {}) {
+function setup(extra: Record<string, string> = {}, alertList?: object, agentStore = AgentStore.memory()) {
   const config = loadConfig({ ...env, ...extra });
   const calls: string[] = [];
   const pve: Pve = {
@@ -68,7 +68,7 @@ function setup(extra: Record<string, string> = {}) {
   const events: ActivityInput[] = [];
   const pushes: { title: string; body: string; url: string }[] = [];
   const alerts = {
-    list: () => ({ open: [{ id: "default/guestStopped:qemu/113", host: "default", title: "nas stopped", url: "/guests/qemu/113?host=default" }], acknowledged: [], snoozed: [], recent: [], hosts: [{ id: "default" }] }),
+    list: () => alertList ?? ({ open: [{ id: "default/guestStopped:qemu/113", host: "default", title: "nas stopped", url: "/guests/qemu/113?host=default" }], acknowledged: [], snoozed: [], recent: [], hosts: [{ id: "default" }] }),
     act: async (id: string) => ({ alert: { id, title: "nas stopped" } }),
     notify: (n: { title: string; body: string; url: string }) => pushes.push(n),
     settings: () => ({}),
@@ -76,7 +76,6 @@ function setup(extra: Record<string, string> = {}) {
     devices: () => 0,
     handledGuests: () => new Set<string>(),
   } as unknown as AlertsDep;
-  const agentStore = AgentStore.memory();
   // The owner's session verified a factor just now (sign-in); `stale` is one that did not.
   const lock = new AppLock();
   lock.verify("owner-sid");
@@ -334,6 +333,39 @@ describe("Bearer authentication", () => {
     expect((await call("GET", "/api/pve/version")).status).toBe(401);
   });
 
+  it("refuses a token once the OIDC user who made it is off the access rules", async () => {
+    const oidc = (allowed: string) => ({
+      OIDC_ISSUER: "https://id.example.com",
+      OIDC_CLIENT_ID: "pp",
+      OIDC_ALLOWED_SUBJECTS: allowed,
+      OIDC_REDIRECT_URI: "https://pocket.example.com/api/auth/oidc/callback",
+    });
+    const t = setup(oidc("sub-a,sub-b"));
+    const cookie = `pp_session=${signSession(t.config.sessionKey, undefined, "oidc", "owner-sid", { sub: "sub-a", owner: { sub: "sub-a", groups: [] } })}`;
+    const made = await t.raw("POST", "/api/agents", { cookie, "x-requested-with": "pocketpve" }, { ...settings(), name: "theirs" });
+    expect(made.status).toBe(201);
+    const { token, secret } = (await made.json()) as { token: Record<string, unknown>; secret: string };
+    expect(token).toMatchObject({ status: "active" });
+    expect(token).not.toHaveProperty("owner");
+    expect((await t.as(secret)("GET", "/api/pve/version")).status).toBe(200);
+    expect(t.agentStore.list()[0]!.owner).toEqual({ sub: "sub-a", groups: [] });
+
+    // The same file after a restart with that user taken off the list.
+    const later = setup(oidc("sub-b"), undefined, t.agentStore);
+    expect((await later.as(secret)("GET", "/api/pve/version")).status).toBe(401);
+    expect(later.agentStore.live(String(token.id))).toBeNull();
+    const list = (await (await later.owner("GET", "/api/agents")).json()) as { tokens: { status: string }[] };
+    expect(list.tokens[0]!.status).toBe("blocked");
+    // Without OIDC there are no rules to fail.
+    expect((await setup({}, undefined, t.agentStore).as(secret)("GET", "/api/pve/version")).status).toBe(200);
+  });
+
+  it("does not load a token with a damaged owner as one without", () => {
+    const data = emptyAgentsData();
+    const raw = { ...data, tokens: [{ id: "a", name: "a", hash: "h", scope: "read", createdAt: 1, owner: { sub: "" } }] };
+    expect(() => normalizeAgentsData(raw, "agents.json")).toThrow(/damaged "owner"/);
+  });
+
   it("rate limits per token", async () => {
     const t = setup();
     const { call } = await t.token({ ratePerMin: 2 });
@@ -395,6 +427,24 @@ describe("alertGuest", () => {
     for (const id of ["home/guest:qemu/113@mb1x", "home/backupage:lxc/113@mb1x", "my-host/task:vzdump:113@mb1x", "home/task:qmstart:113@0"]) expect(alertGuest(id), id).toBe(113);
     for (const id of ["home/storage:pve/local@mb1x", "home/task:UPID:pve:0001:0002:0003:vzdump::root@pam!x:@mb1x", "home/backupdisk:S3R14L@mb1x", "home/task:srvreload:networking@mb1x", undefined])
       expect(alertGuest(id), String(id)).toBeNull();
+  });
+
+  it("knows it with the suffix of a taken id, a task id that names a storage too, and a UPID", () => {
+    for (const id of [
+      "home/task:vzdump:113@mb1x.1",
+      "home/guest:qemu/113@mb1x.12",
+      "home/task:imgdel:113@local-lvm@mb1x",
+      "home/task:prunebackups:113@pbs@mb1x.2",
+      "home/task:UPID:pve:0001:0002:0003:qmstart:113:root@pam!x:@mb1x.1",
+    ])
+      expect(alertGuest(id), id).toBe(113);
+  });
+});
+
+describe("taskGuest", () => {
+  it("reads the guest of a task id, and nothing from what is about the node", () => {
+    for (const id of ["102", "102@local-lvm", "vm/102@x", "ct:102", "102-1"]) expect(taskGuest(id), id).toBe(102);
+    for (const id of ["", "mgr.x", "local-lvm", "sda", "/dev/sda", "networking", "99", "1x", undefined]) expect(taskGuest(id), String(id)).toBeNull();
   });
 });
 
@@ -483,13 +533,183 @@ describe("scopes and guards", () => {
     expect(res.status).toBe(202);
     const text = await (await t.owner("GET", "/api/approvals")).text();
     expect(text).not.toContain("hunter2");
-    const [a] = (JSON.parse(text) as { approvals: { params: { name: string; value: string | null; more?: number }[] }[] }).approvals;
+    const [a] = (JSON.parse(text) as { approvals: { params: { name: string; value: string | null }[] }[] }).approvals;
     expect(a!.params).toHaveLength(43);
     expect(a!.params.slice(-3)).toEqual([
       { name: "cipassword", value: null },
       { name: "sshkeys", value: "ssh-ed25519 AAAA bot" },
-      { name: "description", value: "x".repeat(2000), more: 500 },
+      { name: "description", value: "x".repeat(2500) },
     ]);
+  });
+
+  it("does not hold a request too long to be shown in full", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    const config = "/api/pve/nodes/pve/qemu/113/config";
+    const res = await call("PUT", config, { description: "x".repeat(20_000), tags: "y".repeat(12_001) });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { message: string }).message).toMatch(/Too long to be approved/);
+    expect((await call("PUT", `${config}?tags=${"y".repeat(12_001)}`, { description: "x".repeat(20_000) })).status).toBe(413);
+    expect(t.pushes).toEqual([]);
+    expect(t.writes()).toEqual([]);
+    expect((await call("PUT", config, { description: "x".repeat(31_900) })).status).toBe(202);
+  });
+
+  it("refuses a guest-limited token a read that names another guest in its query", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "read", guests: { vmids: [112], tags: [] } });
+    const nextid = "/api/pve/cluster/nextid";
+    expect((await call("GET", nextid)).status).toBe(200);
+    expect((await call("GET", `${nextid}?vmid=112`)).status).toBe(200);
+    for (const q of ["vmid=113", "vmid=999", "v%6did=113", "vmid=112&vmid=113"]) expect((await call("GET", `${nextid}?${q}`)).status, q).toBeGreaterThanOrEqual(400);
+    expect(t.calls.filter((c) => c.includes("nextid"))).toEqual(["GET cluster/nextid", "GET cluster/nextid?vmid=112"]);
+    const free = await t.token({ name: "free", scope: "read" });
+    expect((await free.call("GET", `${nextid}?vmid=113`)).status).toBe(200);
+  });
+
+  it("refuses a guest-limited token waking a host", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin", guests: { vmids: [112], tags: [] } });
+    const res = await call("POST", "/api/hosts/default/wake", {});
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { message: string }).message).toMatch(/spans every guest/);
+    expect(t.pushes).toEqual([]);
+  });
+
+  it("sums up alerts for a limited token from what it may see", async () => {
+    const t = setup({}, {
+      open: [
+        { id: "default/guest:qemu/113@1", host: "default", severity: "critical" },
+        { id: "other/nodeDown:pve@1", host: "other", severity: "critical" },
+      ],
+      acknowledged: [],
+      snoozed: [],
+      recent: [],
+      checkedAt: 100,
+      pveReachable: false,
+      hosts: [
+        { id: "default", reachable: true, checkedAt: 500, open: 1, critical: 1 },
+        { id: "other", reachable: false, checkedAt: 100, open: 1, critical: 1 },
+      ],
+    });
+    const byHost = await t.token({ hosts: ["default"] });
+    expect(await (await byHost.call("GET", "/api/alerts")).json()).toMatchObject({ pveReachable: true, checkedAt: 500, hosts: [{ id: "default", open: 1, critical: 1 }] });
+    const byGuest = await t.token({ name: "g", hosts: ["default"], guests: { vmids: [112], tags: [] } });
+    expect(await (await byGuest.call("GET", "/api/alerts")).json()).toMatchObject({ open: [], hosts: [{ id: "default", open: 0, critical: 0 }] });
+  });
+
+  it("hides another guest's task from a guest-limited token, however its id is written", async () => {
+    const t = setup({}, {
+      open: [
+        { id: "default/task:vzdump:113@1.1", host: "default", url: "/tasks/x" },
+        { id: "default/task:imgdel:113@local@1", host: "default", url: "/tasks/x" },
+        { id: "default/task:UPID:pve:1:2:3:vzdump::root@pam:@1", host: "default", url: "/tasks/x" },
+        { id: "default/task:vzdump:112@1.1", host: "default", url: "/tasks/x" },
+        { id: "default/storage:pve/local@1", host: "default" },
+      ],
+      acknowledged: [],
+      snoozed: [],
+      recent: [],
+    });
+    const { call } = await t.token({ scope: "read", guests: { vmids: [112], tags: [] } });
+    const open = ((await (await call("GET", "/api/alerts")).json()) as { open: { id: string }[] }).open;
+    expect(open.map((a) => a.id)).toEqual(["default/task:vzdump:112@1.1", "default/storage:pve/local@1"]);
+    const task = (id: string) => `/api/pve/nodes/pve/tasks/${encodeURIComponent(`UPID:pve:1:2:3:imgdel:${id}:root@pam:`)}/log`;
+    expect((await call("GET", task("113@local"))).status).toBe(403);
+    expect((await call("GET", task("112@local"))).status).toBe(200);
+    expect(filterListing(["cluster", "tasks"], [{ id: "113@local" }, { id: "113-0" }, { id: "112@local" }, { id: "networking" }], (v) => v === 112)).toEqual([
+      { id: "112@local" },
+      { id: "networking" },
+    ]);
+  });
+
+  /** A write whose body arrives only after `meanwhile` has run. */
+  async function slowly(t: ReturnType<typeof setup>, secret: string, path: string, body: unknown, meanwhile: () => Promise<unknown>) {
+    const text = JSON.stringify(body);
+    let send!: () => void;
+    const gate = new Promise<void>((r) => (send = r));
+    let started!: () => void;
+    const reading = new Promise<void>((r) => (started = r));
+    const slow = t.app.request(
+      path,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "content-length": String(text.length), authorization: `Bearer ${secret}` },
+        body: new ReadableStream(
+          {
+            async pull(c) {
+              started();
+              await gate;
+              c.enqueue(new TextEncoder().encode(text));
+              c.close();
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        duplex: "half",
+      } as RequestInit,
+      { incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+    );
+    await reading;
+    await meanwhile();
+    send();
+    return await slow;
+  }
+
+  it("sends and holds no write for a token revoked, expired or narrowed while the body was read", async () => {
+    const writes = [
+      ["/api/pve/nodes/pve/lxc/112/status/start", {}],
+      ["/api/pve/nodes/pve/lxc/112/status/stop", {}], // would be held for approval
+      ["/api/alerts/ack", { id: "default/guestStopped:qemu/113" }],
+      ["/api/hosts/default/wake", {}],
+    ] as const;
+    for (const [path, body] of writes) {
+      const changes: [number, (t: ReturnType<typeof setup>, token: { id: string; expiresAt: number | null }) => Promise<unknown>][] = [
+        [401, (t, token) => t.agentStore.revoke(token.id)],
+        [401, async (_t, token) => (token.expiresAt = Date.now() - 1)],
+        [403, async (t, token) => t.agentStore.update(token.id, settings({ scope: "read" }))],
+        [403, async (t, token) => t.agentStore.update(token.id, settings({ scope: "admin", hosts: ["elsewhere"] }))],
+      ];
+      for (const [status, change] of changes) {
+        const t = setup();
+        const { token, secret } = await t.token({ scope: "admin" });
+        const res = await slowly(t, secret, path, body, () => change(t, token));
+        expect(res.status, `${path} ${status}`).toBe(status);
+        expect(t.writes(), path).toEqual([]);
+        expect(t.pushes, path).toEqual([]);
+      }
+    }
+  });
+
+  it("judges a slowly sent token change against the settings at the time of the write", async () => {
+    const t = setup();
+    const { token } = await t.token({ scope: "admin" });
+    const text = JSON.stringify({ name: "renamed" });
+    let send!: () => void;
+    const gate = new Promise<void>((r) => (send = r));
+    let started!: () => void;
+    const reading = new Promise<void>((r) => (started = r));
+    const slow = t.app.request(`/api/agents/${token.id}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", "content-length": String(text.length), cookie: `pp_session=${signSession(t.config.sessionKey, undefined, "password", "stale-sid")}`, "x-requested-with": "pocketpve" },
+      body: new ReadableStream(
+        {
+          async pull(c) {
+            started();
+            await gate;
+            c.enqueue(new TextEncoder().encode(text));
+            c.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      duplex: "half",
+    } as RequestInit);
+    await reading;
+    expect((await t.owner("PUT", `/api/agents/${token.id}`, { scope: "read" })).status).toBe(200);
+    send();
+    expect((await slow).status).toBe(200);
+    expect(token).toMatchObject({ name: "renamed", scope: "read" });
   });
 
   it("a guest-limited token reaches no other guest's disk through an odd parameter", async () => {
@@ -636,6 +856,34 @@ describe("approvals", () => {
     // The run is logged as the agent's, naming the approval.
     await new Promise((r) => setTimeout(r, 10));
     expect(t.events.some((e) => e.action === "guest.reboot" && e.agent === "hermes" && e.ok && e.fields?.approval === id)).toBe(true);
+  });
+
+  it("keeps the long values of a request only until it is decided", () => {
+    const ap = new Approvals();
+    const value = "x".repeat(20_000);
+    const a = ap.create({
+      tokenId: "t", tokenName: "hermes", hostId: "h", hostName: "pve", action: "guest.config", summary: "s", paramKeys: ["description"],
+      params: [{ name: "description", value }], method: "PUT", path: "p", request: { method: "PUT", target: "/p", body: value, hostId: "h" }, timeoutMin: 5,
+    });
+    if ("error" in a) throw new Error(a.error);
+    expect(ap.claim(a.id)!.params[0]!.value).toBe(value);
+    expect(ap.consume(a.id, { method: "PUT", target: "/p", body: value, hostId: "h" })).toBe(true);
+    ap.finish(a.id, { status: 200 });
+    expect(JSON.stringify(ap.get(a.id)).length).toBeLessThan(2000);
+  });
+
+  it("logs what a token does although the request also carries a locked session", async () => {
+    const t = setup();
+    const { secret } = await t.token({ approval: { ...DEFAULT_APPROVAL, start: false } });
+    const cookie = `pp_session=${signSession(t.config.sessionKey, undefined, "password", "dev2", { lock: 5 })}`;
+    const res = await t.app.request("/api/pve/nodes/pve/lxc/112/status/start", {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, cookie, "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(t.events.filter((e) => e.action === "guest.start" && e.agent)).toHaveLength(1);
   });
 
   it("a replay of an approved request is refused", async () => {
@@ -948,5 +1196,83 @@ describe("MCP", () => {
     const t = setup();
     expect((await t.owner("POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(401);
     expect((await t.raw("POST", "/api/mcp", { authorization: "Bearer nope" }, {})).status).toBe(401);
+  });
+});
+
+describe("back up now with more than a plain backup", () => {
+  const plain = { vmid: "112", mode: "snapshot", remove: "0" };
+  const none = Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"];
+  const vzdump = "nodes/pve/vzdump".split("/");
+
+  it("counts only harmless parameters as a plain backup", () => {
+    expect(agentAction("backup.create", { ...plain, compress: "zstd", stop: "0", all: "0", "prune-backups": "" })).toBe("backup.create");
+    for (const extra of ["stop", "all", "pool", "exclude", "exclude-path", "dumpdir", "tmpdir", "script", "stdout", "mailto", "maxfiles", "job-id", "new-option"])
+      expect(agentAction("backup.create", { ...plain, [extra]: "1" }), extra).toBe("backup.risky");
+  });
+
+  it("treats stop, dumpdir and tmpdir as reaching the whole node", () => {
+    for (const extra of ["stop", "dumpdir", "tmpdir"]) expect(guestTargets("POST", vzdump, { ...plain, [extra]: "1" }), extra).toEqual({ kind: "unknown" });
+    expect(guestTargets("POST", vzdump, { ...plain, stop: "0" })).toEqual({ kind: "guests", vmids: [112] });
+  });
+
+  it("makes stop wait like stopping a task, and a protected backup wait whatever the policy", () => {
+    expect(needsApproval({ ...none, config: true }, "backup.risky", { stop: "1" })).toBe(true);
+    expect(needsApproval(none, "backup.create", { protected: "1" })).toBe(true);
+    expect(needsApproval(none, "backup.create", { protected: "0" })).toBe(false);
+  });
+
+  it("holds or refuses them at the API", async () => {
+    const t = setup();
+    const operate = await t.token({ name: "op" });
+    expect((await operate.call("POST", "/api/pve/nodes/pve/vzdump", { ...plain, stop: 1 })).status).toBe(403);
+    expect((await operate.call("POST", "/api/pve/nodes/pve/vzdump", { ...plain, protected: 1 })).status).toBe(202);
+    const admin = await t.token({ name: "admin", scope: "admin" });
+    expect((await admin.call("POST", "/api/pve/nodes/pve/vzdump", { ...plain, stop: 1 })).status).toBe(202);
+    const limited = await t.token({ name: "limited", scope: "admin", guests: { vmids: [112], tags: [] } });
+    expect((await limited.call("POST", "/api/pve/nodes/pve/vzdump", { ...plain, stop: 1 })).status).toBe(403);
+    expect(t.writes()).toEqual([]);
+  });
+});
+
+describe("backup job edits and protected guests", () => {
+  it("reads the stored job before an edit that names no guests", async () => {
+    const t = setup();
+    const res = await t.owner("PUT", "/api/pve/cluster/backup/backup-1", { enabled: 1 });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { message: string }).message).toMatch(/backup job/);
+    expect(t.calls).toContain("GET cluster/backup/backup-1");
+    expect(t.writes()).toEqual([]);
+  });
+});
+
+describe("what a limited token can find out, and what the owner is asked", () => {
+  it("answers the same for a host outside the limit and one that does not exist", async () => {
+    const t = setup();
+    const { call } = await t.token({ hosts: ["elsewhere"] });
+    for (const id of ["default", "nosuch"]) {
+      const byHeader = await call("GET", "/api/pve/version", undefined, { "x-pocketpve-host": id });
+      expect(byHeader.status).toBe(403);
+      expect(((await byHeader.json()) as { message: string }).message).toContain(`may not use host "${id}"`);
+      expect((await call("GET", `/api/hosts/${id}/status`)).status).toBe(403);
+    }
+  });
+
+  it("shows a percent-encoded path as it reads, and the whole volume in the headline", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    const encoded = [..."storage"].map((ch) => `%${ch.charCodeAt(0).toString(16)}`).join("");
+    expect((await call("DELETE", `/api/pve/${encoded}/nas`)).status).toBe(202);
+    expect((await call("DELETE", "/api/pve/nodes/pve/storage/local/content/local:backup/vzdump-qemu-101.vma")).status).toBe(202);
+    const { approvals } = (await (await t.owner("GET", "/api/approvals")).json()) as { approvals: { path: string; summary: string }[] };
+    expect(approvals.map((a) => a.path).sort()).toEqual(["/api/pve/nodes/pve/storage/local/content/local:backup/vzdump-qemu-101.vma", "/api/pve/storage/nas"]);
+    expect(approvals.some((a) => a.summary.includes("local:backup/vzdump-qemu-101.vma"))).toBe(true);
+    expect(approvals.some((a) => a.summary.includes("%"))).toBe(false);
+  });
+
+  it("does not hold a request with more parameters than the owner can read", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    const many = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, "1"]));
+    expect((await call("POST", "/api/pve/nodes/pve/qemu/101/status/stop", many)).status).toBe(413);
   });
 });

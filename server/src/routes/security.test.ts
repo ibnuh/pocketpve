@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { describe, expect, it, vi } from "vitest";
+import { GRACE_S } from "../auth/sessions.ts";
 import { createApp } from "../app.ts";
 import { AuthStore } from "../auth/store.ts";
 import { totpCode } from "../auth/totp.ts";
@@ -6,7 +9,7 @@ import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { readCookie, signSession, verifySession } from "../session.ts";
-import { PASSKEY_OPTIONS_PER_MINUTE } from "../auth/kit.ts";
+import { PASSKEY_OPTIONS_PER_MINUTE, TOTP_FAILURES_MAX } from "../auth/kit.ts";
 
 const env = {
   PVE_URL: "https://pve.test:8006",
@@ -153,12 +156,12 @@ describe("security settings", () => {
   it("turns TOTP off with the password, and new recovery codes replace the old", async () => {
     const t = setup();
     const { recoveryCodes } = await enrol(t);
-    const fresh = await t.send("/api/security/totp/recovery-codes", { password: "correct horse" });
+    const fresh = await t.send("/api/security/totp/recovery-codes", { password: "correct horse", code: recoveryCodes[8] });
     const { recoveryCodes: next } = (await fresh.json()) as { recoveryCodes: string[] };
     expect(next).not.toContain(recoveryCodes[0]);
     expect((await t.login({ password: "correct horse", code: recoveryCodes[0] })).status).toBe(401);
     expect((await t.send("/api/security/totp/disable", { password: "nope" })).status).toBe(403);
-    expect((await t.send("/api/security/totp/disable", { password: "correct horse" })).status).toBe(200);
+    expect((await t.send("/api/security/totp/disable", { password: "correct horse", code: next[1] })).status).toBe(200);
     const plain = await t.login({ password: "correct horse" });
     expect([plain.status, t.sessionOf(plain)?.method]).toEqual([200, "password"]);
   });
@@ -246,6 +249,62 @@ describe("security settings", () => {
     expect(store.data.passkeys).toHaveLength(1);
   });
 
+  const origin = "https://pocket.example.dev";
+  const passkey = (id: string) => ({ id, publicKey: "AA", counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: id, createdAt: 1, lastUsedAt: null, backedUp: false });
+  const cookieOf = (res: Response) => `pp_session=${readCookie(res.headers.get("set-cookie")!.split(";")[0], "pp_session")}`;
+  const changes = [
+    ["/api/security/passkeys/options", {}],
+    ["/api/security/passkeys/a/delete", {}],
+    ["/api/security/totp/recovery-codes", {}],
+    ["/api/security/totp/disable", {}],
+  ] as const;
+
+  it("with TOTP on, the password alone does not change the factors", async () => {
+    const t = setup();
+    const before = cookieOf(await t.login({ password: "correct horse" }));
+    const { recoveryCodes } = await enrol(t);
+    t.store.data.passkeys.push(passkey("a"));
+    const data = structuredClone(t.store.data);
+    // Neither the session nobody verified, nor one that gave the password before TOTP was on.
+    for (const cookie of [undefined, before]) {
+      for (const [path] of changes) {
+        const res = await t.send(path, { password: "correct horse" }, { origin, ...(cookie ? { cookie } : {}) });
+        expect([path, res.status, await res.json()]).toEqual([path, 403, { message: "Verify it is you first", need: "verify" }]);
+      }
+    }
+    expect(t.store.data).toEqual(data);
+
+    // A code in the request will do, and a wrong one is counted.
+    const wrong = await t.send("/api/security/totp/disable", { password: "correct horse", code: "aaaa-aaaa-aaaa" });
+    expect([wrong.status, await wrong.json()]).toEqual([403, { message: "Wrong code" }]);
+    expect((await t.send("/api/security/passkeys/a/delete", { password: "correct horse", code: recoveryCodes[0] })).status).toBe(200);
+
+    // The phone is lost: a recovery code signs in, and that session turns TOTP off.
+    const lost = cookieOf(await t.login({ password: "correct horse", code: recoveryCodes[1] }));
+    expect((await t.send("/api/security/totp/disable", {}, { cookie: lost })).status).toBe(403);
+    expect((await t.send("/api/security/totp/disable", { password: "correct horse" }, { cookie: lost })).status).toBe(200);
+    expect(t.store.data.totp).toBeNull();
+  });
+
+  it("limits wrong codes sent with a change like those at sign-in", async () => {
+    const t = setup();
+    await enrol(t);
+    const body = { password: "correct horse", code: "aaaa-aaaa-aaaa" };
+    for (let i = 0; i < 5; i++) expect((await t.send("/api/security/totp/disable", body)).status).toBe(403);
+    expect((await t.send("/api/security/totp/disable", body)).status).toBe(429);
+  });
+
+  it("with AUTH_REQUIRE_2FA and a passkey, the password alone adds and removes nothing", async () => {
+    const t = setup({ AUTH_REQUIRE_2FA: "1" });
+    t.store.data.passkeys.push(passkey("a"));
+    for (const [path] of [...changes, ["/api/security/totp/setup", {}] as const]) {
+      const res = await t.send(path, { password: "correct horse" }, { origin });
+      expect([path, res.status]).toEqual([path, 403]);
+      expect(await res.json()).toMatchObject({ need: "verify" });
+    }
+    expect(t.store.data.passkeys).toHaveLength(1);
+  });
+
   it("keeps a TOTP enrolment per session: a second tab does not replace the first one's secret", async () => {
     const t = setup();
     const a = `pp_session=${signSession(t.config.sessionKey, undefined, "password", "sidA")}`;
@@ -263,6 +322,67 @@ describe("security settings", () => {
   });
 });
 
+describe("ending sessions", () => {
+  const origin = "https://pocket.example.dev";
+  const cookieOf = (res: Response) => `pp_session=${readCookie(res.headers.getSetCookie().filter((l) => l.startsWith("pp_session=")).at(-1)!.split(";")[0], "pp_session")}`;
+  const status = async (t: ReturnType<typeof setup>, cookie: string) => (await t.send("/api/security", undefined, { cookie })).status;
+  const signedIn = async (t: ReturnType<typeof setup>) => cookieOf(await t.login({ password: "correct horse" }));
+
+  it("refuses a copy of the cookie after sign-out, everywhere a session is asked for", async () => {
+    const t = setup();
+    const a = await signedIn(t);
+    const b = await signedIn(t);
+    expect((await t.send("/api/auth/logout", {}, { cookie: a, origin })).status).toBe(200);
+    expect(await status(t, a)).toBe(401);
+    expect(await (await t.send("/api/auth/me", undefined, { cookie: a })).json()).toMatchObject({ authenticated: false });
+    expect((await t.send("/api/lock/settings", { minutes: 5 }, { cookie: a, origin })).status).toBe(401);
+    expect(await status(t, b)).toBe(200);
+  });
+
+  it("is not locked out by a cookie of the same name sent first", async () => {
+    const t = setup();
+    const real = await signedIn(t);
+    const gone = await signedIn(t);
+    await t.send("/api/auth/logout", {}, { cookie: gone, origin });
+    for (const planted of ["pp_session=junk", gone]) {
+      expect(await status(t, `${planted}; ${real}`)).toBe(200);
+    }
+    // Sign-out ends the real one behind it too.
+    await t.send("/api/auth/logout", {}, { cookie: `pp_session=junk; ${real}`, origin });
+    expect(await status(t, real)).toBe(401);
+  });
+
+  it("signs out the other devices, and gives this one a new cookie", async () => {
+    const t = setup();
+    const here = await signedIn(t);
+    const other = await signedIn(t);
+    const out = (body: object, cookie: string) => t.send("/api/security/sign-out-others", body, { cookie, origin });
+    expect((await out({}, here)).status).toBe(403);
+    expect((await out({ password: "wrong" }, here)).status).toBe(403);
+    expect(await status(t, other)).toBe(200);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // The same second as the sign-ins.
+      vi.setSystemTime(Math.floor(Date.now() / 1000) * 1000);
+      const res = await out({ password: "correct horse" }, here);
+      expect(res.status).toBe(200);
+      const fresh = cookieOf(res);
+      expect(await status(t, other)).toBe(401);
+      expect(await status(t, fresh)).toBe(200);
+      // A request already on its way with the old cookie still passes, but gets no cookie.
+      expect(await status(t, here)).toBe(200);
+      expect((await t.send("/api/lock/settings", { minutes: 5 }, { cookie: here, origin })).status).toBe(401);
+      // Signing in again right away works.
+      expect(await status(t, await signedIn(t))).toBe(200);
+      vi.setSystemTime(Date.now() + (GRACE_S + 1) * 1000);
+      expect(await status(t, here)).toBe(401);
+      expect(await status(t, fresh)).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("passkey sign-in options", () => {
   it("are limited per client address, so a flood gets 429 with Retry-After", async () => {
     const t = setup();
@@ -273,5 +393,72 @@ describe("passkey sign-in options", () => {
     expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
     // Asking for options is not a failed sign-in: the password still works.
     expect((await t.login({ password: "correct horse" })).status).toBe(200);
+  });
+});
+
+describe("wrong TOTP codes from many addresses", () => {
+  it("stop all TOTP codes after a while, but not a recovery code", async () => {
+    const t = setup();
+    const { secret, recoveryCodes } = await enrol(t);
+    const from = (n: number, code: string, password = "correct horse") =>
+      t.app.request(
+        "/api/auth/login",
+        { method: "POST", headers: { "x-requested-with": "pocketpve", "content-type": "application/json" }, body: JSON.stringify({ password, code }) },
+        { incoming: { headers: {}, socket: { remoteAddress: `192.0.2.${n}` } } as unknown as IncomingMessage },
+      );
+    const wrong = String((Number(totpCode(secret)) + 500_000) % 1_000_000).padStart(6, "0");
+    // A wrong password costs nothing here: nobody without it can turn the codes off.
+    for (let i = 1; i <= TOTP_FAILURES_MAX * 2; i++) expect((await from(i, wrong, "nope")).status).toBe(401);
+    for (let i = 0; i < TOTP_FAILURES_MAX; i++) expect((await from(100 + i, wrong)).status).toBe(401);
+    const refused = await from(200, wrong);
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await refused.json()) as { message: string }).toMatchObject({ message: expect.stringMatching(/recovery code/) });
+    expect((await from(201, totpCode(secret, Date.now() + 30_000))).status).toBe(429);
+    expect((await from(202, recoveryCodes[0]!)).status).toBe(200);
+  });
+});
+
+describe("passkey sign-in", () => {
+  const origin = "https://pocket.example.dev";
+
+  /** A passkey with a software key, and its answer to a challenge. */
+  function authenticator(store: AuthStore) {
+    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = publicKey.export({ format: "jwk" });
+    const xy = (v: string) => Buffer.from(v, "base64url");
+    // COSE: kty EC2, alg ES256, crv P-256, x, y.
+    const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
+    const id = randomBytes(16).toString("base64url");
+    store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: 1, lastUsedAt: null, backedUp: false });
+    return (challenge: string) => {
+      const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
+      // rpIdHash, flags (present and verified), counter 0.
+      const data = Buffer.concat([createHash("sha256").update("pocket.example.dev").digest(), Buffer.from([0x05, 0, 0, 0, 0])]);
+      const signature = sign("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), privateKey);
+      return {
+        id,
+        rawId: id,
+        type: "public-key",
+        clientExtensionResults: {},
+        response: { clientDataJSON: client.toString("base64url"), authenticatorData: data.toString("base64url"), signature: signature.toString("base64url") },
+      };
+    };
+  }
+
+  it("works once, however many challenges were asked for since", async () => {
+    const t = setup();
+    const answer = authenticator(t.store);
+    const headers = { cookie: "", origin };
+    const options = (await (await t.send("/api/auth/passkey/options", {}, headers)).json()) as { challenge: string };
+    for (let i = 0; i < 5; i++) await t.send("/api/auth/passkey/options", {}, headers);
+    const response = answer(options.challenge);
+    const ok = await t.send("/api/auth/passkey/login", { response }, headers);
+    expect(ok.status).toBe(200);
+    expect(t.sessionOf(ok)?.method).toBe("passkey");
+    expect((await t.send("/api/auth/passkey/login", { response }, headers)).status).toBe(401);
+    // A challenge nobody issued, signed just as well.
+    const own = answer(randomBytes(72).toString("base64url"));
+    expect((await t.send("/api/auth/passkey/login", { response: own }, headers)).status).toBe(401);
   });
 });

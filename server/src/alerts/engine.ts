@@ -110,7 +110,7 @@ export function muteLabel(a: Alert): string {
     case "guestStopped":
       return a.title.replace(/ stopped unexpectedly$/, "") || subject;
     case "taskFailed": {
-      const m = /^(?:Backup failed|Task failed: \S+):? ?(.*?)(?: \(\d+×\))?$/.exec(a.title);
+      const m = /^(?:Backup failed|Task failed: \S+):? ?([^]*?)(?: \(\d+×\))?$/.exec(a.title);
       return m?.[1] || subject;
     }
     case "storage":

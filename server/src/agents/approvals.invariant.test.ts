@@ -12,7 +12,7 @@
 // the bound.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { Approvals, MAX_PENDING_PER_TOKEN, type ApprovalStatus, type NewApproval, type StoredRequest } from "./approvals.ts";
+import { Approvals, MAX_PENDING_PER_TOKEN, shownParams, type ApprovalStatus, type NewApproval, type StoredRequest } from "./approvals.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 // The committed run uses N = 2 (fast); MODEL_N=3 checks three requests.
@@ -152,6 +152,20 @@ function replay(seq: Op[]): World {
   for (const op of seq) apply(w, op);
   return w;
 }
+
+describe("what an approval shows", () => {
+  it("never cuts a value: each one is whole, or a secret that is not shown at all", () => {
+    const value = fc.oneof(fc.string(), fc.string({ minLength: 2001, maxLength: 5000 }));
+    fc.assert(
+      fc.property(fc.dictionary(fc.string(), value), (params) => {
+        const shown = shownParams(params);
+        expect(shown.map((p) => p.name)).toEqual(Object.keys(params));
+        for (const p of shown) if (p.value !== null) expect(p.value).toBe(params[p.name]);
+      }),
+      { numRuns },
+    );
+  });
+});
 
 describe("approvals lifecycle (exhaustive, N requests, 2 tokens)", () => {
   it("M1-M5b hold in every reachable state (BFS to closure)", () => {

@@ -13,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "../alerts/store.ts";
+import { parseIdentity, type OidcIdentity } from "../session.ts";
 
 export const AUTH_FILE = "auth.json";
 
@@ -32,6 +33,8 @@ export interface StoredPasskey {
   lastUsedAt: number | null;
   /** Synced passkey (iCloud Keychain, Google Password Manager) rather than a single device. */
   backedUp: boolean;
+  /** Who added it, when that was an OpenID Connect user: it works only while the rules let them in. */
+  owner?: OidcIdentity;
 }
 
 export interface StoredTotp {
@@ -81,7 +84,11 @@ export function normalizeAuthData(raw: unknown, file: string): AuthData {
   const passkeys = raw.passkeys.map((p, i): StoredPasskey => {
     if (!isRecord(p) || !str(p.id) || !str(p.publicKey) || !num(p.counter) || !str(p.rpId) || !str(p.origin) || !num(p.createdAt))
       throw bad(`passkey ${i + 1} is incomplete`);
+    // A damaged owner must not become "no owner": that passkey would pass every access rule.
+    const owner = p.owner === undefined ? undefined : parseIdentity(p.owner);
+    if (owner === null) throw bad(`passkey ${i + 1} has a damaged owner`);
     return {
+      ...(owner ? { owner } : {}),
       id: p.id,
       publicKey: p.publicKey,
       counter: p.counter,

@@ -1,10 +1,12 @@
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ActivityLog } from "../activity/log.ts";
 import type { ActivityInput } from "../activity/types.ts";
 import { createApp } from "../app.ts";
 import { AppLock } from "../auth/applock.ts";
+import { AuthStore } from "../auth/store.ts";
 import { MockProvider } from "../auth/oidc-mock.ts";
-import { TX_COOKIE, accessRefusal, signTx, verifyTx } from "../auth/oidc.ts";
+import { ANY_AGE_S, TX_COOKIE, accessRefusal, signTx, verifyTx } from "../auth/oidc.ts";
 import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
@@ -42,7 +44,7 @@ const oidcEnv = (extra: Record<string, string> = {}) => ({
   ...extra,
 });
 
-function setup(env: Record<string, string>, lock = new AppLock()) {
+function setup(env: Record<string, string>, lock = new AppLock(), auth = AuthStore.memory()) {
   const config = loadConfig(env);
   const events: ActivityInput[] = [];
   const pve: Pve = {
@@ -62,6 +64,7 @@ function setup(env: Record<string, string>, lock = new AppLock()) {
     distDir: "/nonexistent",
     activity: { record: (e: ActivityInput) => void events.push(e) } as unknown as ActivityLog,
     lock,
+    auth,
   });
   const get = (path: string, cookie = "") => app.request(path, { headers: { host: HOST, cookie, "user-agent": "Mozilla/5.0 (iPhone)" } });
   const post = (path: string, body: unknown, cookie = "") =>
@@ -70,7 +73,7 @@ function setup(env: Record<string, string>, lock = new AppLock()) {
       headers: { host: HOST, origin: `http://${HOST}`, cookie, "x-requested-with": "pocketpve", "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { app, config, events, get, post, lock };
+  return { app, config, events, get, post, lock, auth };
 }
 
 const cookieOf = (res: Response, name: string) => {
@@ -225,6 +228,23 @@ describe("OIDC sign-in", () => {
     expect(forged.headers.get("location")).toBe("/?oidc_error=expired");
   });
 
+  it("records no callback without a transaction, and keeps the provider's error on one console line", async () => {
+    const s = setup(oidcEnv());
+    expect((await s.get("/api/auth/oidc/callback?state=x&error=y")).status).toBe(303);
+    expect(s.events).toEqual([]);
+    const start = await s.get("/api/auth/oidc/start");
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await s.get(`/api/auth/oidc/callback?state=${state}&error=a%0Aforged%1B%5B2J`, `${TX_COOKIE}=${cookieOf(start, TX_COOKIE)}`);
+      for (const [line] of warn.mock.calls) expect(String(line)).not.toMatch(/[\x00-\x1f]/);
+      expect(warn.mock.calls.some(([line]) => String(line).includes("a forged [2J"))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(s.events).toHaveLength(1);
+  });
+
   it("follows a JWKS rotation once the cached key set is a minute old", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     const s = setup(oidcEnv());
@@ -292,6 +312,22 @@ describe("OIDC sign-in started from another site on a locked device", () => {
   });
 });
 
+describe("OIDC sign-in from a locked device whose cookies were deleted", () => {
+  it("asks for a fresh login while any device has the lock on", async () => {
+    const s = setup(oidcEnv());
+    const cookie = `${COOKIE_NAME}=${(await flow(s)).session}`;
+    expect((await flow(s)).authorize.searchParams.get("prompt")).toBeNull();
+    const on = await s.post("/api/lock/settings", { minutes: 5 }, cookie);
+    const locked = `${COOKIE_NAME}=${cookieOf(on, COOKIE_NAME)}`;
+    provider.tamper = { authTimeIn: -600 };
+    expect((await flow(s)).location).toBe("/?oidc_error=failed");
+    provider.tamper = {};
+    expect((await flow(s)).authorize.searchParams.get("prompt")).toBe("login");
+    expect((await s.post("/api/lock/settings", { minutes: 0 }, locked)).status).toBe(200);
+    expect((await flow(s)).authorize.searchParams.get("prompt")).toBeNull();
+  });
+});
+
 describe("OIDC sign-in after signing out of a locked device", () => {
   it("still asks for a fresh login and keeps the lock: signing out is no way around it", async () => {
     const s = setup(oidcEnv());
@@ -330,7 +366,7 @@ describe("OIDC sign-in after signing out of a locked device", () => {
     for (const value of ["x.y", signLockCookie("another key".repeat(4), 5), signSession(s.config.sessionKey)]) {
       const start = await s.get("/api/auth/oidc/start", `${LOCK_COOKIE}=${value}`);
       const authorize = new URL(start.headers.get("location")!);
-      expect(authorize.searchParams.get("max_age")).toBeNull();
+      expect(authorize.searchParams.get("prompt")).toBeNull();
       expect(verifyTx(s.config.sessionKey, cookieOf(start, TX_COOKIE))?.lock).toBeUndefined();
     }
   });
@@ -372,5 +408,179 @@ describe("OIDC unlock", () => {
     provider.user = { sub: "user-9", email: "bob@example.test", email_verified: true, groups: ["pve-admins"] };
     expect((await flow(s, { cookie, purpose: "unlock" })).location).toBe("/?oidc_error=denied");
     expect(await (await s.get("/api/auth/me", cookie)).json()).toMatchObject({ locked: true });
+  });
+});
+
+describe("sessions follow the sign-in settings", () => {
+  const key = (env: Record<string, string>) => loadConfig(env).sessionKey;
+
+  it("keeps the key of a password-only install", () => {
+    const old = createHmac("sha256", base.SESSION_SECRET).update(`pocketpve-session\0${base.APP_PASSWORD}`).digest("hex");
+    expect(key(base)).toBe(old);
+    expect(key({ ...base, AUTH_REQUIRE_2FA: "0", OIDC_ONLY: "" })).toBe(old);
+  });
+
+  it("changes it with every rule, and not with the order of a list", () => {
+    const env = oidcEnv({ OIDC_ALLOWED_GROUPS: "a,b", OIDC_ALLOWED_SUBJECTS: "s1,s2" });
+    expect(key({ ...env, OIDC_ALLOWED_GROUPS: "b,a,a", OIDC_ALLOWED_SUBJECTS: "s2,s1" })).toBe(key(env));
+    const changed: Record<string, string>[] = [
+      { OIDC_ISSUER: "https://other.test" },
+      { OIDC_CLIENT_ID: "other" },
+      { OIDC_ALLOWED_SUBJECTS: "s1" },
+      { OIDC_ALLOWED_EMAILS: "bob@example.test" },
+      { OIDC_ALLOWED_GROUPS: "a" },
+      { OIDC_GROUPS_CLAIM: "roles" },
+      { OIDC_ONLY: "1" },
+      { AUTH_REQUIRE_2FA: "1" },
+    ];
+    const keys = [base, env, ...changed.map((c) => ({ ...env, ...c })), { ...base, AUTH_REQUIRE_2FA: "1" }].map(key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("ends the session of someone taken off the rules", async () => {
+    const cookie = `${COOKIE_NAME}=${(await flow(setup(oidcEnv()))).session}`;
+    const after = setup(oidcEnv({ OIDC_ALLOWED_EMAILS: "bob@example.test" }));
+    expect((await after.get("/api/overview", cookie)).status).toBe(401);
+  });
+});
+
+describe("a fresh check through OIDC", () => {
+  const sidOf = (r: Awaited<ReturnType<typeof flow>>) => r.sessionData!.sid;
+
+  it("counts a sign-in only when the login at the provider is recent", async () => {
+    const s = setup(oidcEnv());
+    provider.tamper = { authTimeIn: -600 };
+    const old = await flow(s);
+    expect(old.authorize.searchParams.get("max_age")).toBe(String(ANY_AGE_S));
+    expect(old.location).toBe("/");
+    expect(s.lock.recentlyVerified(sidOf(old))).toBe(false);
+    provider.tamper = { authTimeIn: -60 };
+    expect(s.lock.recentlyVerified(sidOf(await flow(s)))).toBe(true);
+    provider.tamper = { omit: ["auth_time"] }; // a provider that never says
+    expect(s.lock.recentlyVerified(sidOf(await flow(s)))).toBe(true);
+  });
+
+  it("verifies a session without an app lock on purpose=unlock", async () => {
+    const s = setup(oidcEnv());
+    provider.tamper = { authTimeIn: -600 };
+    const r = await flow(s);
+    provider.tamper = {};
+    const again = await flow(s, { cookie: `${COOKIE_NAME}=${r.session}`, purpose: "unlock" });
+    expect(again.authorize.searchParams.get("max_age")).toBe("0");
+    expect(again.location).toBe("/");
+    expect(s.lock.recentlyVerified(sidOf(r))).toBe(true);
+  });
+});
+
+describe("a passkey added by an OIDC user", () => {
+  const owner = { sub: "user-1", email: "alice@example.test", groups: ["pve-admins"] };
+  const origin = "https://pocket.example.dev";
+
+  /** A stored passkey with a software key, and its answer to a challenge. */
+  function authenticator(store: AuthStore, extra: { owner?: typeof owner }) {
+    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = publicKey.export({ format: "jwk" });
+    const xy = (v: string) => Buffer.from(v, "base64url");
+    // COSE: kty EC2, alg ES256, crv P-256, x, y.
+    const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
+    const id = randomBytes(16).toString("base64url");
+    store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: 1, lastUsedAt: null, backedUp: false, ...extra });
+    return (challenge: string) => {
+      const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
+      // rpIdHash, flags (present and verified), counter 0.
+      const data = Buffer.concat([createHash("sha256").update("pocket.example.dev").digest(), Buffer.from([0x05, 0, 0, 0, 0])]);
+      const signature = sign("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), privateKey);
+      return {
+        id,
+        rawId: id,
+        type: "public-key",
+        clientExtensionResults: {},
+        response: { clientDataJSON: client.toString("base64url"), authenticatorData: data.toString("base64url"), signature: signature.toString("base64url") },
+      };
+    };
+  }
+
+  const app = (extra: Record<string, string>) => {
+    const store = AuthStore.memory();
+    const s = setup(oidcEnv({ APP_ALLOWED_HOSTS: "pocket.example.dev", ...extra }), new AppLock(), store);
+    const send = (path: string, body: unknown, cookie = "") =>
+      s.app.request(path, {
+        method: "POST",
+        headers: { host: "pocket.example.dev", origin, cookie, "x-requested-with": "pocketpve", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const signIn = async (answer: ReturnType<typeof authenticator>) => {
+      const { challenge } = (await (await send("/api/auth/passkey/options", {})).json()) as { challenge: string };
+      return send("/api/auth/passkey/login", { response: answer(challenge) });
+    };
+    const unlock = async (answer: ReturnType<typeof authenticator>, cookie: string) => {
+      const { challenge } = (await (await send("/api/lock/passkey/options", {}, cookie)).json()) as { challenge: string };
+      return send("/api/lock/unlock", { response: answer(challenge) }, cookie);
+    };
+    const session = `${COOKIE_NAME}=${signSession(s.config.sessionKey)}`;
+    return { ...s, store, signIn, unlock, session };
+  };
+
+  it("signs in and unlocks while the rules allow its owner, and passes the owner on", async () => {
+    const t = app({});
+    const answer = authenticator(t.store, { owner });
+    const res = await t.signIn(answer);
+    expect(res.status).toBe(200);
+    expect(verifySession(t.config.sessionKey, cookieOf(res, COOKIE_NAME))?.owner).toEqual(owner);
+    expect((await t.unlock(answer, t.session)).status).toBe(200);
+  });
+
+  it("is refused at sign-in and unlock once they do not, unlike one without an owner", async () => {
+    const t = app({ OIDC_ALLOWED_EMAILS: "bob@example.test" });
+    const answer = authenticator(t.store, { owner });
+    const res = await t.signIn(answer);
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { message: string }).message).toMatch(/no longer allowed/);
+    expect(cookieOf(res, COOKIE_NAME)).toBeUndefined();
+    const unlock = await t.unlock(answer, t.session);
+    expect(unlock.status).toBe(403);
+    expect(((await unlock.json()) as { message: string }).message).toMatch(/no longer allowed/);
+    expect((await t.signIn(authenticator(t.store, {}))).status).toBe(200);
+  });
+
+  it("remembers the owner of the session that adds it", async () => {
+    const t = app({ OIDC_ONLY: "1" });
+    const cookie = `${COOKIE_NAME}=${signSession(t.config.sessionKey, undefined, "passkey", "sid-1", { owner })}`;
+    t.lock.verify("sid-1");
+    const send = async (path: string, body: unknown) =>
+      t.app.request(path, {
+        method: "POST",
+        headers: { host: "pocket.example.dev", origin, cookie, "x-requested-with": "pocketpve", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const { challenge } = (await (await send("/api/security/passkeys/options", {})).json()) as { challenge: string };
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = publicKey.export({ format: "jwk" });
+    const bytes = (hex: string) => Buffer.from(hex, "hex");
+    const cose = Buffer.concat([bytes("a5010203262001215820"), Buffer.from(jwk.x!, "base64url"), bytes("225820"), Buffer.from(jwk.y!, "base64url")]);
+    const id = randomBytes(16);
+    // rpIdHash, flags (present, verified, credential attached), counter, aaguid, id length, id, key.
+    const authData = Buffer.concat([createHash("sha256").update("pocket.example.dev").digest(), bytes("4500000000"), Buffer.alloc(16), bytes("0010"), id, cose]);
+    // CBOR: { fmt: "none", attStmt: {}, authData }.
+    const attestation = Buffer.concat([bytes("a363666d74646e6f6e656761747453746d74a068617574684461746158"), Buffer.from([authData.length]), authData]);
+    const client = Buffer.from(JSON.stringify({ type: "webauthn.create", challenge, origin }));
+    const response = {
+      id: id.toString("base64url"),
+      rawId: id.toString("base64url"),
+      type: "public-key",
+      clientExtensionResults: {},
+      response: { clientDataJSON: client.toString("base64url"), attestationObject: attestation.toString("base64url") },
+    };
+    expect((await send("/api/security/passkeys", { response })).status).toBe(200);
+    expect(t.store.data.passkeys[0]!.owner).toEqual(owner);
+  });
+
+  it("gets its owner from the OIDC sign-in", async () => {
+    provider.user = { ...provider.user, groups: ["pve-admins", "staff"] };
+    const r = await flow(setup(oidcEnv({ OIDC_ALLOWED_GROUPS: "pve-admins" })));
+    expect(r.sessionData?.owner).toEqual(owner);
+    provider.user = { sub: "user-1", email: "alice@example.test", email_verified: false, groups: ["pve-admins"] };
+    const unverified = await flow(setup(oidcEnv({ OIDC_ALLOWED_GROUPS: "pve-admins" })));
+    expect(unverified.sessionData?.owner).toEqual({ sub: "user-1", groups: ["pve-admins"] });
   });
 });

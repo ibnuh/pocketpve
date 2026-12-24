@@ -2,7 +2,7 @@ import { Agent, fetch } from "undici";
 import { WebSocket } from "ws";
 import type { HostConfig } from "./config.ts";
 import { createReadCache } from "./readcache.ts";
-import { pveTls } from "./tls.ts";
+import { pveTls, WS_HANDSHAKE_TIMEOUT_MS } from "./tls.ts";
 
 export class PveError extends Error {
   status: number;
@@ -44,6 +44,8 @@ export interface RequestOptions {
 
 export const GET_TIMEOUT_MS = 15_000;
 export const WRITE_TIMEOUT_MS = 60_000;
+/** Far above any real answer (a long task log is a few MB); a longer one is not read into memory. */
+export const MAX_REPLY_BYTES = 32 * 1024 * 1024;
 /** A TCP + TLS connect that takes longer than this fails: a dead host answers 502 early. */
 export const CONNECT_TIMEOUT_MS = 5_000;
 /** After a failed connect, reads fail with the same error this long while one of them asks again. */
@@ -116,7 +118,7 @@ function within<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEOUT_MS, now = Date.now } = {}): Pve {
+export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEOUT_MS, now = Date.now, maxReply = MAX_REPLY_BYTES } = {}): Pve {
   const tls = pveTls(config, connectTimeoutMs);
   const authorization = `PVEAPIToken=${config.tokenId}=${config.tokenSecret}`;
   const base = `${config.pveUrl.origin}/api2/json/`;
@@ -157,6 +159,19 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     throw down.error;
   }
 
+  /** The body as text, up to `maxReply` bytes: a guest agent decides how long its answer is. */
+  async function readBody({ body }: { body: unknown }): Promise<string> {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    // Throwing cancels the rest.
+    for await (const chunk of (body ?? []) as AsyncIterable<Uint8Array>) {
+      size += chunk.length;
+      if (size > maxReply) throw new PveError(502, "Proxmox sent an answer that is too long");
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+
   async function send(method: string, path: string, options: RequestOptions): Promise<PveResult> {
     const isGet = method === "GET";
     const headers: Record<string, string> = { authorization, accept: "application/json" };
@@ -189,8 +204,9 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
       down = null;
       status = res.status;
       statusText = res.statusText;
-      text = await res.text();
+      text = await readBody(res);
     } catch (e) {
+      if (e instanceof PveError) throw e;
       if (cancel.signal.aborted) throw cancel.signal.reason;
       const err = e as Error & { cause?: Error & { code?: string } };
       const code = sent ? "no-answer" : "unreachable";
@@ -241,7 +257,7 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
       new WebSocket(`wss://${config.pveUrl.host}/api2/json/${path}`, ["binary"], {
         ...tls.ws,
         headers: { Authorization: authorization },
-        handshakeTimeout: 10_000,
+        handshakeTimeout: WS_HANDSHAKE_TIMEOUT_MS,
         perMessageDeflate: false,
         maxPayload: 16 * 1024 * 1024,
       }),

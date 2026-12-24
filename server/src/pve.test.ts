@@ -6,18 +6,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPve, DOWN_WINDOW_MS, PveError, withSharedReads } from "./pve.ts";
+import { pveTls } from "./tls.ts";
 
 const CONNECT_MS = 1000;
 
 /** A Proxmox that is switched off (TCP accepts, TLS never answers), or on. */
 async function fakeHost(dir: string) {
-  const state = { on: false, status: 200, hang: false, connects: 0 };
+  const state = { on: false, status: 200, hang: false, connects: 0, data: "ok" };
   const held = new Set<Socket>();
   const https = createHttps({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, (_req, res) => {
     if (state.hang) return;
     res.statusCode = state.status;
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ data: "ok" }));
+    res.end(JSON.stringify({ data: state.data }));
   });
   await new Promise<void>((r) => https.listen(0, "127.0.0.1", r));
   const front = createServer((socket) => {
@@ -133,11 +134,47 @@ describe("a host that is switched off", () => {
     expect((await outcome(client().request("POST", "write"))).result).toBe("502 unreachable");
   });
 
+  it("stops reading an answer that is too long", async () => {
+    const host = await fakeHost(dir);
+    host.state.on = true;
+    const pve = createPve(host.config, { connectTimeoutMs: CONNECT_MS, maxReply: 100_000 });
+    try {
+      host.state.data = "é".repeat(40_000);
+      expect((await pve.request("GET", "version")).data).toBe(host.state.data);
+      host.state.data = "x".repeat(200_000);
+      await expect(pve.request("GET", "version")).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/too long/) as string });
+      // It is not taken for a host that is down.
+      host.state.data = "ok";
+      expect((await pve.request("GET", "version")).data).toBe("ok");
+    } finally {
+      await pve.close();
+      host.close();
+    }
+  });
+
   it("asks the host for a probe even when the answer would be shared", async () => {
     host.state.on = false;
     const pve = withSharedReads(client());
     await outcome(pve.request("GET", "cluster/resources", { maxAgeMs: 1000 }));
     host.state.on = true;
     expect((await outcome(pve.request("GET", "cluster/resources", { probe: true }))).result).toBe("ok");
+  });
+});
+
+describe("the pinned websocket agent", () => {
+  it("gives up on a TLS handshake that never finishes", async () => {
+    const held: Socket[] = [];
+    const silent = createServer((s) => void held.push(s.on("error", () => {})));
+    await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
+    const agent = pveTls({ ca: null, fingerprint: "A".repeat(64), insecure: false }, undefined, 200).ws.agent as unknown as {
+      createConnection(o: { host: string; port: number }, cb: (e: Error | null) => void): void;
+    };
+    try {
+      const err = await new Promise<Error | null>((r) => agent.createConnection({ host: "127.0.0.1", port: (silent.address() as AddressInfo).port }, r));
+      expect(err?.message).toMatch(/timed out/);
+    } finally {
+      for (const s of held) s.destroy();
+      silent.close();
+    }
   });
 });

@@ -227,6 +227,9 @@ describe("outage ping", () => {
       ["GET", "/api/alerts/channels"],
       ["PUT", "/api/alerts/ping", { url: URL_WITH_TOKEN, enabled: true }],
       ["POST", "/api/alerts/ping/test"],
+      ["POST", "/api/alerts/push/status"],
+      ["DELETE", "/api/alerts/push/devices"],
+      ["DELETE", "/api/alerts/push/devices/abc"],
     ] as const)
       expect((await t.call(method, path, body, auth)).status, `${method} ${path}`).toBe(403);
     expect((await t.call("GET", "/api/alerts", undefined, auth)).status).toBe(200);

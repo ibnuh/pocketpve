@@ -11,6 +11,7 @@ import { createShells, hasPython, type Shells } from "./shell.ts";
 import { createHostRegistry, makeHost, type Hosts } from "./hosts.ts";
 import type { ActivityInput } from "./activity/types.ts";
 import { AppLock } from "./auth/applock.ts";
+import { Sessions } from "./auth/sessions.ts";
 
 // A stand-in for PVE: termproxy/vncproxy tickets plus the websocket they lead to.
 const baseEnv = {
@@ -154,6 +155,37 @@ describe("app lock", () => {
   });
 });
 
+describe("sessions ended early", () => {
+  it("closes open consoles on \"sign out other devices\" and refuses the old cookie's upgrade", async () => {
+    const signedIn = Sessions.memory(config.sessionKey);
+    const consoles = createConsoles(config, mainHosts, {}, null, null, signedIn);
+    const srv = createServer().on("upgrade", consoles.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const open = (value: string) =>
+      new WebSocket(`ws://${at}/api/console/term?kind=lxc&node=proxmox&vmid=109`, { headers: { cookie: `pp_session=${value}` }, origin: `http://${at}` });
+    const refused = (value: string) =>
+      new Promise<number>((resolve) => open(value).on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0)).on("error", () => {}));
+    try {
+      const old = signedIn.sign({ method: "password", sid: "other" });
+      const ws = open(old);
+      const done = collect(ws);
+      await new Promise((r) => ws.once("open", r));
+      await signedIn.endOthers("mine");
+      expect((await done).code).toBe(1008);
+      expect(await refused(old)).toBe(401);
+      // The old cookie of the session that asked may finish requests, not open a console.
+      expect(await refused(signSession(config.sessionKey, undefined, "password", "mine"))).toBe(401);
+      const fresh = open(signedIn.sign({ method: "password", sid: "mine" }));
+      await new Promise((r) => fresh.once("open", r));
+      fresh.close();
+    } finally {
+      consoles.closeAll();
+      srv.close();
+    }
+  });
+});
+
 describe("app lock timeout and sign-out", () => {
   async function serve(heartbeatMs: number) {
     const lock = new AppLock();
@@ -205,6 +237,104 @@ describe("app lock timeout and sign-out", () => {
     }
   });
 
+  it("does not count a resize or what the terminal answers by itself", async () => {
+    const s = await serve(50);
+    const input = (data: string) => `0:${Buffer.byteLength(data)}:${data}`;
+    try {
+      const run = async (sid: string, frame: string) => {
+        s.lock.verify(sid, Date.now() - 60_000 + 400);
+        const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`);
+        const done = collect(ws).then(({ code }) => code);
+        await new Promise((r) => ws.once("open", r));
+        const busy = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(frame), 40);
+        const code = await Promise.race([done, new Promise((r) => setTimeout(() => r("open"), 1000))]);
+        clearInterval(busy);
+        ws.close();
+        return code;
+      };
+      const replies = [
+        "\x1b[24;80R",
+        "\x1b[?1;2c",
+        "\x1b[>0;276;0c",
+        "\x1b[0n",
+        "\x1b[I",
+        "\x1b[O",
+        "\x1b[?2004;1$y",
+        "\x1b]11;rgb:0000/0000/0000\x1b\\",
+        "\x1bP1$r0m\x1b\\",
+      ];
+      const frames = [...replies.map(input), "1:80:24:"];
+      expect(await Promise.all(frames.map((frame, i) => run(`sidReply${i}`, frame)))).toEqual(frames.map(() => 1008));
+      // Keys that look nearly the same do count: an arrow, and Alt+].
+      expect(await Promise.all([run("sidArrow", input("\x1b[A")), run("sidAlt", input("\x1b]"))])).toEqual(["open", "open"]);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("counts VNC keys, pointer and paste as activity, not what the viewer sends by itself", async () => {
+    const lock = new AppLock();
+    const consoles = createConsoles(config, mainHosts, { heartbeatMs: 50 }, null, lock);
+    const srv = createServer().on("upgrade", consoles.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const msg = (length: number, ...head: number[]) => Buffer.concat([Buffer.from(head), Buffer.alloc(length - head.length)]);
+    const update = msg(10, 3, 1);
+    const fence = msg(9, 248);
+    const encodings = msg(12, 2, 0, 0, 2);
+    const key = msg(8, 4, 1);
+    const cutText = (length: number, flags: number) => {
+      const b = msg(12, 6);
+      b.writeInt32BE(length, 4);
+      b[8] = flags;
+      return b;
+    };
+    try {
+      const run = async (sid: string, frame: Buffer) => {
+        lock.verify(sid, Date.now() - 60_000 + 400);
+        const { id } = await consoles.vnc(mainHosts.list[0]!, "proxmox", 100);
+        const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`;
+        const ws = new WebSocket(`ws://${at}/api/console/vnc/${id}`, { headers: { cookie }, origin: `http://${at}` });
+        const done = collect(ws).then(({ code }) => code);
+        await new Promise((r) => ws.once("open", r));
+        const busy = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(frame), 40);
+        const code = await Promise.race([done, new Promise((r) => setTimeout(() => r("open"), 1000))]);
+        clearInterval(busy);
+        ws.close();
+        return code;
+      };
+      const machine = [update, fence, encodings, msg(20, 0), msg(10, 150, 1), Buffer.concat([fence, update]), cutText(-4, 0x02), cutText(-4, 0x11)];
+      expect(await Promise.all(machine.map((frame, i) => run(`sidAuto${i}`, frame)))).toEqual(machine.map(() => 1008));
+      const person = [
+        key,
+        msg(6, 5),
+        msg(7, 5, 0x80),
+        msg(12, 255, 0),
+        cutText(4, 0),
+        cutText(-4, 0x08),
+        Buffer.concat([update, fence, encodings, key]),
+      ];
+      expect(await Promise.all(person.map((frame, i) => run(`sidPerson${i}`, frame)))).toEqual(person.map(() => "open"));
+    } finally {
+      consoles.closeAll();
+      srv.close();
+    }
+  });
+
+  it("closes a console opened before the app lock was turned on, without waiting for input", async () => {
+    const s = await serve(100);
+    try {
+      const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", "sidLater")}`);
+      const done = collect(ws);
+      await new Promise((r) => ws.once("open", r));
+      s.lock.start("sidLater", 1, Date.now() - 60_000 + 300);
+      const { code } = await done;
+      expect(code).toBe(1008);
+    } finally {
+      s.close();
+    }
+  });
+
   it("closes the console of a session without the app lock when that session signs out", async () => {
     const s = await serve(30_000);
     try {
@@ -213,6 +343,105 @@ describe("app lock timeout and sign-out", () => {
       await new Promise((r) => ws.once("open", r));
       s.lock.lock("sidPlain"); // what POST /api/auth/logout does
       expect((await done).code).toBe(1008);
+    } finally {
+      s.close();
+    }
+  });
+});
+
+describe("input after lock or sign-out", () => {
+  async function serve(sid: string) {
+    const lock = new AppLock();
+    const events: string[] = [];
+    const consoles = createConsoles(config, mainHosts, { heartbeatMs: 30_000, closeGraceMs: 300 }, { record: (e) => void events.push(e.action) }, lock);
+    const srv = createServer().on("upgrade", consoles.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    /** A client that has stopped reading: it never sees, so never answers, the server's close. */
+    const openDeaf = async (claims: { lock?: number } = {}, path = "term?kind=lxc&node=proxmox&vmid=109") => {
+      const sessionCookie = `pp_session=${signSession(config.sessionKey, undefined, "password", sid, claims)}`;
+      const ws = new WebSocket(`ws://${at}/api/console/${path}`, { headers: { cookie: sessionCookie }, origin: `http://${at}` });
+      let first: () => void;
+      const spoken = new Promise<void>((r) => (first = r));
+      ws.once("message", () => first());
+      ws.on("error", () => {});
+      await spoken; // ready, or the VNC greeting
+      (ws as unknown as { _socket: { pause(): void } })._socket.pause();
+      return ws;
+    };
+    const gone = async () => {
+      for (const deadline = Date.now() + 2000; !events.includes("console.close") && Date.now() < deadline; ) await new Promise((r) => setTimeout(r, 20));
+      return events.includes("console.close");
+    };
+    return { lock, openDeaf, gone, consoles, close: () => (consoles.closeAll(), srv.close()) };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+
+  it("forwards nothing once the lock has run out, and drops a client that ignores the close", async () => {
+    const s = await serve("sidLate");
+    try {
+      s.lock.verify("sidLate", Date.now() - 60_000 + 500);
+      const ws = await s.openDeaf({ lock: 1 });
+      await new Promise((r) => setTimeout(r, 600));
+      ws.send("0:5:late1");
+      ws.send("0:5:late2");
+      await settle();
+      expect(upstreamSeen.filter((t) => t.includes("late"))).toEqual([]);
+      expect(await s.gone()).toBe(true);
+      ws.terminate();
+    } finally {
+      s.close();
+    }
+  });
+
+  it("forwards nothing after sign-out", async () => {
+    const s = await serve("sidOut");
+    try {
+      const ws = await s.openDeaf();
+      ws.send("0:6:before");
+      await settle();
+      s.lock.lock("sidOut");
+      ws.send("0:5:after");
+      await settle();
+      expect(upstreamSeen).toContain("0:6:before");
+      expect(upstreamSeen).not.toContain("0:5:after");
+      expect(await s.gone()).toBe(true);
+      ws.terminate();
+    } finally {
+      s.close();
+    }
+  });
+
+  it("forwards no VNC input after sign-out", async () => {
+    const s = await serve("sidVnc");
+    try {
+      const echoed: string[] = [];
+      upstream.once("connection", (peer) => peer.on("message", (d) => echoed.push(d.toString())));
+      const { id } = await s.consoles.vnc(mainHosts.list[0]!, "proxmox", 100);
+      const ws = await s.openDeaf({}, `vnc/${id}`);
+      ws.send("key-before");
+      await settle();
+      s.lock.lock("sidVnc");
+      ws.send("key-after");
+      await settle();
+      expect(echoed).toEqual(["key-before"]);
+      ws.terminate();
+    } finally {
+      s.close();
+    }
+  });
+
+  it("locks a console that was opened before the app lock was turned on, on its next input", async () => {
+    const s = await serve("sidNew");
+    try {
+      const ws = await s.openDeaf();
+      s.lock.verify("sidNew", Date.now() - 120_000);
+      s.lock.start("sidNew", 1, Date.now() - 120_000); // turned on two minutes ago, idle since
+      ws.send("0:5:stale");
+      await settle();
+      expect(upstreamSeen).not.toContain("0:5:stale");
+      expect(await s.gone()).toBe(true);
+      ws.terminate();
     } finally {
       s.close();
     }
@@ -357,6 +586,22 @@ describe.skipIf(!hasPython())("node shell over ssh", () => {
     expect(await status({ host: "evil.example" })).toBe(421);
     expect(await status({ "x-forwarded-host": "evil.example" })).toBe(421);
     expect(await status({})).toBe(101);
+  });
+
+  it("drops the connection of a refused upgrade even when the client keeps its half open", async () => {
+    const sockets = new Set<import("node:net").Socket>();
+    const track = (s: import("node:net").Socket) => {
+      sockets.add(s);
+      s.on("close", () => sockets.delete(s));
+    };
+    shellServer.on("connection", track);
+    const client = tcpConnect({ port: (shellServer.address() as AddressInfo).port, host: "127.0.0.1", allowHalfOpen: true });
+    client.write("GET /api/console/term?kind=node&node=other HTTP/1.1\r\nHost: pocket.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    client.on("error", () => {});
+    await new Promise((resolve) => client.on("end", resolve).resume());
+    await expect.poll(() => sockets.size).toBe(0);
+    shellServer.off("connection", track);
+    client.destroy();
   });
 });
 

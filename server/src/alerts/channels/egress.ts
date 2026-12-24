@@ -8,7 +8,8 @@
  * - https to a public or private address;
  * - http only when the owner marked the channel as on the LAN, and then only to a private
  *   address (10/8, 172.16/12, 192.168/16, 100.64/10 incl. Tailscale, fc00::/7);
- * - never loopback, link-local (169.254/16, metadata at 169.254.169.254; fe80::/10),
+ * - never loopback, link-local (169.254/16, metadata at 169.254.169.254; fe80::/10), the
+ *   metadata addresses inside private ranges (100.100.100.200, fd00:ec2::254, fd20:ce::254),
  *   unspecified, multicast, broadcast, reserved or documentation ranges.
  * Private ranges are allowed because self-hosted ntfy and Gotify on the LAN or tailnet are the
  * usual setup; those hosts are already reachable from this server by design.
@@ -55,6 +56,11 @@ for (const [net, bits] of [
   ["100::", 64],
 ] as const)
   blocked.addSubnet(net, bits, "ipv6");
+
+// Cloud metadata services that answer inside the private ranges allowed below.
+blocked.addAddress("100.100.100.200", "ipv4");
+blocked.addAddress("fd00:ec2::254", "ipv6");
+blocked.addAddress("fd20:ce::254", "ipv6");
 
 const priv = new BlockList();
 for (const [net, bits] of [

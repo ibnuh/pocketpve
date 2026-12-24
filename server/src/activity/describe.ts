@@ -121,7 +121,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
     if (s[2] === "apt" && s[3] === "update") return base("config", "node.apt-update", { node });
     if (s[2] === "storage" && segments[3]) {
       const storage = { storage: segments[3] };
-      if (s[4] === "content" && segments[5] && m === "DELETE") return withFields(base("config", "volume.delete", { node }), { ...storage, volume: segments[5] });
+      if (s[4] === "content" && segments[5] && m === "DELETE") return withFields(base("config", "volume.delete", { node }), { ...storage, volume: segments.slice(5).join("/") });
       if (s[4] === "prunebackups" && m === "DELETE") return withFields(base("backup", "backup.prune", { node }), storage);
       if (s[4] === "download-url") return withFields(base("config", "storage.download", { node }), storage);
       if (s[4] === "oci-registry-pull") return withFields(base("config", "storage.oci-pull", { node }), storage);
@@ -259,6 +259,8 @@ function agentSummary(e: ActivityEvent): string | null {
       return done(e, ["revoke agent token", "Revoked agent token"], "", quote(f.name));
     case "agent.delete":
       return done(e, ["delete agent token", "Deleted agent token"], "", quote(f.name));
+    case "agent.refused":
+      return `${String(f.count)} more refused ${f.count === 1 ? "request" : "requests"} from ${who}`;
     case "approval.request":
       return `${who[0]!.toUpperCase()}${who.slice(1)} asked to ${what}`;
     case "approval.approve":
@@ -308,6 +310,8 @@ function summariseCore(e: ActivityEvent): string {
       const as = f.user ? ` as ${String(f.user)}` : "";
       return e.ok ? `Signed in${how}${as}` : `Failed sign-in${how}${as}${e.ip ? ` from ${e.ip}` : ""}`;
     }
+    case "signin.refused":
+      return `${String(f.count)} more refused sign-in ${f.count === 1 ? "attempt" : "attempts"}`;
     case "unlock": {
       const how = f.method ? ` with ${METHOD_TEXT[String(f.method)] ?? String(f.method)}` : "";
       const as = f.user ? ` as ${String(f.user)}` : "";
@@ -319,6 +323,8 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, ["change the app lock", f.minutes ? `Set the app lock to ${String(f.minutes)} min` : "Turned the app lock off"], "");
     case "signout":
       return "Signed out";
+    case "signout.others":
+      return done(e, ["sign out other devices", "Signed out all other devices"], "");
     case "passkey.add":
       return done(e, ["add a passkey", "Added a passkey"], "", quote(f.name));
     case "passkey.rename":
@@ -363,6 +369,12 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, ["change notification settings", "Changed notification settings"], "", f.changed ? ` (${String(f.changed)})` : "");
     case "settings.ping":
       return done(e, ["change the outage ping", "Changed the outage ping"], "", f.changed ? ` (${String(f.changed)})` : "");
+    case "push.subscribe":
+      return done(e, ["turn on push notifications", "Turned on push notifications"], "", f.pushDevice ? ` for ${String(f.pushDevice)}` : "");
+    case "push.remove":
+      return done(e, ["turn off push notifications", "Turned off push notifications"], "", f.pushDevice ? ` for ${String(f.pushDevice)}` : "");
+    case "push.remove-all":
+      return done(e, ["remove all push devices", "Removed all push devices"], "", f.count ? ` (${String(f.count)})` : "");
     case "ping.test":
       return done(e, ["send a test outage ping", "Sent a test outage ping"], "");
     case "summary.test":

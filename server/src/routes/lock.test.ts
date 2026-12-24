@@ -164,6 +164,34 @@ describe("app lock", () => {
     expect(verifySession(s.config.sessionKey, s.cookie().split("=")[1])?.lock).toBeUndefined();
   });
 
+  it("judges a change against the lock in force when the body has arrived", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
+    const s = setup();
+    await s.signIn();
+    const sid = verifySession(s.config.sessionKey, s.cookie().split("=")[1])!.sid!;
+    vi.setSystemTime(Date.now() + REVERIFY_MS + 1000);
+    const bytes = new TextEncoder().encode(JSON.stringify({ minutes: 0 }));
+    // The body is held back until the lock has been turned on by another request.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          s.lock.start(sid, 5);
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await s.app.request("/api/lock/settings", {
+      method: "POST",
+      headers: { cookie: s.cookie(), "x-requested-with": "pocketpve", "content-type": "application/json", "content-length": String(bytes.length) },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    expect([res.status, await res.json()]).toMatchObject([403, { need: "verify" }]);
+    expect(s.lock.chosen(sid)).toBe(5);
+  });
+
   it("keeps the lock across a new sign-in on the same device", async () => {
     const s = setup();
     await s.signIn();

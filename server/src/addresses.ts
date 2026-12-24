@@ -11,6 +11,25 @@ export function isMinorAddress(address: string): boolean {
 /** Bridges a guest made for its own containers: the same 172.17.0.1 sits in many guests. */
 const CONTAINER_BRIDGE = /^(docker|veth|br-|virbr|cni|flannel|cali)/;
 
+/** What a guest may report: more than this from one guest is left out. */
+const MAX_INTERFACES = 64;
+const MAX_ADDRESSES = 256;
+const MAX_ADDRESS_LENGTH = 64;
+
+/** Whether a string is an IPv4 or IPv6 address (no `node:net`: the frontend imports this file). */
+function isAddress(a: string): boolean {
+  if (a.length > MAX_ADDRESS_LENGTH) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) return a.split(".").every((part) => Number(part) <= 255);
+  const bare = a.replace(/%[\w.-]+$/, "");
+  if (!bare.includes(":") || !/^[0-9a-fA-F:.]+$/.test(bare)) return false;
+  try {
+    new URL(`http://[${bare}]/`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 /** The addresses a guest can be found by, IPv4 first, out of `lxc/{id}/interfaces` or
@@ -18,12 +37,17 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export function reachableAddresses(raw: unknown): string[] {
   const list: unknown = Array.isArray(raw) ? raw : isRecord(raw) ? raw.result : undefined;
   const found = new Set<string>();
-  for (const iface of Array.isArray(list) ? list.filter(isRecord) : []) {
-    if (CONTAINER_BRIDGE.test(String(iface.name ?? ""))) continue;
-    const listed = Array.isArray(iface["ip-addresses"]) ? iface["ip-addresses"].filter(isRecord).map((a) => a["ip-address"]) : [];
+  // Every field is the guest's choice. Container bridges go first, so that a guest with many of
+  // them still shows its own interfaces.
+  const interfaces = (Array.isArray(list) ? list.filter(isRecord) : [])
+    .filter((i) => !CONTAINER_BRIDGE.test(typeof i.name === "string" ? i.name : ""))
+    .slice(0, MAX_INTERFACES);
+  for (const iface of interfaces) {
+    const listed = Array.isArray(iface["ip-addresses"]) ? iface["ip-addresses"].slice(0, MAX_ADDRESSES).filter(isRecord).map((a) => a["ip-address"]) : [];
     for (const value of [...listed, iface.inet, iface.inet6]) {
-      const address = typeof value === "string" ? value.split("/")[0] : "";
-      if (address && !isMinorAddress(address)) found.add(address);
+      if (found.size >= MAX_ADDRESSES) break;
+      const address = typeof value === "string" ? value.split("/", 1)[0]! : "";
+      if (isAddress(address) && !isMinorAddress(address)) found.add(address);
     }
   }
   return [...found].sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));

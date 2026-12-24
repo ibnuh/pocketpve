@@ -1,0 +1,203 @@
+/**
+ * Which session cookies still count. The cookie itself is signed and stateless (session.ts);
+ * what the server remembers, in `<DATA_DIR>/sessions.json` (mode 600, atomic writes), is what
+ * was ended early: the ids that signed out, and the time of "Sign out other devices". Also
+ * which sessions had the app lock on: a browser whose cookies were deleted looks like a new
+ * device, and an OIDC sign-in from it must not slip past the lock (`lockInUse`).
+ * Every check of a cookie and every new cookie goes through here.
+ *
+ * - A missing file means nothing was ended. A damaged one stops the server: starting without it
+ *   would let signed-out cookies in again.
+ * - A failed write is logged; what was ended stays ended until the server restarts.
+ */
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { writeAtomic } from "../alerts/store.ts";
+import { COOKIE_NAME, SESSION_TTL_S, readCookies, signClaims, verifySession, type Session, type SessionClaims } from "../session.ts";
+
+export const SESSIONS_FILE = "sessions.json";
+/** Signed-out ids kept at most; past it the one that expires first goes. */
+export const MAX_REVOKED = 5000;
+/**
+ * How long the session that signed the others out may still use its old cookie: requests it
+ * sent before the new one arrived would otherwise send it to the sign-in screen.
+ */
+export const GRACE_S = 30;
+
+/** `ending`: the old cookie of a session that has a new one; it is never signed again. */
+export type LiveSession = Session & { ending?: true };
+
+const nowS = () => Math.floor(Date.now() / 1000);
+
+/** These maps are in expiry order: what expired and what is over the cap are at the front. */
+function prune(ids: Map<string, number>, now: number): void {
+  for (const [sid, exp] of ids) {
+    if (exp > now && ids.size <= MAX_REVOKED) break;
+    ids.delete(sid);
+  }
+}
+
+/** Keeps an id until no cookie of its session can be valid (a minute over: one may be issued a moment after this). */
+function remember(ids: Map<string, number>, sid: string, now: number): void {
+  ids.delete(sid);
+  ids.set(sid, now + SESSION_TTL_S + 60);
+  prune(ids, now);
+}
+
+export class Sessions {
+  private readonly secret: string;
+  /** Null for a store that only lives in memory (tests). */
+  readonly file: string | null;
+  /** Signed-out session ids, each with the time its last possible cookie expires (seconds). */
+  private revoked = new Map<string, number>();
+  /** Cookies issued up to this time (seconds) were signed out from another device. */
+  private othersBefore = 0;
+  /** Sessions with the app lock on, each with the time its last possible cookie expires. */
+  private locks = new Map<string, number>();
+  private spared: { sid: string; until: number } | null = null;
+  private listeners = new Set<(before: number) => void>();
+  private chain: Promise<void> = Promise.resolve();
+
+  private constructor(secret: string, file: string | null) {
+    this.secret = secret;
+    this.file = file;
+  }
+
+  static memory(secret: string): Sessions {
+    return new Sessions(secret, null);
+  }
+
+  /** Reads `<dir>/sessions.json`. Missing is fine; unreadable or damaged throws. Writes nothing. */
+  static async open(dir: string, secret: string): Promise<Sessions> {
+    const file = join(dir, SESSIONS_FILE);
+    const sessions = new Sessions(secret, file);
+    let text: string;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return sessions;
+      throw new Error(`${file} cannot be read: ${(e as Error).message}`);
+    }
+    const bad = () => new Error(`${file} is damaged; fix it, or delete it (signed-out sessions that have not expired then work again)`);
+    let raw: { version?: unknown; othersBefore?: unknown; revoked?: unknown; locks?: unknown };
+    try {
+      raw = JSON.parse(text) as typeof raw;
+    } catch {
+      throw bad();
+    }
+    const isEntry = (e: unknown): e is [string, number] => Array.isArray(e) && typeof e[0] === "string" && Number.isFinite(e[1]);
+    const isList = (v: unknown): v is [string, number][] => Array.isArray(v) && v.every(isEntry);
+    if (raw?.version !== 1 || !Number.isFinite(raw.othersBefore) || !isList(raw.revoked) || !isList(raw.locks)) throw bad();
+    sessions.othersBefore = raw.othersBefore as number;
+    const byExpiry = (list: [string, number][]) => new Map([...list].sort((a, b) => a[1] - b[1]));
+    sessions.revoked = byExpiry(raw.revoked);
+    sessions.locks = byExpiry(raw.locks);
+    prune(sessions.revoked, nowS());
+    return sessions;
+  }
+
+  /** The session of a cookie value, or null when it is forged, expired or was ended. */
+  verify(token: string | undefined, now = nowS()): LiveSession | null {
+    const session = verifySession(this.secret, token, now);
+    if (!session) return null;
+    const state = this.state(session, now);
+    return state === "ended" ? null : state === "ending" ? { ...session, ending: true } : session;
+  }
+
+  /**
+   * The first valid session among the cookies of this name: a sibling subdomain can put one of
+   * its own in front, which must not lock the owner out.
+   */
+  fromCookies(header: string | undefined, now = nowS()): LiveSession | null {
+    for (const value of readCookies(header, COOKIE_NAME)) {
+      const session = this.verify(value, now);
+      if (session) return session;
+    }
+    return null;
+  }
+
+  /** Whether a session verified earlier may still be signed again (asked after an await). */
+  current(session: Session, now = nowS()): boolean {
+    return this.state(session, now) === "valid";
+  }
+
+  /** A new cookie value, always issued after the last "Sign out other devices". */
+  sign(claims: SessionClaims, now = nowS()): string {
+    // The times are whole seconds: one signed in that same second must not fall under it.
+    return signClaims(this.secret, claims, Math.max(now, this.cutoff(now) + 1));
+  }
+
+  /** Signs this session out for good. In effect at once; the promise is the save. */
+  revoke(sid: string, now = nowS()): Promise<void> {
+    remember(this.revoked, sid, now);
+    return this.save();
+  }
+
+  /** Notes whether this session has the app lock on; saved when that is news, at most daily. */
+  noteLock(sid: string, on: boolean, now = nowS()): void {
+    const known = this.locks.get(sid);
+    if (on ? known !== undefined && known - now > SESSION_TTL_S - 86_400 : known === undefined) return;
+    if (on) remember(this.locks, sid, now);
+    else this.locks.delete(sid);
+    void this.save();
+  }
+
+  /** Whether any session of the last 30 days has the app lock on, signed out or not. */
+  lockInUse(now = nowS()): boolean {
+    prune(this.locks, now);
+    return this.locks.size > 0;
+  }
+
+  /**
+   * Ends every session issued up to now. The caller keeps `sid` and gives it a new cookie.
+   * In effect at once; the promise is the save.
+   */
+  endOthers(sid: string, now = nowS()): Promise<void> {
+    this.othersBefore = now;
+    this.spared = { sid, until: now + GRACE_S };
+    for (const fn of this.listeners) {
+      try {
+        fn(now);
+      } catch {
+        /* a listener never stops the sign-out */
+      }
+    }
+    return this.save();
+  }
+
+  /** Called with the cut-off time after `endOthers` (the consoles close theirs). */
+  onEndOthers(fn: (before: number) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  get size(): number {
+    return this.revoked.size;
+  }
+
+  private cutoff(now: number): number {
+    // A clock that was set back must not refuse every sign-in until it catches up.
+    if (this.othersBefore > now + 60) this.othersBefore = now;
+    return this.othersBefore;
+  }
+
+  private state(session: Session, now: number): "valid" | "ending" | "ended" {
+    const { sid, iat } = session;
+    if (sid && (this.revoked.get(sid) ?? 0) > now) return "ended";
+    if (iat > this.cutoff(now)) return "valid";
+    return sid && this.spared?.sid === sid && now < this.spared.until ? "ending" : "ended";
+  }
+
+  /** Calls are serialized; each writes the newest data. Never rejects. */
+  private save(): Promise<void> {
+    const file = this.file;
+    if (!file) return Promise.resolve();
+    this.chain = this.chain
+      .then(async () => {
+        await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
+        await writeAtomic(file, `${JSON.stringify({ version: 1, othersBefore: this.othersBefore, revoked: [...this.revoked], locks: [...this.locks] })}\n`);
+      })
+      .catch((e: unknown) => console.warn(`Cannot write ${file}: ${(e as Error).message}. Signed-out sessions work again after a restart.`));
+    return this.chain;
+  }
+}

@@ -3,7 +3,7 @@
  * The raw User-Agent and the cookie itself are never stored.
  */
 import { createHmac } from "node:crypto";
-import { COOKIE_NAME, readCookie, verifySession, type Session } from "../session.ts";
+import { COOKIE_NAME, readCookie, readCookies, verifySession, type Session } from "../session.ts";
 
 /** "Android Chrome", "iPhone Safari", "Windows Firefox"…; "Unknown device" when nothing matches. */
 export function uaFamily(ua: string | undefined): string {
@@ -60,7 +60,9 @@ export interface Who {
 
 /** The device of a request, from its headers (the websocket path has no Hono context). */
 export function whoFromHeaders(key: string, cookieHeader: string | undefined, userAgent: string | undefined): Who {
-  const token = readCookie(cookieHeader, COOKIE_NAME);
+  // A name, not access: the signature is enough, so a sign-out is still named by its session.
+  // The first cookie with a good one, since a planted one can come first.
+  const token = readCookies(cookieHeader, COOKIE_NAME).find((value) => verifySession(key, value));
   const tag = sessionTag(key, token, verifySession(key, token));
   return { device: uaFamily(userAgent), ...(tag ? { session: tag } : {}) };
 }

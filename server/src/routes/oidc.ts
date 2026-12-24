@@ -3,19 +3,23 @@
  * fetches: `start` redirects to the provider, the provider redirects back to `callback`,
  * and that one redirects to the app (`/`, or `/?oidc_error=<code>` when it failed).
  *
- * Sign-in starts a session with method `oidc` and the user's subject and e-mail. Unlock
- * (`?purpose=unlock`) asks the provider for a fresh login (prompt=login, max_age=0), needs
- * the same browser to come back (the signed transaction cookie names the session), and for a
- * session that signed in with OIDC the same subject. It starts no new session. A sign-in
- * from a device whose app lock is on asks for a fresh login too, and keeps the lock.
+ * Sign-in starts a session with method `oidc` and the user's subject and e-mail; it counts as
+ * a fresh check only when the login at the provider is recent (or it does not say). Unlock
+ * (`?purpose=unlock`, also the fresh check of a session without an app lock) asks the
+ * provider for a fresh login (prompt=login, max_age=0), needs the same browser to come back
+ * (the signed transaction cookie names the session), and for a session that signed in with
+ * OIDC the same subject. It starts no new session. A sign-in from a device whose app lock is
+ * on asks for a fresh login too, and keeps the lock.
  */
 import { Hono } from "hono";
 import * as client from "openid-client";
-import { capValue } from "../activity/redact.ts";
+import { capValue, logSafe } from "../activity/redact.ts";
+import type { RefusalBudget } from "../activity/refusals.ts";
 import { whoFromHeaders, whoFromSetCookie } from "../activity/device.ts";
+import { REVERIFY_MS } from "../auth/applock.ts";
 import type { AuthKit } from "../auth/kit.ts";
 import { requestIp } from "../auth/kit.ts";
-import { OidcError, TX_COOKIE, accessRefusal, signTx, txCookie, verifyTx, type OidcTx, type OidcUser } from "../auth/oidc.ts";
+import { OidcError, TX_COOKIE, accessRefusal, identityOf, signTx, txCookie, verifyTx, type OidcTx, type OidcUser } from "../auth/oidc.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
 import { isHttps, requestHost } from "../http.ts";
@@ -24,7 +28,7 @@ import { currentSession, oidcHere, signedOutLock, startSession } from "./auth.ts
 
 const back = (c: Ctx, error?: OidcError["code"]) => c.redirect(error ? `/?oidc_error=${error}` : "/", 303);
 
-export function oidcRoutes(deps: Deps, kit: AuthKit) {
+export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | null) {
   const { config } = deps;
   const app = new Hono<AppEnv>();
   const oidc = kit.oidc;
@@ -48,7 +52,8 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
       const ua = c.req.header("user-agent");
       const who = setCookie ? whoFromSetCookie(config.sessionKey, setCookie, ua) : whoFromHeaders(config.sessionKey, c.req.header("cookie"), ua);
       const shown = capValue(user?.email ?? user?.name ?? user?.sub, 120);
-      activity.record({
+      const to = ok ? activity : (refusals ?? activity);
+      to.record({
         kind: "auth",
         action,
         ok,
@@ -70,13 +75,15 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
       return c.redirect(`${cfg.redirectUri!.origin}/api/auth/oidc/start`, 302);
     }
     const session = currentSession(c, kit);
-    if (purpose === "unlock" && (!session?.sid || !session.lock)) return back(c, "expired");
+    if (purpose === "unlock" && !session?.sid) return back(c, "expired");
     // A device with the app lock on asks for a fresh login for a sign-in too: otherwise a
     // locked phone would get a new, unlocked session from the provider's live SSO session.
     // Signing out first, or coming here from another site (which leaves the Strict session
     // cookie out), changes nothing: the lock is in `pp_lock` too.
     const lock = session ? session.lock : signedOutLock(c, config.sessionKey);
-    const fresh = purpose === "unlock" || !!lock;
+    // So does a browser without either while some device has the lock on: it may be that
+    // device with its cookies deleted.
+    const fresh = purpose === "unlock" || !!lock || kit.sessions.lockInUse();
     const tx: OidcTx = {
       state: client.randomState(),
       nonce: client.randomNonce(),
@@ -93,7 +100,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
     try {
       url = await oidc.authorizationUrl(tx, fresh);
     } catch (e) {
-      console.warn((e as Error).message);
+      console.warn(logSafe((e as Error).message));
       return back(c, "unavailable");
     }
     c.header("Set-Cookie", txCookie(signTx(config.sessionKey, tx), isHttps(c.env?.incoming, config.trustedProxies)), { append: true });
@@ -122,13 +129,18 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
         record(c, "unlock", true, user);
         return back(c);
       }
-      const cookie = startSession(c, kit, "oidc", { sub: user.sub, ...(user.email ? { email: user.email } : {}) }, tx.lock);
+      // Without this, the provider's live session would count as a fresh check. A provider
+      // that sends no auth_time cannot be asked.
+      const recent = tx.fresh === true || user.authTime === undefined || Date.now() - user.authTime * 1000 < REVERIFY_MS;
+      const extra = { sub: user.sub, ...(user.email ? { email: user.email } : {}), owner: identityOf(cfg, user) };
+      const cookie = startSession(c, kit, "oidc", extra, tx.lock, recent);
       record(c, "signin", true, user, undefined, cookie);
       return back(c);
     } catch (e) {
       const err = e instanceof OidcError ? e : new OidcError("failed", (e as Error).message);
-      console.warn(`OIDC ${purpose} refused: ${err.message}`);
-      record(c, purpose, false, err.user ?? user, err.message);
+      console.warn(`OIDC ${purpose} refused: ${logSafe(err.message)}`);
+      // Without the transaction cookie this is no sign-in of ours, only a request anyone can send.
+      if (tx) record(c, purpose, false, err.user ?? user, err.message);
       return back(c, err.code);
     }
   });

@@ -22,7 +22,10 @@ function fingerprintError(socket: TLSSocket, expected: string): Error | null {
  * How PVE's certificate is trusted, in order of preference: a pinned certificate
  * fingerprint, a pinned CA, the system trust store, or (PVE_INSECURE) nothing.
  */
-export function pveTls(config: Pick<HostConfig, "ca" | "fingerprint" | "insecure">, connectTimeoutMs?: number): PveTls {
+/** How long a websocket may take to connect and finish its handshake. */
+export const WS_HANDSHAKE_TIMEOUT_MS = 10_000;
+
+export function pveTls(config: Pick<HostConfig, "ca" | "fingerprint" | "insecure">, connectTimeoutMs?: number, wsTimeoutMs = WS_HANDSHAKE_TIMEOUT_MS): PveTls {
   const { ca } = config;
   // undici's connect timeout covers TCP and the TLS handshake (its default is 10 s).
   const timeout = connectTimeoutMs === undefined ? {} : { timeout: connectTimeoutMs };
@@ -54,12 +57,16 @@ export function pveTls(config: Pick<HostConfig, "ca" | "fingerprint" | "insecure
           servername: isIP(host) ? undefined : host,
           rejectUnauthorized: false,
         });
+        // ws starts its own handshake timeout only once it is handed a socket.
+        const deadline = setTimeout(() => fail(new Error("TLS connection to PVE timed out")), wsTimeoutMs);
         const fail = (err: Error) => {
+          clearTimeout(deadline);
           socket.destroy();
           callback?.(err, socket);
         };
         socket.once("error", fail);
         socket.once("secureConnect", () => {
+          clearTimeout(deadline);
           socket.off("error", fail);
           const mismatch = fingerprintError(socket, fingerprint);
           if (mismatch) fail(mismatch);

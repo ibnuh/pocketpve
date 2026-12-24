@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { destroyedDisks, diskRefusal } from "./diskguard.ts";
+import { diskRefusal, foreignDiskRefusal, haGroupRefusal, destroyedDisks } from "./diskguard.ts";
 import type { Pve } from "./pve.ts";
 
 const at = (type: string, op: string) => ["nodes", "pve", type, "105", op];
@@ -53,7 +53,61 @@ describe("diskRefusal", () => {
     expect(none.asked).toEqual([]);
   });
 
+  it("looks up a copy and a move to another guest too", async () => {
+    const moves: Record<string, string>[] = [{ disk: "unused0", "target-vmid": "106" }, { disk: "unused0", storage: "x" }, { disk: "unused0", storage: "x", delete: "0" }];
+    for (const params of moves) {
+      const run = (volume: string) => diskRefusal(fake({ unused0: volume }).pve, [103], "POST", at("qemu", "move_disk"), params);
+      expect(await run("local-lvm:vm-103-disk-0")).toMatch(/protected/);
+      expect(await run("local-lvm:vm-105-disk-0")).toBeNull();
+    }
+    const none = fake({});
+    expect(await diskRefusal(none.pve, [], "POST", at("qemu", "move_disk"), { disk: "scsi1", storage: "x" })).toBeNull();
+    expect(none.asked).toEqual([]);
+  });
+
+  it("looks up a resize, and for a limited token whose disk it is", async () => {
+    const resize = (volume: string) => diskRefusal(fake({ scsi1: volume }).pve, [103], "PUT", at("qemu", "resize"), { disk: "scsi1", size: "+1G" });
+    expect(await resize("local-lvm:vm-103-disk-0")).toMatch(/protected/);
+    expect(await resize("local-lvm:vm-105-disk-0")).toBeNull();
+    const foreign = (volume: string) => foreignDiskRefusal(fake({ scsi1: volume }).pve, (id) => id === 105, "POST", at("qemu", "move_disk"), move);
+    expect(await foreign("local-lvm:vm-107-disk-0")).toMatch(/may not use guest 107/);
+    expect(await foreign("local-lvm:vm-105-disk-0")).toBeNull();
+    expect(await foreignDiskRefusal(fake(new Error("timeout")).pve, () => true, "POST", at("qemu", "move_disk"), move)).toMatch(/could not check/);
+  });
+
   it("refuses when it cannot look", async () => {
     expect(await run(fake(new Error("timeout")).pve)).toMatch(/could not check/);
+  });
+});
+
+describe("haGroupRefusal", () => {
+  const group = ["cluster", "ha", "groups", "g1"];
+  const holding = (resources: unknown) => {
+    const asked: string[] = [];
+    const pve = {
+      request: async (_m: string, path: string) => {
+        asked.push(path);
+        if (resources instanceof Error) throw resources;
+        return { status: 200, data: resources };
+      },
+    } as unknown as Pve;
+    return { pve, asked };
+  };
+
+  it("refuses changing or deleting a group that a protected guest is in", async () => {
+    for (const method of ["PUT", "DELETE"]) {
+      expect(await haGroupRefusal(holding([{ sid: "ct:103", group: "g1" }]).pve, [103], method, group)).toMatch(/protected/);
+      expect(await haGroupRefusal(holding([{ sid: "vm:103", group: "g2" }, { sid: "vm:104", group: "g1" }, { sid: "vm:103" }]).pve, [103], method, group)).toBeNull();
+    }
+  });
+
+  it("refuses when it cannot look, and asks nothing otherwise", async () => {
+    expect(await haGroupRefusal(holding(new Error("timeout")).pve, [103], "PUT", group)).toMatch(/could not check/);
+    expect(await haGroupRefusal(holding(null).pve, [103], "DELETE", group)).toMatch(/could not check/);
+    const quiet = holding([]);
+    expect(await haGroupRefusal(quiet.pve, [], "PUT", group)).toBeNull();
+    expect(await haGroupRefusal(quiet.pve, [103], "POST", ["cluster", "ha", "groups"])).toBeNull();
+    expect(await haGroupRefusal(quiet.pve, [103], "PUT", ["cluster", "ha", "rules", "g1"])).toBeNull();
+    expect(quiet.asked).toEqual([]);
   });
 });

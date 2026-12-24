@@ -92,9 +92,30 @@ export function normalizeFingerprint(raw: string): string | null {
 export const MIN_PASSWORD = 12;
 export const MIN_SECRET = 32;
 
-/** The cookie signing key. Binding it to the password makes a password change revoke every session. */
-export function deriveSessionKey(sessionSecret: string, appPassword: string): string {
-  return createHmac("sha256", sessionSecret).update(`pocketpve-session\0${appPassword}`).digest("hex");
+/**
+ * The cookie signing key. Binding it to the password and to the sign-in policy makes a change
+ * of either revoke every session: someone no longer allowed in must not stay signed in.
+ */
+export function deriveSessionKey(sessionSecret: string, appPassword: string, policy = ""): string {
+  return createHmac("sha256", sessionSecret).update(`pocketpve-session\0${appPassword}${policy && `\0${policy}`}`).digest("hex");
+}
+
+/**
+ * Who may sign in and how, in one spelling whatever the order of the lists. Empty when none of
+ * those settings is used, so that the key of a password-only install stays what it was.
+ */
+function signInPolicy(oidc: OidcConfig | null, oidcOnly: boolean, require2fa: boolean): string {
+  if (!oidc && !require2fa) return "";
+  const set = (l: string[]) => [...new Set(l)].sort();
+  const rules = oidc && {
+    issuer: oidc.issuer.href,
+    clientId: oidc.clientId,
+    subjects: set(oidc.allowedSubjects),
+    emails: set(oidc.allowedEmails),
+    groups: set(oidc.allowedGroups),
+    groupsClaim: oidc.groupsClaim,
+  };
+  return JSON.stringify({ oidc: rules, oidcOnly, require2fa });
 }
 
 /** Per-host environment variables; with HOSTS_FILE they belong in the file. */
@@ -444,13 +465,15 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const oidcOnly = truthy(env.OIDC_ONLY);
   if (oidcOnly && !oidc) problems.push("OIDC_ONLY=1 needs OIDC_ISSUER (and the other OIDC_* settings)");
 
+  const require2fa = truthy(env.AUTH_REQUIRE_2FA);
+
   if (problems.length) throw new ConfigError(`Invalid configuration:\n  - ${problems.join("\n  - ")}`);
 
   return {
     hosts,
     appPassword,
     sessionSecret,
-    sessionKey: deriveSessionKey(sessionSecret, appPassword),
+    sessionKey: deriveSessionKey(sessionSecret, appPassword, signInPolicy(oidc, oidcOnly, require2fa)),
     port,
     host: get("HOST") ?? "127.0.0.1",
     readOnly: truthy(env.READ_ONLY),
@@ -460,7 +483,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     staticDir: get("STATIC_DIR") ?? null,
     dataDir: get("DATA_DIR") ?? "./data",
     vapidSubject,
-    require2fa: truthy(env.AUTH_REQUIRE_2FA),
+    require2fa,
     activityLog: !/^(0|false|no|off)$/i.test(env.ACTIVITY_LOG?.trim() ?? ""),
     oidc,
     oidcOnly,

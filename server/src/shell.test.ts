@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -173,6 +176,41 @@ describe.skipIf(!python)("shell bridge", () => {
     await term.closed;
     expect(term.control).toEqual([{ type: "ready" }]);
     expect(shells.active).toBe(0);
+  });
+
+  it("writes nothing to the shell once the server has started closing the socket", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pp-shell-"));
+    // "late" speaks only after a while, so input typed before that is queued.
+    const slow = createShells({ command: ["/bin/sh", "-c", "sleep 0.5; echo late; exec /bin/sh"], sizeWaitMs: 50 });
+    next = { shells: slow };
+    try {
+      for (const [name, waitMs] of [["queued", 200], ["typed", 800]] as const) {
+        const upgraded = new Promise<WebSocket>((r) => {
+          const handle = wss.handleUpgrade.bind(wss);
+          wss.handleUpgrade = (req, socket, head, done) => {
+            wss.handleUpgrade = handle;
+            handle(req, socket, head, (ws, request) => (r(ws), done(ws, request)));
+          };
+        });
+        const term = open();
+        const served = await upgraded;
+        await new Promise((r) => term.ws.once("open", r));
+        term.ws.send("1:80:24:");
+        if (name === "queued") term.send(`touch ${join(dir, name)}\n`);
+        await sleep(waitMs);
+        (term.ws as unknown as { _socket: { pause(): void } })._socket.pause();
+        served.close(1008, "Locked");
+        if (name === "typed") term.send(`touch ${join(dir, name)}\n`);
+        await sleep(800);
+        expect(existsSync(join(dir, name))).toBe(false);
+        term.ws.terminate();
+        await term.closed;
+      }
+    } finally {
+      next = null;
+      slow.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("starts at 80x24 when no resize arrives", async () => {

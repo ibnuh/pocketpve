@@ -1,9 +1,10 @@
 import type { Pve } from "./pve.ts";
 import { DISK_KEY, volumeOwners } from "./pvepath.ts";
 
-// guardDecision sees only what a request says. "Move scsi1 and delete the source" and "delete
-// unused0" name a config key, not the volume behind it, which may be a protected guest's
-// disk attached to this one. So these look the volume up first.
+// guardDecision sees only what a request says. "Move scsi1" and "delete unused0" name a config
+// key, not the volume behind it, which may be a protected guest's disk attached to this one.
+// So these look the volume up first. An HA group does not say which guests are in it, so
+// changing one is looked up too.
 
 const truthy = (v: string | undefined) => !!v && !/^(0|false|no|off)$/i.test(v.trim());
 const words = (v: string | undefined) => (v ?? "").split(/[,;\s]+/).filter(Boolean);
@@ -22,24 +23,73 @@ export function destroyedDisks(method: string, segments: readonly string[], para
   return [];
 }
 
-/** The refusal when one of those volumes is a protected guest's, or cannot be looked up. */
-export async function diskRefusal(pve: Pve, protectedVmids: readonly number[], method: string, segments: readonly string[], params: Readonly<Record<string, string>>): Promise<string | null> {
-  if (!protectedVmids.length) return null;
-  const doomed = destroyedDisks(method, segments, params);
-  if (!doomed.length) return null;
+/**
+ * The config keys to look up before a guest write: those whose volumes it may destroy, and the
+ * one a move or a resize names: a copy or `target-vmid` hands the content to another guest even
+ * when the source stays.
+ */
+function guardedDisks(method: string, segments: readonly string[], params: Readonly<Record<string, string>>): string[] {
+  const s = segments.map((x) => x.toLowerCase());
+  const m = method.toUpperCase();
+  const guest = s.length === 5 && s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc");
+  const named = guest && ((m === "POST" && (s[4] === "move_disk" || s[4] === "move_volume")) || (m === "PUT" && s[4] === "resize"));
+  return named ? [...keys(params.disk), ...keys(params.volume)] : destroyedDisks(method, segments, params);
+}
+
+/** Whose those volumes are, as [config key, guest id]; null when it cannot be looked up. */
+async function diskOwners(pve: Pve, method: string, segments: readonly string[], params: Readonly<Record<string, string>>): Promise<[string, number][] | null> {
+  const touched = guardedDisks(method, segments, params);
+  if (!touched.length) return [];
   const config = `${segments.slice(0, 4).map(encodeURIComponent).join("/")}/config`;
   // With and without pending changes: either may be what Proxmox acts on.
   let configs: unknown[];
   try {
     configs = (await Promise.all([config, `${config}?current=1`].map((p) => pve.request("GET", p)))).map((r) => r.data);
   } catch {
-    return "PocketPVE could not check whose disk that is, so it does not delete it";
+    return null;
   }
+  const owners: [string, number][] = [];
   for (const cfg of configs)
-    for (const key of doomed) {
+    for (const key of touched) {
       const value = cfg && typeof cfg === "object" ? (cfg as Record<string, unknown>)[key] : undefined;
-      if (value !== undefined && String(value).split(",").some((f) => volumeOwners(f.replace(/^(file|volume)=/, "")).some((id) => protectedVmids.includes(id))))
-        return `${key} is a protected guest's disk (PROTECTED_VMIDS)`;
+      if (value === undefined) continue;
+      for (const f of String(value).split(",")) for (const id of volumeOwners(f.replace(/^(file|volume)=/, ""))) owners.push([key, id]);
     }
-  return null;
+  return owners;
+}
+
+const UNKNOWN_OWNER = "PocketPVE could not check whose disk that is, so it does not change it";
+
+/** The refusal when one of those volumes is a protected guest's, or cannot be looked up. */
+export async function diskRefusal(pve: Pve, protectedVmids: readonly number[], method: string, segments: readonly string[], params: Readonly<Record<string, string>>): Promise<string | null> {
+  if (!protectedVmids.length) return null;
+  const owners = await diskOwners(pve, method, segments, params);
+  if (!owners) return UNKNOWN_OWNER;
+  const hit = owners.find(([, id]) => protectedVmids.includes(id));
+  return hit ? `${hit[0]} is a protected guest's disk (PROTECTED_VMIDS)` : null;
+}
+
+/** The same for an agent token limited to some guests: the disk behind the key may be another guest's. */
+export async function foreignDiskRefusal(pve: Pve, allowed: (vmid: number) => boolean, method: string, segments: readonly string[], params: Readonly<Record<string, string>>): Promise<string | null> {
+  const owners = await diskOwners(pve, method, segments, params);
+  if (!owners) return UNKNOWN_OWNER;
+  const hit = owners.find(([, id]) => !allowed(id));
+  return hit ? `This token may not use guest ${hit[1]}, whose disk ${hit[0]} is` : null;
+}
+
+/** The refusal for changing or deleting an HA group that a protected guest is in, or cannot be looked up. */
+export async function haGroupRefusal(pve: Pve, protectedVmids: readonly number[], method: string, segments: readonly string[]): Promise<string | null> {
+  if (!protectedVmids.length || !["PUT", "DELETE"].includes(method.toUpperCase())) return null;
+  if (segments.length !== 4 || segments.slice(0, 3).join("/").toLowerCase() !== "cluster/ha/groups") return null;
+  let resources: unknown;
+  try {
+    resources = (await pve.request("GET", "cluster/ha/resources")).data;
+  } catch {
+    resources = undefined;
+  }
+  if (!Array.isArray(resources)) return "PocketPVE could not check which guests are in that HA group, so it does not change it";
+  const hit = (resources as ({ sid?: unknown; group?: unknown } | null)[]).some(
+    (r) => r?.group === segments[3] && protectedVmids.includes(Number(/^(?:vm|ct):(\d+)$/.exec(String(r?.sid))?.[1])),
+  );
+  return hit ? "That HA group holds a protected guest (PROTECTED_VMIDS)" : null;
 }

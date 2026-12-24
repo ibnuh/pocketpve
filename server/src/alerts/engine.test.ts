@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAction, CLEAR_CHECKS, closeMuted, EVENT_TTL_MS, evaluate, muteSubject, needsAttention, normalizeAlert, publicAlert } from "./engine.ts";
+import { applyAction, CLEAR_CHECKS, closeMuted, EVENT_TTL_MS, evaluate, muteLabel, muteSubject, needsAttention, normalizeAlert, publicAlert } from "./engine.ts";
 import { DEFAULT_SETTINGS, emptyState } from "./types.ts";
 import type { Alert, AlertSettings, DiskInfo, EngineState, GuestInfo, Mute, Notification, RebootInfo, Snapshot, StorageInfo, TaskInfo, TempReading } from "./types.ts";
 
@@ -717,5 +717,14 @@ describe("migration of stored alerts", () => {
     h.w.storages = [store(96)];
     const r = evaluate(legacy, { now: h.now + MIN, pve: { ok: true, guests: [], storages: h.w.storages, tasks: [], disks: null }, temps: null }, DEFAULT_SETTINGS, HOST);
     expect(r.notifications).toMatchObject([{ kind: "escalate" }]);
+  });
+});
+
+describe("muteLabel with a hostile title", () => {
+  it("answers at once for a 100 kB title with a line break", () => {
+    const alert = { rule: "taskFailed", key: "task:x:100", title: `Task failed: ${"a".repeat(100_000)}\nb` } as Alert;
+    const started = Date.now();
+    muteLabel(alert);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });

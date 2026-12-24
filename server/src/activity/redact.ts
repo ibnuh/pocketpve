@@ -45,7 +45,10 @@ export const PVE_FIELDS: readonly string[] = [...new Set(Object.values(PVE_ACTIO
 const NEVER = /pass|secret|token|code|key|response|cookie|endpoint|auth|sshkeys|ticket|signature/i;
 
 /** Control characters, and those that are invisible or turn the reading direction around. */
-const UNSEEN = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+const UNSEEN = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/** Request text on its way to the console: on one line, with no terminal escapes. */
+export const logSafe = (text: string, max = 500): string => text.replace(UNSEEN, " ").slice(0, max);
 
 /** One value, made safe: characters one cannot see removed, length capped; objects dropped. */
 export function capValue(value: unknown, max = MAX_VALUE): FieldValue | undefined {

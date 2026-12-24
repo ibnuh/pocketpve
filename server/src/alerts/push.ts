@@ -5,7 +5,7 @@
  */
 import { sendNotification as webPushSend, WebPushError } from "web-push";
 import type { PushSubscription, RequestOptions, SendResult } from "web-push";
-import type { AlertStore, StoredSubscription } from "./store.ts";
+import { newSubscriptionId, UNKNOWN_DEVICE, type AlertStore, type StoredSubscription } from "./store.ts";
 import type { PushPayload } from "./types.ts";
 
 /** Push services of Chrome/Edge/Opera/Samsung (FCM), Firefox (Autopush), Safari (APNs) and Windows (WNS). */
@@ -57,6 +57,15 @@ export interface SendSummary {
   removed: number;
 }
 
+/** A subscribed device as the owner sees it: never the endpoint or the keys. */
+export interface PushDevice {
+  id: string;
+  device: string;
+  createdAt: number;
+  /** The one asking. */
+  current: boolean;
+}
+
 export function createPusher(store: AlertStore, subject: string, send: Send = webPushSend) {
   async function sendAll(payload: PushPayload, opts: { urgency?: RequestOptions["urgency"]; only?: string } = {}): Promise<SendSummary> {
     const targets = store.data.subscriptions.filter((s) => opts.only === undefined || s.endpoint === opts.only);
@@ -90,26 +99,35 @@ export function createPusher(store: AlertStore, subject: string, send: Send = we
     return { sent, failed, removed: gone.size };
   }
 
-  async function subscribe(sub: PushSubscription): Promise<void> {
+  async function subscribe(sub: PushSubscription, device = UNKNOWN_DEVICE): Promise<void> {
     const rest = store.data.subscriptions.filter((s) => s.endpoint !== sub.endpoint);
-    const entry: StoredSubscription = { endpoint: sub.endpoint, keys: sub.keys, createdAt: Date.now() };
+    const id = store.data.subscriptions.find((s) => s.endpoint === sub.endpoint)?.id ?? newSubscriptionId();
+    const entry: StoredSubscription = { id, endpoint: sub.endpoint, keys: sub.keys, createdAt: Date.now(), device };
     // Oldest first: when the cap is reached, the oldest device is dropped.
     store.data.subscriptions = [...rest, entry].slice(-MAX_SUBSCRIPTIONS);
     await store.save();
   }
 
-  async function unsubscribe(endpoint: string): Promise<boolean> {
+  /** Removes what `drop` matches; how many that were. */
+  async function removeWhere(drop: (s: StoredSubscription) => boolean): Promise<number> {
     const before = store.data.subscriptions.length;
-    store.data.subscriptions = store.data.subscriptions.filter((s) => s.endpoint !== endpoint);
-    if (store.data.subscriptions.length === before) return false;
-    await store.save();
-    return true;
+    store.data.subscriptions = store.data.subscriptions.filter((s) => !drop(s));
+    const removed = before - store.data.subscriptions.length;
+    if (removed) await store.save();
+    return removed;
   }
 
   return {
     sendAll,
     subscribe,
-    unsubscribe,
+    unsubscribe: async (endpoint: string) => (await removeWhere((s) => s.endpoint === endpoint)) > 0,
+    remove: async (id: string) => (await removeWhere((s) => s.id === id)) > 0,
+    removeAll: () => removeWhere(() => true),
+    /** Newest first. */
+    list: (endpoint?: string): PushDevice[] =>
+      store.data.subscriptions
+        .map(({ id, device, createdAt, endpoint: e }) => ({ id, device, createdAt, current: e === endpoint }))
+        .reverse(),
     isSubscribed: (endpoint: string) => store.data.subscriptions.some((s) => s.endpoint === endpoint),
     count: () => store.data.subscriptions.length,
   };

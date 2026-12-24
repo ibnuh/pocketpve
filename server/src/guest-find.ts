@@ -146,11 +146,10 @@ export function createGuestFind({ hosts, downSince = () => undefined, now = Date
     const path = `nodes/${encodeURIComponent(g.node)}/${g.type}/${g.vmid}/${g.type === "lxc" ? "interfaces" : "agent/network-get-interfaces"}`;
     const read = limits
       .get(source.id)!(() => source.pve.request("GET", path, { timeoutMs: READ_TIMEOUT_MS }))
-      .then(
-        ({ data }) => reachableAddresses(data),
-        // The host was not reached: that says nothing about the guest.
-        (e: unknown) => (e instanceof PveError && e.code === "unreachable" ? null : []),
-      )
+      .then(({ data }) => reachableAddresses(data))
+      // Also a reply that cannot be read: one guest must not fail the search for the others.
+      // A host that was not reached says nothing about the guest.
+      .catch((e: unknown) => (e instanceof PveError && e.code === "unreachable" ? null : []))
       .then((addresses) => void (addresses && known.set(key, { at: now(), addresses })))
       .finally(() => reading.delete(key));
     reading.set(key, read);

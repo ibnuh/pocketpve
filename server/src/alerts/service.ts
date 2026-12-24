@@ -10,6 +10,7 @@ import type { Pve } from "../pve.ts";
 import type { StorageForecasts } from "../forecast-service.ts";
 import { backupHost, type BackupCoverage } from "../backup-service.ts";
 import { backupsAlertInfo } from "../backups.ts";
+import { uaFamily } from "../activity/device.ts";
 import type { RebootStatus } from "../reboot.ts";
 import type { SensorsResult } from "../sensors.ts";
 import { applyAction, closeMuted, evaluate, muteLabel, muteSubject, needsAttention, publicAlert, type AlertAction } from "./engine.ts";
@@ -508,15 +509,18 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       return result;
     },
     publicKey: () => store.data.vapid.publicKey,
-    async subscribe(input: unknown) {
+    async subscribe(input: unknown, userAgent?: string) {
       const parsed = parseSubscription(input);
       if ("error" in parsed) return parsed;
-      await pusher.subscribe(parsed.subscription);
+      await pusher.subscribe(parsed.subscription, uaFamily(userAgent));
       return { ok: true as const };
     },
     unsubscribe: (endpoint: string) => pusher.unsubscribe(endpoint),
     isSubscribed: (endpoint: string) => pusher.isSubscribed(endpoint),
     devices: () => pusher.count(),
+    deviceList: (endpoint?: string) => pusher.list(endpoint),
+    removeDevice: (id: string) => pusher.remove(id),
+    removeAllDevices: () => pusher.removeAll(),
     /** A push to every device that is not about an alert (an agent waiting for approval). */
     notify: (note: { title: string; body: string; url: string }) => {
       // Every enabled channel (as critical, so a channel set to critical-only still gets it), then push.

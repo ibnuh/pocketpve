@@ -10,10 +10,10 @@ import { Hono } from "hono";
 import type { Agents } from "../agents/service.ts";
 import { publicApproval } from "../agents/approvals.ts";
 import { DEFAULT_APPROVAL, APPROVAL_KEYS, SCOPES } from "../agents/policy.ts";
-import { DEFAULT_APPROVAL_TIMEOUT_MIN, DEFAULT_RATE_PER_MIN, parseSettings, publicToken, type TokenSettings } from "../agents/tokens.ts";
+import { DEFAULT_APPROVAL_TIMEOUT_MIN, DEFAULT_RATE_PER_MIN, parseSettings, type TokenSettings } from "../agents/tokens.ts";
 import { whoFromHeaders } from "../activity/device.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
-import { fail } from "../http.ts";
+import { clientIp, fail } from "../http.ts";
 import type { AppLock } from "../auth/applock.ts";
 import { widens } from "../agents/tokens.ts";
 
@@ -48,7 +48,11 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
   const app = new Hono<AppEnv>();
   const { store, approvals } = agents;
   const hostIds = hosts.list.map((h) => h.id);
-  const who = (c: Ctx) => whoFromHeaders(config.sessionKey, c.req.header("cookie"), c.req.header("user-agent"));
+  /** The owner's device and address, for the activity log. */
+  const who = (c: Ctx) => ({
+    ...whoFromHeaders(config.sessionKey, c.req.header("cookie"), c.req.header("user-agent")),
+    ip: clientIp(c.env?.incoming?.socket.remoteAddress, c.env?.incoming?.headers["x-forwarded-for"], config.trustedProxies),
+  });
 
   // Belt and braces: the token allowlist already keeps agents out of here.
   app.use("/agents/*", async (c, next) => (c.get("agent") ? fail(c, 403, "Agent tokens cannot manage tokens") : next()));
@@ -63,7 +67,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
 
   app.get("/agents", (c) =>
     c.json({
-      tokens: store.list().map((t) => publicToken(t)),
+      tokens: store.list().map((t) => store.public(t)),
       hosts: hosts.list.map((h) => ({ id: h.id, name: h.name })),
       scopes: SCOPES,
       approvalKeys: APPROVAL_KEYS,
@@ -81,7 +85,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
     if (!fresh(c)) return verifyFirst(c, ["new"]);
     let made;
     try {
-      made = await store.create(parsed.settings);
+      made = await store.create(parsed.settings, Date.now(), c.get("session")?.owner);
     } catch (e) {
       return saveFailed(c, e);
     }
@@ -93,14 +97,17 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
       url: "/settings#agents",
     });
     // The only time the secret leaves the server.
-    return c.json({ token: publicToken(made.token), secret: made.secret }, 201);
+    return c.json({ token: store.public(made.token), secret: made.secret }, 201);
   });
 
   app.put("/agents/:id", async (c) => {
+    // The body first: nothing may be awaited between reading the token and writing it, or a
+    // body sent slowly would be judged against (and bring back) settings narrowed meanwhile.
+    const input = await body(c);
     const t = store.get(c.req.param("id"));
     if (!t) return fail(c, 404, "No such token");
     const before = settingsOf(t);
-    const parsed = parseSettings(await body(c), before, hostIds);
+    const parsed = parseSettings(input, before, hostIds);
     if ("errors" in parsed) return fail(c, 400, "Invalid token settings", parsed.errors);
     const wider = widens(before, parsed.settings);
     if (wider.length && !fresh(c)) return verifyFirst(c, wider);
@@ -116,7 +123,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
         body: `Agent token '${t.name}' raised from ${before.scope} to ${t.scope} from ${who(c).device}`,
         url: "/settings#agents",
       });
-    return c.json(publicToken(t));
+    return c.json(store.public(t));
   });
 
   app.post("/agents/:id/revoke", async (c) => {
@@ -131,7 +138,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
     approvals.cancelToken(id);
     agents.record({ kind: "agent", action: "agent.revoke", ok: true, ...who(c), fields: { name: t.name } });
     agents.notifyOwner({ title: "Agent token revoked", body: `Agent token '${t.name}' (${t.scope}) revoked from ${who(c).device}`, url: "/settings#agents" });
-    return c.json(publicToken(t));
+    return c.json(store.public(t));
   });
 
   app.delete("/agents/:id", async (c) => {

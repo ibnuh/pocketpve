@@ -37,6 +37,13 @@ export type CtOp = "list" | "check" | "upgrade";
 export const shellQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /**
+ * Seconds the host allows a read, a little more than the limits inside the container add up to.
+ * Those run in the container, which controls its own `sh` and `timeout`, and killing the local
+ * ssh does not stop the command on the host.
+ */
+const HOST_LIMIT_S = { list: 50, check: 205 };
+
+/**
  * The command for the host, as words that ssh joins with spaces and the host's shell parses
  * again, hence the quoting of the script. Throws for anything that is not a container id.
  */
@@ -46,7 +53,9 @@ export function pctCommand(vmid: number, op: CtOp): string[] {
     op === "upgrade"
       ? ["env", "LC_ALL=C.UTF-8", "apt-get", "dist-upgrade"]
       : ["sh", "-c", shellQuote(op === "check" ? CHECK_SCRIPT : LIST_SCRIPT)];
-  return ["pct", "exec", String(vmid), "--", ...run];
+  // The upgrade is a terminal someone is watching: it takes as long as it takes.
+  const limit = op === "upgrade" ? [] : ["timeout", "-k", "5", String(HOST_LIMIT_S[op])];
+  return [...limit, "pct", "exec", String(vmid), "--", ...run];
 }
 
 export interface CtPackage {

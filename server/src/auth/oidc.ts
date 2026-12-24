@@ -16,13 +16,17 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import * as client from "openid-client";
+import { logSafe } from "../activity/redact.ts";
 import type { OidcConfig } from "../config.ts";
+import type { OidcIdentity } from "../session.ts";
 
 export const TX_COOKIE = "pp_oidc";
 export const TX_TTL_S = 10 * 60;
 const TX_PATH = "/api/auth/oidc";
 /** Allowed clock difference with the provider, for exp, iat and auth_time. */
 export const CLOCK_SKEW_S = 30;
+/** `max_age` of an ordinary sign-in: any login will do, but it makes the provider say when it was. */
+export const ANY_AGE_S = 10 * 365 * 24 * 3600;
 const REDISCOVER_MS = 24 * 3600_000;
 const RETRY_DISCOVERY_MS = 10_000;
 
@@ -126,6 +130,21 @@ export function accessRefusal(cfg: Pick<OidcConfig, "allowedSubjects" | "allowed
   return "This account is not allowed to sign in to PocketPVE";
 }
 
+/** What a session and the passkeys added from it keep about a user, to apply the rules again. */
+export function identityOf(cfg: Pick<OidcConfig, "allowedGroups">, user: OidcUser): OidcIdentity {
+  return {
+    sub: user.sub,
+    ...(user.email && user.emailVerified ? { email: user.email } : {}),
+    groups: user.groups.filter((g) => cfg.allowedGroups.includes(g)),
+  };
+}
+
+/** Why a passkey added (or an agent token made) by this user no longer works, or null. Without OIDC or an owner it does. */
+export function ownerRefusal(cfg: OidcConfig | null, owner: OidcIdentity | undefined): string | null {
+  if (!cfg || !owner || !accessRefusal(cfg, { ...owner, emailVerified: true })) return null;
+  return "This passkey was added by an account that is no longer allowed to sign in";
+}
+
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
 /** The groups claim, a list or (some providers) one string. */
@@ -198,7 +217,7 @@ export class OidcClient {
       code_challenge_method: "S256",
       state: tx.state,
       nonce: tx.nonce,
-      ...(fresh ? { prompt: "login", max_age: "0" } : {}),
+      ...(fresh ? { prompt: "login", max_age: "0" } : { max_age: String(ANY_AGE_S) }),
     });
   }
 
@@ -208,7 +227,7 @@ export class OidcClient {
    */
   async finish(tx: OidcTx, query: URLSearchParams, fresh: boolean): Promise<OidcUser> {
     const error = query.get("error");
-    if (error) throw new OidcError(error === "access_denied" ? "denied" : "failed", `The provider answered ${error.slice(0, 64)}`);
+    if (error) throw new OidcError(error === "access_denied" ? "denied" : "failed", `The provider answered ${logSafe(error, 64)}`);
     let config: client.Configuration;
     try {
       config = await this.configuration();

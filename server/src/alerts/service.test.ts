@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebPushError } from "web-push";
 import { createApp } from "../app.ts";
 import { loadConfig } from "../config.ts";
@@ -169,7 +169,7 @@ describe("service and routes", () => {
     expect(await (await call("GET", "/api/alerts/push/key")).json()).toEqual({ publicKey: "pub" });
     expect((await call("POST", "/api/alerts/push/subscription", { endpoint: "https://evil.test/x", keys: SUB.keys })).status).toBe(400);
     expect((await call("POST", "/api/alerts/push/subscription", SUB)).status).toBe(200);
-    expect(await (await call("POST", "/api/alerts/push/status", { endpoint: SUB.endpoint })).json()).toEqual({ subscribed: true, devices: 1 });
+    expect(await (await call("POST", "/api/alerts/push/status", { endpoint: SUB.endpoint })).json()).toMatchObject({ subscribed: true, devices: 1 });
 
     await alerts.check();
     expect(sent).toEqual([]);
@@ -190,6 +190,46 @@ describe("service and routes", () => {
     expect(await (await call("POST", "/api/alerts/test", {})).json()).toEqual({ sent: 0, failed: 1, removed: 1 });
     expect(store.data.subscriptions).toEqual([]);
     expect((await call("POST", "/api/alerts/test", {})).status).toBe(409);
+  });
+
+  it("lists subscribed devices without endpoints or keys, and removes them by id", async () => {
+    const { call, store } = await setup(() => []);
+    const cookie = { cookie: `pp_session=${signSession(loadConfig(env).sessionKey)}`, "x-requested-with": "pocketpve" };
+    const other = { ...SUB, endpoint: "https://fcm.googleapis.com/fcm/send/def" };
+    await call("POST", "/api/alerts/push/subscription", SUB, { ...cookie, "user-agent": "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile Safari/537.36" });
+    await call("POST", "/api/alerts/push/subscription", other);
+    const status = async () => (await call("POST", "/api/alerts/push/status", { endpoint: SUB.endpoint })).text();
+    const text = await status();
+    expect(text).not.toMatch(/fcm|p256dh/);
+    expect(text).not.toContain(AUTH);
+    const { list } = JSON.parse(text) as { list: { id: string; device: string; createdAt: number; current: boolean }[] };
+    expect(list.map((d) => [d.device, d.current])).toEqual([["Unknown device", false], ["Android Chrome", true]]);
+    expect(list.every((d) => d.id && d.createdAt > 0)).toBe(true);
+    // Subscribing again keeps the id.
+    await call("POST", "/api/alerts/push/subscription", SUB);
+    expect(store.data.subscriptions.find((s) => s.endpoint === SUB.endpoint)!.id).toBe(list[1]!.id);
+
+    // A write: it needs the session and the app's header.
+    expect((await call("DELETE", `/api/alerts/push/devices/${list[0]!.id}`, undefined, { cookie: cookie.cookie })).status).toBe(403);
+    expect((await call("DELETE", "/api/alerts/push/devices", undefined, {})).status).not.toBe(200);
+    expect((await call("DELETE", `/api/alerts/push/devices/${list[0]!.id}`)).status).toBe(200);
+    expect((await call("DELETE", `/api/alerts/push/devices/${list[0]!.id}`)).status).toBe(404);
+    expect(store.data.subscriptions.map((s) => s.endpoint)).toEqual([SUB.endpoint]);
+    expect(await (await call("DELETE", "/api/alerts/push/devices")).json()).toEqual({ removed: 1 });
+    expect(store.data.subscriptions).toEqual([]);
+  });
+
+  it("loads older subscriptions, and drops all when the sign-in credentials change", async () => {
+    const old = { endpoint: SUB.endpoint, keys: SUB.keys, createdAt: 5 };
+    await writeFile(join(dir, STORE_FILE), JSON.stringify({ version: 1, vapid: keys(), subscriptions: [old] }));
+    const first = await AlertStore.open(dir, keys, "session-key-one");
+    expect(first.data.subscriptions).toEqual([{ ...old, id: expect.any(String), device: "Unknown device" }]);
+    expect(await readFile(first.file, "utf8")).not.toContain("session-key-one");
+    const same = await AlertStore.open(dir, keys, "session-key-one");
+    expect(same.data.subscriptions).toEqual(first.data.subscriptions);
+    vi.spyOn(console, "warn").mockImplementationOnce(() => {});
+    expect((await AlertStore.open(dir, keys, "session-key-two")).data.subscriptions).toEqual([]);
+    expect(JSON.parse(await readFile(first.file, "utf8")).subscriptions).toEqual([]);
   });
 
   it("reads and validates settings over the API", async () => {
@@ -285,7 +325,7 @@ describe("service and routes", () => {
 
   it("sends an agent's approval request to every channel and every device", async () => {
     const store = await AlertStore.open(dir, keys);
-    await store.data.subscriptions.push({ endpoint: SUB.endpoint, keys: SUB.keys, createdAt: 1 });
+    await store.data.subscriptions.push({ endpoint: SUB.endpoint, keys: SUB.keys, createdAt: 1, id: "x", device: "Unknown device" });
     const sent: string[] = [];
     const dispatched: unknown[] = [];
     const notifier = { dispatch: (m: unknown[]) => dispatched.push(...m), setSummarySource: () => {}, start: () => {}, stop: () => {} };

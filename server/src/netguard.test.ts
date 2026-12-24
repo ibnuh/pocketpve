@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
@@ -64,6 +64,55 @@ describe("computeLocks", () => {
       ["10.0.0.2"],
     );
     expect([...l.locked].sort()).toEqual(["bond0", "eno1", "eno2", "vmbr0", "vmbr0.10"]);
+  });
+});
+
+describe("Open vSwitch", () => {
+  // The management address on an internal port (VLAN 10) of a bridge whose uplink is a bond.
+  const MGMT: NetIfaceConfig = { iface: "mgmt0", type: "OVSIntPort", cidr: "192.0.2.10/24", gateway: "192.0.2.1", ovs_bridge: "vmbr0", ovs_options: "tag=10", autostart: 1 };
+  const BRIDGE: NetIfaceConfig = { iface: "vmbr0", type: "OVSBridge", ovs_ports: "bond0 mgmt0", autostart: 1 };
+  const BOND: NetIfaceConfig = { iface: "bond0", type: "OVSBond", ovs_bridge: "vmbr0", ovs_bonds: "eno1 eno2", ovs_options: "bond_mode=balance-slb", autostart: 1 };
+  const ovs: NetIfaceConfig[] = [
+    MGMT,
+    BRIDGE,
+    BOND,
+    { iface: "eno1", type: "eth" },
+    { iface: "eno2", type: "eth" },
+    { iface: "eno3", type: "eth" },
+    { iface: "vmbr1", type: "OVSBridge", ovs_ports: "lab0" },
+    { iface: "lab0", type: "OVSIntPort", ovs_bridge: "vmbr1" },
+  ];
+  const l = computeLocks(ovs, ["192.0.2.10"]);
+  const write = (method: string, path: string, params: Record<string, string> = {}, current?: NetIfaceConfig) =>
+    netWriteDecision({ method, segments: path.split("/"), params, locks: l, ...(current ? { current } : {}) });
+
+  it("locks the internal port's bridge, that bridge's ports and the bond's members", () => {
+    expect(l.mgmt).toEqual(["mgmt0"]);
+    expect([...l.locked].sort()).toEqual(["bond0", "eno1", "eno2", "mgmt0", "vmbr0"]);
+    for (const iface of l.locked) expect(write("DELETE", `nodes/proxmox/network/${iface}`)).toMatch(/management/);
+    expect(write("DELETE", "nodes/proxmox/network/vmbr1")).toBeNull();
+    // A bond that names the bridge counts even when the bridge's list leaves it out.
+    const unlisted = computeLocks([MGMT, { ...BRIDGE, ovs_ports: "mgmt0" }, BOND], ["192.0.2.10"]);
+    expect([...unlisted.locked].sort()).toEqual(["bond0", "eno1", "eno2", "mgmt0", "vmbr0"]);
+  });
+
+  it("refuses changing ovs_bridge, ovs_ports or ovs_bonds of a locked device", () => {
+    const port = { type: "OVSIntPort", cidr: "192.0.2.10/24", gateway: "192.0.2.1", ovs_bridge: "vmbr0", ovs_options: "tag=10" };
+    expect(write("PUT", "nodes/proxmox/network/mgmt0", { ...port, comments: "x" }, MGMT)).toBeNull();
+    expect(write("PUT", "nodes/proxmox/network/mgmt0", { ...port, ovs_bridge: "vmbr1" }, MGMT)).toMatch(/ovs_bridge/);
+    const bridge = { type: "OVSBridge", ovs_ports: "mgmt0 bond0" };
+    expect(write("PUT", "nodes/proxmox/network/vmbr0", bridge, BRIDGE)).toBeNull();
+    for (const ovs_ports of ["", "mgmt0"]) expect(write("PUT", "nodes/proxmox/network/vmbr0", { ...bridge, ovs_ports }, BRIDGE)).toMatch(/ovs_ports/);
+    const bond = { type: "OVSBond", ovs_bridge: "vmbr0", ovs_bonds: "eno2 eno1" };
+    expect(write("PUT", "nodes/proxmox/network/bond0", bond, BOND)).toBeNull();
+    expect(write("PUT", "nodes/proxmox/network/bond0", { ...bond, ovs_bonds: "eno1" }, BOND)).toMatch(/ovs_bonds/);
+    expect(write("PUT", "nodes/proxmox/network/bond0", { ...bond, delete: "ovs_bonds" }, BOND)).toMatch(/only its comment/);
+  });
+
+  it("refuses handing a locked device to another bridge or bond", () => {
+    expect(write("POST", "nodes/proxmox/network", { iface: "bond1", type: "OVSBond", ovs_bridge: "vmbr1", ovs_bonds: "eno3 eno1" })).toMatch(/eno1/);
+    expect(write("PUT", "nodes/proxmox/network/vmbr1", { type: "OVSBridge", ovs_ports: "lab0 bond0" })).toMatch(/bond0/);
+    expect(write("POST", "nodes/proxmox/network", { iface: "bond1", type: "OVSBond", ovs_bridge: "vmbr1", ovs_bonds: "eno3" })).toBeNull();
   });
 });
 
@@ -132,7 +181,7 @@ describe("createNetGuard", () => {
   it("caches the lookup per node and reads the current config for a PUT", async () => {
     let t = 0;
     const { pve, calls } = fakePve();
-    const g = createNetGuard(pve, new URL("https://pve.test:8006"), () => t);
+    const g = createNetGuard(pve, new URL("https://pve.test:8006"), () => t, async () => []);
     expect(await g.check("DELETE", ["nodes", "proxmox", "network", "vmbr0"], {})).toMatch(/management IP/);
     expect(await g.check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {})).toBeNull();
     expect(calls).toEqual(["GET cluster/status", "GET nodes/proxmox/network"]);
@@ -152,14 +201,14 @@ describe("createNetGuard", () => {
   it("fails closed, and does not cache a failure", async () => {
     let fail = true;
     const { pve } = fakePve({ status: () => (fail ? [{ type: "node", name: "proxmox", ip: "10.9.9.9" }] : STATUS) });
-    const g = createNetGuard(pve, new URL("https://pve.test:8006"));
+    const g = createNetGuard(pve, new URL("https://pve.test:8006"), Date.now, async () => []);
     expect(await g.check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {})).toMatch(/could not tell/);
     expect(await g.check("POST", ["nodes", "proxmox", "network"], { iface: "vmbr99", type: "bridge" })).toMatch(/could not tell/);
     fail = false;
     expect(await g.check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {})).toBeNull();
 
     const down: Pve = { ...pve, request: async () => Promise.reject(new Error("unreachable")) };
-    expect(await createNetGuard(down, new URL("https://pve.test:8006")).check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {})).toMatch(/could not tell/);
+    expect(await createNetGuard(down, new URL("https://pve.test:8006"), Date.now, async () => []).check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {})).toMatch(/could not tell/);
   });
 });
 
@@ -211,5 +260,44 @@ describe("passthrough", () => {
       "DELETE nodes/proxmox/network",
       "PUT nodes/proxmox/network",
     ]);
+  });
+});
+
+describe("a host name in PVE_URL", () => {
+  const status = () => [{ type: "node", name: "proxmox", local: 1 }];
+  const url = new URL("https://pve.example.com:8006");
+
+  it("locks the interface behind what the name resolves to, and remembers it", async () => {
+    let t = 0;
+    let fail = false;
+    const asked: string[] = [];
+    const g = createNetGuard(fakePve({ status }).pve, url, () => t, async (name) => {
+      asked.push(name);
+      if (fail) throw new Error("no such name");
+      return ["10.20.0.179"];
+    });
+    expect((await g.locks("proxmox")).mgmt).toEqual(["vmbr0"]);
+    expect(asked).toEqual(["pve.example.com"]);
+    fail = true;
+    t += 6 * 60_000;
+    expect((await g.locks("proxmox")).mgmt).toEqual(["vmbr0"]);
+  });
+
+  it("keeps working with the node's own IP when the name does not resolve", async () => {
+    const { pve } = fakePve();
+    const g = createNetGuard(pve, url, Date.now, async () => Promise.reject(new Error("no such name")));
+    expect((await g.locks("proxmox")).mgmt.length).toBeGreaterThan(0);
+  });
+
+  it("does not wait for ever for a lookup", async () => {
+    vi.useFakeTimers();
+    try {
+      const g = createNetGuard(fakePve().pve, url, Date.now, () => new Promise<string[]>(() => {}));
+      const locks = g.locks("proxmox");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await locks).mgmt.length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
