@@ -20,8 +20,8 @@ on your network holds the API token and serves an installable app.
   certificate trust, SSH target, protected guests and Wake-on-LAN. Every host is one tap away:
   a strip on Home, the header of each section on phones, the sidebar on desktop. Opening a
   host from the all-hosts Home and going Back returns to it. That Home shows each host's CPU,
-  memory, guests, alerts, reboot required, full and soon-full storage, and the stopped guests
-  set to start at boot. Single-host `.env` setups work unchanged.
+  memory, guests, and full and soon-full storage, then one list of what needs attention on any
+  of them: alerts, a pending reboot, stopped guests set to start at boot. Single-host `.env` setups work unchanged.
 - Switching hosts shows the other host at once: its last numbers are kept for ten minutes and
   the first visit is loaded ahead, then everything refreshes. No placeholders in between.
 - Favourite guests, starred per device.
@@ -163,6 +163,7 @@ on your network holds the API token and serves an installable app.
 
 ### The app
 
+- Quiet screens: each fact appears once, and a badge marks only what is out of the ordinary.
 - Installs to the home screen on iOS and Android; light and dark, nine colour themes,
   accent colours and a text size.
 - Pull to refresh.

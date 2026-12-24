@@ -21,6 +21,7 @@ import {
   EmptyState,
   ErrorState,
   Freshness,
+  Gap,
   IconButton,
   ListRow,
   Meter,
@@ -151,8 +152,8 @@ const GuestRow = memo(
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-[18px]">
             <span className="num text-fg-2">
               {GUEST_KIND[g.type].short} {g.vmid}
-              {showNode && <span className="font-mono text-fg-3"> {"·"} {g.node}</span>}
-              {running && g.uptime ? <span className="text-fg-3"> {"·"} {formatUptime(g.uptime, true)}</span> : null}
+              {showNode && <span className="font-mono text-fg-3"><Gap />{g.node}</span>}
+              {running && g.uptime ? <span className="text-fg-3"><Gap />{formatUptime(g.uptime, true)}</span> : null}
             </span>
             <TagList tags={tags} tagStyle={tagStyle} inline />
           </span>
@@ -355,7 +356,7 @@ export default function GuestList() {
             {filtered ? `${shown.length} of ${all.length}` : `${all.length} guests`}
             {guests.isError && (
               <>
-                {" · "}
+               <Gap />
                 <Freshness updatedAt={guests.dataUpdatedAt} stale />
               </>
             )}

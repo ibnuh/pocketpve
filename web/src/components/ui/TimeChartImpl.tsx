@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { cx } from "../../lib/cx.ts";
-import { niceTicks } from "../../lib/chart-ticks.ts";
+import { isolatedPoints, niceTicks } from "../../lib/chart-ticks.ts";
 import { DASH, binaryTicks, formatBytesTick } from "../../lib/format.ts";
 import { useColorKey } from "../../lib/theme.ts";
 import type { TimeChartProps } from "./TimeChart.tsx";
+import { Gap } from "./Meta.tsx";
 
 function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -165,7 +166,9 @@ export default function TimeChartImpl({
             stroke: color,
             width: 2,
             spanGaps: false,
-            points: { show: false },
+            // No marks along the line, except where a sample stands alone between two gaps:
+            // no line reaches it, so without a mark it would not show at all.
+            points: { show: true, size: 5, space: 0, fill: color, filter: (u, i) => isolatedPoints(u.data[i] ?? []) },
           };
           if (s.fill) out.fill = `color-mix(in srgb, ${color} 14%, transparent)`;
           if (s.dash) out.dash = [6, 4];
@@ -277,7 +280,7 @@ export default function TimeChartImpl({
   const summary = showSummary && primaryStat && (
     <>
       {measuredCount > 1 && primarySeries ? `${primarySeries.label} ` : ""}
-      avg {format(primaryStat.avg)} · peak {format(primaryStat.peak)}
+      avg {format(primaryStat.avg)}<Gap />peak {format(primaryStat.peak)}
     </>
   );
   // While scrubbing, the time under the finger takes the place of the summary.

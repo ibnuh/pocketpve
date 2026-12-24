@@ -10,7 +10,7 @@ import { formatBytes, formatDateTime } from "../lib/format.ts";
 import { mutationBlock, useGuests, useNodeName, useSession } from "../lib/queries.ts";
 import { parseVolid, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import type { StorageVolume } from "../lib/storage-queries.ts";
-import { Button, Card, EmptyState, ErrorState, ListRow, Page, Section, SkeletonRows } from "../components/ui/index.ts";
+import { Button, Card, EmptyState, ErrorState, Gap, ListRow, Page, Section, SkeletonRows } from "../components/ui/index.ts";
 
 /** Every ISO image on the node's storages, plus "Download from URL" and the common images. */
 export default function IsoImages() {
@@ -105,7 +105,7 @@ export default function IsoImages() {
               title={p.name}
               subtitle={
                 <>
-                  <span className="num font-mono">{p.version}</span> · {p.note}
+                  <span className="num font-mono">{p.version}</span><Gap />{p.note}
                 </>
               }
               trailing={<Download size={18} className="text-accent" aria-hidden />}

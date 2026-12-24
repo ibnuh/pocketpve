@@ -9,7 +9,7 @@ import type { PowerAction } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, SheetAction } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Meta, SheetAction } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
 
 /** Power actions of the detail screen: the four shared ones plus the qemu-only extras. */
@@ -185,9 +185,9 @@ export function PowerPanel({ g, paused, hasSerial, block }: PowerPanelProps) {
         !running && <p className="px-1 text-xs text-fg-3">The console is available while the guest is running.</p>
       )}
 
-      <BottomSheet pad="none" open={more} onClose={() => setMore(false)} title="More power actions" subtitle={`${guestName(g)} · ${idLabel}`}>
+      <BottomSheet pad="none" open={more} onClose={() => setMore(false)} title="More power actions" subtitle={<Meta items={[guestName(g), idLabel]} />}>
         {paused ? (
-          <SheetAction icon={<Play size={18} aria-hidden />} label="Resume" description="Continue the paused VM" onClick={() => ask("resume")} />
+          <SheetAction icon={<Play size={18} aria-hidden />} label="Resume" onClick={() => ask("resume")} />
         ) : (
           <SheetAction
             icon={<Pause size={18} aria-hidden />}

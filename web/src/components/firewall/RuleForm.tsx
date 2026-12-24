@@ -2,6 +2,7 @@
  *  bodies live in lib/firewall-edit.ts; PVE's own field errors are shown per field. */
 import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError, errorMessage } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import {
@@ -20,7 +21,7 @@ import { createGuestRule, updateGuestRule, useFirewallMacros, useFirewallRefs } 
 import type { FirewallRef, FirewallScope } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
-import { BottomSheet, Button, Chip, SearchInput, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Chip, Meta, SearchInput, Segmented, Select, Switch, TextField } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
 
 /** PVE's parameter names -> form fields, for `ApiError.errors`. */
@@ -140,7 +141,7 @@ export interface RuleFormSheetProps {
   onClose: () => void;
   g: GuestRef;
   scope: FirewallScope;
-  subtitle: string;
+  subtitle: ReactNode;
   /** The rule being edited; undefined adds a new rule at the top. */
   rule?: FirewallRule | undefined;
   /** Digest of the rule list, for a new rule. */
@@ -229,7 +230,7 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
       onClose={onClose}
       locked={busy}
       title={editing ? `Edit rule #${rule.pos}` : "Add rule"}
-      subtitle={editing ? subtitle : `${subtitle} · goes to the top`}
+      subtitle={editing ? subtitle : <Meta items={[subtitle, "goes to the top"]} />}
       footer={
         <div className="flex gap-3">
           <Button full onClick={onClose} disabled={busy}>
@@ -332,7 +333,7 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
           />
         </div>
         <TextField label="Comment" value={f.comment} onChange={(v) => set("comment", v)} error={shown("comment")} placeholder="Optional" />
-        <Switch label="Enabled" description="A disabled rule is kept but matches nothing" checked={f.enable} onChange={(v) => set("enable", v)} />
+        <Switch label="Enabled" checked={f.enable} onChange={(v) => set("enable", v)} />
       </div>
     </BottomSheet>
   );

@@ -14,6 +14,7 @@ import {
   EmptyState,
   ErrorState,
   Freshness,
+  Gap,
   KeyValue,
   ListRow,
   Section,
@@ -49,7 +50,9 @@ const ServiceRow = memo(function ServiceRow({ s, standalone, onOpen }: { s: Node
       leading={<StatusDot tone={l.tone} status={l.word} />}
       title={<span className={level === "absent" ? "text-fg-2" : undefined}>{serviceName(s)}</span>}
       subtitle={s.desc}
-      trailing={<span className={level === "failed" ? "text-err" : level === "down" ? "text-warn" : undefined}>{l.word}</span>}
+      // Running is the normal case and the dot says it.
+      trailing={level === "running" ? undefined : <span className={level === "failed" ? "text-err" : level === "down" ? "text-warn" : undefined}>{l.word}</span>}
+      chevron
     />
   );
 });
@@ -98,10 +101,10 @@ export function ServicesTab({ node }: { node: string }) {
   return (
     <Section
       title={
-        <span className="num normal-case tracking-normal">
+        <span className="num">
           {count("running")} running
-          {failed > 0 && <span className="text-err"> · {failed} failed</span>}
-          {down > 0 && <span className="text-warn"> · {down} not running</span>}
+          {failed > 0 && <span className="text-err"><Gap />{failed} failed</span>}
+          {down > 0 && <span className="text-warn"><Gap />{down} not running</span>}
         </span>
       }
       action={<Freshness className="text-xs" updatedAt={services.dataUpdatedAt} stale={services.isError} />}
@@ -137,13 +140,12 @@ export function ServicesTab({ node }: { node: string }) {
             ) : (
               <>
                 {!isUp && (
-                  <SheetAction icon={<Play size={18} aria-hidden />} label="Start" description="Start the service now" disabled={!!block} onClick={() => pick("start")} />
+                  <SheetAction icon={<Play size={18} aria-hidden />} label="Start" disabled={!!block} onClick={() => pick("start")} />
                 )}
                 {isUp && (
                   <SheetAction
                     icon={<RotateCw size={18} aria-hidden />}
                     label="Restart"
-                    description="Stop it and start it again"
                     disabled={!!block}
                     onClick={() => pick("restart")}
                   />
@@ -153,7 +155,6 @@ export function ServicesTab({ node }: { node: string }) {
                     icon={<Square size={18} aria-hidden />}
                     tone="danger"
                     label="Stop"
-                    description="Stays down until started again"
                     disabled={!!block}
                     onClick={() => pick("stop")}
                   />
@@ -163,7 +164,6 @@ export function ServicesTab({ node }: { node: string }) {
             <SheetAction
               icon={<ScrollText size={18} aria-hidden />}
               label="View log"
-              description="Recent journal lines of this service"
               onClick={() => {
                 setOpen(undefined);
                 void navigate(`/node?tab=logs&service=${encodeURIComponent(s.service)}`, { replace: true });

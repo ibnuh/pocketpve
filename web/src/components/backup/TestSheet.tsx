@@ -4,7 +4,7 @@ import { errorMessage } from "../../lib/api.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { GUEST_KIND } from "../../lib/guests.ts";
 import { Notice } from "../guest/shared.tsx";
-import { BottomSheet, Button, KeyValue, Select, Skeleton } from "../ui/index.ts";
+import { BottomSheet, Button, KeyValue, Meta, Select, Skeleton } from "../ui/index.ts";
 import { TestProgress } from "./TestProgress.tsx";
 
 export interface TestTarget {
@@ -49,7 +49,7 @@ export default function TestSheet({ target, open, onClose }: { target: TestTarge
       onClose={onClose}
       locked={busy}
       title="Test this backup"
-      subtitle={subject ? `${GUEST_KIND[subject.type].short} ${subject.sourceVmid} ${subject.sourceName} · ${formatDateTime(subject.backupTime)}` : undefined}
+      subtitle={subject ? <Meta items={[`${GUEST_KIND[subject.type].short} ${subject.sourceVmid} ${subject.sourceName}`, formatDateTime(subject.backupTime)]} /> : undefined}
       footer={
         <div className="flex gap-3">
           <Button full onClick={onClose} disabled={busy}>
@@ -95,7 +95,7 @@ export default function TestSheet({ target, open, onClose }: { target: TestTarge
           <KeyValue
             className="border-y border-line"
             items={[
-              { label: "Temporary guest", value: <span className="num">{`${plan.vmid} · ${plan.name}`}</span>, wrap: true },
+              { label: "Temporary guest", value: <span className="num"><Meta items={[plan.vmid, plan.name]} /></span>, wrap: true },
               { label: "Network", value: "None: removed before it starts", wrap: true },
               { label: "Afterwards", value: "Stopped and deleted", wrap: true },
               {

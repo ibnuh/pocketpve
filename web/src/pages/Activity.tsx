@@ -20,6 +20,7 @@ import {
   Chip,
   EmptyState,
   ErrorState,
+  Gap,
   IconButton,
   KeyValue,
   ListRow,
@@ -121,7 +122,7 @@ function ActivityRow({ event, onOpen }: { event: ActivityEvent; onOpen: (e: Acti
         ) : (
           <>
             <span className="font-medium text-err">Failed</span>
-            {who(event) && ` · ${who(event)}`}
+            {who(event) && <><Gap />{who(event)}</>}
           </>
         )
       }
@@ -239,7 +240,6 @@ export default function Activity() {
   return (
     <Page
       title="Activity"
-      subtitle="What was done through PocketPVE"
       back="/settings"
       inSidebar
       flush

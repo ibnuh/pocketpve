@@ -23,7 +23,7 @@ import { toast } from "../../lib/toast.ts";
 import { ChannelSettings } from "./Channels.tsx";
 import { PingSettings } from "./Ping.tsx";
 import { QuietHours } from "./QuietHours.tsx";
-import { Button, Card, EmptyState, ErrorState, ListRow, Section, Select, Skeleton, Switch } from "../ui/index.ts";
+import { Button, Card, EmptyState, ErrorState, ListRow, Meta, Section, Select, Skeleton, Switch } from "../ui/index.ts";
 
 const Note = ({ tone = "warn", children }: { tone?: "warn" | "plain"; children: React.ReactNode }) => (
   <p className={tone === "warn" ? "rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed" : "text-sm leading-relaxed text-fg-2"}>{children}</p>
@@ -407,7 +407,7 @@ function Muted() {
           key={id(m)}
           leading={<BellOff size={18} className="text-fg-3" aria-hidden />}
           title={m.label}
-          subtitle={`${RULE_NAMES[m.rule]}${(hosts?.length ?? 0) > 1 ? ` · ${hostName(m.host)}` : ""}`}
+          subtitle={<Meta items={[RULE_NAMES[m.rule], (hosts?.length ?? 0) > 1 && hostName(m.host)]} />}
           action={
             <Button variant="secondary" className="mr-3" loading={busy === id(m)} disabled={!!busy} onClick={() => unmute(m)}>
               Unmute

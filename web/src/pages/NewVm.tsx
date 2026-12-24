@@ -27,7 +27,7 @@ import { formatBytes } from "../lib/format.ts";
 import { useNetwork } from "../lib/node-queries.ts";
 import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
 import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
-import { ErrorState, Page, Segmented, Select, Switch, TextField } from "../components/ui/index.ts";
+import { ErrorState, Meta, Page, Segmented, Select, Switch, TextField } from "../components/ui/index.ts";
 
 const NO_ISO = "";
 
@@ -40,10 +40,10 @@ interface VmPreset extends CreatePreset {
 }
 
 const VM_PRESETS: readonly VmPreset[] = [
-  { id: "minimal-linux", title: "Minimal Linux", spec: "1 core · 1 GiB · 16 GiB", note: "SeaBIOS", cores: 1, memory: 1024, diskGiB: 16, ostype: "l26", bios: "seabios" },
-  { id: "linux-server", title: "Linux Server", spec: "2 cores · 2 GiB · 32 GiB", note: "SeaBIOS", cores: 2, memory: 2048, diskGiB: 32, ostype: "l26", bios: "seabios" },
-  { id: "docker-app", title: "Docker / App", spec: "4 cores · 8 GiB · 64 GiB", note: "UEFI", cores: 4, memory: 8192, diskGiB: 64, ostype: "l26", bios: "ovmf" },
-  { id: "windows-11", title: "Windows 11", spec: "4 cores · 8 GiB · 64 GiB", note: "UEFI + TPM", cores: 4, memory: 8192, diskGiB: 64, ostype: "win11", bios: "ovmf" },
+  { id: "minimal-linux", title: "Minimal Linux", spec: ["1 core", "1 GiB", "16 GiB"], note: "SeaBIOS", cores: 1, memory: 1024, diskGiB: 16, ostype: "l26", bios: "seabios" },
+  { id: "linux-server", title: "Linux Server", spec: ["2 cores", "2 GiB", "32 GiB"], note: "SeaBIOS", cores: 2, memory: 2048, diskGiB: 32, ostype: "l26", bios: "seabios" },
+  { id: "docker-app", title: "Docker / App", spec: ["4 cores", "8 GiB", "64 GiB"], note: "UEFI", cores: 4, memory: 8192, diskGiB: 64, ostype: "l26", bios: "ovmf" },
+  { id: "windows-11", title: "Windows 11", spec: ["4 cores", "8 GiB", "64 GiB"], note: "UEFI + TPM", cores: 4, memory: 8192, diskGiB: 64, ostype: "win11", bios: "ovmf" },
 ];
 
 /**
@@ -258,8 +258,8 @@ export default function NewVm() {
       </FormSection>
 
       <FormSection id="vm-network" title="Network">
-        <Select label="Bridge" value={bridge} onChange={setBridge} options={(bridges.length ? bridges : [bridge]).map((b) => ({ value: b, label: b }))} hint="VirtIO network card." />
-        <Switch label="Firewall" description="Apply the VM's Proxmox firewall rules to this card." checked={firewall} onChange={setFirewall} />
+        <Select label="Bridge" value={bridge} onChange={setBridge} options={(bridges.length ? bridges : [bridge]).map((b) => ({ value: b, label: b }))} />
+        <Switch label="Firewall" checked={firewall} onChange={setFirewall} />
       </FormSection>
 
       <FormSection id="vm-finish" title="Finish">
@@ -268,7 +268,7 @@ export default function NewVm() {
       </FormSection>
 
       <CreateBar
-        summary={`${cores} ${cores === 1 ? "core" : "cores"} · ${formatMiB(memory)} · ${diskGiB} GiB`}
+        summary={<Meta items={[`${cores} ${cores === 1 ? "core" : "cores"}`, formatMiB(memory), `${diskGiB} GiB`]} />}
         invalid={attempted && invalid}
         disabled={!!block}
         onReview={openReview}

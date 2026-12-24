@@ -5,7 +5,7 @@ import { DASH, formatBytes, formatBytesPair, formatRate, rate, ratio } from "../
 import { useGuestConfig, useGuestRrd, useGuestStatus } from "../../lib/guest-queries.ts";
 import type { GuestStatus } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
-import { Card, ErrorState, KeyValue, Markdown, Meter, Section, Skeleton, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
+import { Card, ErrorState, Gap, KeyValue, type KeyValueItem, Markdown, Meta, Meter, Section, Skeleton, Sparkline, Stat, TapWord, usageLevel } from "../ui/index.ts";
 import { useDesk } from "../../lib/media.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
@@ -59,7 +59,7 @@ function pressureText(some: unknown, full: unknown): string | undefined {
   const f = pressureValue(full);
   // No stall at all is not worth a row.
   if (!s && !f) return undefined;
-  return `${formatPressure(s)} some · ${formatPressure(f)} full`;
+  return `${formatPressure(s)} some, ${formatPressure(f)} full`;
 }
 
 function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean }) {
@@ -84,7 +84,7 @@ function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean
             </span>
             <span className="num block truncate text-xs leading-snug text-fg-2">
               {i.name}
-              {i.mac ? <span className="font-mono text-fg-3"> {"·"} {i.mac}</span> : null}
+              {i.mac ? <span className="font-mono text-fg-3"><Gap />{i.mac}</span> : null}
             </span>
           </span>
           <Copy size={16} className="shrink-0 text-fg-3" aria-hidden />
@@ -158,7 +158,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
         g.type === "qemu" &&
           s["running-qemu"] !== undefined && {
             label: "QEMU version",
-            value: `${s["running-qemu"]}${s["running-machine"] ? ` · ${s["running-machine"]}` : ""}`,
+            value: <Meta items={[s["running-qemu"], s["running-machine"]]} />,
             wrap: true,
           },
         g.type === "qemu" && {
@@ -168,9 +168,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
             : !running
               ? "enabled"
               : ifQ.isSuccess
-                ? "enabled · responding"
+                ? "enabled, responding"
                 : ifQ.isError
-                  ? "enabled · not responding"
+                  ? "enabled, not responding"
                   : "enabled",
         },
         !!s.ha?.managed && { label: "HA", value: s.ha.state ?? "managed" },

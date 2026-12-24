@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { niceTicks } from "./chart-ticks.ts";
+import { isolatedPoints, niceTicks } from "./chart-ticks.ts";
 
 describe("niceTicks", () => {
   it("puts a tick at or above the peak", () => {
@@ -24,5 +24,14 @@ describe("niceTicks", () => {
   it("gives a flat zero series a readable axis", () => {
     expect(niceTicks(0, 0).max).toBe(1);
     expect(niceTicks(0, -Infinity).max).toBe(1);
+  });
+});
+
+describe("isolatedPoints", () => {
+  it("finds samples no line would reach", () => {
+    expect(isolatedPoints([null, 3, null, 4, 5, null, 0])).toEqual([1, 6]);
+    expect(isolatedPoints([7])).toEqual([0]);
+    expect(isolatedPoints([1, 2, 3])).toEqual([]);
+    expect(isolatedPoints([])).toEqual([]);
   });
 });

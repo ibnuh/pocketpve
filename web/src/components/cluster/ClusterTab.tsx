@@ -16,7 +16,7 @@ import { formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from
 import { GUEST_KIND } from "../../lib/guests.ts";
 import { useClusterStatus } from "../../lib/node-queries.ts";
 import { useGuests } from "../../lib/queries.ts";
-import { Card, KeyValue, ListRow, Meter, MeterRow, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { Card, Gap, KeyValue, ListRow, Meter, MeterRow, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 
 /** HA and Ceph are changed in the PVE web UI on purpose: fencing and rebalancing surprises
  *  are not something to trigger from a phone. */
@@ -75,15 +75,13 @@ export function ClusterCard() {
               chevron
               leading={<StatusDot tone={n.online ? "ok" : "err"} status={n.online ? "online" : "offline"} />}
               title={
-                <span className="flex items-center gap-2">
-                  <span className="truncate font-mono">{n.name}</span>
-                  {n.name === local && <StatusBadge tone="accent" label="this node" />}
-                </span>
+                <span className="font-mono">{n.name}</span>
               }
               subtitle={
                 <span className="num">
                   <span className="font-mono">{n.ip}</span>
-                  {n.online && r?.uptime ? ` · up ${formatUptime(r.uptime, true)}` : n.online ? "" : " · offline"}
+                  {n.online && r?.uptime ? <><Gap />up {formatUptime(r.uptime, true)}</> : n.online ? null : <><Gap />offline</>}
+                  {n.name === local && <><Gap />this node</>}
                 </span>
               }
             />
@@ -145,7 +143,7 @@ export function HaCard() {
               label: "Manager",
               value: s?.master ? (
                 <span className={masterOk ? undefined : "text-warn"}>
-                  <span className="font-mono">{s.master.node}</span> · {s.master.status}
+                  <span className="font-mono">{s.master.node}</span><Gap />{s.master.status}
                 </span>
               ) : res.length ? (
                 <span className="text-warn">no active manager</span>
@@ -189,8 +187,8 @@ export function HaCard() {
                 subtitle={
                   <span className="num">
                     <span className="font-mono">{r.sid}</span>
-                    {live?.node ? ` · on ${live.node}` : ""}
-                    {r.group ? ` · group ${r.group}` : ""}
+                    {live?.node ? <><Gap />on {live.node}</> : null}
+                    {r.group ? <><Gap />group {r.group}</> : null}
                   </span>
                 }
                 trailing={
@@ -265,7 +263,7 @@ export function CephCard() {
               label: "OSDs",
               value: (
                 <span className={osdsDown || osdsOut ? "text-warn" : undefined}>
-                  {c.osds.up} up · {c.osds.in} in · {c.osds.total} total
+                  {c.osds.up} up<Gap />{c.osds.in} in<Gap />{c.osds.total} total
                 </span>
               ),
             },
@@ -274,7 +272,7 @@ export function CephCard() {
               value: (
                 <span className={monsOut > 0 ? "text-warn" : undefined}>
                   {c.mons.quorum.length ? `${c.mons.quorum.join(", ")} in quorum` : "none in quorum"}
-                  {monsOut > 0 ? ` · ${monsOut} out` : ""}
+                  {monsOut > 0 ? <><Gap />{monsOut} out</> : null}
                 </span>
               ),
               wrap: true,
@@ -309,13 +307,13 @@ export function CephCard() {
                 <span className="min-w-0 flex-1 truncate font-mono text-15">{p.name}</span>
                 <span className="num shrink-0 text-xs text-fg-2">
                   {p.size !== undefined ? `${p.size}/${p.minSize ?? "?"} replicas` : p.type}
-                  {p.pgs !== undefined ? ` · ${p.pgs} PGs` : ""}
+                  {p.pgs !== undefined ? <><Gap />{p.pgs} PGs</> : null}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center gap-3">
                 <Meter value={p.percent} label={`${p.name} usage`} />
                 <span className="num w-[120px] shrink-0 text-right text-13">
-                  {formatBytes(p.used)} · {formatPercent(p.percent, 0)}
+                  {formatBytes(p.used)}<Gap />{formatPercent(p.percent, 0)}
                 </span>
               </div>
             </div>

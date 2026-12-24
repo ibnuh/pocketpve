@@ -4,7 +4,7 @@ import { useGuestTasks } from "../../lib/guest-queries.ts";
 import { useNow } from "../../lib/hooks.ts";
 import type { PveTask } from "../../lib/pve-types.ts";
 import { isFailedTask, isRunningTask } from "../../lib/queries.ts";
-import { Card, EmptyState, ErrorState, ListRow, Section, SkeletonRows } from "../ui/index.ts";
+import { Card, EmptyState, ErrorState, Gap, ListRow, Section, SkeletonRows } from "../ui/index.ts";
 import { taskVerb } from "./parse.ts";
 import type { GuestTabProps } from "./shared.tsx";
 
@@ -34,7 +34,7 @@ function TaskRow({ t, now }: { t: PveTask; now: number }) {
         <>
           <span className="num block truncate">
             {formatDateTime(t.starttime)}
-            {who ? ` · ${who}` : ""}
+            {who ? <><Gap />{who}</> : null}
           </span>
           {failed && <span className="block truncate text-err">{t.status}</span>}
           {warned && <span className="block truncate text-warn">{t.status?.replace(/^WARNINGS:\s*/i, "warnings: ")}</span>}

@@ -27,7 +27,9 @@ import {
   EmptyState,
   ErrorState,
   Freshness,
+  Gap,
   IconButton,
+  Meta,
   SearchInput,
   Section,
   Select,
@@ -64,8 +66,8 @@ const VolumeRow = memo(function VolumeRow({ v, onOpen, indent, guest }: VolumeRo
   // A backup is identified by its time; everything else by its file name.
   const title = isBackup && created ? formatDateTime(created) : name;
   const sub = isBackup
-    ? [v.format, v.notes && v.notes !== guest ? v.notes : undefined].filter(Boolean).join(" · ")
-    : [isOciTemplate(v) ? "OCI image" : v.format, created ? formatDateTime(created) : undefined].filter(Boolean).join(" · ");
+    ? [v.format, v.notes && v.notes !== guest ? v.notes : undefined].filter(Boolean)
+    : [isOciTemplate(v) ? "OCI image" : v.format, created ? formatDateTime(created) : undefined].filter(Boolean);
   return (
     <button
       type="button"
@@ -74,7 +76,7 @@ const VolumeRow = memo(function VolumeRow({ v, onOpen, indent, guest }: VolumeRo
     >
       <span className="min-w-0 flex-1">
         <span className={cx("block text-15 font-medium leading-snug", isBackup ? "num truncate" : "[overflow-wrap:anywhere]")}>{title}</span>
-        {sub && <span className="num mt-0.5 block truncate text-13 leading-snug text-fg-2">{sub}</span>}
+        {sub.length > 0 && <span className="num mt-0.5 block truncate text-13 leading-snug text-fg-2"><Meta items={sub} /></span>}
       </span>
       {isProtected(v) && <ShieldCheck size={15} className="shrink-0 text-accent" aria-label="protected" />}
       {v.verification?.state && v.verification.state !== "ok" && (
@@ -120,11 +122,11 @@ const GroupHeader = memo(function GroupHeader({
             {g.vmid !== undefined && (
               <>
                 {g.guest ? `${GUEST_KIND[g.guest.type].short} ${g.vmid}` : <span className="text-warn">no such guest</span>}
-                {" · "}
+               <Gap />
               </>
             )}
             {count}
-            {g.latest !== undefined && noun === "backup" && ` · latest ${shortDate(g.latest)}`}
+            {g.latest !== undefined && noun === "backup" && <><Gap />latest {shortDate(g.latest)}</>}
           </span>
         </span>
         <span className="num shrink-0 text-right text-13 font-medium">{formatBytes(g.size)}</span>
@@ -264,7 +266,7 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
           </>
         )
       ) : all.length === 0 ? (
-        <EmptyState icon={<FolderOpen size={22} aria-hidden />} title="Nothing stored here" description="This storage holds no volumes yet." />
+        <EmptyState icon={<FolderOpen size={22} aria-hidden />} title="Nothing stored here" />
       ) : (
         <>
           {counts.length > 1 && (

@@ -119,7 +119,7 @@ function ConnectionPill() {
           {online ? "Server unreachable" : "You are offline"}
         </span>
         <span className="block truncate text-xs leading-snug text-fg-2">
-          {res.dataUpdatedAt ? <Freshness updatedAt={res.dataUpdatedAt} className="text-fg-2" /> : "No data yet"}
+          {res.dataUpdatedAt ? <Freshness updatedAt={res.dataUpdatedAt} afterMs={0} className="text-fg-2" /> : "No data yet"}
         </span>
       </span>
       <button

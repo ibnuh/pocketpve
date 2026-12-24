@@ -18,7 +18,7 @@ import { EDITABLE_TYPES, useNetworkLocks, type NetLocks } from "../../lib/networ
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Notice } from "../guest/shared.tsx";
-import { Button, Card, EmptyState, ErrorState, KeyValue, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { Button, Card, EmptyState, ErrorState, Gap, KeyValue, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 import { ApplyStatus, DiffView, IfaceSheet, NewBridgeSheet, PendingActions } from "./NetworkEdit.tsx";
 
 function Line({ label, value, mono = true }: { label: string; value: string | undefined; mono?: boolean }) {
@@ -49,10 +49,7 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
       <div className="flex items-center gap-2">
         <StatusDot tone={i.active ? "ok" : "off"} status={i.active ? "active" : "inactive"} />
         <span className="min-w-0 truncate font-mono text-15 font-medium">{i.iface}</span>
-        <span className="ml-auto shrink-0 text-xs text-fg-2">
-          {i.active ? "active" : "inactive"}
-          {i.autostart ? " · autostart" : ""}
-        </span>
+        {!i.active && <span className="ml-auto shrink-0 text-xs text-fg-2">inactive</span>}
       </div>
       {/* Their own line, so they never squeeze the name. Properties, not states: neutral. */}
       {(mgmt || pending || i.bridge_vlan_aware === 1) && (
@@ -81,7 +78,7 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
       ) : (
         <p className="mt-1 pl-5 text-xs text-fg-3">
           {i.method === "manual" ? "No address (manual)" : "No address"}
-          {i.exists === 0 ? " · device not present" : ""}
+          {i.exists === 0 ? <><Gap />device not present</> : null}
         </p>
       )}
     </Row>

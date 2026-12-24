@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { LogViewer } from "../components/tasks/LogViewer.tsx";
 import { TaskStatusBadge } from "../components/tasks/TaskStatus.tsx";
-import { Button, Card, ConfirmSheet, EmptyState, ErrorState, KeyValue, Page, SkeletonRows } from "../components/ui/index.ts";
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, KeyValue, Meta, Page, SkeletonRows } from "../components/ui/index.ts";
 import { ApiError, pve, pvePath } from "../lib/api.ts";
 import { formatDateTime, formatDuration } from "../lib/format.ts";
 import { useNow } from "../lib/hooks.ts";
@@ -55,7 +55,7 @@ export default function TaskDetail() {
       title={info.title}
       subtitle={
         <span className="num">
-          {[info.guest?.name?.trim() ? info.guestLabel : undefined, formatDateTime(start)].filter(Boolean).join(" · ")}
+          {<Meta items={[info.guest?.name?.trim() ? info.guestLabel : undefined, formatDateTime(start)]} />}
         </span>
       }
       flush
@@ -91,7 +91,7 @@ export default function TaskDetail() {
                     label: "Guest",
                     value: info.guestPath ? (
                       <Link to={info.guestPath} className="tap-area font-medium text-accent">
-                        {info.guest?.name?.trim() ? `${info.guest.name.trim()} · ${info.guestLabel}` : info.guestLabel}
+                        {info.guest?.name?.trim() ? <Meta items={[info.guest.name.trim(), info.guestLabel]} /> : info.guestLabel}
                       </Link>
                     ) : (
                       `${info.guestLabel} (no longer exists)`

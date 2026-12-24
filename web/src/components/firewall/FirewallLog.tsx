@@ -8,7 +8,7 @@ import { blockableSource, DEFAULT_FILTER, describePacket, holdNewer, matchesFilt
 import type { FwLogFilter, FwLogLine } from "../../lib/firewall-log.ts";
 import { useFirewallLog } from "../../lib/firewall-log-queries.ts";
 import { useTrackedTasks } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, KeyValue, ListRow, SearchInput, SheetAction, SkeletonRows } from "../ui/index.ts";
+import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, Gap, KeyValue, ListRow, SearchInput, SheetAction, SkeletonRows } from "../ui/index.ts";
 import { ActionBadge } from "./parts.tsx";
 import { Notice } from "../guest/shared.tsx";
 
@@ -65,7 +65,7 @@ const LogRow = memo(function LogRow({ l, today, onOpen, showGuest }: { l: FwLogL
       subtitle={
         <span className="block truncate font-mono text-13">
           {l.src ?? "?"} → {l.dst ?? "?"}
-          {showGuest && l.vmid ? <span className="text-fg-3"> · {l.vmid}</span> : null}
+          {showGuest && l.vmid ? <span className="text-fg-3"><Gap />{l.vmid}</span> : null}
         </span>
       }
       chevron

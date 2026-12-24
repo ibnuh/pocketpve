@@ -8,7 +8,7 @@ import type { GuestType } from "../../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, KeyValue, Segmented, Select, Skeleton, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Gap, KeyValue, Segmented, Select, Skeleton, Switch, TextField } from "../ui/index.ts";
 import { parseDisk } from "./parse.ts";
 import {
   defaultStorage,
@@ -220,7 +220,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
         onClose={onClose}
         locked={busy}
         title="Restore backup"
-        subtitle={<span className="num">{formatDateTime(toNum(b.ctime))} · {formatBytes(archiveSize)}</span>}
+        subtitle={<span className="num">{formatDateTime(toNum(b.ctime))}<Gap />{formatBytes(archiveSize)}</span>}
         footer={
           <div className="flex gap-3">
             <Button full onClick={onClose} disabled={busy}>
@@ -335,7 +335,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
             error={fits === false ? `Only ${formatBytes(toNum(picked?.avail))} free on ${storage}: the restore may fail.` : undefined}
           />
 
-          <Switch label="Start after restore" description="Boot the guest as soon as the restore finishes." checked={start} onChange={setStart} />
+          <Switch label="Start after restore" checked={start} onChange={setStart} />
           {effMode === "new" && (
             <Switch
               label="Unique"

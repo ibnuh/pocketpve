@@ -20,6 +20,7 @@ import {
   ErrorState,
   KeyValue,
   ListRow,
+  Meta,
   Page,
   SearchInput,
   Section,
@@ -210,7 +211,7 @@ export default function Templates() {
           const all = expanded.has(g.section) || dq.trim() !== "";
           const shown = all ? g.items : g.items.slice(0, SECTION_PREVIEW);
           return (
-            <Section key={g.section} title={<span className="num">{sectionLabel(g.section)} · {g.items.length}</span>}>
+            <Section key={g.section} title={<span className="num">{sectionLabel(g.section)}</span>}>
               <Card pad="none">
                 {shown.map((a) => {
                   const here = present.has(a.template);
@@ -222,11 +223,9 @@ export default function Templates() {
                       subtitle={
                         <>
                           <span className="num font-mono">
-                            {[a.os, a.version, a.architecture && a.architecture !== "amd64" ? a.architecture : undefined]
-                              .filter(Boolean)
-                              .join(" · ")}
+                            <Meta items={[a.os, a.version, a.architecture !== "amd64" && a.architecture]} />
                           </span>
-                          {a.description && <span className="block truncate">{a.description}</span>}
+                          {a.description && a.description !== a.headline && <span className="block truncate">{a.description}</span>}
                         </>
                       }
                       trailing={here ? <StatusBadge tone="ok" label={`on ${storage}`} /> : <Download size={18} className="text-fg-3" aria-label="Not downloaded" />}

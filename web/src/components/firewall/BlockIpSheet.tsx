@@ -8,7 +8,7 @@ import type { BlockMethod } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.ts";
-import { BottomSheet, Button, Segmented, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Meta, Segmented, TextField } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
 
 export interface BlockTarget {
@@ -72,7 +72,7 @@ export function BlockIpSheet({
       onClose={onClose}
       locked={busy}
       title="Block an IP"
-      subtitle={target ? `${target.name} · ${target.who}` : undefined}
+      subtitle={target ? <Meta items={[target.name, target.who]} /> : undefined}
       footer={
         <div className="flex gap-3">
           <Button full onClick={onClose} disabled={busy}>

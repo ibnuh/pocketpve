@@ -190,7 +190,6 @@ export function UpdatesTab({ node }: { node: string }) {
                     <div className="text-17 font-semibold leading-snug">
                       {list.length === 0 ? "Up to date" : <><span className="num">{list.length}</span> {list.length === 1 ? "update" : "updates"} available</>}
                     </div>
-                    <div className="text-13 text-fg-2">As of the last package list refresh on the node.</div>
                   </div>
                 </div>
               )}

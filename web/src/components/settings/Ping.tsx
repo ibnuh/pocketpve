@@ -17,7 +17,7 @@ function statusOf(p: Ping, now: number): { tone: "ok" | "err" | "off"; text: str
   if (!p.enabled) return { tone: "off", text: p.urlSet ? "Off" : "Not set up" };
   const line = lastLine(p.last, now);
   if (p.last && !p.last.ok) return { tone: "err", text: line! };
-  return { tone: "ok", text: line ? `On · ${line[0]!.toLowerCase()}${line.slice(1)}` : "On · nothing sent yet" };
+  return { tone: "ok", text: line ? `On, ${line[0]!.toLowerCase()}${line.slice(1)}` : "On, nothing sent yet" };
 }
 
 function PingSheet({ ping, open, onClose }: { ping: Ping; open: boolean; onClose: () => void }) {

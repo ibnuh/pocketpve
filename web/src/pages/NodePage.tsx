@@ -14,7 +14,7 @@ import { useUrlParam } from "../components/node/url.ts";
 import { useAptUpdates } from "../lib/node-queries.ts";
 import { useSelectedNode } from "../lib/cluster-queries.ts";
 import { nodeHeadline, useNodeStatus, useResources } from "../lib/queries.ts";
-import { Card, ErrorState, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
+import { Card, ErrorState, Gap, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
 import type { TabItem } from "../components/ui/index.ts";
 
 const TABS = ["overview", "metrics", "services", "disks", "network", "firewall", "updates", "logs", "cluster"] as const;
@@ -160,8 +160,8 @@ export default function NodePage() {
           "Node offline"
         ) : s ? (
           <span className="num">
-            PVE {s.version} {"·"} up {s.uptime}
-            {nodes.length > 1 && isLocal ? " · this node" : ""}
+            PVE {s.version}<Gap />up {s.uptime}
+            {nodes.length > 1 && isLocal ? <><Gap />this node</> : null}
           </span>
         ) : status.isError ? (
           "Not reachable"

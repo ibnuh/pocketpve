@@ -45,7 +45,9 @@ import { hostsLine, setHomeView, topStorages, useOverview, type HostsLine } from
 import {
   Card,
   ErrorState,
+  Gap,
   IconButton,
+  Meta,
   Meter,
   MeterRow,
   Page,
@@ -147,7 +149,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
         icon={<Activity size={ICON} aria-hidden />}
         value={load1 !== undefined && Number.isFinite(load1) ? load1.toFixed(2) : DASH}
         level={loadLevel}
-        sub={`5m ${s.loadavg?.[1] ?? DASH} · 15m ${s.loadavg?.[2] ?? DASH}`}
+        sub={<Meta items={[`5m ${s.loadavg?.[1] ?? DASH}`, `15m ${s.loadavg?.[2] ?? DASH}`]} />}
         to="/node?tab=metrics"
       >
         <Sparkline data={[...series.load, load1]} floor={1} color="fg-2" level={loadLevel} label="Load average over the last hour" />
@@ -292,7 +294,7 @@ const StorageSection = memo(function StorageSection({ node }: { node: string | u
             {shown.map((st) => {
               const offline = st.status !== undefined && st.status !== "available";
               const elsewhere = multi && !st.shared && st.node !== node;
-              const kind = [st.plugintype, multi ? (st.shared ? "shared" : st.node) : undefined, offline ? st.status : undefined].filter(Boolean).join(" · ");
+              const kind = [st.plugintype, multi ? (st.shared ? "shared" : st.node) : undefined, offline ? st.status : undefined].filter(Boolean).join(", ");
               return (
                 <StorageRow
                   key={st.id}
@@ -454,10 +456,10 @@ function HostsSubtitle({ line }: { line: HostsLine }) {
     <span className="num">
       <span className={line.down ? "max-sm:hidden" : undefined}>
         {line.hosts}
-        {(line.down || line.running) && " · "}
+        {(line.down || line.running) && <Gap />}
       </span>
       {line.down}
-      {line.down && line.running && " · "}
+      {line.down && line.running && <Gap />}
       {line.running && (
         <>
           {line.running} <span className="max-sm:hidden">guests </span>running
@@ -530,8 +532,8 @@ function HostHome({ several }: { several: boolean }) {
       subtitle={
         s ? (
           <span className="num">
-            {node && node !== hostName ? `${node} · ` : ""}
-            <span className={several ? "max-desk:hidden" : undefined}>PVE {s.version} · </span>up {s.uptime}
+            {node && node !== hostName ? <>{node}<Gap /></> : null}
+            <span className={several ? "max-desk:hidden" : undefined}>PVE {s.version}<Gap /></span>up {s.uptime}
           </span>
         ) : (
           "Connecting…"

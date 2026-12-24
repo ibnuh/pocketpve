@@ -148,14 +148,13 @@ export default function Login() {
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-[420px] flex-col justify-center px-4 pb-[max(var(--sab),24px)] pt-[max(var(--sat),24px)] sm:px-6">
       <div className="mb-6 flex flex-col items-center text-center">
-        <div className="relative mb-4 flex items-center justify-center">
-          <span aria-hidden className="pointer-events-none absolute -inset-4 rounded-full bg-accent/20 blur-2xl" />
+        <div className="mb-4 flex items-center justify-center">
           <img
             src={`${import.meta.env.BASE_URL}icons/icon.svg`}
             alt=""
             width={72}
             height={72}
-            className="relative rounded-[18px] border border-line-strong shadow-card"
+            className="rounded-[18px] border border-line-strong shadow-card"
           />
         </div>
         <h1 className="text-2xl font-semibold tracking-[-0.02em]">PocketPVE</h1>

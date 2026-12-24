@@ -14,7 +14,7 @@ import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { waitForTask } from "../../lib/task-wait.ts";
 import { isUpid, runTask } from "../../lib/tasks.ts";
 import { armUpgrade } from "../../lib/upgrade.ts";
-import { BottomSheet, Button, Card, ErrorState, Section, SkeletonRows, Switch } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ErrorState, Gap, Section, SkeletonRows, Switch } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
 
 /** Long lists show this many until asked for more. */
@@ -140,7 +140,7 @@ function UpdateSheet({ ct, node, from, result, onClose }: CtProps & { result: Ct
       title={`Update ${ct.name}?`}
       subtitle={
         <span className="num">
-          CT {ct.vmid} {"·"} {result.packages.length} {result.packages.length === 1 ? "package" : "packages"}
+          CT {ct.vmid}<Gap />{result.packages.length} {result.packages.length === 1 ? "package" : "packages"}
           {result.security ? `, ${result.security} security` : ""}
         </span>
       }
@@ -220,7 +220,7 @@ function Detail({ ct, node, from, q }: CtProps & { q: ReturnType<typeof useCtRes
         <p className="text-13 text-fg-2">Only Debian and Ubuntu containers are supported (apt).</p>
       ) : (
         <p className="num text-13 text-fg-3">
-          {r.listsAt ? `Package lists from ${formatRelative(r.listsAt, Math.max(now, r.readAt))} · ` : ""}read {formatRelative(r.readAt, Math.max(now, r.readAt))}
+          {r.listsAt ? <>Package lists from {formatRelative(r.listsAt, Math.max(now, r.readAt))}<Gap /></> : null}read {formatRelative(r.readAt, Math.max(now, r.readAt))}
         </p>
       )}
       {r.rebootRequired && <Notice tone="warn">A restart of the container is needed to finish an earlier update.</Notice>}

@@ -151,7 +151,7 @@ export function ApplyStatus({ node }: { node: string }) {
           <div className="min-w-0 flex-1">
             <div className="text-15 font-semibold">Applying network changes</div>
             <div className="num text-13 text-fg-2">
-              {s.phase === "sending" ? "Sending to the host…" : `Waiting for ${node} to answer again · ${elapsed} s of ${APPLY_WAIT_MS / 1000}`}
+              {s.phase === "sending" ? "Sending to the host…" : `Waiting for ${node} to answer again (${elapsed} s of ${APPLY_WAIT_MS / 1000})`}
             </div>
           </div>
         </div>
@@ -304,7 +304,7 @@ export function IfaceSheet({
       await runTask(`Stage changes to ${iface.iface}`, () => pve.put(pvePath("nodes", node, "network", iface.iface), ifacePutBody(iface, edit)), { rethrow: true });
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError ? [e.message, ...Object.entries(e.errors ?? {}).map(([k, v]) => `${k}: ${v}`)].join(" · ") : String(e));
+      setError(e instanceof ApiError ? [e.message, ...Object.entries(e.errors ?? {}).map(([k, v]) => `${k}: ${v}`)].join("; ") : String(e));
     } finally {
       setBusy(false);
     }
@@ -458,10 +458,10 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
         {lock && <Notice tone="info">{lock}</Notice>}
         {block && <Notice tone="blocked">{block}</Notice>}
         <TextField label="Name" value={name} onChange={(v) => setName(v.trim())} mono error={name ? nameError : undefined} autoCapitalize="off" autoCorrect="off" />
-        <Switch label="VLAN aware" description="Guests on this bridge can use VLAN tags" checked={vlanAware} onChange={setVlanAware} />
-        <Switch label="Autostart" description="Bring the bridge up at boot" checked={autostart} onChange={setAutostart} />
+        <Switch label="Allow VLAN tags on this bridge" checked={vlanAware} onChange={setVlanAware} />
+        <Switch label="Start at boot" checked={autostart} onChange={setAutostart} />
         <PortPicker options={freePorts(ifaces, locks)} value={ports} onChange={setPorts} />
-        <TextField label="Comment" value={comments} onChange={setComments} maxLength={200} hint="Optional, e.g. isolated lab network" />
+        <TextField label="Comment" value={comments} onChange={setComments} maxLength={200} placeholder="isolated lab network" />
         {error && <p tabIndex={-1} className="select-text rounded-control bg-err-soft p-3 text-13 text-err [overflow-wrap:anywhere]">{error}</p>}
         <p className="text-xs text-fg-3">{STAGED}</p>
       </div>

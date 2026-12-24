@@ -25,7 +25,7 @@ import { formatDateTime } from "../../lib/format.ts";
 import { GUEST_KIND } from "../../lib/guests.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Chip, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Chip, Gap, Segmented, Select, Switch, TextField } from "../ui/index.ts";
 import { AllowBackupSheet } from "./AllowBackupSheet.tsx";
 
 /** A storage as `GET storage` lists it (cluster-wide configuration). */
@@ -67,8 +67,8 @@ function NextRuns({ schedule }: { schedule: string }) {
       <CalendarClock size={15} className="mt-0.5 shrink-0" aria-hidden />
       <span className="num min-w-0">
         {words ?? (deferred ? "Custom schedule" : "No schedule")}
-        {runs.data?.length ? ` · next: ${runs.data.map((t) => formatDateTime(t)).join(", ")}` : ""}
-        {runs.isError && deferred ? <span className="text-err"> · Proxmox does not understand this schedule</span> : null}
+        {runs.data?.length ? <><Gap />next: {runs.data.map((t) => formatDateTime(t)).join(", ")}</> : null}
+        {runs.isError && deferred ? <span className="text-err"><Gap />Proxmox does not understand this schedule</span> : null}
       </span>
     </div>
   );
@@ -213,7 +213,7 @@ export function JobSheet({
                 ...(f.storage ? [] : [{ value: "", label: "Pick a storage" }]),
                 ...backupStores.map((s) => ({
                   value: s.storage,
-                  label: `${s.storage}${failing(s.storage) ? ` · disk ${failing(s.storage)} failing` : ""}`,
+                  label: `${s.storage}${failing(s.storage) ? ` (disk ${failing(s.storage)} failing)` : ""}`,
                 })),
               ]}
             />
@@ -340,7 +340,7 @@ export function JobSheet({
             </div>
           )}
 
-          <Switch label="Enabled" description="A disabled job keeps its settings but does not run." checked={f.enabled} onChange={(v) => set("enabled", v)} />
+          <Switch label="Enabled" checked={f.enabled} onChange={(v) => set("enabled", v)} />
           {errors.form && <p tabIndex={-1} className="select-text text-13 text-err">{errors.form}</p>}
           {Object.entries(errors)
             .filter(([k]) => !["form", "vmids", "pool", "storage", "schedule", "keepLast", "keepDaily", "keepWeekly", "keepMonthly", "mailto"].includes(k))

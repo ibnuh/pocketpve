@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { useColorKey } from "../../lib/theme.ts";
-import { BottomSheet, Button, Card, Chip, EmptyState, IconButton, Segmented, Select, Switch, Tabs, TextField, Textarea } from "../ui/index.ts";
+import { BottomSheet, Button, Card, Chip, EmptyState, Gap, IconButton, Segmented, Select, Switch, Tabs, Textarea, TextField } from "../ui/index.ts";
 import {
   KEY_GROUPS,
   MAX_CUSTOM_KEYS,
@@ -456,7 +456,7 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
                 </span>
                 <span className="min-w-0 flex-1 truncate pl-2 text-13 text-fg-2">
                   {def?.name}
-                  {fixed.has(id) && <span className="text-fg-3"> · fixed</span>}
+                  {fixed.has(id) && <span className="text-fg-3"><Gap />fixed</span>}
                 </span>
                 <IconButton label={`Move ${def?.name ?? id} up`} icon={<ArrowUp size={18} />} disabled={i === 0} onClick={() => setTermPrefs((p) => ({ keys: moveKey(p.keys, i, -1) }))} />
                 <IconButton

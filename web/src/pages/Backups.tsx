@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveX, CircleCheck, Copy, HardDrive, Lock, RotateCw, ShieldAlert, TestTube, Trash2, TriangleAlert } from "lucide-react";
+import { Archive, ArchiveX, CircleCheck, Copy, HardDrive, Lock, RotateCw, TestTube, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
@@ -38,9 +38,11 @@ import {
   EmptyState,
   ErrorState,
   Freshness,
+  Gap,
   IconButton,
   KeyValue,
   ListRow,
+  Meta,
   Page,
   Section,
   Select,
@@ -175,7 +177,7 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
         items={[
           { label: "Last backup", value: g.last ? `${formatDateTime(g.last.at)} (${ago(g.last.at)})` : "None found" },
           g.last && { label: "Size", value: formatBytes(g.last.size) },
-          { label: "Backups", value: g.count ? `${g.count} · ${formatBytes(g.bytes)}` : "0" },
+          { label: "Backups", value: g.count ? <Meta items={[g.count, formatBytes(g.bytes)]} /> : "0" },
           { label: "Where", value: g.storages.join(", ") || "–", wrap: true },
           { label: "Copies", value: g.copies === 0 ? "none" : g.copies === 1 ? "one place only" : `${g.copies} places` },
           failing.length > 0 && { label: "Failing disk", value: failing.join(", ") },
@@ -185,7 +187,7 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
             label: "Last attempt",
             value: (
               <Link to={`/tasks/${encodeURIComponent(g.lastAttempt.upid)}`} className="text-accent">
-                {g.lastAttempt.ok ? "OK" : `Failed: ${g.lastAttempt.error ?? ""}`} · {ago(g.lastAttempt.at)}
+                {g.lastAttempt.ok ? "OK" : `Failed: ${g.lastAttempt.error ?? ""}`}<Gap />{ago(g.lastAttempt.at)}
               </Link>
             ),
             wrap: true,
@@ -205,7 +207,7 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
             {g.excludedVolumes.map((v) => (
               <li key={v.id}>
                 <span className="font-mono">{v.id.split(":")[1] ?? v.id}</span> <span tabIndex={-1} className="select-text font-mono text-fg-2">{v.name}</span>
-                <span className="text-warn"> · {excludedReason(v.reason)}</span>
+                <span className="text-warn"><Gap />{excludedReason(v.reason)}</span>
               </li>
             ))}
           </ul>
@@ -299,10 +301,10 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
                 subtitle={
                   <span className="num">
                     <span className="block truncate">
-                      {kind(g)} · {g.last ? `${ago(g.last.at)}${oneCopy ? " · 1 copy" : ""} · ${g.last.storage}` : "no backup"}
+                      <Meta items={[kind(g), ...(g.last ? [ago(g.last.at), oneCopy && "1 copy", g.last.storage] : ["no backup"])]} />
                     </span>
                     {tested ? <span className={`block truncate ${resultTone(tested)}`}>{resultShort(tested)}</span> : null}
-                    {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
+                    {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(", ")}</span> : null}
                   </span>
                 }
                 chevron
@@ -343,8 +345,8 @@ function Orphans({ c }: { c: Coverage }) {
               title={<span className="num">Guest {o.vmid}</span>}
               subtitle={
                 <span className="num">
-                  {o.volumes.length} {o.volumes.length === 1 ? "backup" : "backups"} · {formatBytes(o.bytes)} · newest {formatDateTime(o.last)}
-                  {prot ? ` · ${prot} protected` : ""}
+                  {o.volumes.length} {o.volumes.length === 1 ? "backup" : "backups"}<Gap />{formatBytes(o.bytes)}<Gap />newest {formatDateTime(o.last)}
+                  {prot ? <><Gap />{prot} protected</> : null}
                 </span>
               }
               chevron
@@ -365,9 +367,9 @@ function Orphans({ c }: { c: Coverage }) {
                   title={<span className="num">{formatDateTime(v.ctime)}</span>}
                   subtitle={
                     <span className="num">
-                      {v.storage} · {formatBytes(v.size)}
-                      {v.notes ? ` · ${v.notes}` : ""}
-                      {v.protected ? " · protected" : ""}
+                      {v.storage}<Gap />{formatBytes(v.size)}
+                      {v.notes ? <><Gap />{v.notes}</> : null}
+                      {v.protected ? <><Gap />protected</> : null}
                     </span>
                   }
                   action={
@@ -458,9 +460,10 @@ function Storages({ c }: { c: Coverage }) {
                 )}
               </div>
               <p className="num mt-1 text-13 leading-snug text-fg-2">
-                {s.allowsBackup ? `${s.backups} ${s.backups === 1 ? "backup" : "backups"} · ${formatBytes(s.bytes)}` : `Holds ${s.content.join(", ") || "nothing"}`}
-                {disk ? ` · disk ${disk}` : s.shared ? " · shared" : " · disk unknown"}
-                {s.sameDeviceAs.length ? ` · same disk as ${s.sameDeviceAs.join(", ")}` : ""}
+                {s.allowsBackup ? <Meta items={[`${s.backups} ${s.backups === 1 ? "backup" : "backups"}`, formatBytes(s.bytes)]} /> : `Holds ${s.content.join(", ") || "nothing"}`}
+                <Gap />
+                {disk ? `disk ${disk}` : s.shared ? "shared" : "disk unknown"}
+                {s.sameDeviceAs.length ? <><Gap />same disk as {s.sameDeviceAs.join(", ")}</> : null}
               </p>
               {bad.length > 0 && <p tabIndex={-1} className="mt-1 select-text text-13 leading-snug text-err">{bad.map((d) => `${d.devpath.replace(/^\/dev\//, "")}: ${d.problems.join(", ")}`).join("; ")}</p>}
               {!s.allowsBackup && (
@@ -499,7 +502,7 @@ function Runs({ c }: { c: Coverage }) {
   if (!c.runs.length)
     return (
       <Card>
-        <EmptyState icon={<Archive size={22} aria-hidden />} title="No backup runs" description="No vzdump task in the recent task history." />
+        <EmptyState icon={<Archive size={22} aria-hidden />} title="No recent backup runs" />
       </Card>
     );
   const names = new Map(c.guests.map((g) => [g.vmid, label(g)]));
@@ -518,8 +521,9 @@ function Runs({ c }: { c: Coverage }) {
               subtitle={
                 <span className="num">
                   <span className="block truncate">
-                    {formatDateTime(r.starttime)} · {r.node}
-                    {r.endtime ? ` · ${formatDuration(r.endtime - r.starttime)}` : " · running"}
+                    {formatDateTime(r.starttime)}<Gap />{r.node}
+                    <Gap />
+                    {r.endtime ? formatDuration(r.endtime - r.starttime) : "running"}
                   </span>
                   {r.guests !== null && (
                     <span className="block truncate">
@@ -573,7 +577,7 @@ export default function Backups() {
       back="/storage"
       inSidebar
       title="Backups"
-      subtitle={c ? <span className="num">{c.summary.guests} guests · {c.runs.filter((r) => r.vmid === null).length ? `last job ${ago(c.runs.find((r) => r.vmid === null)?.starttime)}` : "no job runs"}</span> : "Reading backups…"}
+      subtitle={c ? <span className="num">{c.summary.guests} guests<Gap />{c.runs.filter((r) => r.vmid === null).length ? `last job ${ago(c.runs.find((r) => r.vmid === null)?.starttime)}` : "no job runs"}</span> : "Reading backups…"}
       actions={<IconButton label="Read again" icon={<RotateCw size={20} className={refreshing ? "animate-spin" : undefined} aria-hidden />} onClick={() => void refresh()} />}
       toolbar={
         <Tabs
@@ -622,13 +626,7 @@ export default function Backups() {
           </div>
           <Orphans c={c} />
           <Storages c={c} />
-          <p className="flex items-start gap-2 text-13 leading-snug text-fg-3">
-            <ShieldAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
-            <span>
-              Ages come from the backup files on every backup storage; job results from the logs of the last runs.{" "}
-              <Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />
-            </span>
-          </p>
+          <Freshness className="px-1 text-13" updatedAt={q.dataUpdatedAt} stale={q.isError} />
         </>
       )}
       <DockSpacer />

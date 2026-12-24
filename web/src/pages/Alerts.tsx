@@ -8,7 +8,7 @@ import { cx } from "../lib/cx.ts";
 import { formatRelative, formatTimeLeft } from "../lib/format.ts";
 import { useLongPress, useNow } from "../lib/hooks.ts";
 import { toast } from "../lib/toast.ts";
-import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, ListRow, Page, Section, Select, SheetAction, SkeletonRows } from "../components/ui/index.ts";
+import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, ListRow, Meta, Page, Section, Select, SheetAction, SkeletonRows } from "../components/ui/index.ts";
 
 type SeverityFilter = "all" | "critical" | "warning";
 
@@ -171,15 +171,13 @@ function AlertRow({
       </>
     ) : null;
 
-  const accentBorder = isActiveOpen ? (alert.severity === "critical" ? "border-l-2 border-l-err" : "border-l-2 border-l-warn") : undefined;
   const meta = (
-    <span className="num text-xs text-fg-3">{[showHost && alert.hostName, timeLine(alert, now)].filter(Boolean).join(" · ")}</span>
+    <span className="num text-xs text-fg-3"><Meta items={[showHost && alert.hostName, timeLine(alert, now)]} /></span>
   );
 
   const row = (
     <ListRow
       align="start"
-      className={quickPills ? undefined : accentBorder}
       leading={<SeverityIcon alert={alert} open={open} quiet={quiet} />}
       title={<span className="line-clamp-2 whitespace-normal">{alert.title}</span>}
       subtitle={
@@ -215,7 +213,7 @@ function AlertRow({
   if (!quickPills) return row;
 
   return (
-    <div className={accentBorder}>
+    <div>
       {row}
       {/* Indented to the text above: gutter, 16 px icon, 12 px gap. gap-y keeps wrapped hit areas apart. */}
       <div className="-mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-3 pb-2.5 pl-[calc(var(--spacing-gutter)+28px)] pr-gutter sm:hidden">
@@ -316,7 +314,7 @@ function AlertActionSheet({
       open={!!alert}
       onClose={close}
       title={view === "snooze" ? "Snooze for" : a.title}
-      subtitle={view === "snooze" ? a.title : `${a.hostName} · ${a.severity} · opened ${formatRelative(a.firstSeen, now)}${snoozed ? ` · snoozed, ${formatTimeLeft(a.snoozedUntil, now)} left` : acked ? " · acknowledged" : ""}`}
+      subtitle={view === "snooze" ? a.title : <Meta items={[a.hostName, a.severity, `opened ${formatRelative(a.firstSeen, now)}`, snoozed ? `snoozed, ${formatTimeLeft(a.snoozedUntil, now)} left` : acked && "acknowledged"]} />}
     >
       {view === "snooze" ? (
         <>
@@ -334,7 +332,7 @@ function AlertActionSheet({
       ) : (
         <>
           {acked ? (
-            <SheetAction icon={<Undo2 size={18} aria-hidden />} label="Move back to Open" description="Count and notify again" onClick={() => run({ type: "unack" })} />
+            <SheetAction icon={<Undo2 size={18} aria-hidden />} label="Move back to Open" onClick={() => run({ type: "unack" })} />
           ) : (
             <SheetAction
               icon={<Check size={18} aria-hidden />}
@@ -350,11 +348,10 @@ function AlertActionSheet({
           <SheetAction
             icon={<AlarmClock size={18} aria-hidden />}
             label={snoozed ? "Change snooze" : "Snooze"}
-            description="Hide and silence it for 1 hour to 1 week"
             trailing={<ChevronLeft size={18} className="rotate-180 text-fg-3" aria-hidden />}
             onClick={() => setView("snooze")}
           />
-          {snoozed && <SheetAction icon={<AlarmClockOff size={18} aria-hidden />} label="End snooze" description="Count it again now" onClick={() => run({ type: "unsnooze" })} />}
+          {snoozed && <SheetAction icon={<AlarmClockOff size={18} aria-hidden />} label="End snooze" onClick={() => run({ type: "unsnooze" })} />}
           {a.event && (
             <SheetAction
               icon={<X size={18} aria-hidden />}

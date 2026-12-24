@@ -1,4 +1,4 @@
-import { memo, useId } from "react";
+import { memo } from "react";
 import { cx } from "../../lib/cx.ts";
 import type { UsageLevel } from "./Meter.tsx";
 
@@ -41,7 +41,6 @@ export const Sparkline = memo(function Sparkline({
   label,
   className,
 }: SparklineProps) {
-  const id = useId();
   const W = 100;
   const H = 100;
   const values = data.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
@@ -62,6 +61,10 @@ export const Sparkline = memo(function Sparkline({
       const last = run[run.length - 1];
       runs.push(line);
       if (first && last) areas.push(`${line}L${last[0].toFixed(2)} ${H}L${first[0].toFixed(2)} ${H}Z`);
+    } else if (run[0]) {
+      // One sample between two gaps: a zero-length line, which the round caps draw as a dot.
+      const [x, y] = run[0];
+      runs.push(`M${x.toFixed(2)} ${y.toFixed(2)}h0.01`);
     }
     run = [];
   };
@@ -87,18 +90,12 @@ export const Sparkline = memo(function Sparkline({
         aria-hidden="true"
         className="block size-full overflow-visible"
       >
-        <defs>
-          <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="currentColor" stopOpacity="0.22" />
-            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-          </linearGradient>
-        </defs>
         {runs.length === 0 ? (
           <line x1="0" x2={W} y1={H - 3} y2={H - 3} stroke="var(--track)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
         ) : (
           <>
             {areas.map((d, i) => (
-              <path key={`a${i}`} d={d} fill={`url(#${id})`} />
+              <path key={`a${i}`} d={d} fill="currentColor" fillOpacity="0.12" />
             ))}
             {runs.map((d, i) => (
               <path

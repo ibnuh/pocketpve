@@ -18,7 +18,9 @@ import {
   ConfirmSheet,
   EmptyState,
   ErrorState,
+  Gap,
   KeyValue,
+  Meta,
   Section,
   Select,
   SheetAction,
@@ -145,7 +147,7 @@ function BackupSheet({
         onClose={onClose}
         locked={busy}
         title="Back up now"
-        subtitle={`${guestName(g)} · ${idLabel}`}
+        subtitle={<Meta items={[guestName(g), idLabel]} />}
         footer={
           <div className="flex gap-3">
             <Button full onClick={onClose} disabled={busy}>
@@ -337,8 +339,8 @@ export function BackupsTab({ g }: GuestTabProps) {
                     {isProtected(b) && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
                   </span>
                   <span className="num block truncate text-13 leading-snug text-fg-2">
-                    {formatBytes(b.size)} {"·"} {volidStorage(b.volid)}
-                    {b.notes?.trim() ? ` · ${b.notes.trim().split("\n")[0]}` : ""}
+                    {formatBytes(b.size)}<Gap />{volidStorage(b.volid)}
+                    {b.notes?.trim() ? <><Gap />{b.notes.trim().split("\n")[0]}</> : null}
                   </span>
                   {testOf(b.volid) && <span className={cx("num block truncate text-13 leading-snug", resultTone(testOf(b.volid)!))}>{resultShort(testOf(b.volid)!, now)}</span>}
                 </span>
@@ -364,7 +366,7 @@ export function BackupsTab({ g }: GuestTabProps) {
         open={!!p}
         onClose={() => setPicked(undefined)}
         title={<span className="num">Backup of {formatDateTime(shown?.ctime)}</span>}
-        subtitle={shown ? `${name} · ${formatBytes(shown.size)}` : undefined}
+        subtitle={shown ? <Meta items={[name, formatBytes(shown.size)]} /> : undefined}
       >
         {shown && (
           <>
@@ -451,7 +453,7 @@ export function BackupsTab({ g }: GuestTabProps) {
           onConfirm={() => runTask(`Delete backup of ${name}`, () => pve.del<string>(volumePath(g.node, volidStorage(d.volid), d.volid)))}
           title="Delete this backup?"
           subject={<span className="num">Backup of {formatDateTime(d.ctime)}</span>}
-          subjectDetail={`${name} · ${kind.short} ${g.vmid} · ${formatBytes(d.size)} on ${volidStorage(d.volid)}`}
+          subjectDetail={<Meta items={[name, `${kind.short} ${g.vmid}`, `${formatBytes(d.size)} on ${volidStorage(d.volid)}`]} />}
           message="The backup file is removed from the storage and cannot be recovered. The guest itself is not touched."
           confirmLabel="Delete backup"
           typeToConfirm={String(g.vmid)}

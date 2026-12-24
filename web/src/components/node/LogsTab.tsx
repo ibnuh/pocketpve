@@ -15,7 +15,7 @@ import {
 } from "../../lib/node-queries.ts";
 import type { LogBlock, SyslogLine } from "../../lib/node-queries.ts";
 import { useTrackedTasks } from "../../lib/tasks.ts";
-import { EmptyState, ErrorState, Freshness, IconButton, SearchInput, Select, Skeleton } from "../ui/index.ts";
+import { EmptyState, ErrorState, Freshness, Gap, IconButton, SearchInput, Select, Skeleton } from "../ui/index.ts";
 import { useDebouncedUrlParam, useUrlParam } from "./url.ts";
 
 const TAIL = 200;
@@ -258,7 +258,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
       <IconButton
         label={follow ? "Follow: on (every 3 s)" : "Follow: off"}
         aria-pressed={follow}
-        icon={<Radio size={20} className={follow ? "animate-pulse" : undefined} />}
+        icon={<Radio size={20} />}
         className={follow ? "bg-accent-soft text-accent" : undefined}
         onClick={() => setFollowParam(follow ? "" : "1")}
       />
@@ -298,7 +298,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
           <div className="num mb-1.5 px-1 text-xs text-fg-3">
             <span>
               {terms.length > 0 ? `${matching} of ${total} lines match` : `Last ${total} lines`}
-              {state.truncated ? " · log too long, newest lines may be missing" : ""}
+              {state.truncated ? <><Gap />log too long, newest lines may be missing</> : null}
             </span>
           </div>
           {matching === 0 ? (
@@ -319,8 +319,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
           )}
           <div className="num mt-2 flex items-center justify-between gap-3 px-1 text-xs text-fg-3">
             <span>
-              {follow ? "Following · " : ""}
-              <Freshness updatedAt={state.updatedAt} />
+              {follow ? "Following" : <Freshness updatedAt={state.updatedAt} />}
             </span>
             <span>newest at the bottom</span>
           </div>

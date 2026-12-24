@@ -39,7 +39,8 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `Card` | `<Card>…</Card>`; for lists `<Card pad="none">` (adds dividers between children) |
 | `ListRow` | `<ListRow leading={<StatusDot status={g.status}/>} title={name} subtitle="CT 104" trailing={<span className="num">3%</span>} chevron to="/guests/lxc/104" />`; `action={<IconButton/>}` renders a sibling control, `pressProps={useLongPress(fn)}` |
 | `StatusDot` | `<StatusDot status="running" />` or `tone="ok|off|paused|warn|err|accent"` (shape changes with state) |
-| `StatusBadge` | `<StatusBadge status={g.status} />` or `<StatusBadge tone="warn" label="read-only" />` |
+| `StatusBadge` | `<StatusBadge status={g.status} />` or `<StatusBadge tone="warn" label="read-only" />`; only exceptions get a pill, `tone="ok"` is a plain glyph and text |
+| `Meta` / `Gap` | `<Meta items={["CT 112", up && `up ${up}`]} />`: short facts on one line, set apart by space; empty items are left out, but `0` is shown, so write `!!flag && "…"` for PVE's 0/1 flags |
 | `Meter` | `<Meter value={0.42} label="Memory" />`; pass a width in `className` (`"w-16 shrink-0"`) or it fills the row; `neutral`, `warnAt`, `critAt`, `size="md"` |
 | `MeterRow` | `<MeterRow label="local-lvm" hint="lvmthin" value={ratio(used,total)} detail={formatBytesPair(used,total)} detailRight="27 GiB free" />` |
 | `Stat` | `<Stat label="CPU" icon={<Cpu size={14}/>} value="14" unit="%" sub="IO wait 0.3%" level={usageLevel(cpu)}><Sparkline .../></Stat>` |
@@ -58,7 +59,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `ErrorState` | `<ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />` (only when there is no data at all) |
 | `KeyValue` | `<Card pad="none"><KeyValue items={[{ label: "Kernel", value: k, mono: true, wrap: true }, cond && {...}]} /></Card>` |
 | `SearchInput` | `<SearchInput value={q} onChange={setQ} placeholder="Name, ID or tag" />`; "/" focuses it from anywhere on the page; a filter kept in `?q=` uses `const [q, setQ, flushQ] = useDebouncedUrlParam("q")` (`components/node/url.ts`) with `onBlur={flushQ}` and filters on `useDeferredValue(q)`: never write the URL per keystroke |
-| `Freshness` | `<Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />` renders "updated just now" / "updated 20 s ago" / "updated 3 min ago" (10 s steps; all instances share one 10 s clock that pauses while the app is hidden) |
+| `Freshness` | `<Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />` renders "updated just now" / "updated 20 s ago" / "updated 3 min ago" (10 s steps; all instances share one 10 s clock that pauses while the app is hidden). Shows nothing until the data is 2 minutes old or stale; `afterMs={0}` shows it always |
 | `TapWord` | `<TapWord /> an address to copy it.` reads "Tap" on touch and "Click" with a mouse |
 | `Sparkline` | `<Sparkline data={samples} max={1} label="CPU last hour" />` (inline SVG, no axes; pair with the value as text) |
 | `TimeChart` | `<TimeChart label="CPU, last hour" x={epochSeconds} y={[cpu, iowait]} series={[{label:"CPU",color:1,fill:true},{label:"IO wait",color:2}]} format={(v)=>formatPercent(v,0)} />` (uPlot, lazy; ONE unit per chart, max 4 series); `dash: true` on a series draws a projection (null over the measured part, starting at the newest measured point, where the idle legend stays), `limit: true` draws a constant ceiling (total, maximum) as a thin neutral line left out of average and peak |
@@ -99,6 +100,12 @@ phone should not download them.
   and keyboard" (the console's key bar) use `useFinePointer()`, not the width.
 
 ## Conventions
+
+**Say less.** Leave out any text the reader can act without. State each fact once per screen,
+and no status that is as it should be ("active", "enabled" next to a green dot). Set facts apart
+with `Meta`, never with `·` or `|`. No all-caps labels, coloured left borders, gradients or
+pulsing dots; colour only for meaning. A button names its action. Tappable rows show a chevron
+or another cue.
 
 **Add a page.** Create `web/src/pages/MyPage.tsx` with a default export that returns
 `<Page …>`, then register it in `web/src/router.tsx` with

@@ -1,5 +1,6 @@
 /** Edit, add or remove one network interface of a guest. Loaded on first use. */
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { errorMessage, pve } from "../../lib/api.ts";
 import { guestApi } from "../../lib/guest-queries.ts";
 import type { GuestConfig, GuestRef, PendingEntry } from "../../lib/guest-queries.ts";
@@ -9,7 +10,7 @@ import { useNetwork } from "../../lib/node-queries.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { queryClient } from "../../lib/queries.ts";
 import { toast } from "../../lib/toast.ts";
-import { BottomSheet, Button, ConfirmSheet, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Meta, Select, Switch, TextField } from "../ui/index.ts";
 import { bridgesOf } from "./create.ts";
 import {
   NIC_MODELS,
@@ -44,7 +45,7 @@ export interface NetworkSheetProps {
   /** Keys with a pending change: a new interface does not reuse their numbers. */
   pendingKeys: string[];
   name: string;
-  subtitle: string;
+  subtitle: ReactNode;
   block: string | undefined;
 }
 
@@ -213,7 +214,6 @@ export default function NetworkSheet({ open, onClose, g, gref, cfg, netKey, pend
               value={gateway}
               onChange={(v) => set(family === 4 ? { gateway4: v } : { gateway6: v })}
               error={err(`gateway${family}`)}
-              hint="Optional."
               mono
               autoCapitalize="off"
               autoComplete="off"
@@ -320,8 +320,8 @@ export default function NetworkSheet({ open, onClose, g, gref, cfg, netKey, pend
               />
             )}
             <div>
-              <Switch label="Firewall" description="Apply the guest's firewall rules to this interface." checked={form.firewall} onChange={(v) => set({ firewall: v })} disabled={!!block} />
-              {type === "qemu" && <Switch label="Link up" description="Off is like pulling the cable." checked={!form.linkDown} onChange={(v) => set({ linkDown: !v })} disabled={!!block} />}
+              <Switch label="Firewall" checked={form.firewall} onChange={(v) => set({ firewall: v })} disabled={!!block} />
+              {type === "qemu" && <Switch label="Cable connected" checked={!form.linkDown} onChange={(v) => set({ linkDown: !v })} disabled={!!block} />}
             </div>
             {s.form.mtu && <TextField label="MTU" value={form.mtu} onChange={(v) => set({ mtu: v })} error={err("mtu")} hint="Empty for the default." inputMode="numeric" disabled={!!block} />}
             {withIp && (
@@ -350,7 +350,7 @@ export default function NetworkSheet({ open, onClose, g, gref, cfg, netKey, pend
         onConfirm={remove}
         title={`Remove ${s.key}?`}
         subject={name}
-        subjectDetail={[s.key, s.form.name, s.form.bridge, mac].filter(Boolean).join(" · ")}
+        subjectDetail={<Meta items={[s.key, s.form.name, s.form.bridge, mac]} />}
         message={`${running ? `The running ${kind} loses this connection at once. ` : ""}If you reach PocketPVE through it, you are cut off.`}
         confirmLabel={`Remove ${s.key}`}
         blocked={block}

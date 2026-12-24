@@ -157,13 +157,6 @@ const namesHost = (a: Pick<OverviewAlert, "rule" | "title">, hostName: string): 
   // Only the alerts about the host itself: elsewhere the first word may be a guest of that name.
   (a.rule === "unreachable" || a.rule === "rebootRequired") && a.title.startsWith(`${hostName} `);
 
-/** An alert title on the card of its own host: "lab needs a reboot" reads "Needs a reboot". */
-export function alertTitle(a: Pick<OverviewAlert, "rule" | "title">, hostName: string): string {
-  if (!namesHost(a, hostName)) return a.title;
-  const rest = a.title.slice(hostName.length + 1).replace(/^is /, "");
-  return rest.charAt(0).toUpperCase() + rest.slice(1);
-}
-
 /** Open alerts and stopped start-at-boot guests of every host, critical first. */
 export function needsAttention(overview: Overview | undefined): AttentionItem[] {
   const items: AttentionItem[] = [];

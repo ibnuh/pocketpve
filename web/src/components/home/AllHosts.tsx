@@ -1,15 +1,15 @@
-import { ChevronRight, CircleAlert, CircleCheck, HardDrive, RotateCw, TrendingUp, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleCheck, HardDrive, RotateCw, TrendingUp } from "lucide-react";
 import { memo, useId } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatPercent, formatRelative, ratio } from "../../lib/format.ts";
-import { alertTitle, hostCardViews, needsAttention, setHomeView, useOverview, type AttentionItem, type HostCardView, type Usage } from "../../lib/overview.ts";
+import { hostCardViews, needsAttention, setHomeView, useOverview, type AttentionItem, type HostCardView, type Usage } from "../../lib/overview.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { switchHost } from "../../lib/switch-host.ts";
 import { warmHost } from "../../lib/warm-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
-import { Card, EmptyState, ErrorState, ListRow, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
+import { Card, EmptyState, ErrorState, Gap, ListRow, Meta, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
 
 function Gauge({ label, value, detail }: { label: string; value: number | undefined; detail?: string }) {
   return (
@@ -50,7 +50,7 @@ function StorageLines({ h }: { h: UpView }) {
           <span className="truncate">{st.name}</span>
           <span className="num shrink-0">
             {st.pct}
-            {f?.storage === st.name ? ` · ${f.hint}` : ""}
+            {f?.storage === st.name ? <><Gap />{f.hint}</> : null}
           </span>
         </span>
       ))}
@@ -65,8 +65,8 @@ function StorageLines({ h }: { h: UpView }) {
   );
 }
 
-/** Red only for a host to act on now: down, or with a critical alert. A warning has its own
- *  line on the card. */
+/** Red only for a host to act on now: down, or with a critical alert. The alerts themselves are
+ *  in "Needs attention", on the same page. */
 const needsTint = (h: HostCardView) => !h.ok || (h.alerts?.critical ?? 0) > 0;
 
 /** Splits raw backend connection errors into a plain headline and the technical detail below. */
@@ -89,11 +89,6 @@ function describeHostError(error: string): { headline: string; detail?: string }
 const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
   const navigate = useNavigate();
   const bodyId = useId();
-  // A down host's card already says it does not answer: list only what else is open.
-  const items = h.alerts?.items.filter((a) => h.ok || a.rule !== "unreachable") ?? [];
-  const top = items[0];
-  const open = (h.alerts?.open ?? 0) - ((h.alerts?.items.length ?? 0) - items.length);
-  const showAlerts = h.ok || open > 0;
   const tinted = needsTint(h);
   const errInfo = h.ok ? undefined : describeHostError(h.error);
   return (
@@ -116,10 +111,10 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
           {h.ok && (
             <span className="num shrink-0 text-xs text-fg-2">
               {h.nodes && h.nodes.total > 1
-                ? `${h.nodes.online < h.nodes.total ? `${h.nodes.online}/${h.nodes.total}` : h.nodes.total} nodes · `
+                ? <>{h.nodes.online < h.nodes.total ? `${h.nodes.online}/${h.nodes.total}` : h.nodes.total} nodes<Gap /></>
                 : h.node && h.node !== h.name
-                  ? `${h.node} · `
-                  : ""}
+                  ? <>{h.node}<Gap /></>
+                  : null}
               up {h.uptime}
             </span>
           )}
@@ -137,9 +132,9 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
             <span className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-13">
               <span className="num">
                 <span className="font-semibold">{h.guests.running}</span>
-                <span className="text-fg-2"> / {h.guests.total} guests running</span>
+                <span className="text-fg-2"> of {h.guests.total} guests running</span>
               </span>
-              {h.rebootRequired && top?.rule !== "rebootRequired" && (
+              {h.rebootRequired && !h.alerts?.items.some((a) => a.rule === "rebootRequired") && (
                 <span className="flex items-center gap-1 text-warn">
                   <RotateCw size={13} aria-hidden />
                   reboot required
@@ -155,29 +150,6 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
               <span className="mt-0.5 block break-words font-mono text-xs leading-snug text-fg-3">{errInfo.detail}</span>
             )}
           </span>
-        )}
-
-        {showAlerts && (
-        <span className="mt-2.5 flex items-center gap-1.5 border-t border-line pt-2.5 text-13">
-          {h.alerts === null ? (
-            <span className="text-fg-3">Alerts are off</span>
-          ) : open === 0 ? (
-            <>
-              <CircleCheck size={14} className="shrink-0 text-ok" aria-hidden />
-              <span className="text-fg-2">No open alerts</span>
-            </>
-          ) : (
-            <>
-              {top?.severity === "critical" ? (
-                <CircleAlert size={14} className="shrink-0 text-err" aria-label="critical" />
-              ) : (
-                <TriangleAlert size={14} className="shrink-0 text-warn" aria-label="warning" />
-              )}
-              <span className="num shrink-0 font-semibold">{open}</span>
-              <span className="min-w-0 truncate text-fg-2">{top ? `· ${alertTitle(top, h.name)}` : open === 1 ? "alert" : "alerts"}</span>
-            </>
-          )}
-        </span>
         )}
         </span>
       </button>
@@ -202,15 +174,14 @@ export function HostCards() {
       <div className="grid gap-2.5 sm:max-desk:grid-cols-2 desk:grid-cols-3">
         {q.data
           ? q.data.map((h) => <HostCard key={h.id} h={h} />)
-          : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[168px] rounded-card" />)}
+          : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[128px] rounded-card" />)}
       </div>
     </section>
   );
 }
 
 /** The host, unless the title starts with it, and the age. */
-const attentionMeta = (i: AttentionItem, now: number): string =>
-  [(!i.namesHost || !i.since) && i.hostName, i.since && formatRelative(i.since, now)].filter(Boolean).join(" · ");
+const attentionMeta = (i: AttentionItem, now: number) => <Meta items={[(!i.namesHost || !i.since) && i.hostName, i.since && formatRelative(i.since, now)]} />;
 
 export function NeedsAttention() {
   const navigate = useNavigate();
@@ -223,7 +194,7 @@ export function NeedsAttention() {
     <Section title="Needs attention">
       {items.length === 0 ? (
         <Card>
-          <EmptyState icon={<CircleCheck size={22} />} title="All clear" description="No open alerts and no stopped start-at-boot guests on any host." />
+          <EmptyState icon={<CircleCheck size={22} />} title="Nothing needs attention" />
         </Card>
       ) : (
         <Card pad="none">

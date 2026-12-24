@@ -5,7 +5,7 @@ import { TF_VALUES, TIMEFRAMES } from "../components/node/timeframes.ts";
 import { useUrlParam } from "../components/node/url.ts";
 import { ContentBrowser } from "../components/storage/ContentBrowser.tsx";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
-import { ContentTags, StorageState } from "../components/storage/StorageBits.tsx";
+import { StorageContent, StorageState } from "../components/storage/StorageBits.tsx";
 import { DownloadUrlSheet } from "../components/storage/DownloadUrlSheet.tsx";
 import { StorageBackups } from "../components/backup/StorageBackups.tsx";
 import { downloadContents } from "../lib/downloads.ts";
@@ -23,6 +23,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  Meta,
   MeterRow,
   Page,
   Section,
@@ -53,7 +54,7 @@ function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading:
         : undefined;
   const basis =
     f && f.trend !== "unknown"
-      ? `trend of the last ${Math.max(1, Math.round(Math.min(f.spanDays, 30)))} days, updated hourly`
+      ? `trend of the last ${Math.max(1, Math.round(Math.min(f.spanDays, 30)))} days`
       : "The forecast needs about a week of usage history";
   return (
     <Card>
@@ -65,7 +66,7 @@ function ForecastCard({ f, loading }: { f: StorageForecast | undefined; loading:
         )}
         <span className="num">{forecastSentence(f)}</span>
       </div>
-      <p className="num mt-1 pl-[26px] text-13 leading-snug text-fg-2">{[when, basis].filter(Boolean).join(" · ")}</p>
+      <p className="num mt-1 pl-[26px] text-13 leading-snug text-fg-2"><Meta items={[when, basis]} /></p>
     </Card>
   );
 }
@@ -171,7 +172,7 @@ export default function StorageDetail() {
                 />
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
                   <StorageState st={st} />
-                  <ContentTags content={st.content} />
+                  <StorageContent st={st} />
                 </div>
               </Card>
               {downloadable.length > 0 && (
@@ -231,14 +232,13 @@ export default function StorageDetail() {
           {storages.map((item) => {
             const itemOffline = item.enabled === 0 || item.active === 0;
             const itemUsed = itemOffline ? undefined : (item.used_fraction ?? ratio(item.used, item.total));
-            const itemStatus = item.enabled === 0 ? "disabled" : item.active === 0 ? "offline" : `${formatPercent(itemUsed, 0)} used · ${formatBytes(item.avail)} free`;
-            const detail = [item.type ?? "storage", itemStatus].filter(Boolean).join(" · ");
+            const itemStatus = item.enabled === 0 ? "disabled" : item.active === 0 ? "offline" : <Meta items={[`${formatPercent(itemUsed, 0)} used`, `${formatBytes(item.avail)} free`]} />;
             return (
               <SheetAction
                 key={item.storage}
                 icon={<HardDrive size={18} aria-hidden />}
                 label={item.storage}
-                description={<span className="num">{detail}</span>}
+                description={<span className="num"><Meta items={[item.type ?? "storage", itemStatus]} /></span>}
                 trailing={item.storage === storage ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
                 onClick={() => {
                   setSwitching(false);

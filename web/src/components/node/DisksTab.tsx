@@ -1,4 +1,4 @@
-import { HardDrive, LoaderCircle, RotateCw, TriangleAlert, Usb } from "lucide-react";
+import { ChevronRight, HardDrive, LoaderCircle, RotateCw, TriangleAlert, Usb } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -25,14 +25,15 @@ import {
   EmptyState,
   ErrorState,
   Freshness,
+  Gap,
   IconButton,
   KeyValue,
+  Meta,
   MeterRow,
   Section,
   Skeleton,
   SkeletonRows,
   StatusBadge,
-  TapWord,
 } from "../ui/index.ts";
 
 const healthWord = (h: string | undefined) => (h ? h.toLowerCase() : "unknown");
@@ -68,14 +69,13 @@ function DiskRow({ d, warnings, onOpen }: { d: Disk; warnings: string[] | undefi
           </span>
         )}
         <span className="num mt-0.5 block truncate text-13 leading-snug text-fg-2">
-          <span className="font-mono">{d.devpath}</span> · {formatBytes(d.size)} · {diskKind(d)}
+          <span className="font-mono">{d.devpath}</span><Gap />{formatBytes(d.size)}<Gap />{diskKind(d)}
         </span>
         <span className="num mt-0.5 block truncate text-xs leading-snug text-fg-3">
-          {[d.used ? `used for ${d.used}` : "unused", d.mounted ? "mounted" : "", d.gpt ? "GPT" : "", life !== undefined ? `${life}% life left` : ""]
-            .filter(Boolean)
-            .join(" · ")}
+          <Meta items={[d.used ? `used for ${d.used}` : "unused", !!d.mounted && "mounted", !!d.gpt && "GPT", life !== undefined && `${life}% life left`]} />
         </span>
       </span>
+      <ChevronRight size={18} className="-mr-1 shrink-0 self-center text-fg-3" aria-hidden />
     </button>
   );
 }
@@ -238,7 +238,7 @@ function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefi
       title={d.model?.replace(/_/g, " ") || d.devpath}
       subtitle={
         <span className="num">
-          <span className="font-mono">{d.devpath}</span> · {formatBytes(d.size)} · {diskKind(d)}
+          <span className="font-mono">{d.devpath}</span><Gap />{formatBytes(d.size)}<Gap />{diskKind(d)}
         </span>
       }
     >
@@ -279,7 +279,7 @@ function Pools({ node }: { node: string }) {
                   hint={healthWord(p.health)}
                   value={ratio(p.alloc, p.size)}
                   detail={formatBytesPair(p.alloc, p.size)}
-                  detailRight={`${formatBytes(p.free)} free${p.frag !== undefined ? ` · ${p.frag}% fragmented` : ""}`}
+                  detailRight={<Meta items={[`${formatBytes(p.free)} free`, p.frag !== undefined && `${p.frag}% fragmented`]} />}
                 />
               </div>
             ))}
@@ -382,7 +382,6 @@ export function DisksTab({ node }: { node: string }) {
                 <DiskRow key={d.devpath} d={d} warnings={warnings.get(d.devpath)} onOpen={setOpen} />
               ))}
             </Card>
-            <p className="mt-2 px-1 text-xs text-fg-3"><TapWord /> a disk for its SMART values. Nothing here can be changed.</p>
           </>
         )}
       </Section>

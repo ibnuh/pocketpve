@@ -2,7 +2,7 @@ import { History, ListChecks, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { TaskRow } from "../components/tasks/TaskRow.tsx";
-import { Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, Page, SkeletonRows } from "../components/ui/index.ts";
+import { Button, Card, Chip, EmptyState, ErrorState, Freshness, Gap, IconButton, Page, SkeletonRows } from "../components/ui/index.ts";
 import { errorMessage } from "../lib/api.ts";
 import { dayLabel } from "../lib/activity.ts";
 import { useNow } from "../lib/hooks.ts";
@@ -32,10 +32,7 @@ function GroupHeader({ children, count, live }: { children: string; count?: numb
   return (
     <h2 className="flex items-center gap-2 px-gutter pb-1.5 pt-4 text-13 font-semibold text-fg-2">
       {live && (
-        <span className="relative flex size-2" aria-hidden>
-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
-          <span className="relative inline-flex size-2 rounded-full bg-accent" />
-        </span>
+        <span className="size-2 rounded-full bg-accent" aria-hidden />
       )}
       <span>{children}</span>
       {count !== undefined && <span className="num font-medium text-fg-3">{count}</span>}
@@ -126,10 +123,10 @@ export default function TaskList() {
       title="Tasks"
       subtitle={
         all ? (
-          <span className="num">
-            {running.length > 0 ? `${running.length} running · ` : ""}
+          <>
+            {running.length > 0 && <span className="num">{running.length} running<Gap /></span>}
             <Freshness updatedAt={history.dataUpdatedAt} stale={history.isError} />
-          </span>
+          </>
         ) : undefined
       }
       flush

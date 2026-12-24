@@ -14,7 +14,7 @@ import { FavouriteSheetAction } from "./FavouriteStar.tsx";
 import { CloneSheet } from "./guest/CloneSheet.tsx";
 import { MigrateSheet } from "./cluster/MigrateSheet.tsx";
 import { useIsCluster } from "../lib/cluster-queries.ts";
-import { BottomSheet, ConfirmSheet, SheetAction, StatusBadge } from "./ui/index.ts";
+import { BottomSheet, ConfirmSheet, Gap, SheetAction, StatusBadge } from "./ui/index.ts";
 
 type SheetPowerAction = PowerAction | "suspend" | "resume" | "reset";
 
@@ -164,7 +164,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
         subtitle={
           <span className="num">
             {kind.short} {g.vmid} on {g.node}
-            {isRunning(g) && g.uptime ? ` · up ${formatUptime(g.uptime)}` : ""}
+            {isRunning(g) && g.uptime ? <><Gap />up {formatUptime(g.uptime)}</> : null}
           </span>
         }
       >

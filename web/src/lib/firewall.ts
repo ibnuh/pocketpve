@@ -189,9 +189,9 @@ export function nicsWithoutFirewall(config: Record<string, unknown> | undefined)
 /** "net0 (eth0)" for a container, "net0" for a VM. */
 export const nicLabel = (n: Pick<ParsedNet, "key" | "name">): string => (n.name ? `${n.key} (${n.name})` : n.key);
 
-/** Short count summary for a rule list header: "4 rules · 1 disabled". */
+/** Short count summary for a rule list header: "4 rules, 1 disabled". */
 export function rulesSummary(rules: readonly FirewallRule[]): string {
   const disabled = rules.filter((r) => !ruleEnabled(r)).length;
   const base = `${rules.length} ${rules.length === 1 ? "rule" : "rules"}`;
-  return disabled ? `${base} · ${disabled} disabled` : base;
+  return disabled ? `${base}, ${disabled} disabled` : base;
 }

@@ -437,10 +437,7 @@ export function LogViewer({ log, running, filename = "task-log.txt" }: LogViewer
               </span>
               {log.tailing && running && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-accent sm:text-14" role="status">
-                  <span className="relative flex size-2" aria-hidden>
-                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
-                    <span className="relative inline-flex size-2 rounded-full bg-accent" />
-                  </span>
+                  <span className="size-2 rounded-full bg-accent" aria-hidden />
                   live
                 </span>
               )}

@@ -1,5 +1,6 @@
 /** Edit sheets for guest hardware sizes: CPU + memory, and growing a disk. */
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError, errorMessage, pve } from "../../lib/api.ts";
 import { formatBytes, formatPercent } from "../../lib/format.ts";
 import { guestApi, useNodeStorages } from "../../lib/guest-queries.ts";
@@ -37,8 +38,8 @@ interface SheetProps {
   g: GuestResource;
   gref: GuestRef;
   cfg: GuestConfig;
-  /** "atlas · VM 106" */
-  subtitle: string;
+  /** "atlas" and "VM 106" */
+  subtitle: ReactNode;
   name: string;
   block: string | undefined;
 }
@@ -356,7 +357,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
                 setMessage(undefined);
                 setFieldError(undefined);
               }}
-              options={disks.map((d) => ({ value: d.key, label: `${d.key} · ${d.storage} · ${d.size ? formatBytes(d.bytes) : "size unknown"}` }))}
+              options={disks.map((d) => ({ value: d.key, label: `${d.key} on ${d.storage}, ${d.size ? formatBytes(d.bytes) : "size unknown"}` }))}
               disabled={disabled}
             />
             <div role="radiogroup" aria-label="Add" className="grid grid-cols-4 gap-1.5">

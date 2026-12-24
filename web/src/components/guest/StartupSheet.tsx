@@ -1,5 +1,6 @@
 /** Edit a guest's startup order and delays. Loaded on first use. */
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { errorMessage, pve } from "../../lib/api.ts";
 import { guestApi } from "../../lib/guest-queries.ts";
 import type { GuestConfig, GuestRef } from "../../lib/guest-queries.ts";
@@ -31,7 +32,7 @@ export default function StartupSheet({
   gref: GuestRef;
   cfg: GuestConfig;
   name: string;
-  subtitle: string;
+  subtitle: ReactNode;
   block: string | undefined;
 }) {
   // Read once on opening: the digest belongs to these values.

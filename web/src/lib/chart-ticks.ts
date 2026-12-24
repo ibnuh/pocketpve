@@ -14,3 +14,11 @@ export function niceTicks(min: number, max: number, maxTicks = 3): { ticks: numb
   const ticks = Array.from({ length: count + 1 }, (_, i) => Number((min + i * step).toPrecision(12)));
   return { ticks, max: ticks[count]! };
 }
+
+/** Indexes of samples with no neighbour on either side, for uPlot's point marks. */
+export function isolatedPoints(values: ArrayLike<number | null | undefined>): number[] {
+  const has = (i: number) => typeof values[i] === "number" && Number.isFinite(values[i]);
+  const out: number[] = [];
+  for (let i = 0; i < values.length; i++) if (has(i) && !has(i - 1) && !has(i + 1)) out.push(i);
+  return out;
+}

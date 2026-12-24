@@ -7,7 +7,7 @@ import { DASH, formatBytes, formatPercent } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
 import { onHost, useCurrentHostId, useOverview } from "../../lib/overview.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
-import { Card, IconButton, ListRow, Section, StatusDot } from "../ui/index.ts";
+import { Card, IconButton, ListRow, Meta, Section, StatusDot } from "../ui/index.ts";
 
 /** What a favourite row shows; `live` is undefined when the guest or its host gave no data. */
 interface Row {
@@ -38,7 +38,7 @@ function FavouriteRow({
     <ListRow
       leading={live?.status ? <StatusDot status={live.status} /> : <StatusDot tone="off" status="unknown" />}
       title={name}
-      subtitle={<span className="num">{hostName ? `${hostName} · ${kind}` : kind}{live ? "" : " · no data"}</span>}
+      subtitle={<span className="num"><Meta items={[hostName, kind, !live && "no data"]} /></span>}
       trailing={
         <span className="num flex flex-col items-end text-13 leading-tight">
           <span>{running ? formatPercent(live?.cpu) : DASH}</span>

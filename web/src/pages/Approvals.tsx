@@ -12,7 +12,7 @@ import type { Tone } from "../lib/guests.ts";
 import { useNow } from "../lib/hooks.ts";
 import { toast } from "../lib/toast.ts";
 import { cx } from "../lib/cx.ts";
-import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Page, Section, SkeletonRows, StatusBadge } from "../components/ui/index.ts";
+import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Page, Section, SkeletonRows, StatusBadge } from "../components/ui/index.ts";
 
 const STATUS: Record<ApprovalStatus, { tone: Tone; label: string }> = {
   pending: { tone: "warn", label: "waiting" },
@@ -81,7 +81,7 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
         <div className="text-13 text-fg-2">
           <p>
             On <span className="font-medium text-fg">{a.hostName}</span>
-            {pending && <span className="num"> · {approvalTimeLeft(a.expiresAt - now)}</span>}
+            {pending && <span className="num"><Gap />{approvalTimeLeft(a.expiresAt - now)}</span>}
           </p>
           <p>
             Asked by agent “{a.tokenName}”, {formatRelative(a.createdAt, now)}
@@ -120,7 +120,7 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
         onClose={() => setConfirming(false)}
         title="Approve this request?"
         subject={what}
-        subjectDetail={`Agent “${a.tokenName}” · ${a.hostName}`}
+        subjectDetail={<Meta items={[`Agent “${a.tokenName}”`, a.hostName]} />}
         message="The server runs exactly this request, once, now. The server's guards still apply."
         confirmLabel="Approve"
         onConfirm={() => run("approve")}
@@ -139,7 +139,7 @@ export default function Approvals() {
   const done = list.filter((a) => a.status !== "pending" && a.status !== "approved").slice(0, 50);
 
   return (
-    <Page title="Approvals" subtitle={q.data ? (q.data.pending ? `${q.data.pending} waiting` : "Nothing waiting") : undefined} back="/settings" inSidebar>
+    <Page title="Approvals" back="/settings" inSidebar>
       {!q.data && q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       ) : !q.data ? (

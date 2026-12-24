@@ -8,7 +8,7 @@ import { FINE_POINTER_QUERY, useFinePointer } from "../../lib/media.ts";
 import { qk, queryClient } from "../../lib/queries.ts";
 import { TermSocket, termSocketPath, wsUrl } from "../../lib/term-socket.ts";
 import type { SocketLike, TermState, TermTarget } from "../../lib/term-socket.ts";
-import { BottomSheet, Button, IconButton, SheetAction, Textarea } from "../ui/index.ts";
+import { BottomSheet, Button, IconButton, Meta, SheetAction, Textarea } from "../ui/index.ts";
 import { copyText, readClipboard } from "./clipboard.ts";
 import { ConsoleFrame, ConsoleOverlay } from "./ConsoleFrame.tsx";
 import { KeyBar } from "./KeyBar.tsx";
@@ -564,7 +564,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     <>
       <ConsoleFrame
         title={title}
-        detail={size && connected ? `${detail} · ${size.cols}×${size.rows}` : detail}
+        detail={size && connected ? `${detail}, ${size.cols}×${size.rows}` : detail}
         state={state.status === "idle" ? "connecting" : state.status}
         backTo={backTo}
         allowSwitch={allowSwitch}
@@ -710,7 +710,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           afterSheet();
         }}
         title="Terminal"
-        subtitle={`${title} · ${detail}`}
+        subtitle={<Meta items={[title, detail]} />}
       >
         <div className="flex items-center gap-3 px-gutter py-2">
           <span className="min-w-0 flex-1 text-15">
@@ -727,13 +727,11 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
         <SheetAction
           icon={<Settings2 size={18} />}
           label="Terminal settings"
-          description="Colours, font, cursor, key bar, behaviour"
           onClick={() => openSettings("look")}
         />
         <SheetAction
           icon={<SquareTerminal size={18} />}
           label="Snippets"
-          description="Send a saved command"
           onClick={() => {
             setMenu(false);
             setSnippetsOpen(true);

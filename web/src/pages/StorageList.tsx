@@ -1,14 +1,14 @@
 import { Archive, CalendarClock, ChevronRight, Disc3, HardDrive, PackageOpen } from "lucide-react";
 import { Link } from "react-router";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
-import { ContentTags, StorageState } from "../components/storage/StorageBits.tsx";
+import { StorageContent, StorageState } from "../components/storage/StorageBits.tsx";
 import { FullHint } from "../components/storage/FullHint.tsx";
 import { findForecast, useStorageForecasts, type StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
 import { useNodeName, useStorages } from "../lib/queries.ts";
 import { storageTotals, useNodeStorages } from "../lib/storage-queries.ts";
 import type { NodeStorage } from "../lib/storage-queries.ts";
-import { Card, EmptyState, ErrorState, Freshness, ListRow, Meter, MeterRow, Page, Section, Skeleton } from "../components/ui/index.ts";
+import { Card, EmptyState, ErrorState, Freshness, Gap, ListRow, Meter, MeterRow, Page, Section, Skeleton } from "../components/ui/index.ts";
 
 function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForecast | undefined }) {
   const offline = st.enabled === 0 || st.active === 0;
@@ -42,7 +42,7 @@ function StorageCard({ st, forecast }: { st: NodeStorage; forecast: StorageForec
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
           <StorageState st={st} />
-          <ContentTags content={st.content} />
+          <StorageContent st={st} />
         </div>
       </Link>
     </Card>
@@ -85,7 +85,7 @@ export default function StorageList() {
             {list.length} {list.length === 1 ? "storage" : "storages"} on {node}
             {q.isError && (
               <>
-                {" · "}
+               <Gap />
                 <Freshness updatedAt={q.dataUpdatedAt} stale />
               </>
             )}
@@ -104,7 +104,7 @@ export default function StorageList() {
           </div>
         )
       ) : list.length === 0 ? (
-        <EmptyState icon={<HardDrive size={22} aria-hidden />} title="No storage" description="This node has no storage configured." />
+        <EmptyState icon={<HardDrive size={22} aria-hidden />} title="This node has no storage" />
       ) : (
         <>
           {totals && (

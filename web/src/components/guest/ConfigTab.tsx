@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { useGuestConfig, useGuestPending } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, parseTags } from "../../lib/guests.ts";
-import { Card, ErrorState, KeyValue, ListRow, Section, SkeletonRows, Switch, TagList } from "../ui/index.ts";
+import { Card, ErrorState, KeyValue, ListRow, Meta, Section, SkeletonRows, Switch, TagList } from "../ui/index.ts";
 import { useTagStyle } from "../../lib/tag-colors.ts";
 import { EditNotesSheet, EditTagsSheet, putConfig } from "./EditSheets.tsx";
 import { buildConfigView, describeStartup, pendingChanges } from "./parse.ts";
@@ -48,7 +48,7 @@ function DeviceRow({
 }: {
   icon: ReactNode;
   name: string;
-  kind?: string | undefined;
+  kind?: ReactNode;
   right?: ReactNode;
   detail?: ReactNode;
   note?: ReactNode;
@@ -106,12 +106,12 @@ function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
     n.mtu && `MTU ${n.mtu}`,
     ...n.extra,
   ].filter((x): x is string => !!x);
-  const ip = [n.ip && `IPv4 ${n.ip}${n.gw ? ` via ${n.gw}` : ""}`, n.ip6 && `IPv6 ${n.ip6}${n.gw6 ? ` via ${n.gw6}` : ""}`].filter(Boolean).join(" · ");
+  const ip = [n.ip && `IPv4 ${n.ip}${n.gw ? ` via ${n.gw}` : ""}`, n.ip6 && `IPv6 ${n.ip6}${n.gw6 ? ` via ${n.gw6}` : ""}`].filter(Boolean).join(", ");
   return (
     <DeviceRow
       icon={<Network size={16} aria-hidden />}
       name={n.key}
-      kind={[n.name, n.model].filter(Boolean).join(" · ")}
+      kind={<Meta items={[n.name, n.model]} />}
       right={n.bridge}
       detail={n.mac}
       note={ip || undefined}
@@ -173,14 +173,13 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
               <Switch
                 className="px-gutter"
                 label="Start at boot"
-                description={`Start this ${kind.long.toLowerCase()} when the host boots.`}
                 checked={onboot}
                 disabled={!!block || saving}
                 onChange={(v) => void toggleBoot(v)}
               />
               <ListRow
                 title="Startup order"
-                subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : " · no effect at boot while start at boot is off"}`}
+                subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : ", used only when start at boot is on"}`}
                 trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
                 onClick={() => setStartup(true)}
               />
@@ -304,7 +303,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
 
       {startup !== undefined && (
         <Suspense fallback={null}>
-          <StartupSheet open={startup} onClose={() => setStartup(false)} gref={gref} cfg={cfg} name={name} subtitle={`${name} · ${idLabel}`} block={block} />
+          <StartupSheet open={startup} onClose={() => setStartup(false)} gref={gref} cfg={cfg} name={name} subtitle={<Meta items={[name, idLabel]} />} block={block} />
         </Suspense>
       )}
       {disk && (
@@ -334,7 +333,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
             netKey={net.key}
             pendingKeys={pending.map((p) => p.key)}
             name={name}
-            subtitle={`${name} · ${idLabel}`}
+            subtitle={<Meta items={[name, idLabel]} />}
             block={block}
           />
         </Suspense>
@@ -346,7 +345,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
         g={g}
         gref={gref}
         cfg={cfg}
-        subtitle={`${name} · ${idLabel}`}
+        subtitle={<Meta items={[name, idLabel]} />}
         name={name}
         block={block}
       />
@@ -356,7 +355,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
         g={g}
         gref={gref}
         cfg={cfg}
-        subtitle={`${name} · ${idLabel}`}
+        subtitle={<Meta items={[name, idLabel]} />}
         name={name}
         block={block}
       />

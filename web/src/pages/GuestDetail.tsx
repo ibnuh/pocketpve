@@ -23,7 +23,7 @@ import { GUEST_KIND, guestName, isRunning, parseTags } from "../lib/guests.ts";
 import type { GuestResource, GuestType } from "../lib/pve-types.ts";
 import { mutationBlock, useGuest, useGuests, useSession } from "../lib/queries.ts";
 import type { RrdTimeframe } from "../lib/queries.ts";
-import { Button, Card, EmptyState, ErrorState, IconButton, Page, Skeleton, SkeletonRows, StatusBadge, StatusDot, Tabs, TagList } from "../components/ui/index.ts";
+import { Button, Card, EmptyState, ErrorState, Gap, IconButton, Page, Skeleton, SkeletonRows, StatusBadge, StatusDot, Tabs, TagList } from "../components/ui/index.ts";
 import { useTagStyle } from "../lib/tag-colors.ts";
 
 type Tab = "summary" | "metrics" | "config" | "firewall" | "snapshots" | "backups" | "tasks";
@@ -48,10 +48,11 @@ const CHIP =
 function MetadataBar({ g, gref }: { g: GuestResource; gref: GuestRef }) {
   const local = useLocalNode();
   const cluster = useIsCluster();
-  const tags = parseTags(g.tags);
   const tagStyle = useTagStyle();
   const { wantIps, ifQ } = useGuestAddresses(g, gref);
   const address = wantIps ? mainAddress(normaliseInterfaces(ifQ.data)) : undefined;
+  // Some setups tag a guest with its address, which the chip already shows.
+  const tags = parseTags(g.tags).filter((t) => t !== address);
   if (!address && !cluster && !g.template && !g.lock && !g.hastate && tags.length === 0) return null;
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -170,9 +171,9 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
         <span className="num">
           {kind.short} {g.vmid}
           {/* The dot says running; the word stays for screen readers. */}
-          {!g.template && shownStatus === "running" ? " " : " · "}
+          {!g.template && shownStatus === "running" ? " " : <Gap />}
           <span className={!g.template && shownStatus === "running" ? "sr-only" : undefined}>{g.template ? "template" : shownStatus}</span>
-          {isRunning(g) && g.uptime ? ` · up ${formatUptime(g.uptime)}` : ""}
+          {isRunning(g) && g.uptime ? <><Gap />up {formatUptime(g.uptime)}</> : null}
         </span>
       }
       actions={

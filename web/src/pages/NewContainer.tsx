@@ -42,7 +42,7 @@ import { formatBytes } from "../lib/format.ts";
 import { useNetwork } from "../lib/node-queries.ts";
 import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
 import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
-import { Button, EmptyState, ErrorState, IconButton, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
+import { Button, EmptyState, ErrorState, IconButton, Meta, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
 
 interface CtPreset extends CreatePreset {
   cores: number;
@@ -52,9 +52,9 @@ interface CtPreset extends CreatePreset {
 }
 
 const CT_PRESETS: readonly CtPreset[] = [
-  { id: "micro", title: "Micro", spec: "1 core · 512 MiB · 8 GiB", note: "512 MiB swap", cores: 1, memory: 512, swap: 512, diskGiB: 8 },
-  { id: "service", title: "Service", spec: "2 cores · 2 GiB · 16 GiB", note: "512 MiB swap", cores: 2, memory: 2048, swap: 512, diskGiB: 16 },
-  { id: "app-heavy", title: "App / Heavy", spec: "4 cores · 4 GiB · 32 GiB", note: "1 GiB swap", cores: 4, memory: 4096, swap: 1024, diskGiB: 32 },
+  { id: "micro", title: "Micro", spec: ["1 core", "512 MiB", "8 GiB"], note: "512 MiB swap", cores: 1, memory: 512, swap: 512, diskGiB: 8 },
+  { id: "service", title: "Service", spec: ["2 cores", "2 GiB", "16 GiB"], note: "512 MiB swap", cores: 2, memory: 2048, swap: 512, diskGiB: 16 },
+  { id: "app-heavy", title: "App / Heavy", spec: ["4 cores", "4 GiB", "32 GiB"], note: "1 GiB swap", cores: 4, memory: 4096, swap: 1024, diskGiB: 32 },
 ];
 
 /**
@@ -373,15 +373,15 @@ export default function NewContainer() {
             <TextField label="IPv6 gateway (optional)" value={netForm.gateway6} onChange={(v) => setN({ gateway6: v })} placeholder="2001:db8::1" mono error={show("gateway6", netForm.gateway6 !== "")} autoCapitalize="off" />
           </>
         )}
-        <Switch label="Firewall" description="Apply the container's Proxmox firewall rules to this interface." checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />
+        <Switch label="Firewall" checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />
       </FormSection>
 
       <FormSection id="ct-finish" title="Finish">
-        <Switch label="Start after creating" description="Boot the container as soon as it is created." checked={start} onChange={setStart} />
+        <Switch label="Start after creating" checked={start} onChange={setStart} />
       </FormSection>
 
       <CreateBar
-        summary={`${cores} ${cores === 1 ? "core" : "cores"} · ${formatMiB(memory)} · ${diskGiB} GiB`}
+        summary={<Meta items={[`${cores} ${cores === 1 ? "core" : "cores"}`, formatMiB(memory), `${diskGiB} GiB`]} />}
         invalid={attempted && invalid}
         disabled={!!block}
         onReview={openReview}

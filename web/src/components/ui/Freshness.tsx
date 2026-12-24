@@ -8,7 +8,8 @@ export interface FreshnessProps {
   updatedAt: number | undefined;
   /** `query.isError`: the last poll failed, the data on screen is stale. */
   stale?: boolean;
-  /** Only show once the data is older than this (default: always show). */
+  /** Only show once the data is older than this. Fresh data is the normal case and says nothing;
+   *  0 always shows. */
   afterMs?: number;
   className?: string;
 }
@@ -17,8 +18,9 @@ export interface FreshnessProps {
  *  paused while the app is hidden. */
 const clock = createTicker(10_000);
 
-/** "updated 10 s ago" label that ticks. Turns amber when the last poll failed. */
-export const Freshness = memo(function Freshness({ updatedAt, stale, afterMs = 0, className }: FreshnessProps) {
+/** "updated 3 min ago" label that ticks, for data that is no longer fresh. Amber when the last
+ *  poll failed. */
+export const Freshness = memo(function Freshness({ updatedAt, stale, afterMs = 120_000, className }: FreshnessProps) {
   // The snapshot is the label itself, so a tick that does not change it renders nothing.
   // A poll can land between two ticks: never read the clock as older than the data.
   const label = useSyncExternalStore(
@@ -33,7 +35,7 @@ export const Freshness = memo(function Freshness({ updatedAt, stale, afterMs = 0
   if (label === null) return null;
   return (
     <span className={cx("num", stale ? "text-warn" : "text-fg-3", className)}>
-      {stale ? "stale · " : ""}updated {label}
+      {stale ? "stale, " : ""}updated {label}
     </span>
   );
 });

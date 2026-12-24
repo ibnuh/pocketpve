@@ -148,6 +148,6 @@ describe("rulesSummary", () => {
   it("counts rules and disabled ones", () => {
     expect(rulesSummary([])).toBe("0 rules");
     expect(rulesSummary([rule({ enable: 1 })])).toBe("1 rule");
-    expect(rulesSummary([rule({ enable: 1 }), rule({ enable: 0 })])).toBe("2 rules · 1 disabled");
+    expect(rulesSummary([rule({ enable: 1 }), rule({ enable: 0 })])).toBe("2 rules, 1 disabled");
   });
 });

@@ -26,6 +26,7 @@ export { KeyValue } from "./KeyValue.tsx";
 export type { KeyValueItem } from "./KeyValue.tsx";
 export { SearchInput } from "./SearchInput.tsx";
 export { TapWord } from "./TapWord.tsx";
+export { Gap, Meta } from "./Meta.tsx";
 export { Freshness } from "./Freshness.tsx";
 export { Sparkline } from "./Sparkline.tsx";
 export type { SparklineProps } from "./Sparkline.tsx";

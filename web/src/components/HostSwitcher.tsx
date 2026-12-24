@@ -15,6 +15,7 @@ import { Card } from "./ui/Card.tsx";
 import { ListRow } from "./ui/ListRow.tsx";
 import { StatusDot } from "./ui/Status.tsx";
 import { WakeHostButton } from "./WakeHostButton.tsx";
+import { Meta } from "./ui/Meta.tsx";
 
 /** Top-level sections that exist on every host: switching hosts stays right here. */
 const SECTION_ROUTES = new Set(["/", "/guests", "/storage", "/backups", "/tasks", "/node", "/alerts", "/activity", "/settings", "/approvals"]);
@@ -109,23 +110,23 @@ export function HostAlertCount({ summary, onFill }: { summary: HostSummary | und
 
 const hostDetail = (h: HostInfo) => {
   try {
-    return [h.node, new URL(h.pve.url).host].filter(Boolean).join(" · ");
+    return [h.node, new URL(h.pve.url).host].filter(Boolean).join(", ");
   } catch {
     return h.node || h.id;
   }
 };
 
-function hostOptionDescription(host: HostInfo, summary: HostSummary | undefined, wolOnline: boolean | undefined): string {
+function hostOptionDescription(host: HostInfo, summary: HostSummary | undefined, wolOnline: boolean | undefined): ReactNode {
   if (summary) {
-    if (!summary.ok) return `${hostDetail(host) || host.id} · unreachable`;
+    if (!summary.ok) return <Meta items={[hostDetail(host) || host.id, "unreachable"]} />;
     const parts = [
       `${summary.guests.running}/${summary.guests.total} guests`,
       summary.rebootRequired ? "reboot required" : undefined,
       hostDetail(host) || undefined,
-    ].filter(Boolean);
-    return parts.join(" · ");
+    ];
+    return <Meta items={parts} />;
   }
-  if (wolOnline === false) return `${hostDetail(host) || host.id} · not answering`;
+  if (wolOnline === false) return <Meta items={[hostDetail(host) || host.id, "not answering"]} />;
   return hostDetail(host);
 }
 
@@ -149,7 +150,6 @@ export function HostPickerSheet({
       <SheetAction
         icon={<LayoutGrid size={18} aria-hidden />}
         label="All hosts"
-        description="Every host at a glance"
         trailing={all ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
         onClick={() => {
           onClose();
@@ -298,7 +298,6 @@ export function HostScope({ menu }: { menu: boolean }) {
     return (
       <span className="flex max-w-[40%] shrink-0 items-center gap-1">
         <span className="truncate">{current.name}</span>
-        <span aria-hidden>·</span>
       </span>
     );
   const summary = overview?.hosts.find((h) => h.id === current.id);
@@ -376,7 +375,7 @@ function HostListRow({ host, selected, onChoose }: { host: HostInfo; selected: b
       <ListRow
         leading={<Server size={18} className="text-fg-2" aria-hidden />}
         title={host.name}
-        subtitle={online === false ? `not answering · ${hostDetail(host) || host.id}` : hostDetail(host)}
+        subtitle={online === false ? <Meta items={["not answering", hostDetail(host) || host.id]} /> : hostDetail(host)}
         trailing={selected ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
         onClick={onChoose}
       />

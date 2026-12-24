@@ -8,7 +8,7 @@ import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useCurrentHostId } from "../../lib/overview.ts";
 import { useGuests, useNodeName } from "../../lib/queries.ts";
 import { setBarInset } from "./bar-inset.ts";
-import { BottomSheet, ListRow, StatusDot } from "../ui/index.ts";
+import { BottomSheet, Gap, ListRow, StatusDot } from "../ui/index.ts";
 import { useVisualViewport } from "./useVisualViewport.ts";
 import type { VisibleArea } from "./useVisualViewport.ts";
 
@@ -39,7 +39,7 @@ export function ConsoleSwitchProvider({
 
 export interface ConsoleFrameProps {
   title: ReactNode;
-  /** "CT 9000", "VM 106 · serial", "node shell". */
+  /** "CT 9000", "VM 106 serial", "node shell". */
   detail?: ReactNode;
   state: ConnState;
   /** Where Back goes when there is no history (deep link). */
@@ -201,7 +201,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
       <span className="num flex min-w-0 whitespace-pre">
         {detail ? <span className="truncate">{detail}</span> : null}
         <span className="shrink-0">
-          {detail ? " · " : ""}
+          {detail ? <Gap /> : null}
           {STATE_WORD[state]}
         </span>
       </span>

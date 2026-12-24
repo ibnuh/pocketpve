@@ -38,6 +38,7 @@ import {
   ErrorState,
   IconButton,
   ListRow,
+  Meta,
   Section,
   Segmented,
   Select,
@@ -59,11 +60,11 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const EXPIRES_SOON = 14 * DAY;
 
 /** The row says how it stands and when it was last used; the rest is in the edit sheet. */
-function tokenSubtitle(t: AgentToken): string {
+function tokenSubtitle(t: AgentToken): ReactNode {
   const state = t.status === "active" ? SCOPE_TEXT[t.scope].label : t.status === "revoked" ? "Revoked" : "Expired";
   const used = t.lastUsedAt ? `used ${formatRelative(t.lastUsedAt)}` : "never used";
   const exp = t.status === "active" && t.expiresAt && t.expiresAt - Date.now() < EXPIRES_SOON ? `expires ${dateFormat.format(t.expiresAt)}` : null;
-  return [state, used, exp].filter(Boolean).join(" · ");
+  return <Meta items={[state, used, exp]} />;
 }
 
 /** The create / edit form. */
@@ -171,7 +172,7 @@ function TokenSheet({
       title={token ? `Edit ${token.name}` : "New agent token"}
       subtitle={
         token
-          ? `${token.prefix}… · ${token.lastUsedAt ? `used ${formatRelative(token.lastUsedAt)}${token.lastIp ? ` from ${token.lastIp}` : ""}` : "never used"}`
+          ? <Meta items={[`${token.prefix}…`, token.lastUsedAt ? `used ${formatRelative(token.lastUsedAt)}${token.lastIp ? ` from ${token.lastIp}` : ""}` : "never used"]} />
           : "For an AI agent or bot (MCP or REST)"
       }
       footer={
@@ -372,7 +373,7 @@ export function AgentSettings() {
         onClose={() => setRevoking(null)}
         title="Revoke this token?"
         subject={revoking?.name ?? ""}
-        subjectDetail={revoking ? `${revoking.prefix}… · ${SCOPE_TEXT[revoking.scope].label}` : undefined}
+        subjectDetail={revoking ? <Meta items={[`${revoking.prefix}…`, SCOPE_TEXT[revoking.scope].label]} /> : undefined}
         message="The agent is locked out at once and its pending approvals are cancelled. This cannot be undone."
         confirmLabel="Revoke token"
         onConfirm={async () => {

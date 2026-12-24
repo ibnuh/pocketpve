@@ -4,7 +4,7 @@ import { formatDuration } from "../../lib/format.ts";
 import type { PveTask } from "../../lib/pve-types.ts";
 import { outcomeLabel, taskOutcome, taskUser } from "../../lib/task-names.ts";
 import type { TaskInfo } from "../../lib/task-names.ts";
-import { ListRow } from "../ui/index.ts";
+import { Gap, ListRow } from "../ui/index.ts";
 import { OUTCOME_TEXT, TaskStatusIcon } from "./TaskStatus.tsx";
 
 /** "14:05" in the device's locale. */
@@ -43,7 +43,7 @@ function TaskRowImpl({ task, info, now, ownUser }: TaskRowProps) {
   const user = taskUser(task);
   // Name in the title -> "CT 104" here; no name -> the title already says it.
   const guestLabel = info.guest?.name?.trim() ? info.guestLabel : undefined;
-  const meta = [guestLabel, user !== ownUser && user].filter(Boolean).join(" · ");
+  const meta = [guestLabel, user !== ownUser && user].filter(Boolean).join(", ");
 
   return (
     <ListRow
@@ -60,7 +60,7 @@ function TaskRowImpl({ task, info, now, ownUser }: TaskRowProps) {
         ) : outcome === "warning" ? (
           <span className="num">
             <span className={cx("font-medium", OUTCOME_TEXT[outcome])}>{outcomeLabel(task.status)}</span>
-            {meta && ` · ${meta}`}
+            {meta && <><Gap />{meta}</>}
           </span>
         ) : meta ? (
           <span className="num">{meta}</span>

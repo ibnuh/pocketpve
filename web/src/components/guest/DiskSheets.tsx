@@ -10,7 +10,7 @@ import { useOnOpen } from "../../lib/hooks.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, Select, Switch } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Gap, Meta, Select, Switch } from "../ui/index.ts";
 import { fit, movableVolume, moveRequest, moveTargets, ownedBy, snapshotVolumes, unusedVolume } from "./movedisk.ts";
 import { STALE_CONFIG, isStaleConfig } from "./netconfig.ts";
 import { Notice } from "./shared.tsx";
@@ -114,7 +114,7 @@ function MoveDisk({ open, onClose, g, gref, cfg, diskKey, name, idLabel, block }
       onClose={onClose}
       locked={busy}
       title={`Move ${diskKey}`}
-      subtitle={`${name} · ${idLabel}`}
+      subtitle={<Meta items={[name, idLabel]} />}
       footer={
         <div className="flex gap-3">
           <Button full onClick={onClose} disabled={busy}>
@@ -133,7 +133,7 @@ function MoveDisk({ open, onClose, g, gref, cfg, diskKey, name, idLabel, block }
           {blocked && <Notice tone="blocked">{blocked}</Notice>}
           <p tabIndex={-1} className="num select-text break-all font-mono text-13 text-fg-2">
             {disk.volid}
-            {disk.bytes !== undefined && ` · ${formatBytes(disk.bytes)}`}
+            {disk.bytes !== undefined && <><Gap />{formatBytes(disk.bytes)}</>}
           </p>
           <Select
             label="Target storage"
@@ -227,7 +227,7 @@ function DeleteUnused({ open, onClose, g, gref, cfg, diskKey, name, idLabel, blo
       onConfirm={remove}
       title="Delete unused disk?"
       subject={disk.volid}
-      subjectDetail={`${diskKey} of ${name} · ${idLabel}`}
+      subjectDetail={<Meta items={[`${diskKey} of ${name}`, idLabel]} />}
       message={`Deletes the volume ${disk.volume} from the storage ${disk.storage} for good. This cannot be undone.`}
       confirmLabel="Delete disk"
       typeToConfirm={disk.volume}

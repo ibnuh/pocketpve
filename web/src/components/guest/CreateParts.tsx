@@ -13,7 +13,7 @@ import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { setBarInset } from "../console/bar-inset.ts";
-import { BottomSheet, Button, Card, KeyValue, Section, Select, StatusDot, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Card, Gap, KeyValue, Meta, Section, Select, StatusDot, TextField } from "../ui/index.ts";
 import type { KeyValueItem, UsageLevel } from "../ui/index.ts";
 import { diskSizeError, fitsGiB } from "./create.ts";
 import { formatMiB, memoryPresets, stepMemory } from "./resources.ts";
@@ -39,8 +39,8 @@ export function FormSection({ id, title, children }: { id?: string | undefined; 
 export interface CreatePreset {
   id: string;
   title: string;
-  /** Concise resource summary, e.g. "2 cores · 2 GiB · 32 GiB". */
-  spec: string;
+  /** Concise resource summary, e.g. ["2 cores", "2 GiB", "32 GiB"]. */
+  spec: readonly string[];
   /** Optional short tag like "UEFI + TPM" or "512 MiB swap". */
   note?: string | undefined;
 }
@@ -78,13 +78,13 @@ export function PresetStrip({
               {/* Three across is narrow on a phone: one part of the spec per line. */}
               <span className="num text-xs leading-snug text-fg-2">
                 {three
-                  ? p.spec.split(" · ").map((part, i) => (
+                  ? p.spec.map((part, i) => (
                       <span key={part} className="block sm:inline">
-                        {i > 0 && <span className="hidden sm:inline"> · </span>}
+                        {i > 0 && <span className="hidden sm:inline"><Gap /></span>}
                         {part}
                       </span>
                     ))
-                  : p.spec}
+                  : <Meta items={p.spec} />}
               </span>
               {p.note && <span className="num text-2xs leading-tight text-fg-2">{p.note}</span>}
             </button>
@@ -565,7 +565,7 @@ export function ReviewSheet({
  * The way to the review step. Below the desktop width it is a bar above the tab bar with what
  * is about to be made, so the end of a long form is never a scroll away.
  */
-export function CreateBar({ summary, invalid, disabled, onReview }: { summary: string; invalid: boolean; disabled: boolean; onReview: () => void }) {
+export function CreateBar({ summary, invalid, disabled, onReview }: { summary: ReactNode; invalid: boolean; disabled: boolean; onReview: () => void }) {
   const desk = useDesk();
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const [height, setHeight] = useState(0);

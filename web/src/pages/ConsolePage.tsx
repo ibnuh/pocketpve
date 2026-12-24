@@ -124,7 +124,7 @@ export default function ConsolePage() {
       ? "apt-get dist-upgrade"
       : kind === "node"
         ? me?.features.nodeShell === "ssh" && !picked.isLocal
-          ? "node shell · login prompt"
+          ? "node shell, login prompt"
           : "node shell"
         : `${GUEST_KIND[kind].short} ${vmid}`;
   const title = ctUpgrade
@@ -136,7 +136,7 @@ export default function ConsolePage() {
         : guest
           ? guestName(guest)
           : short;
-  const detail = kind === "qemu" ? `${short} · ${mode === "vnc" ? "display" : "serial"}` : ctUpgrade ? `CT ${vmid} · ${short}` : short;
+  const detail = kind === "qemu" ? `${short} ${mode === "vnc" ? "display" : "serial"}` : ctUpgrade ? `CT ${vmid}, ${short}` : short;
   const self = `/console/${kind}${vmid !== undefined ? `/${vmid}` : ""}`;
   const allowSwitch = kind !== "upgrade" && !ctUpgrade;
   const currentKey = kind === "node" ? "node" : kind === "upgrade" || ctUpgrade ? kind : `${kind}/${vmid}`;

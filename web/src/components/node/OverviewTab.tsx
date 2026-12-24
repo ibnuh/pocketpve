@@ -1,5 +1,6 @@
 import { ArchiveX, CalendarClock, Download, Power, RotateCw, ShieldAlert, SquareTerminal, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { app, errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
@@ -35,11 +36,12 @@ import { SectionButton } from "../guest/shared.tsx";
 import {
   Button,
   Card,
-  Markdown,
   ConfirmSheet,
   ErrorState,
   KeyValue,
   ListRow,
+  Markdown,
+  Meta,
   MeterRow,
   Section,
   Skeleton,
@@ -140,7 +142,7 @@ function Live({ node }: { node: string }) {
           />
         </div>
         <div className={cx("grid divide-x divide-line", s.ksm?.shared ? "grid-cols-[3fr_2fr]" : "grid-cols-1")}>
-          <Mini label="Load average 1 · 5 · 15 min" value={`${loadText(0)} · ${loadText(1)} · ${loadText(2)}`} level={loadHigh ? "warn" : "normal"} />
+          <Mini label="Load average over 1, 5 and 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} level={loadHigh ? "warn" : "normal"} />
           {/* Nothing shared (the usual case): not worth a cell. */}
           {!!s.ksm?.shared && <Mini label="KSM shared" value={formatBytes(s.ksm.shared)} />}
         </div>
@@ -149,7 +151,7 @@ function Live({ node }: { node: string }) {
   );
 }
 
-function Mini({ label, value, level = "normal" }: { label: string; value: string; level?: UsageLevel }) {
+function Mini({ label, value, level = "normal" }: { label: string; value: ReactNode; level?: UsageLevel }) {
   return (
     <div className="min-w-0 px-2 py-3 text-center">
       <div className={cx("num truncate text-15 font-semibold", level === "crit" ? "text-err" : level === "warn" ? "text-warn" : "")}>
@@ -411,7 +413,7 @@ function Attention({ node, isLocal }: { node: string; isLocal: boolean }) {
               chevron
               leading={<ShieldAlert size={18} className={days !== undefined && days < 0 ? "text-err" : "text-warn"} aria-hidden />}
               title={days !== undefined && days < 0 ? "Certificate has expired" : `Certificate expires in ${days} days`}
-              subtitle={`${c.filename ?? "certificate"} · ${certCommonName(c.subject) ?? ""}`}
+              subtitle={<Meta items={[c.filename ?? "certificate", certCommonName(c.subject) ?? ""]} />}
             />
           ))}
         </Card>
@@ -443,14 +445,14 @@ function System({ node }: { node: string }) {
               boot && {
                 label: "Boot mode",
                 value: `${boot.mode === "efi" ? "UEFI" : boot.mode === "legacy-bios" ? "Legacy BIOS" : (boot.mode ?? DASH)}${
-                  boot.mode === "efi" ? (boot.secureboot ? " · Secure Boot on" : " · Secure Boot off") : ""
+                  boot.mode === "efi" ? (boot.secureboot ? ", Secure Boot on" : ", Secure Boot off") : ""
                 }`,
               },
               { label: "CPU", value: s.cpuinfo?.model?.replace(/\((R|TM)\)/gi, ""), wrap: true },
               {
                 label: "Topology",
                 value: s.cpuinfo
-                  ? `${s.cpuinfo.sockets ?? "?"} ${s.cpuinfo.sockets === 1 ? "socket" : "sockets"} · ${s.cpuinfo.cores ?? "?"} cores · ${s.cpuinfo.cpus ?? "?"} threads`
+                  ? `${s.cpuinfo.sockets ?? "?"} ${s.cpuinfo.sockets === 1 ? "socket" : "sockets"}, ${s.cpuinfo.cores ?? "?"} cores, ${s.cpuinfo.cpus ?? "?"} threads`
                   : undefined,
               },
             ]}
@@ -505,7 +507,7 @@ function BackupJobs() {
                     )}
                   </dd>
                   <dt className="text-fg-2">Mode</dt>
-                  <dd className="text-right">{[j.mode, j.compress].filter(Boolean).join(" · ") || DASH}</dd>
+                  <dd className="text-right">{[j.mode, j.compress].filter(Boolean).join(", ") || DASH}</dd>
                   {keep && (
                     <>
                       <dt className="text-fg-2">Keeps</dt>

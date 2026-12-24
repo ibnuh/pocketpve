@@ -7,7 +7,7 @@ import { formatDateTime } from "../../lib/format.ts";
 import { backupSelection, pruneSummary } from "../../lib/node-queries.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Section, SheetAction, SkeletonRows, StatusBadge } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Meta, Section, SheetAction, SkeletonRows, StatusBadge } from "../ui/index.ts";
 import { JobSheet } from "./JobSheet.tsx";
 
 export function useJobs() {
@@ -120,7 +120,7 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
                     ) : null}
                   </span>
                   <span className="num block text-13 leading-snug text-fg-2">
-                    {[j.mode, keep ? `keeps ${keep}` : "storage's retention", on ? `next ${formatDateTime(j["next-run"])}` : "not scheduled"].join(" · ")}
+                    {<Meta items={[j.mode, keep ? `keeps ${keep}` : "storage's retention", on ? `next ${formatDateTime(j["next-run"])}` : "not scheduled"]} />}
                   </span>
                 </span>
               </button>
@@ -136,7 +136,6 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
             <SheetAction
               icon={<Play size={18} aria-hidden />}
               label="Run now"
-              description="Back up the job's guests now with its settings"
               disabled={!!block}
               onClick={() => {
                 const j = menu;
@@ -147,7 +146,6 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
             <SheetAction
               icon={<Pencil size={18} aria-hidden />}
               label="Edit"
-              description="Guests, storage, schedule, retention"
               disabled={!!block}
               onClick={() => {
                 const j = menu;

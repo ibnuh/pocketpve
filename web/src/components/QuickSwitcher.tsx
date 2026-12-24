@@ -191,7 +191,7 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
       ...(cluster ? { node: g.node } : {}),
       running,
       favourite: favourites.some((f) => f.host === host && f.type === g.type && f.vmid === g.vmid),
-      detail: [`${kind} ${g.vmid}`, cluster && g.node, g.template && "template"].filter(Boolean).join(" · "),
+      detail: [`${kind} ${g.vmid}`, cluster && g.node, g.template && "template"].filter(Boolean).join(", "),
       icon: <StatusDot status={g.status ?? "unknown"} />,
       to: guestPath(g),
       ...(running && !g.template && !mutationBlock(me, g.vmid, "console") ? { console: console_ } : {}),
@@ -269,7 +269,7 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
     const kind = GUEST_KIND[g.type].short;
     const name = guestName(g);
     const running = isRunning(g);
-    const detail = [`${kind} ${g.vmid}`, cluster && g.node].filter(Boolean).join(" · ");
+    const detail = [`${kind} ${g.vmid}`, cluster && g.node].filter(Boolean).join(", ");
     const consolePath = g.type === "qemu" ? `/console/qemu/${g.vmid}?mode=vnc` : `/console/lxc/${g.vmid}`;
 
     if (running && !mutationBlock(me, g.vmid, "console")) {
@@ -321,7 +321,7 @@ function useEntries(onConfirmPower: (guest: GuestResource, def: PowerActionDef) 
       group: "storage",
       label: name,
       names: [name],
-      detail: [list[0]?.plugintype, cluster && where].filter(Boolean).join(" · "),
+      detail: [list[0]?.plugintype, cluster && where].filter(Boolean).join(", "),
       icon: icon(Database),
       to: `/storage/${encodeURIComponent(name)}`,
     };
