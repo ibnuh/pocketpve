@@ -280,6 +280,19 @@ await step("9 a refused snapshot says what the token needs, above the buttons", 
   if (!(at.y > description.y && at.y > name.y)) throw new Error("the message is not by the buttons");
 });
 
+await step("10 opened while PocketPVE cannot be reached, it loads by itself once it can", async (open) => {
+  const { context, page, go } = await open(SEVERAL, "home");
+  await context.route("**/api/**", (route) => route.abort("connectionrefused"));
+  await go("/guests");
+  await page.getByText("Cannot reach PocketPVE").waitFor({ timeout: 9000 });
+  await shot(page, "10-cannot-start");
+  // Never back to the splash while it asks again.
+  await page.waitForTimeout(3500);
+  if (!(await page.getByText("Cannot reach PocketPVE").isVisible())) throw new Error("the message went away");
+  await context.unroute("**/api/**");
+  await page.getByText("files").first().waitFor({ timeout: 6000 });
+});
+
 await browser.close();
 for (const s of servers) s.kill();
 for (const f of [attic, home, rack]) f.close();
