@@ -111,8 +111,7 @@ export function PowerPanel({ g, paused, hasSerial, consoleUnknown, block }: Powe
   const console_ = consoleUnknown ? (
     // As high as the button: drawn full width now, it would jump aside for a serial terminal.
     <Skeleton className={cx("w-full rounded-control", consolePrimary ? "h-13" : "h-touch")} />
-  ) :
-    g.type === "qemu" ? (
+  ) : g.type === "qemu" ? (
       <div className={cx("grid gap-2.5", hasSerial ? "grid-cols-2" : "grid-cols-1")}>
         <Button
           variant={consolePrimary ? "primary" : "secondary"}
