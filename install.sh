@@ -546,7 +546,9 @@ fetch_source() {
       tarball="$WORK/source.tar.gz"
       info "Source: github.com/$REPO at ${REF:-main}"
       if [ -n "${GITHUB_TOKEN:-}" ]; then
-        quiet "Downloading the source" curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+        # From a file: every user of this machine can read a command line.
+        (umask 077; printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$WORK/github-header")
+        quiet "Downloading the source" curl -fsSL -H "@$WORK/github-header" \
           -o "$tarball" "https://api.github.com/repos/$REPO/tarball/${REF:-main}"
       else
         quiet "Downloading the source" curl -fsSL -o "$tarball" \

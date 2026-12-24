@@ -493,7 +493,11 @@ EOF
 
 fetch() {
   local url="https://raw.githubusercontent.com/$REPO/$REF/$1" auth=()
-  [ -z "${GITHUB_TOKEN:-}" ] || auth=(-H "Authorization: token $GITHUB_TOKEN")
+  # From a file: every user of this host can read a command line.
+  if [ -n "${GITHUB_TOKEN:-}" ]; then
+    (umask 077; printf 'Authorization: token %s\n' "$GITHUB_TOKEN" >"$WORK/github-header")
+    auth=(-H "@$WORK/github-header")
+  fi
   curl -fsSL "${auth[@]}" -o "$2" "$url" </dev/null || die "could not download $url"
 }
 
@@ -600,6 +604,8 @@ wait_for_network() {
   fi
   for _ in $(seq 1 60); do
     CT_IP="$(pct exec "$CTID" -- ip -4 -o addr show scope global </dev/null 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)"
+    # The container's own answer, printed and put into a URL below: an address or nothing.
+    [[ "$CT_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || CT_IP=""
     if [ -n "$CT_IP" ] && pct exec "$CTID" -- getent hosts deb.debian.org </dev/null >/dev/null 2>&1; then
       ok "Container address $CT_IP"
       return 0
@@ -927,7 +933,7 @@ main() {
     ct test -f "$APP_DIR/.pocketpve-install" \
       || die "CT $CTID has no PocketPVE install in $APP_DIR. Remove it, or pick another --ctid for a new one."
     PORT="$(ct sed -n 's/^PORT=//p' "$APP_DIR/.env" | head -n 1)"
-    PORT="${PORT:-8600}"
+    [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || PORT=8600
     if [ "$PVE_URL_GIVEN" -eq 0 ]; then
       # The address the install already uses (it matters for --ssh).
       local url
