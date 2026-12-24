@@ -396,6 +396,11 @@ await step("e5 a stopped guest says why, and the line leads to the task", async 
   await page.getByText("Exit status").waitFor();
 });
 
+await step("e6 Settings says where hosts are added", async () => {
+  await go("/settings?section=connection");
+  await page.getByText(/Hosts are added on the server/).waitFor();
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();

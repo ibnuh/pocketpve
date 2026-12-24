@@ -322,6 +322,9 @@ export default function Settings() {
                 Protected guests and read-only mode are enforced by the server (PROTECTED_VMIDS, READ_ONLY) and cannot be
                 changed from the app.
               </p>
+              <p className="mt-1.5 px-1 text-xs leading-relaxed text-fg-3">
+                Hosts are added on the server: several Proxmox installs are listed in a JSON file named by HOSTS_FILE.
+              </p>
             </Section>
           </div>
 
