@@ -249,7 +249,6 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {!running && <WhyStopped gref={gref} />}
         </Section>
       )}
-      <GuestHa g={g} />
     </>
   );
   const live = (
@@ -406,6 +405,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
     </Section>
   );
 
+  // Under the live numbers: its rows come one by one, and the header already has the HA state.
+  const ha = <GuestHa g={g} />;
+
   return (
     <>
       {desk ? (
@@ -417,6 +419,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <div>
             {controls}
             {addresses}
+            {ha}
             {updates}
           </div>
         </div>
@@ -426,6 +429,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {live}
           {addresses}
           {notesSection}
+          {ha}
           {/* Last: it is read over SSH, which takes longest, and must not push the rest down. */}
           {updates}
         </>
