@@ -375,6 +375,12 @@ function BehaviourTab({ prefs }: { prefs: TermPrefs }) {
       <Group title="Input and screen">
         <div className="divide-y divide-line">
           <Switch
+            label="Show typing at once"
+            description="On a slow connection, before the host has answered. Never at password prompts"
+            checked={prefs.instantEcho}
+            onChange={(instantEcho) => setTermPrefs({ instantEcho })}
+          />
+          <Switch
             label="Copy on select"
             description="Selected text goes to the clipboard right away"
             checked={prefs.copyOnSelect}
@@ -391,6 +397,12 @@ function BehaviourTab({ prefs }: { prefs: TermPrefs }) {
             description="While a terminal is connected"
             checked={prefs.wakeLock}
             onChange={(wakeLock) => setTermPrefs({ wakeLock })}
+          />
+          <Switch
+            label="Draw with the GPU"
+            description="Faster. Turn it off if characters look wrong on this device"
+            checked={prefs.gpu}
+            onChange={(gpu) => setTermPrefs({ gpu })}
           />
         </div>
       </Group>

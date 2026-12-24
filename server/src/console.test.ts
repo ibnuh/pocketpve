@@ -184,6 +184,27 @@ describe("app lock timeout and sign-out", () => {
     }
   });
 
+  it("counts typing as activity, but not the page reporting what it has drawn", async () => {
+    const s = await serve(50);
+    try {
+      const run = async (sid: string, frame: string) => {
+        s.lock.verify(sid, Date.now() - 60_000 + 400);
+        const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`);
+        const done = collect(ws).then(({ code }) => code);
+        await new Promise((r) => ws.once("open", r));
+        const busy = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(frame), 40);
+        const code = await Promise.race([done, new Promise((r) => setTimeout(() => r("open"), 1000))]);
+        clearInterval(busy);
+        ws.close();
+        return code;
+      };
+      // A log that keeps running on an unattended phone does not keep it unlocked.
+      expect(await Promise.all([run("sidWatch", "2:4096:"), run("sidAway", "4:"), run("sidType", "0:1:x")])).toEqual([1008, 1008, "open"]);
+    } finally {
+      s.close();
+    }
+  });
+
   it("closes the console of a session without the app lock when that session signs out", async () => {
     const s = await serve(30_000);
     try {
@@ -229,6 +250,27 @@ describe("terminal bridge", () => {
       "0:2:hi",
       "0:3:bye",
     ]);
+  });
+
+  it("starts with the size in the address, and keeps the page's own reports to itself", async () => {
+    upstreamSeen.length = 0;
+    const ws = connect("/api/console/term?kind=lxc&node=proxmox&vmid=109&cols=48&rows=40");
+    const done = collect(ws);
+    ws.on("open", () => {
+      ws.send("2:0:");
+      ws.send("3:");
+      ws.send("4:");
+      setTimeout(() => ws.send("0:3:bye"), 100);
+    });
+    await done;
+    expect(upstreamSeen.slice(2)).toEqual(["1:48:40:", "0:3:bye"]);
+
+    upstreamSeen.length = 0;
+    const odd = connect("/api/console/term?kind=lxc&node=proxmox&vmid=109&cols=48:40:%0a0:3:bye&rows=1");
+    const oddDone = collect(odd);
+    odd.on("open", () => setTimeout(() => odd.send("0:3:bye"), 100));
+    await oddDone;
+    expect(upstreamSeen.slice(2)).toEqual(["0:3:bye"]);
   });
 
   it("uses the node path for the node shell", async () => {
@@ -281,6 +323,13 @@ describe.skipIf(!hasPython())("node shell over ssh", () => {
     expect(binary).toMatch(/\b31 97\r\n/);
     expect(upstreamSeen).toEqual([]);
     expect(shells.active).toBe(0);
+  });
+
+  it("starts the shell at the size in the address, without waiting for a resize", async () => {
+    const ws = open("/api/console/term?kind=node&node=proxmox&cols=61&rows=17");
+    const done = collect(ws);
+    ws.on("open", () => ws.send("0:18:stty size; exit 0\n"));
+    expect((await done).binary).toMatch(/\b17 61\r\n/);
   });
 
   it("still uses termproxy for containers and for other nodes", async () => {

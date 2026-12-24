@@ -64,6 +64,11 @@ console bridges against a running server and a real host. It opens consoles; on 
 shell it runs only `echo`, `stty size` and `exit`. Set `LXC_VMID` and `VNC_VMID` to guests
 of yours, or to `0` to skip those steps.
 
+`node web/scripts/term-bench.mjs` (after `pnpm build`) measures the terminal on a slow phone and
+a slow link, with a local bash and no host: opening, typing, Ctrl+C in a flood, a full-screen
+program, a flood of output and scrolling. `--root=<other checkout>` measures another build, to
+compare before and after.
+
 ## Project layout
 
 - `server/`: the Node server, TypeScript run directly by Node (type stripping, no build

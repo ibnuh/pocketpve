@@ -105,6 +105,8 @@ The server enforces it; the client sends nothing extra:
 
 - The timeout is signed into the session cookie. Per session id the server keeps, in memory,
   the last activity (any API call or console input while unlocked) and the last verification.
+  What a terminal page reports about itself (`2:` and `4:` frames, see [Consoles](#consoles))
+  is not input, so a log running past does not keep a session unlocked.
 - A request more than the timeout after the last activity locks the session. A locked
   session gets `423 { message: "This device is locked" }` from every API route except
   `/api/auth/*` and `/api/lock/*`, its console upgrades get `423`, and its open consoles are
@@ -350,8 +352,10 @@ when missing.
 
 Terminal (xterm.js), for the node shell, containers and VMs with a serial port:
 
-`WS /api/console/term?kind=node|upgrade|ct-upgrade|lxc|qemu&node=<node>[&vmid=<id>][&host=<host id>]`
+`WS /api/console/term?kind=node|upgrade|ct-upgrade|lxc|qemu&node=<node>[&vmid=<id>][&host=<host id>][&cols=<cols>&rows=<rows>]`
 
+- `cols` and `rows` (1 to 1000) are the size the session starts with, the same as a resize sent
+  first. With them the session starts without waiting for the page.
 - For containers, VMs, and the node shell in `"pve"` mode, the server calls PVE
   `termproxy`, opens the upstream websocket and performs the ticket handshake itself.
   The node shell in `"ssh"` mode is described below; the browser-facing protocol is the same.
@@ -360,7 +364,19 @@ Terminal (xterm.js), for the node shell, containers and VMs with a serial port:
   frames are raw terminal output.
 - Browser to server: text frames in the PVE termproxy framing:
   input `0:<utf8 byte length>:<data>`, resize `1:<cols>:<rows>:` (each 1 to 1000). The
-  server sends the keepalive itself.
+  server sends the keepalive itself. Three more frames are PocketPVE's own and never reach PVE:
+  - `2:<total>:`: how many bytes of output the page has drawn since it connected. From the
+    first one on (send `2:0:` right after the socket opens), at most 128 KiB are underway
+    undrawn; the rest waits in the program, as it would for a slow terminal. That keeps Ctrl+C
+    quick in the middle of a flood. A page that never reports gets what its socket takes.
+  - `3:`: sent after Ctrl+C. If output is waiting, what was printed before the interrupt is left
+    out, except for its last 8 KiB, with a note of how much in its place
+    (server/src/term-output.ts). The same goes for more of it that piles up in the next 5 s,
+    until something is typed. Do not send it while a full-screen program is open: it would
+    miss a part of its screen.
+  - `4:`: the page went to the background, where browsers slow it down. Output is not held back
+    for it until its next `2:`.
+
   Other text frames and all binary frames from the browser are ignored; input sent
   before `ready` is queued.
 - The socket closes when either side closes. On failure the server sends the `error`
@@ -382,8 +398,8 @@ Node shell (`kind=node`), two modes, reported as `features.nodeShell`:
 - `"ssh"`, when `SSH_TARGET` is set and `python3` exists on the PocketPVE machine: an
   interactive root shell over `ssh -tt` (key authentication, `BatchMode`) on a local
   pseudo terminal. PVE is not involved, so this works with any API token.
-  - Send the first resize right after the socket opens: it is the size the session starts
-    with. Without one the server waits 250 ms and starts at 80x24. Later resizes apply live.
+  - Give the size in the address, or send the first resize right after the socket opens: it is
+    the size the session starts with. Without one the server waits 250 ms and starts at 80x24. Later resizes apply live.
   - `ready` is sent with the first byte of output from the host (the login banner or
     prompt). Input sent before that is queued (up to 64 KiB).
   - If ssh ends before any output (unknown host key, rejected key, host down), the server

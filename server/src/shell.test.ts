@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { PTY_HELPER, UPGRADE_COMMAND, createShells, hasPython, parseTermFrame, sshShellCommand, type Shells } from "./shell.ts";
+import { ACK_WINDOW } from "./term-output.ts";
 
 // The bridge is exercised for real: the python helper runs /bin/sh on a pseudo terminal,
 // standing in for ssh. Skipped where python3 is missing (the server then falls back as well).
@@ -37,6 +38,17 @@ describe("parseTermFrame", () => {
     expect(parse("1:99999:30:")).toEqual({ type: "resize", cols: 1000, rows: 30 });
     for (const bad of ["1:0:30:", "1:100:30", "1:100:-3:", "1:9999999999:30:", "1:100:30:\n7 7", "2", "0::x", "0:x:y", "0:0:", "hello"])
       expect([bad, parse(bad)]).toEqual([bad, null]);
+  });
+});
+
+describe("parseTermFrame, flow control", () => {
+  it("reads what was drawn and the request to skip, and nothing that only looks like them", () => {
+    const parse = (s: string) => parseTermFrame(Buffer.from(s));
+    expect(parse("2:0:")).toEqual({ type: "ack", total: 0 });
+    expect(parse("2:123456789:")).toEqual({ type: "ack", total: 123456789 });
+    expect(parse("3:")).toEqual({ type: "skip" });
+    expect(parse("4:")).toEqual({ type: "unwatched" });
+    for (const bad of ["2", "2:", "2::", "2:-1:", "2:1e9:", "2:1", "2:1234567890123456:", "3", "3:x", "4", "4:x"]) expect([bad, parse(bad)]).toEqual([bad, null]);
   });
 });
 
@@ -222,6 +234,46 @@ describe.skipIf(!python)("shell bridge", () => {
     expect(next.shells.active).toBe(0);
     expect(() => next!.shells.closeAll()).not.toThrow();
     next = null;
+  });
+
+  it("keeps a flood short for a page that reports, and gets to the prompt right after Ctrl+C", async () => {
+    // The page draws nothing until it says so: whatever arrives was underway without its consent.
+    next = { shells: createShells({ command: ["/bin/sh", "-c", "trap 'echo; echo stopped-$((40+2)); exec cat' INT; echo go; while :; do yes a-line-of-a-runaway-command | head -c 1000000; done"], sizeWaitMs: 20 }) };
+    const term = open((ws) => {
+      ws.send("2:0:");
+      ws.send("1:80:24:");
+    });
+    try {
+      await term.waitFor("flood", () => term.output().length > ACK_WINDOW);
+      await sleep(300);
+      const before = term.output().length;
+      expect(before).toBeLessThan(ACK_WINDOW + 128 * 1024);
+      term.send("\x03");
+      term.ws.send("3:");
+      await term.waitFor("prompt", () => term.output().includes("stopped-42"));
+      expect(term.output().slice(before)).toContain("of output skipped ---");
+      expect(term.output().length - before).toBeLessThan(16 * 1024);
+    } finally {
+      term.ws.close();
+      await term.closed;
+      next = null;
+    }
+  });
+
+  it("passes the redraw of a full screen on in one piece", async () => {
+    next = { shells: createShells({ command: ["/bin/sh", "-c", "echo go; sleep 0.3; f=$(mktemp); head -c 14000 /dev/zero | tr '\\0' x > $f; cat $f; rm $f; sleep 1"], sizeWaitMs: 20 }) };
+    const term = open((ws) => ws.send("1:80:24:"));
+    const pieces: number[] = [];
+    term.ws.on("message", (d: Buffer, isBinary: boolean) => isBinary && d.includes("xxx") && pieces.push(d.length));
+    try {
+      await term.waitFor("redraw", () => pieces.reduce((a, b) => a + b, 0) >= 14000);
+      // The kernel hands it out in at least four.
+      expect(pieces.length).toBeLessThanOrEqual(2);
+    } finally {
+      term.ws.close();
+      await term.closed;
+      next = null;
+    }
   });
 
   it("holds browser input back while the terminal is busy, and loses none of it", async () => {

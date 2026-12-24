@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  ACK_EVERY,
   TermSocket,
   encodeInput,
   encodeResize,
@@ -82,6 +83,11 @@ describe("urls", () => {
     expect(termSocketPath({ kind: "lxc", node: "proxmox", vmid: 9000 })).toBe("/api/console/term?kind=lxc&node=proxmox&vmid=9000");
     expect(termSocketPath({ kind: "upgrade", node: "proxmox", vmid: 5 })).toBe("/api/console/term?kind=upgrade&node=proxmox");
   });
+  it("adds a size that is known, and only a sane one", () => {
+    const at = { kind: "lxc", node: "proxmox", vmid: 9000 } as const;
+    expect(termSocketPath(at, { cols: 48, rows: 40 })).toBe("/api/console/term?kind=lxc&node=proxmox&vmid=9000&cols=48&rows=40");
+    expect(termSocketPath(at, { cols: 0, rows: 40 })).toBe("/api/console/term?kind=lxc&node=proxmox&vmid=9000");
+  });
   it("follows the page scheme", () => {
     expect(wsUrl("/x", { protocol: "https:", host: "pve.example:8443" })).toBe("wss://pve.example:8443/x");
     expect(wsUrl("/x", { protocol: "http:", host: "10.20.0.2:5173" })).toBe("ws://10.20.0.2:5173/x");
@@ -120,22 +126,27 @@ class FakeSocket implements SocketLike {
   }
 }
 
-function setup(timeout?: number) {
+function setup(timeout?: number, canSkip?: () => boolean) {
   const sockets: FakeSocket[] = [];
   const states: TermState[] = [];
   const data: number[][] = [];
+  const drawn: (() => void)[] = [];
   const term = new TermSocket({
-    url: "ws://x/api/console/term?kind=lxc&node=proxmox&vmid=9000",
+    url: () => "ws://x/api/console/term?kind=lxc&node=proxmox&vmid=9000",
     createSocket: () => {
       const s = new FakeSocket();
       sockets.push(s);
       return s;
     },
     onState: (s) => states.push(s),
-    onData: (b) => data.push([...b]),
+    onData: (b, done) => {
+      data.push([...b]);
+      drawn.push(done);
+    },
+    ...(canSkip ? { canSkip } : {}),
     ...(timeout ? { connectTimeoutMs: timeout } : {}),
   });
-  return { term, sockets, states, data, last: () => sockets[sockets.length - 1]! };
+  return { term, sockets, states, data, drawn, last: () => sockets[sockets.length - 1]! };
 }
 
 describe("TermSocket", () => {
@@ -148,12 +159,12 @@ describe("TermSocket", () => {
     expect(ws.binaryType).toBe("arraybuffer");
     expect(ws.sent).toEqual([]); // not open yet
     ws.open();
-    expect(ws.sent).toEqual(["1:47:30:"]);
+    expect(ws.sent).toEqual(["2:0:", "1:47:30:"]); // it reports what it draws, and its size
     expect(t.term.state.status).toBe("connecting");
     expect(t.term.send("x")).toBe(false); // input before ready is dropped, not queued blindly
     ws.text('{"type":"ready"}');
     expect(t.term.state.status).toBe("connected");
-    expect(ws.sent).toEqual(["1:47:30:", "1:47:30:"]);
+    expect(ws.sent).toEqual(["2:0:", "1:47:30:", "1:47:30:"]);
   });
 
   it("frames input and resize once connected", () => {
@@ -165,7 +176,7 @@ describe("TermSocket", () => {
     expect(t.term.send("echo é\r")).toBe(true);
     t.term.resize(100, 40);
     t.term.resize(100, 40); // unchanged: not repeated
-    expect(ws.sent).toEqual(["0:8:echo é\r", "1:100:40:"]);
+    expect(ws.sent).toEqual(["2:0:", "0:8:echo é\r", "1:100:40:"]);
   });
 
   it("passes binary output through as bytes", () => {
@@ -178,6 +189,76 @@ describe("TermSocket", () => {
     ws.binary([0x68, 0xc3]);
     ws.binary([0xa9]);
     expect(t.data).toEqual([[0x68, 0xc3], [0xa9]]);
+  });
+
+  it("reports what has been drawn, not what has arrived, and only to the socket it came from", () => {
+    const t = setup();
+    t.term.connect();
+    const first = t.last();
+    first.open();
+    first.text('{"type":"ready"}');
+    const acks = (ws: FakeSocket) => ws.sent.filter((f) => f.startsWith("2:"));
+    const piece = Array<number>(ACK_EVERY / 2).fill(65);
+    for (let i = 0; i < 3; i++) first.binary(piece);
+    expect(acks(first)).toEqual(["2:0:"]); // arrived, nothing drawn yet
+    t.drawn[0]!();
+    expect(acks(first)).toEqual(["2:0:"]); // not worth a frame yet
+    t.drawn[1]!();
+    expect(acks(first)).toEqual(["2:0:", `2:${ACK_EVERY}:`]);
+
+    // A new connection counts from zero; what the old one still draws is not reported to it.
+    first.end(1006);
+    t.term.connect();
+    const second = t.last();
+    second.open();
+    second.text('{"type":"ready"}');
+    t.drawn[2]!();
+    second.binary(piece);
+    t.drawn[3]!();
+    expect([acks(first).length, acks(second)]).toEqual([2, ["2:0:"]]);
+  });
+
+  it("says when the page goes to the background, and reports again when it is back", () => {
+    const t = setup();
+    t.term.connect();
+    const ws = t.last();
+    ws.open();
+    ws.text('{"type":"ready"}');
+    t.term.setWatched(false);
+    t.term.setWatched(false);
+    ws.binary(Array<number>(ACK_EVERY).fill(65));
+    t.drawn[0]!(); // drawn, but a report would bring the short window back
+    expect(ws.sent).toEqual(["2:0:", "4:"]);
+    t.term.setWatched(true);
+    expect(ws.sent).toEqual(["2:0:", "4:", `2:${ACK_EVERY}:`]);
+
+    // Reconnected in the background: silent from the start.
+    t.term.setWatched(false);
+    ws.end(1006);
+    t.term.connect();
+    t.last().open();
+    expect(t.last().sent).toEqual([]);
+  });
+
+  it("asks to skip waiting output after Ctrl+C alone, and only where that is allowed", () => {
+    let normal = true;
+    const t = setup(undefined, () => normal);
+    t.term.connect();
+    const ws = t.last();
+    ws.open();
+    ws.text('{"type":"ready"}');
+    t.term.send("\x03");
+    t.term.send("a\x03"); // pasted text, not the key
+    normal = false;
+    t.term.send("\x03");
+    expect(ws.sent.slice(1)).toEqual(["0:1:\x03", "3:", "0:2:a\x03", "0:1:\x03"]);
+
+    const plain = setup();
+    plain.term.connect();
+    plain.last().open();
+    plain.last().text('{"type":"ready"}');
+    plain.term.send("\x03");
+    expect(plain.last().sent.slice(1)).toEqual(["0:1:\x03"]);
   });
 
   it("reports the server's error message as the close reason", () => {
@@ -230,7 +311,7 @@ describe("TermSocket", () => {
     const second = t.last();
     second.open();
     second.text('{"type":"ready"}');
-    expect(second.sent).toEqual(["1:80:24:", "1:80:24:"]);
+    expect(second.sent).toEqual(["2:0:", "1:80:24:", "1:80:24:"]);
     // late events from the first socket are ignored
     first.onclose?.({ code: 1006 });
     expect(t.term.state.status).toBe("connected");
