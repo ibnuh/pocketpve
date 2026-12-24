@@ -253,32 +253,58 @@ const LOG_PREFIX = String.raw`^(?:\d+: )?(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 
 const FINISHED = new RegExp(LOG_PREFIX + String.raw`INFO: Finished Backup of VM (\d+)\b`);
 const FAILED = new RegExp(LOG_PREFIX + String.raw`ERROR: Backup of VM (\d+) failed([^]*)`);
 const STARTING = new RegExp(LOG_PREFIX + String.raw`INFO: Starting Backup of VM (\d+)\b`);
+const FAILED_AT = new RegExp(LOG_PREFIX + String.raw`INFO: Failed at `);
 
 /** A log line can hold a guest agent's error text of any length: only this much is matched. */
 const MAX_LOG_LINE = 4000;
 
 /**
  * Per-guest results of a vzdump log: "INFO: Starting Backup of VM 102 (lxc)", then
- * "INFO: Finished Backup of VM 102 (00:01:10)" or "ERROR: Backup of VM 110 failed - <why>".
+ * "INFO: Finished Backup of VM 102 (00:01:10)" or "ERROR: Backup of VM 110 failed - <why>"
+ * and "INFO: Failed at ...". A guest that cannot be backed up at all gets no "Starting" line.
  * Only at the start of a line: the rest of a line can hold text a guest chose, such as a file name.
+ *
+ * A guest's error text can also hold line breaks, so whole lines can be its own. PVE does one
+ * guest at a time, by rising id: a line counts only for the guest whose turn it is. The lines
+ * of an error all begin "ERROR:", so they can never close that turn and start another.
  */
 export function parseVzdumpLog(lines: readonly string[]): RunResult[] {
   const results = new Map<number, RunResult>();
+  let current = 0;
+  let open = false;
   for (const full of lines) {
     const line = full.slice(0, MAX_LOG_LINE);
+    if (FAILED_AT.test(line)) {
+      open = false;
+      continue;
+    }
     let m = FINISHED.exec(line);
     if (m) {
-      results.set(Number(m[1]), { vmid: Number(m[1]), ok: true });
+      // Over an earlier "failed" line of the same turn too: that one was inside the error text.
+      if (open && Number(m[1]) === current) {
+        results.set(current, { vmid: current, ok: true });
+        open = false;
+      }
       continue;
     }
     m = FAILED.exec(line);
     if (m) {
-      results.set(Number(m[1]), { vmid: Number(m[1]), ok: false, error: (m[2] ?? "").trim().replace(/^-/, "").trim().slice(0, 200) || "failed" });
+      const vmid = Number(m[1]);
+      if (open ? vmid !== current : vmid <= current) continue;
+      current = vmid;
+      open = true;
+      if (!results.has(vmid))
+        results.set(vmid, { vmid, ok: false, error: (m[2] ?? "").trim().replace(/^-/, "").trim().slice(0, 200) || "failed" });
       continue;
     }
     m = STARTING.exec(line);
-    if (m && !results.has(Number(m[1]))) results.set(Number(m[1]), { vmid: Number(m[1]), ok: false, error: "did not finish" });
+    if (m && Number(m[1]) > current && (!open || results.has(current))) {
+      current = Number(m[1]);
+      open = true;
+    }
   }
+  // The turn that never got a result.
+  if (open && !results.has(current)) results.set(current, { vmid: current, ok: false, error: "did not finish" });
   return [...results.values()];
 }
 
@@ -428,9 +454,9 @@ export function computeCoverage(input: CoverageInput): Coverage {
     .slice()
     .sort((a, b) => b.starttime - a.starttime)
     .map((t) => {
-      const log = input.runLogs[t.upid];
       const done = typeof t.endtime === "number";
       const ok = !done ? null : t.status === "OK" || /^WARNINGS/i.test(t.status ?? "");
+      const log = input.runLogs[t.upid];
       const vmid = /^\d+$/.test(t.id) ? Number(t.id) : null;
       return {
         upid: t.upid,
@@ -441,7 +467,8 @@ export function computeCoverage(input: CoverageInput): Coverage {
         ...(t.user ? { user: t.user } : {}),
         ok,
         vmid,
-        failed: (log ?? []).filter((r) => !r.ok),
+        // PVE ends a run in an error when any guest failed: a "failed" line in a good run is forged.
+        failed: ok ? [] : (log ?? []).filter((r) => !r.ok),
         guests: log ? log.length : null,
       };
     });
@@ -461,7 +488,8 @@ export function computeCoverage(input: CoverageInput): Coverage {
     if (r.ok === null) continue;
     const at = r.endtime ?? r.starttime;
     if (r.vmid !== null) note(r.vmid, { at, ok: !!r.ok, ...(r.ok ? {} : { error: r.status ?? "failed" }), upid: r.upid });
-    for (const res of input.runLogs[r.upid] ?? []) note(res.vmid, { at, ok: res.ok, ...(res.error ? { error: res.error } : {}), upid: r.upid });
+    for (const res of input.runLogs[r.upid] ?? [])
+      note(res.vmid, { at, ok: r.ok || res.ok, ...(!r.ok && res.error ? { error: res.error } : {}), upid: r.upid });
   }
 
   const enabledJobs = input.jobs.filter((j) => j.enabled);

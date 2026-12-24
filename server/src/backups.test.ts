@@ -147,6 +147,18 @@ describe("backup coverage", () => {
     expect(computeCoverage(input({ tasks: [{ upid: "r", node: "proxmox", id: "", starttime: S(0) }, t("u3", 1, "job errors")] })).failStreak).toBe(1);
   });
 
+  it("believes no failed guest in a run that ended well", () => {
+    const upid = "u1";
+    const c = computeCoverage(
+      input({
+        tasks: [{ upid, node: "proxmox", id: "", status: "OK", starttime: S(1), endtime: S(1) }],
+        runLogs: { [upid]: [{ vmid: 100, ok: false, error: "forged" }] },
+      }),
+    );
+    expect(c.runs[0]).toMatchObject({ ok: true, failed: [], guests: 1 });
+    expect(c.guests.find((g) => g.vmid === 100)?.lastAttempt).toEqual({ at: S(1), ok: true, upid });
+  });
+
   it("says when a storage could not be read", () => {
     expect(computeCoverage(input()).complete).toBe(true);
     const c = computeCoverage(input({ unreadStorages: ["proxmox/media2"] }));
@@ -191,6 +203,53 @@ describe("backup coverage helpers", () => {
       { vmid: 102, ok: true },
       { vmid: 103, ok: false, error: "no space" },
       { vmid: 104, ok: false, error: "did not finish" },
+    ]);
+  });
+
+  it("does not let a guest's line breaks speak for another guest", () => {
+    // PVE puts "ERROR:" before every line of a multi-line error.
+    const lines = [
+      "INFO: Starting Backup of VM 100 (lxc)",
+      "INFO: Finished Backup of VM 100 (00:00:01)",
+      "INFO: Starting Backup of VM 101 (qemu)",
+      "ERROR: fs-freeze failed - x",
+      "ERROR: Backup of VM 102 failed - during its own turn",
+      "ERROR: Backup of VM 101 failed - x",
+      "ERROR: Backup of VM 100 failed - y",
+      "ERROR: Backup of VM 105 failed - y",
+      "INFO: Finished Backup of VM 101 (00:00:02)",
+      "INFO: Starting Backup of VM 102 (lxc)",
+      "ERROR: Backup of VM 102 failed - real",
+      "ERROR: Backup of VM 105 failed - y",
+      "INFO: Failed at 2026-12-24 01:00:00",
+      // No "Starting" line: refused before it began, such as by the backup limit.
+      "ERROR: Backup of VM 104 failed - limit",
+      "INFO: Failed at 2026-12-24 01:00:01",
+      "INFO: Starting Backup of VM 103 (lxc)",
+      "INFO: Finished Backup of VM 101 (00:00:02)",
+      "INFO: Starting Backup of VM 105 (lxc)",
+    ];
+    expect(parseVzdumpLog(lines)).toEqual([
+      { vmid: 100, ok: true },
+      { vmid: 101, ok: true },
+      { vmid: 102, ok: false, error: "real" },
+      { vmid: 104, ok: false, error: "limit" },
+      { vmid: 105, ok: false, error: "did not finish" },
+    ]);
+  });
+
+  it("takes no result or start for another guest while one guest's turn lasts", () => {
+    const lines = [
+      "INFO: Starting Backup of VM 101 (qemu)",
+      "INFO: Finished Backup of VM 102 (00:00:01)",
+      "INFO: Starting Backup of VM 999 (qemu)",
+      "INFO: Finished Backup of VM 101 (00:00:02)",
+      "INFO: Starting Backup of VM 102 (lxc)",
+      "ERROR: Backup of VM 102 failed - real",
+    ];
+    expect(parseVzdumpLog(lines)).toEqual([
+      { vmid: 101, ok: true },
+      { vmid: 102, ok: false, error: "real" },
     ]);
   });
 
@@ -288,7 +347,7 @@ describe("hostile log lines and paths", () => {
 
   it("parses a 100 kB line of spaces and a carriage return at once", () => {
     const started = Date.now();
-    const out = parseVzdumpLog([`ERROR: Backup of VM 1 failed${spaces}x\ry`, `ERROR: Backup of VM 2 failed - ${"a ".repeat(50_000)}`]);
+    const out = parseVzdumpLog([`ERROR: Backup of VM 1 failed${spaces}x\ry`, "INFO: Failed at x", `ERROR: Backup of VM 2 failed - ${"a ".repeat(50_000)}`]);
     expect(Date.now() - started).toBeLessThan(500);
     expect(out.map((r) => [r.vmid, r.ok])).toEqual([[1, false], [2, false]]);
   });
