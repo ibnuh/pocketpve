@@ -11,6 +11,7 @@ import type { Config } from "../config.ts";
 import {
   COOKIE_NAME,
   LOCK_COOKIE,
+  LOCK_COOKIE_PATH,
   RENEW_AFTER_S,
   claimsOf,
   lockCookie,
@@ -26,16 +27,28 @@ import {
   type SessionClaims,
 } from "../session.ts";
 
-/** Validates the session cookie and re-issues it once a day so the 30 days keep rolling. */
+/**
+ * Validates the session cookie and re-issues it once a day so the 30 days keep rolling. The
+ * `pp_lock` of a device with the app lock on rolls along, and is put right when it does not
+ * match the session (only seen on /api/auth, where the browser sends it).
+ */
 export function currentSession(c: Ctx, secret: string, trustedProxies: readonly string[] = []): Session | null {
   const session = verifySession(secret, readCookie(c.req.header("cookie"), COOKIE_NAME));
   if (!session) return null;
-  if (Date.now() / 1000 - session.iat > RENEW_AFTER_S)
-    c.header("Set-Cookie", sessionCookie(signClaims(secret, claimsOf(session)), isHttps(c.env?.incoming, trustedProxies)), { append: true });
+  const secure = isHttps(c.env?.incoming, trustedProxies);
+  const renew = Date.now() / 1000 - session.iat > RENEW_AFTER_S;
+  if (renew) c.header("Set-Cookie", sessionCookie(signClaims(secret, claimsOf(session)), secure), { append: true });
+  const differs = c.req.path.startsWith(`${LOCK_COOKIE_PATH}/`) && signedOutLock(c, secret) !== session.lock;
+  if (differs || (renew && session.lock)) keepLock(c, secret, session.lock, secure);
   return session;
 }
 
-/** The app lock a signed-out browser kept from its last session (`pp_lock`), if any. */
+/** Sets `pp_lock` to this app lock, or takes it away when the lock is off. */
+export function keepLock(c: Ctx, secret: string, lock: number | undefined, secure: boolean): void {
+  c.header("Set-Cookie", lock ? lockCookie(signLockCookie(secret, lock), secure) : lockCookie("", secure, 0), { append: true });
+}
+
+/** The app lock this browser keeps apart from its session (`pp_lock`), if any. */
 export function signedOutLock(c: Ctx, secret: string): number | undefined {
   return verifyLockCookie(secret, readCookie(c.req.header("cookie"), LOCK_COOKIE))?.lock;
 }
@@ -45,20 +58,20 @@ export function signedOutLock(c: Ctx, secret: string): number | undefined {
  * the lock is a setting of the device, and signing in again (or signing out first, see
  * `pp_lock`) must not be a way around it.
  */
-export function startSession(c: Ctx, kit: AuthKit, method: AuthMethod, extra: Pick<Session, "sub" | "email"> = {}, keepLock?: number): string {
+export function startSession(c: Ctx, kit: AuthKit, method: AuthMethod, extra: Pick<Session, "sub" | "email"> = {}, knownLock?: number): string {
   const { config, lock } = kit;
   const secure = isHttps(c.env?.incoming, config.trustedProxies);
   const cookies = c.req.header("cookie");
-  // `keepLock`: the OIDC callback, which does not get the (SameSite=Strict) cookie.
+  // `knownLock`: the OIDC callback, which does not get the (SameSite=Strict) cookie.
   const previous =
-    keepLock ?? verifySession(config.sessionKey, readCookie(cookies, COOKIE_NAME))?.lock ?? signedOutLock(c, config.sessionKey);
+    knownLock ?? verifySession(config.sessionKey, readCookie(cookies, COOKIE_NAME))?.lock ?? signedOutLock(c, config.sessionKey);
   const sid = newSid();
   lock.verify(sid);
   const claims: SessionClaims = { method, sid, ...extra, ...(previous ? { lock: previous } : {}) };
   const cookie = sessionCookie(signClaims(config.sessionKey, claims), secure);
   c.header("Set-Cookie", cookie, { append: true });
-  // The lock now lives in the session cookie again.
-  if (readCookie(cookies, LOCK_COOKIE) !== undefined) c.header("Set-Cookie", lockCookie("", secure, 0), { append: true });
+  // Kept next to the session, which a navigation from another site does not send. An invalid one goes.
+  if (previous || readCookie(cookies, LOCK_COOKIE) !== undefined) keepLock(c, config.sessionKey, previous, secure);
   return cookie;
 }
 
@@ -192,7 +205,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     if (session?.sid) kit.lock.lock(session.sid);
     // A device with the app lock on keeps it signed out: the next sign-in here keeps the lock,
     // and an OIDC one asks the provider for a fresh login.
-    if (session?.lock) c.header("Set-Cookie", lockCookie(signLockCookie(config.sessionKey, session.lock), secure), { append: true });
+    if (session?.lock) keepLock(c, config.sessionKey, session.lock, secure);
     c.header("Set-Cookie", sessionCookie("", secure, 0), { append: true });
     return c.json({ ok: true });
   });

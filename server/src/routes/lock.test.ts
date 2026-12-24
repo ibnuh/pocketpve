@@ -5,7 +5,7 @@ import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
-import { COOKIE_NAME, LOCK_COOKIE, readCookie, signSession, verifyLockCookie, verifySession } from "../session.ts";
+import { COOKIE_NAME, LOCK_COOKIE, readCookie, signLockCookie, signSession, verifyLockCookie, verifySession } from "../session.ts";
 
 const env = {
   PVE_URL: "https://pve.test:8006",
@@ -144,7 +144,39 @@ describe("app lock", () => {
     expect((await s.req("GET", "/api/overview")).status).toBe(200);
   });
 
-  it("keeps the lock across signing out: pp_lock carries it to the next sign-in, then goes", async () => {
+  it("keeps pp_lock while the lock is on: turning it on, changing it, a daily renewal and /me; off clears it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
+    const s = setup();
+    await s.signIn();
+    /** The minutes in the pp_lock this answer sets, null when it clears it, undefined when it leaves it alone. */
+    const set = (res: Response) => {
+      const line = res.headers.getSetCookie().filter((l) => l.startsWith(`${LOCK_COOKIE}=`)).at(-1);
+      if (!line) return undefined;
+      return /Max-Age=0/.test(line) ? null : verifyLockCookie(s.config.sessionKey, readCookie(line.split(";")[0], LOCK_COOKIE))?.lock;
+    };
+    expect(set(await s.req("GET", "/api/auth/me"))).toBeUndefined();
+    expect(set(await s.req("POST", "/api/lock/settings", { minutes: 15 }))).toBe(15);
+    expect(set(await s.req("POST", "/api/lock/settings", { minutes: 5 }))).toBe(5);
+    // A session from before pp_lock was kept, or a browser that dropped it: the next /me puts it back, locked or not.
+    expect(set(await s.req("GET", "/api/auth/me"))).toBe(5);
+    await s.req("POST", "/api/lock/lock");
+    expect(set(await s.req("GET", "/api/auth/me"))).toBe(5);
+    const session = s.cookie();
+    s.setCookie(`${session}; ${LOCK_COOKIE}=${signLockCookie(s.config.sessionKey, 5)}`);
+    expect(set(await s.req("GET", "/api/auth/me"))).toBeUndefined();
+    // Rolls with the session, so it cannot run out first.
+    s.setCookie(session);
+    vi.setSystemTime(Date.now() + 25 * 3600_000);
+    expect(set(await s.req("GET", "/api/overview"))).toBe(5);
+    await s.req("POST", "/api/lock/unlock", { password: env.APP_PASSWORD });
+    expect(set(await s.req("POST", "/api/lock/settings", { minutes: 0 }))).toBeNull();
+    expect(set(await s.req("GET", "/api/auth/me"))).toBeUndefined();
+    // Left over (an older answer arrived last): it goes, or the next sign-in would turn the lock on again.
+    s.setCookie(`${s.cookie()}; ${LOCK_COOKIE}=${signLockCookie(s.config.sessionKey, 5)}`);
+    expect(set(await s.req("GET", "/api/auth/me"))).toBeNull();
+  });
+
+  it("keeps the lock across signing out: pp_lock carries it to the next sign-in", async () => {
     const s = setup();
     await s.signIn();
     await s.req("POST", "/api/lock/settings", { minutes: 5 });
@@ -164,7 +196,8 @@ describe("app lock", () => {
     expect(login.status).toBe(200);
     const sessionValue = login.headers.getSetCookie().map((l) => readCookie(l.split(";")[0], COOKIE_NAME)).find(Boolean);
     expect(verifySession(s.config.sessionKey, sessionValue)?.lock).toBe(5);
-    expect(login.headers.getSetCookie().some((l) => l.startsWith(`${LOCK_COOKIE}=;`) && /Max-Age=0/.test(l))).toBe(true);
+    const kept = login.headers.getSetCookie().map((l) => readCookie(l.split(";")[0], LOCK_COOKIE)).find(Boolean);
+    expect(verifyLockCookie(s.config.sessionKey, kept)?.lock).toBe(5);
   });
 
   it("sets no pp_lock when the device had no lock, and signing out twice is harmless", async () => {

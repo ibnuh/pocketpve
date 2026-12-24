@@ -73,7 +73,8 @@ export function oidcRoutes(deps: Deps, kit: AuthKit) {
     if (purpose === "unlock" && (!session?.sid || !session.lock)) return back(c, "expired");
     // A device with the app lock on asks for a fresh login for a sign-in too: otherwise a
     // locked phone would get a new, unlocked session from the provider's live SSO session.
-    // Signing out first changes nothing: the lock stays behind in `pp_lock`.
+    // Signing out first, or coming here from another site (which leaves the Strict session
+    // cookie out), changes nothing: the lock is in `pp_lock` too.
     const lock = session ? session.lock : signedOutLock(c, config.sessionKey);
     const fresh = purpose === "unlock" || !!lock;
     const tx: OidcTx = {

@@ -9,7 +9,7 @@ import { loadConfig } from "../config.ts";
 import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
-import { COOKIE_NAME, LOCK_COOKIE, readCookie, signLockCookie, signSession, verifySession } from "../session.ts";
+import { COOKIE_NAME, LOCK_COOKIE, readCookie, signLockCookie, signSession, verifyLockCookie, verifySession } from "../session.ts";
 
 const HOST = "pp.test";
 const base = {
@@ -275,6 +275,23 @@ describe("OIDC sign-in on a locked device", () => {
   });
 });
 
+describe("OIDC sign-in started from another site on a locked device", () => {
+  // The browser leaves the SameSite=Strict session cookie out of such a navigation: only the Lax pp_lock comes.
+  it("asks for a fresh login and keeps the lock, without the device ever signing out", async () => {
+    const s = setup(oidcEnv());
+    const cookie = `${COOKIE_NAME}=${(await flow(s)).session}`;
+    const on = await s.post("/api/lock/settings", { minutes: 5 }, cookie);
+    const ppLock = `${LOCK_COOKIE}=${cookieOf(on, LOCK_COOKIE)}`;
+    await s.post("/api/lock/lock", {}, `${COOKIE_NAME}=${cookieOf(on, COOKIE_NAME)}`);
+    provider.tamper = { authTimeIn: -600 }; // the provider's own session, signed in a while ago
+    expect((await flow(s, { cookie: ppLock })).location).toBe("/?oidc_error=failed");
+    provider.tamper = {};
+    const again = await flow(s, { cookie: ppLock });
+    expect(again.authorize.searchParams.get("prompt")).toBe("login");
+    expect(again.sessionData?.lock).toBe(5);
+  });
+});
+
 describe("OIDC sign-in after signing out of a locked device", () => {
   it("still asks for a fresh login and keeps the lock: signing out is no way around it", async () => {
     const s = setup(oidcEnv());
@@ -305,8 +322,7 @@ describe("OIDC sign-in after signing out of a locked device", () => {
     const callback = await s.get(`${back.pathname}${back.search}`, `${TX_COOKIE}=${tx}; ${ppLock}`);
     expect(callback.headers.get("location")).toBe("/");
     expect(verifySession(s.config.sessionKey, cookieOf(callback, COOKIE_NAME))?.lock).toBe(5);
-    // Spent: the lock lives in the session cookie again.
-    expect(callback.headers.getSetCookie().some((l) => l.startsWith(`${LOCK_COOKIE}=;`) && /Max-Age=0/.test(l))).toBe(true);
+    expect(verifyLockCookie(s.config.sessionKey, cookieOf(callback, LOCK_COOKIE))?.lock).toBe(5); // and stays for the next time
   });
 
   it("ignores a forged or foreign pp_lock", async () => {
