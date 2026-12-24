@@ -158,8 +158,8 @@ deny it in the app. The bot never retries a refused or denied action on its own.
 | Scope | May |
 |---|---|
 | `read` | Status, metrics (RRD), tasks and task logs, syslog, guest configs and snapshots, storage contents, alerts, the overview and storage forecasts. Only an allowlist of read paths ([`READ_PATHS`](../server/src/agents/policy.ts)); anything else needs `admin`. |
-| `operate` | `read`, plus start, shut down, reboot and resume a guest, create a snapshot, back up now (named guests, snapshot mode, never removing or pruning old backups), acknowledge and snooze alerts. |
-| `admin` | Also hard stop, suspend and reset a guest, and everything the app can do through the API, still under every server guard (`READ_ONLY`, `PROTECTED_VMIDS`, the management-interface guard, no `access/*` writes) and never the things under [No shell](#ai-agents-and-bots). |
+| `operate` | `read`, plus start, shut down, reboot and resume a guest, create a snapshot, back up now (named guests, in snapshot mode, never removing or pruning old backups: `mode=snapshot` and `remove=0` have to be sent, because Proxmox prunes by the storage's retention when `remove` is left out), acknowledge and snooze alerts. |
+| `admin` | Also hard stop, suspend and reset a guest (a shutdown with `forceStop`, or a shutdown or reboot with a `timeout` under 60 seconds, can end in a kill and counts as a stop or reset), and everything the app can do through the API, still under every server guard (`READ_ONLY`, `PROTECTED_VMIDS`, the management-interface guard, no `access/*` writes) and never the things under [No shell](#ai-agents-and-bots). |
 
 An action PocketPVE does not know is treated as `admin`, and needs approval.
 
@@ -171,11 +171,14 @@ An action PocketPVE does not know is treated as `admin`, and needs approval.
   only its hosts' alerts.
 - **Guests**: every guest, or a list of VMIDs and/or Proxmox tags (a guest with any listed
   tag is in). Guest paths of other guests are refused, guest listings
-  (`cluster/resources`, `nodes/<node>/qemu|lxc`, task lists, storage contents) leave them
-  out, and a write that cannot be shown to touch only allowed guests (a node-wide action,
+  (`cluster/resources`, `nodes/<node>/qemu|lxc`, task lists, storage contents, pool members,
+  HA resources, guests without a backup) leave them out, reads outside the read list are
+  refused even to an `admin` token (the configuration inside a backup, for one), and a write that cannot be shown to touch only allowed guests (a node-wide action,
   `vzdump --all`, a pool) is refused. `/api/overview` is refused to it; `GET /api/alerts`
   leaves out alerts about other guests, and it cannot acknowledge, snooze or dismiss
-  alerts (which guest an alert action is about is not known before it runs).
+  alerts (which guest an alert action is about is not known before it runs). What the node
+  says as a whole is not filtered and can name other guests: syslog, the cluster log, the log
+  of a backup job, backup job settings, HA rules and groups.
 - **Rate limit**: requests a minute (default 60; an MCP call counts once, whatever the
   tool does inside). Over it: `429` with `Retry-After`.
 
