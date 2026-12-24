@@ -7,13 +7,13 @@ import { AllowBackupSheet } from "./AllowBackupSheet.tsx";
 
 /** On a storage's page: its backups and the way to the coverage screen, or, when it does not
  *  allow backups, why and the offer to allow them. Directory-like storages only. */
-export function StorageBackups({ storage, content }: { storage: string; content: string | undefined }) {
+export function StorageBackups({ storage, type, content }: { storage: string; type: string | undefined; content: string | undefined }) {
   const me = useSession();
   const allows = (content ?? "").split(",").includes("backup");
   const cov = useCoverage(2).data;
   const st = cov?.storages.find((s) => s.storage === storage);
   const [allow, setAllow] = useState(false);
-  if (!allows && (!st || !["dir", "nfs", "cifs", "cephfs"].includes(st.type))) return null;
+  if (!allows && !["dir", "nfs", "cifs", "cephfs"].includes(type ?? "")) return null;
   const failing = st?.device?.disks.find((d) => d.problems.length);
   return (
     <Section title="Backups">

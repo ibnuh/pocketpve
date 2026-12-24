@@ -1,6 +1,6 @@
 /** Notification channels (`/api/alerts/channels`). See docs/app-api.md#notification-channels. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app, request } from "./api.ts";
 import type { Severity } from "./alerts.ts";
 
@@ -41,8 +41,13 @@ export type SecretEdits = Record<string, string | null>;
 
 export const channelKeys = { all: ["alerts", "channels"] as const };
 
+export const channelsQuery = {
+  queryKey: channelKeys.all,
+  queryFn: ({ signal }: QueryFunctionContext) => app.get<Channels>("alerts/channels", signal),
+};
+
 export function useChannels(): UseQueryResult<Channels> {
-  return useQuery({ queryKey: channelKeys.all, queryFn: ({ signal }) => app.get<Channels>("alerts/channels", signal), staleTime: 30_000, refetchInterval: 60_000 });
+  return useQuery({ ...channelsQuery, staleTime: 30_000, refetchInterval: 60_000 });
 }
 
 export function useUpdateChannel() {

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import type { QueryFunctionContext } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { pve, pvePath } from "./api.ts";
 
@@ -16,6 +17,8 @@ export interface TagStyle {
   colors: Map<string, { bg: Rgb; fg?: Rgb }>;
   /** `ordering=config` keeps the config order; PVE's default is alphabetical. */
   sort: boolean;
+  /** Not read yet: tags stay grey rather than change colour a moment later. */
+  pending?: true;
 }
 
 /** PVE's hash: a 32-bit `djb2`-style sum over `tag + "prox"`, each byte blended 70% over white. */
@@ -87,17 +90,19 @@ export function tagColor(tag: string, style?: TagStyle): TagColor {
 }
 
 export const DEFAULT_TAG_STYLE: TagStyle = { colors: new Map(), sort: true };
+const PENDING_TAG_STYLE: TagStyle = { ...DEFAULT_TAG_STYLE, pending: true };
+
+export const tagStyleQuery = {
+  queryKey: ["pve", "cluster", "options"],
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<Record<string, unknown>>(pvePath("cluster", "options"), undefined, signal),
+  retry: false as const,
+};
 
 /** The active host's `tag-style` (cluster options). Read once per session; falls back to PVE
  *  defaults when the call fails or the token may not read cluster options. */
 export function useTagStyle(): TagStyle {
-  const { data } = useQuery({
-    queryKey: ["pve", "cluster", "options"],
-    queryFn: ({ signal }) => pve.get<Record<string, unknown>>(pvePath("cluster", "options"), undefined, signal),
-    staleTime: 10 * 60_000,
-    retry: false,
-  });
-  return useMemo(() => (data ? parseTagStyle(data["tag-style"]) : DEFAULT_TAG_STYLE), [data]);
+  const { data, isPending } = useQuery({ ...tagStyleQuery, staleTime: 10 * 60_000 });
+  return useMemo(() => (data ? parseTagStyle(data["tag-style"]) : isPending ? PENDING_TAG_STYLE : DEFAULT_TAG_STYLE), [data, isPending]);
 }
 
 /** PVE draws tags alphabetically unless `ordering=config`. */

@@ -34,7 +34,8 @@ import {
 } from "../components/ui/index.ts";
 import { GuestTable } from "../components/guest/GuestTable.tsx";
 import { useDesk } from "../lib/media.ts";
-import { useTagStyle, type TagStyle } from "../lib/tag-colors.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { tagStyleQuery, useTagStyle, type TagStyle } from "../lib/tag-colors.ts";
 
 // Lazy-loaded once something is selected.
 const BulkActions = lazy(() => import("../components/guest/BulkActions.tsx"));
@@ -113,7 +114,7 @@ const GuestRow = memo(
     const showStart = g.status === "stopped" && !g.template && !noStart;
     return (
       <ListRow
-        className={cx("row-cv row-cv-guest", selecting && selected && "bg-accent-soft")}
+        className={cx("row-cv [--row-h:64px]", selecting && selected && "bg-accent-soft")}
         to={selecting ? undefined : guestPath(g)}
         onClick={selecting && canPick ? () => onSelect(g.id, !selected, false) : undefined}
         disabled={selecting && !canPick}
@@ -209,6 +210,9 @@ const GuestRow = memo(
     // uptime ticks every poll; only its rendered text matters
     formatUptime(a.g.uptime, true) === formatUptime(b.g.uptime, true),
 );
+
+/** The list itself is polled all the time. */
+export const reads: PageReads = () => [tagStyleQuery];
 
 export default function GuestList() {
   const guests = useGuests();

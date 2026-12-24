@@ -5,12 +5,13 @@ import { useDebouncedUrlParam, useUrlParam } from "../components/node/url.ts";
 import { Notice } from "../components/guest/shared.tsx";
 import { OciImagePanel } from "../components/storage/OciImagePanel.tsx";
 import { pve, pvePath } from "../lib/api.ts";
-import { useAplinfo, useDownloadAccess, useStorageContentOf } from "../lib/download-queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { libraryReads, useAplinfo, useDownloadAccess, useStorageContentOf } from "../lib/download-queries.ts";
 import { applianceTitle, downloadTargets, groupAppliances, safeInfoPage, sectionLabel, templatesOnStorage } from "../lib/downloads.ts";
 import type { Appliance } from "../lib/downloads.ts";
 import { formatBytes } from "../lib/format.ts";
-import { mutationBlock, useNodeName, useSession } from "../lib/queries.ts";
-import { toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
+import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
 import {
   BottomSheet,
@@ -114,6 +115,11 @@ function TemplateSheet({
   );
 }
 
+export const reads: PageReads = () => {
+  const node = selectedNodeName();
+  return node ? [...storageReads(node), ...libraryReads(node, "vztmpl")] : [];
+};
+
 export default function Templates() {
   const node = useNodeName();
   const me = useSession();
@@ -146,7 +152,7 @@ export default function Templates() {
       toolbar={
         <>
           <Tabs label="Template sources" items={[...TABS]} value={tab} onChange={setTab} />
-          {tab === "catalogue" && total > 0 && (
+          {tab === "catalogue" && (total > 0 || apl.isPending) && (
             <div className="px-gutter py-2 desk:px-4">
               <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, OS, description" label="Search templates" />
             </div>

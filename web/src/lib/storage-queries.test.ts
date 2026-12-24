@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GuestResource } from "./pve-types.ts";
+import type { ClusterResource, GuestResource } from "./pve-types.ts";
 import {
   contentCounts,
   deleteBlock,
@@ -12,6 +12,7 @@ import {
   sortVolumes,
   splitContent,
   storageTotals,
+  storagesSoFar,
   toNum,
   volumePath,
   volumePathBlock,
@@ -37,6 +38,25 @@ const VOLS: StorageVolume[] = [
   { volid: "local-lvm:vm-103-disk-1", content: "images", format: "raw", size: 2000, ctime: "1794663061", vmid: 103 },
   { volid: "local-lvm:vm-103-cloudinit", content: "images", format: "raw", size: 4, ctime: "1794663066" },
 ];
+
+describe("storagesSoFar", () => {
+  const row = (node: string, storage: string, extra = {}) =>
+    ({ id: `storage/${node}/${storage}`, type: "storage", node, storage, status: "available", plugintype: "dir", content: "iso", disk: 30, maxdisk: 100, ...extra }) as ClusterResource;
+
+  it("gives the node's storages from the shared poll", () => {
+    const rows = [row("a", "local"), row("b", "local"), row("a", "nas", { status: "unknown", disk: undefined, maxdisk: undefined })];
+    expect(storagesSoFar("a", rows)).toEqual([
+      { storage: "local", type: "dir", content: "iso", active: 1, used: 30, total: 100, avail: 70 },
+      { storage: "nas", type: "dir", content: "iso", active: 0 },
+    ]);
+  });
+
+  it("is unknown without rows or without their content types", () => {
+    expect(storagesSoFar("a", undefined)).toBeUndefined();
+    expect(storagesSoFar("a", [row("b", "local")])).toBeUndefined();
+    expect(storagesSoFar("a", [row("a", "local"), row("a", "old", { content: undefined })])).toBeUndefined();
+  });
+});
 
 describe("toNum", () => {
   it("accepts numbers and numeric strings only", () => {

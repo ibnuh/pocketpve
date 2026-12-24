@@ -1,6 +1,6 @@
 /** Alerts (`/api/alerts`) and Web Push on this device. See docs/app-api.md#alerts. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { app, request } from "./api.ts";
 import { takeHostParam } from "./host.ts";
@@ -124,8 +124,13 @@ export function useOpenAlertCount(): { count: number; critical: boolean } {
   return { count, critical: open.some((a) => a.severity === "critical") };
 }
 
+export const alertSettingsQuery = {
+  queryKey: alertKeys.settings,
+  queryFn: ({ signal }: QueryFunctionContext) => app.get<AlertSettings>("alerts/settings", signal),
+};
+
 export function useAlertSettings(): UseQueryResult<AlertSettings> {
-  return useQuery({ queryKey: alertKeys.settings, queryFn: ({ signal }) => app.get<AlertSettings>("alerts/settings", signal), staleTime: 60_000 });
+  return useQuery({ ...alertSettingsQuery, staleTime: 60_000 });
 }
 
 export function useUpdateAlertSettings() {
@@ -219,21 +224,22 @@ export interface DeviceState {
 }
 
 /** Push state of this device (browser subscription checked against the server). */
+export const devicePushQuery = {
+  queryKey: alertKeys.device,
+  queryFn: async (): Promise<DeviceState> => {
+    const reg = await registration();
+    const support = pushSupport(!!reg);
+    const permission = "Notification" in window ? Notification.permission : "unsupported";
+    const sub = support === "ok" && reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+    const status = await request<{ subscribed: boolean; devices: number }>("POST", "/api/alerts/push/status", {
+      body: sub ? { endpoint: sub.endpoint } : {},
+    });
+    return { support, permission, subscribed: !!sub && status.subscribed, devices: status.devices };
+  },
+};
+
 export function useDevicePush(): UseQueryResult<DeviceState> {
-  return useQuery({
-    queryKey: alertKeys.device,
-    queryFn: async (): Promise<DeviceState> => {
-      const reg = await registration();
-      const support = pushSupport(!!reg);
-      const permission = "Notification" in window ? Notification.permission : "unsupported";
-      const sub = support === "ok" && reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
-      const status = await request<{ subscribed: boolean; devices: number }>("POST", "/api/alerts/push/status", {
-        body: sub ? { endpoint: sub.endpoint } : {},
-      });
-      return { support, permission, subscribed: !!sub && status.subscribed, devices: status.devices };
-    },
-    staleTime: 30_000,
-  });
+  return useQuery({ ...devicePushQuery, staleTime: 30_000 });
 }
 
 /** The VAPID key is fetched ahead of the tap, so the tap can ask for permission first thing. */

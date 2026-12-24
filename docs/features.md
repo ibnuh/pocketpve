@@ -26,6 +26,9 @@ were not all exercised with a least-privilege token.
 - **Switching without a blink**: a host opens on the numbers it last showed (kept in memory for
   ten minutes, gone on sign-out and app lock) and refreshes right away. The Home of the other
   hosts is loaded ahead in the background; a host that is down is not, and never looks up.
+- **Screens open filled in**: Guests, Storage, Tasks and Node are read in the background, any
+  other screen from the press on its link; a guest opens on the usage the list already knows.
+  Placeholders appear only after a tenth of a second and are as high as what replaces them.
 - **Favourite guests**, starred per device and shown first.
 - **Wake-on-LAN**: "Wake host" on a host that does not answer, sent from the PocketPVE
   machine or through an always-on relay on the host's LAN over SSH; the app waits up to 3

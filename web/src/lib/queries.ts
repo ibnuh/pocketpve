@@ -20,6 +20,7 @@ import type {
 } from "./pve-types.ts";
 import { isGuest, isStorage } from "./pve-types.ts";
 import { formatUptime, shortPveVersion } from "./format.ts";
+import { withPowerTasks } from "./power-state.ts";
 import { clearTrackedTasks } from "./tasks.ts";
 
 /** Live data cadence. React Query pauses interval refetching while the tab is hidden
@@ -167,6 +168,20 @@ export function selectedHostId(client: QueryClient = queryClient): string | unde
   return me?.authenticated && !me.locked ? currentHost(me, getHostId())?.id : undefined;
 }
 
+/** `useSession` outside React. */
+export function currentSession(client: QueryClient = queryClient): AuthedMe | undefined {
+  const data = client.getQueryData<Me>(qk.me);
+  const me = data && withHost(data, getHostId());
+  return me?.authenticated && !me.locked ? me : undefined;
+}
+
+/** `useNodeName` outside React. */
+export function selectedNodeName(client: QueryClient = queryClient): string | undefined {
+  const me = currentSession(client);
+  if (!me) return undefined;
+  return me.node ?? client.getQueryData<ClusterResource[]>(qk.resources)?.find((r) => r.type === "node")?.node;
+}
+
 /** What a read ahead of need puts in `meta`: `early` for one sent quietly (no sign-out on a
  *  401), `host` for one that goes to another host than the selected one. */
 export const readAhead = (meta: QueryFunctionContext["meta"]): ReadOptions => ({
@@ -178,7 +193,11 @@ export const readAhead = (meta: QueryFunctionContext["meta"]): ReadOptions => ({
 
 export const resourcesQuery = {
   queryKey: qk.resources,
-  queryFn: ({ signal, meta }: QueryFunctionContext) => pve.get<ClusterResource[]>("cluster/resources", undefined, signal, readAhead(meta)),
+  queryFn: async ({ signal, meta }: QueryFunctionContext) => {
+    const rows = await pve.get<ClusterResource[]>("cluster/resources", undefined, signal, readAhead(meta));
+    // Followed tasks are the selected host's, so another host's rows are left alone.
+    return meta?.host === undefined ? withPowerTasks(rows) : rows;
+  },
 };
 
 export const nodeStatusQuery = (node: string) => ({
@@ -200,6 +219,11 @@ export const clusterTasksQuery = {
 export const sensorsQuery = {
   queryKey: qk.sensors,
   queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Sensors>("host/sensors", signal, readAhead(meta)),
+};
+
+export const rebootRequiredQuery = {
+  queryKey: qk.rebootRequired,
+  queryFn: ({ signal }: QueryFunctionContext) => app.get<RebootStatus>("host/reboot-required", signal),
 };
 
 export function useMe(): UseQueryResult<Me> {
@@ -382,8 +406,7 @@ export function useTempHistory(timeframe: string, enabled = true): UseQueryResul
 export function useRebootRequired(): UseQueryResult<RebootStatus> {
   const me = useSession();
   return useQuery({
-    queryKey: qk.rebootRequired,
-    queryFn: ({ signal }) => app.get<RebootStatus>("host/reboot-required", signal),
+    ...rebootRequiredQuery,
     enabled: !!me,
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,

@@ -289,7 +289,7 @@ export function HostBar({ allHosts }: { allHosts?: boolean }) {
 /** Which host a phone or tablet screen shows, in front of its subtitle. On a section page
  *  (Guests, Storage, ...) it is a menu that switches host in place; on the screen of one guest
  *  or storage it is only the name, since that item exists on this host alone. */
-export function HostScope({ menu }: { menu: boolean }) {
+export function HostScope({ menu, more }: { menu: boolean; more: boolean }) {
   const { hosts, current } = useHosts();
   const [open, setOpen] = useState(false);
   const overview = useOverview({ enabled: hosts.length > 1, interval: false }).data;
@@ -298,7 +298,7 @@ export function HostScope({ menu }: { menu: boolean }) {
     return (
       <span className="flex max-w-[40%] shrink-0 items-center gap-1">
         <span className="truncate">{current.name}</span>
-        <span aria-hidden>·</span>
+        {more && <span aria-hidden>·</span>}
       </span>
     );
   const summary = overview?.hosts.find((h) => h.id === current.id);

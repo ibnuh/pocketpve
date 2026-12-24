@@ -3,11 +3,13 @@
  *  invalidation of ["pve"] refreshes it. No keepPreviousData across guests: showing
  *  another guest's numbers for a moment would be worse than a skeleton. */
 import { useQueries, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
 import type { GuestType, PveTask } from "./pve-types.ts";
 import { POLL_MS, SLOW_POLL_MS } from "./queries.ts";
 import type { RrdTimeframe } from "./queries.ts";
+import { storagesSoFar } from "./storage-queries.ts";
 
 export interface GuestRef {
   node: string;
@@ -123,10 +125,71 @@ export const guestApi = (g: GuestRef, ...rest: (string | number)[]): string =>
 type Opt = GuestRef | undefined;
 const ref = (g: Opt): GuestRef => g ?? { node: "", type: "lxc", vmid: 0 };
 
+/** What the hooks below ask, shared with the reads ahead of need (`guestReads`). */
+const guestQuery = {
+  status: (g: GuestRef) => ({
+    queryKey: guestKeys.status(g),
+    queryFn: ({ signal }: QueryFunctionContext) => pve.get<GuestStatus>(guestApi(g, "status", "current"), undefined, signal),
+  }),
+  config: (g: GuestRef) => ({
+    queryKey: guestKeys.config(g),
+    queryFn: ({ signal }: QueryFunctionContext) => pve.get<GuestConfig>(guestApi(g, "config"), undefined, signal),
+  }),
+  pending: (g: GuestRef) => ({
+    queryKey: guestKeys.pending(g),
+    queryFn: ({ signal }: QueryFunctionContext) => pve.get<PendingEntry[]>(guestApi(g, "pending"), undefined, signal),
+  }),
+  // A VM's agent often does not answer, which is normal: never retried.
+  interfaces: (g: GuestRef) => ({
+    queryKey: guestKeys.interfaces(g),
+    queryFn: ({ signal }: QueryFunctionContext) =>
+      pve.get<unknown>(g.type === "qemu" ? guestApi(g, "agent", "network-get-interfaces") : guestApi(g, "interfaces"), undefined, signal),
+    retry: false as const,
+  }),
+  rrd: (g: GuestRef, timeframe: RrdTimeframe) => ({
+    queryKey: guestKeys.rrd(g, timeframe),
+    queryFn: ({ signal }: QueryFunctionContext) => pve.get<GuestRrdPoint[]>(guestApi(g, "rrddata"), { timeframe, cf: "AVERAGE" }, signal),
+  }),
+  snapshots: (g: GuestRef) => ({
+    queryKey: guestKeys.snapshots(g),
+    queryFn: ({ signal }: QueryFunctionContext) => pve.get<SnapshotInfo[]>(guestApi(g, "snapshot"), undefined, signal),
+  }),
+  tasks: (g: GuestRef, limit: number) => ({
+    queryKey: guestKeys.tasks(g),
+    queryFn: ({ signal }: QueryFunctionContext) =>
+      pve.get<PveTask[]>(pvePath("nodes", g.node, "tasks"), { vmid: g.vmid, limit, source: "all" }, signal),
+  }),
+  backups: (g: GuestRef, storage: string) => ({
+    queryKey: guestKeys.backups(g, storage),
+    queryFn: ({ signal }: QueryFunctionContext) =>
+      pve.get<BackupVolume[]>(pvePath("nodes", g.node, "storage", storage, "content"), { content: "backup", vmid: g.vmid }, signal),
+  }),
+};
+const TASKS_SHOWN = 30;
+
+/** What a guest's screen asks for first on one of its tabs (lib/ahead.ts). Its firewall is in
+ *  firewall-queries.ts. */
+export function guestReads(g: GuestRef, tab: string, running: boolean): Reads {
+  const byTab: Record<string, () => Reads> = {
+    summary: () => [guestQuery.rrd(g, "hour")],
+    metrics: () => [guestQuery.rrd(g, "hour")],
+    config: () => [guestQuery.pending(g)],
+    backups: () => backupStorages(storagesSoFar(g.node))?.map((s) => guestQuery.backups(g, s.storage)) ?? [],
+    tasks: () => [guestQuery.tasks(g, TASKS_SHOWN)],
+  };
+  return [
+    guestQuery.status(g),
+    guestQuery.config(g),
+    guestQuery.snapshots(g),
+    // Whether a VM can say its addresses takes its configuration.
+    running && g.type === "lxc" && guestQuery.interfaces(g),
+    ...(byTab[tab]?.() ?? []),
+  ];
+}
+
 export function useGuestStatus(g: Opt): UseQueryResult<GuestStatus> {
   return useQuery({
-    queryKey: guestKeys.status(ref(g)),
-    queryFn: ({ signal }) => pve.get<GuestStatus>(guestApi(ref(g), "status", "current"), undefined, signal),
+    ...guestQuery.status(ref(g)),
     enabled: !!g,
     refetchInterval: POLL_MS,
   });
@@ -134,8 +197,7 @@ export function useGuestStatus(g: Opt): UseQueryResult<GuestStatus> {
 
 export function useGuestConfig(g: Opt): UseQueryResult<GuestConfig> {
   return useQuery({
-    queryKey: guestKeys.config(ref(g)),
-    queryFn: ({ signal }) => pve.get<GuestConfig>(guestApi(ref(g), "config"), undefined, signal),
+    ...guestQuery.config(ref(g)),
     enabled: !!g,
     staleTime: 10_000,
     refetchInterval: 60_000,
@@ -144,8 +206,7 @@ export function useGuestConfig(g: Opt): UseQueryResult<GuestConfig> {
 
 export function useGuestPending(g: Opt, enabled = true): UseQueryResult<PendingEntry[]> {
   return useQuery({
-    queryKey: guestKeys.pending(ref(g)),
-    queryFn: ({ signal }) => pve.get<PendingEntry[]>(guestApi(ref(g), "pending"), undefined, signal),
+    ...guestQuery.pending(ref(g)),
     enabled: !!g && enabled,
     staleTime: 10_000,
     refetchInterval: 60_000,
@@ -156,15 +217,8 @@ export function useGuestPending(g: Opt, enabled = true): UseQueryResult<PendingE
  *  fails otherwise, which is normal, so it is never retried and callers stay quiet. */
 export function useGuestInterfaces(g: Opt, enabled: boolean): UseQueryResult<unknown> {
   return useQuery({
-    queryKey: guestKeys.interfaces(ref(g)),
-    queryFn: ({ signal }) =>
-      pve.get<unknown>(
-        ref(g).type === "qemu" ? guestApi(ref(g), "agent", "network-get-interfaces") : guestApi(ref(g), "interfaces"),
-        undefined,
-        signal,
-      ),
+    ...guestQuery.interfaces(ref(g)),
     enabled: !!g && enabled,
-    retry: false,
     staleTime: 10_000,
     refetchInterval: 30_000,
   });
@@ -172,9 +226,7 @@ export function useGuestInterfaces(g: Opt, enabled: boolean): UseQueryResult<unk
 
 export function useGuestRrd(g: Opt, timeframe: RrdTimeframe): UseQueryResult<GuestRrdPoint[]> {
   return useQuery({
-    queryKey: guestKeys.rrd(ref(g), timeframe),
-    queryFn: ({ signal }) =>
-      pve.get<GuestRrdPoint[]>(guestApi(ref(g), "rrddata"), { timeframe, cf: "AVERAGE" }, signal),
+    ...guestQuery.rrd(ref(g), timeframe),
     enabled: !!g,
     staleTime: 30_000,
     refetchInterval: timeframe === "hour" ? 60_000 : 5 * 60_000,
@@ -188,8 +240,7 @@ export function useGuestRrd(g: Opt, timeframe: RrdTimeframe): UseQueryResult<Gue
 
 export function useGuestSnapshots(g: Opt): UseQueryResult<SnapshotInfo[]> {
   return useQuery({
-    queryKey: guestKeys.snapshots(ref(g)),
-    queryFn: ({ signal }) => pve.get<SnapshotInfo[]>(guestApi(ref(g), "snapshot"), undefined, signal),
+    ...guestQuery.snapshots(ref(g)),
     enabled: !!g,
     // Snapshots change through tasks, and runTask refreshes every ["pve"] query when one ends.
     staleTime: 10_000,
@@ -197,11 +248,9 @@ export function useGuestSnapshots(g: Opt): UseQueryResult<SnapshotInfo[]> {
   });
 }
 
-export function useGuestTasks(g: Opt, limit = 30): UseQueryResult<PveTask[]> {
+export function useGuestTasks(g: Opt): UseQueryResult<PveTask[]> {
   return useQuery({
-    queryKey: guestKeys.tasks(ref(g)),
-    queryFn: ({ signal }) =>
-      pve.get<PveTask[]>(pvePath("nodes", ref(g).node, "tasks"), { vmid: ref(g).vmid, limit, source: "all" }, signal),
+    ...guestQuery.tasks(ref(g), TASKS_SHOWN),
     enabled: !!g,
     refetchInterval: SLOW_POLL_MS,
     select: (d) => [...d].sort((a, b) => (b.starttime ?? 0) - (a.starttime ?? 0)),
@@ -216,12 +265,14 @@ export function useNodeStorages(node: string | undefined): UseQueryResult<NodeSt
     enabled: !!node,
     staleTime: 30_000,
     refetchInterval: 60_000,
+    placeholderData: () => storagesSoFar(node),
   });
 }
 
 export function supportsBackup(s: NodeStorage): boolean {
   return (s.content ?? "").split(",").map((c) => c.trim()).includes("backup");
 }
+const backupStorages = (list: NodeStorage[] | undefined) => list?.filter((s) => supportsBackup(s) && s.enabled !== 0);
 
 export interface GuestBackups {
   /** Newest first, from every storage that answered. */
@@ -241,16 +292,10 @@ export interface GuestBackups {
  *  own query, so one offline storage does not blank the whole list. */
 export function useGuestBackups(g: Opt): GuestBackups {
   const storagesQ = useNodeStorages(g?.node);
-  const storages = storagesQ.data?.filter((s) => supportsBackup(s) && s.enabled !== 0);
+  const storages = backupStorages(storagesQ.data);
   const results = useQueries({
     queries: (g ? (storages ?? []) : []).map((s) => ({
-      queryKey: guestKeys.backups(ref(g), s.storage),
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        pve.get<BackupVolume[]>(
-          pvePath("nodes", ref(g).node, "storage", s.storage, "content"),
-          { content: "backup", vmid: ref(g).vmid },
-          signal,
-        ),
+      ...guestQuery.backups(ref(g), s.storage),
       refetchInterval: 60_000,
       staleTime: 5_000,
     })),

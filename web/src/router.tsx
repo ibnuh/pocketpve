@@ -3,15 +3,17 @@ import { createBrowserRouter, createHashRouter } from "react-router";
 import type { RouteObject } from "react-router";
 import { AppShell, Splash } from "./components/AppShell.tsx";
 import { RouteError } from "./components/RouteError.tsx";
-import { loaderFor } from "./lib/early.ts";
+import type { LoadPage } from "./lib/ahead.ts";
+import { pageAt } from "./lib/early.ts";
 import type { PageLoader } from "./lib/early.ts";
 
 /** One lazily loaded page with its own error boundary.
  *  To add a screen: create web/src/pages/MyPage.tsx with a default export that renders
- *  <Page ...>, then add `page("my/path/:id", () => import("./pages/MyPage.tsx"))` below. */
+ *  <Page ...>, then add `page("my/path/:id", () => import("./pages/MyPage.tsx"))` below. Export
+ *  `reads` from it too (lib/ahead.ts) so that it opens filled in. */
 function page(path: string | undefined, load: PageLoader): RouteObject {
   const common = {
-    handle: load, // for preloadPage
+    handle: load, // for pageAt
     lazy: async (): Promise<{ Component: ComponentType }> => {
       try {
         return { Component: (await load()).default };
@@ -68,8 +70,14 @@ const routes: RouteObject[] = [
 
 export const router = createRouter(routes);
 
-/** Fetches a screen's code ahead of the navigation. A failure is ignored: the navigation
- *  itself loads again and handles it. */
-export function preloadPage(path: string): void {
-  void loaderFor(routes, path)?.().catch(() => {});
-}
+/** Fetches a screen's code ahead of the navigation, and hands what the screen reads first to
+ *  `read`. A failure is ignored: the navigation itself loads again and handles it. */
+export const preloadPage: LoadPage = async (href, read) => {
+  const page = pageAt(routes, href);
+  try {
+    const { reads } = (await page?.load()) ?? {};
+    if (page && reads) await read(reads(page));
+  } catch {
+    /* see above */
+  }
+};

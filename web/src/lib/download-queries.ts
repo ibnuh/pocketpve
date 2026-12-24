@@ -1,10 +1,12 @@
 /** Queries behind the download screens (see downloads.ts for the rules). */
 import { useQueries, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
-import { downloadAccessBlock } from "./downloads.ts";
+import { downloadAccessBlock, downloadTargets } from "./downloads.ts";
 import type { Appliance, DownloadKind, Privileges } from "./downloads.ts";
 import { SLOW_POLL_MS } from "./queries.ts";
+import { storagesSoFar } from "./storage-queries.ts";
 import type { StorageVolume } from "./storage-queries.ts";
 
 /** What PVE learns from a HEAD request to the URL. */
@@ -40,10 +42,24 @@ export function useUrlMetadata(node: string | undefined, url: string, verifyCert
 }
 
 /** The node's appliance index (filled by `pveam update`, daily). */
+const aplinfoQuery = (node: string) => ({
+  queryKey: downloadKeys.aplinfo(node),
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<Appliance[]>(pvePath("nodes", node, "aplinfo"), undefined, signal),
+});
+const contentQuery = (node: string, storage: string, content: string) => ({
+  queryKey: downloadKeys.content(node, storage, content),
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<StorageVolume[]>(pvePath("nodes", node, "storage", storage, "content"), { content }, signal),
+});
+
+/** What ISO images and CT templates ask for first (lib/ahead.ts). */
+export const libraryReads = (node: string, content: "iso" | "vztmpl"): Reads => [
+  ...downloadTargets(storagesSoFar(node) ?? [], content).map((s) => contentQuery(node, s.storage, content)),
+  content === "vztmpl" && aplinfoQuery(node),
+];
+
 export function useAplinfo(node: string | undefined): UseQueryResult<Appliance[]> {
   return useQuery({
-    queryKey: downloadKeys.aplinfo(node ?? ""),
-    queryFn: ({ signal }) => pve.get<Appliance[]>(pvePath("nodes", node ?? "", "aplinfo"), undefined, signal),
+    ...aplinfoQuery(node ?? ""),
     enabled: !!node,
     staleTime: 10 * 60_000,
     refetchOnWindowFocus: false,
@@ -57,9 +73,7 @@ export function useStorageContentOf(
   content: string,
 ): UseQueryResult<StorageVolume[]> {
   return useQuery({
-    queryKey: downloadKeys.content(node ?? "", storage ?? "", content),
-    queryFn: ({ signal }) =>
-      pve.get<StorageVolume[]>(pvePath("nodes", node ?? "", "storage", storage ?? "", "content"), { content }, signal),
+    ...contentQuery(node ?? "", storage ?? "", content),
     enabled: !!node && !!storage,
     staleTime: 30_000,
     refetchInterval: SLOW_POLL_MS * 4,
@@ -70,9 +84,7 @@ export function useStorageContentOf(
 export function useContentOnStorages(node: string | undefined, storages: readonly string[], content: string) {
   return useQueries({
     queries: storages.map((storage) => ({
-      queryKey: downloadKeys.content(node ?? "", storage, content),
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        pve.get<StorageVolume[]>(pvePath("nodes", node ?? "", "storage", storage, "content"), { content }, signal),
+      ...contentQuery(node ?? "", storage, content),
       enabled: !!node,
       staleTime: 30_000,
       refetchInterval: SLOW_POLL_MS * 4,

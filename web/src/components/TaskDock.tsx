@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { cx } from "../lib/cx.ts";
-import { useOnline } from "../lib/hooks.ts";
+import { useLasting, useOnline } from "../lib/hooks.ts";
 import { useDesk } from "../lib/media.ts";
 import { SLOW_POLL_MS, qk, useResources, useShellPoll } from "../lib/queries.ts";
 import { dismissTask, useTrackedTasks } from "../lib/tasks.ts";
@@ -94,6 +94,9 @@ function MorePill({ hidden }: { hidden: TrackedTask[] }) {
   );
 }
 
+/** A failure shorter than this is not worth a word: the next try is under way. */
+const UNREACHABLE_AFTER_MS = 2500;
+
 /** "Server unreachable / offline" pill. Data on screen stays; this says how old it is. */
 function ConnectionPill() {
   const online = useOnline();
@@ -103,7 +106,7 @@ function ConnectionPill() {
   useShellPoll(qk.resources, SLOW_POLL_MS);
   const failing = res.isError || (res.failureCount > 0 && res.isFetching);
   // With no data at all the page itself shows an ErrorState; do not say it twice.
-  if (online && (!failing || !res.data)) return null;
+  if (!useLasting(!online || (failing && !!res.data), UNREACHABLE_AFTER_MS)) return null;
   return (
     <div
       role="status"

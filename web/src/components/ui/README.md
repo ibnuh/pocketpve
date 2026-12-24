@@ -54,7 +54,8 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `SheetAction` | `<SheetAction icon={<Power size={18}/>} label="Shutdown" description="Clean power off" tone="danger" disabled onClick={…} />` inside a `BottomSheet`; always spans the full sheet width, in a padded body too |
 | `ConfirmSheet` | `<ConfirmSheet open onClose onConfirm={() => runTask(…)} title="Delete snapshot?" subject={name} subjectDetail="CT 104 on proxmox" message="…" confirmLabel="Delete" typeToConfirm={name} blocked={mutationBlock(me, vmid)} />` |
 | `toast()` | `toast("Saved", { tone: "ok" })`, `toast("Failed", { tone: "error", detail })` from `lib/toast.ts` (`Toaster` is mounted once by the shell) |
-| `Skeleton` | `<Skeleton className="h-4 w-24" />`; `<SkeletonRows count={6} />` inside `<Card pad="none">` |
+| `Skeleton` | `<Skeleton className="h-4 w-24" />`; inside `<Card pad="none">`: `<SkeletonRows count={6} />`, `<SkeletonKeyValue count={3} />` for a `KeyValue`, `<SkeletonMeters count={4} />` for rows with a meter. Same height as what it stands for; invisible for the first 100 ms, so a quick answer replaces it without a flash |
+| `After` | `<After ready={!q.isPending}>…</After>` around what stands below a list that is still loading: it keeps its place but is not drawn until then, so nothing on screen jumps when the list turns out longer than its placeholder |
 | `EmptyState` | `<EmptyState icon={<Camera size={22}/>} title="No snapshots" description="…" action={<Button>Create</Button>} />`; `compact` is one quiet row, for a section that is normally empty |
 | `ErrorState` | `<ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />` (only when there is no data at all) |
 | `KeyValue` | `<Card pad="none"><KeyValue items={[{ label: "Kernel", value: k, mono: true, wrap: true }, cond && {...}]} /></Card>` |

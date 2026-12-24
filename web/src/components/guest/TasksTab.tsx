@@ -46,7 +46,7 @@ function TaskRow({ t, now }: { t: PveTask; now: number }) {
 }
 
 export function TasksTab({ gref }: GuestTabProps) {
-  const q = useGuestTasks(gref, 30);
+  const q = useGuestTasks(gref);
   const now = useNow(5000);
   if (!q.data) {
     return q.isError ? (

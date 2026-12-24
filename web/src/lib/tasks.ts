@@ -1,8 +1,9 @@
 import { ApiError, errorMessage, pve, pvePath } from "./api.ts";
 import { getHostId } from "./host.ts";
 import { parseCopyProgress, parseDownloadProgress } from "./download-progress.ts";
-import type { TaskLogLine, TaskStatus } from "./pve-types.ts";
-import { queryClient } from "./queries.ts";
+import { forgetPowerTasks, notePowerTask, withPowerTasks } from "./power-state.ts";
+import type { ClusterResource, TaskLogLine, TaskStatus } from "./pve-types.ts";
+import { qk, queryClient } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
 import { toast } from "./toast.ts";
 
@@ -125,6 +126,7 @@ export function dismissTask(upid: string): void {
 /** Stops following every task (their polls end on the next tick): used on a host switch. */
 export function clearTrackedTasks(): void {
   store.set([]);
+  forgetPowerTasks();
 }
 
 /** How to read the progress out of a task's log, and how far each log has been read. */
@@ -155,6 +157,9 @@ async function poll(upid: string, node: string, failures = 0): Promise<void> {
       const exit = s.exitstatus ?? "unknown";
       const good = exit === "OK" || /^WARNINGS/i.test(exit);
       patch(upid, { state: good ? "ok" : "error", exit });
+      const { type = "", id = "" } = parseUpid(upid) ?? {};
+      // Before the poll knows: the lists follow the pill at once.
+      if (good && notePowerTask(type, id)) queryClient.setQueryData<ClusterResource[]>(qk.resources, (rows) => rows && withPowerTasks(rows));
       // Everything PVE may have changed: guest state, task lists, snapshots...
       void queryClient.invalidateQueries({ queryKey: ["pve"] });
       if (good) setTimeout(() => dismissTask(upid), OK_LINGER);
@@ -236,3 +241,10 @@ export async function runTask<T>(
 }
 
 export const useTrackedTasks = (): TrackedTask[] => useStore(store);
+
+/** This guest is being started from here: its Start button waits. */
+export const useStarting = (vmid: number): boolean =>
+  useTrackedTasks().some((t) => {
+    const { type, id } = (t.state === "running" && parseUpid(t.upid)) || {};
+    return (type === "qmstart" || type === "vzstart") && id === String(vmid);
+  });

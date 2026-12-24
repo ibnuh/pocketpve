@@ -20,6 +20,7 @@ import {
 import type { Disk, Smart, SmartAttribute } from "../../lib/node-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import {
+  After,
   BottomSheet,
   Card,
   EmptyState,
@@ -264,9 +265,14 @@ function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefi
 }
 
 function Pools({ node }: { node: string }) {
-  const zfs = useZfs(node).data ?? [];
-  const thin = useLvmThin(node).data ?? [];
-  const vgs = flattenLvm(useLvm(node).data);
+  const zfsQ = useZfs(node);
+  const thinQ = useLvmThin(node);
+  const lvmQ = useLvm(node);
+  // All at once: one by one they would push each other down.
+  if (zfsQ.isPending || thinQ.isPending || lvmQ.isPending) return null;
+  const zfs = zfsQ.data ?? [];
+  const thin = thinQ.data ?? [];
+  const vgs = flattenLvm(lvmQ.data);
   return (
     <>
       {zfs.length > 0 && (
@@ -385,7 +391,9 @@ export function DisksTab({ node }: { node: string }) {
           </>
         )}
       </Section>
-      <Pools node={node} />
+      <After ready={!!list || disks.isError}>
+        <Pools node={node} />
+      </After>
       <SmartSheet node={node} disk={list?.find((d) => d.devpath === open)} onClose={() => setOpen(undefined)} />
     </>
   );

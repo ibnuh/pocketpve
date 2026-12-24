@@ -11,9 +11,10 @@ import type { TestTarget } from "../components/backup/TestSheet.tsx";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { useUrlParam } from "../components/node/url.ts";
 import { app, pve } from "../lib/api.ts";
-import { resultLine, resultShort, resultTone, useBackupTests, type TestResult } from "../lib/backup-tests.ts";
+import { backupTestsQuery, resultLine, resultShort, resultTone, useBackupTests, type TestResult } from "../lib/backup-tests.ts";
 import {
   coverageKey,
+  coverageQuery,
   excludedReason,
   filterGuests,
   guestTone,
@@ -26,6 +27,7 @@ import {
 } from "../lib/backups.ts";
 import { formatBytes, formatDateTime, formatDuration, formatRelative } from "../lib/format.ts";
 import { GUEST_KIND } from "../lib/guests.ts";
+import type { PageReads } from "../lib/ahead.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
 import { volumePath } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
@@ -548,6 +550,11 @@ function Runs({ c }: { c: Coverage }) {
 }
 
 // ---------------------------------------------------------------------------------------
+
+export const reads: PageReads = ({ search }) => {
+  const days = search.get("days");
+  return [coverageQuery(Number(DAYS.find((d) => d === days) ?? "2")), backupTestsQuery];
+};
 
 export default function Backups() {
   const [tab, setTab] = useUrlParam<Tab>("tab", "coverage", TABS);

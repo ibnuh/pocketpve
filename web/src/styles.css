@@ -126,6 +126,9 @@
   --animate-pop-in: pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-toast-out: toast-out 180ms ease-in forwards;
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+  /* A placeholder shows itself only when there is something to wait for: an answer that comes
+     within the first tenth of a second replaces it unseen, instead of a grey flash. */
+  --animate-skeleton: shimmer 1.4s ease-in-out 300ms infinite, skeleton-in 200ms ease-out 100ms backwards;
   --animate-indeterminate: indeterminate 1.3s ease-in-out infinite;
 }
 
@@ -152,6 +155,10 @@
 @keyframes shimmer {
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
+}
+@keyframes skeleton-in {
+  from { opacity: 0; }
+  to { opacity: 0.55; }
 }
 @keyframes indeterminate {
   0% { transform: translateX(-100%); }
@@ -280,16 +287,13 @@
     -webkit-touch-callout: none;
     user-select: none;
   }
-  /* Long lists: skip layout/paint of off-screen rows (cheap virtualisation). */
+  /* Long lists: skip layout/paint of off-screen rows (cheap virtualisation). Until a row was
+     on screen once it is `--row-h` high (without its divider), and so is every row in the first
+     frame: give the real height at the default text size, or the list moves as it opens and
+     as it scrolls. */
   .row-cv {
     content-visibility: auto;
-    contain-intrinsic-size: auto 65px;
-  }
-  /* A running guest's row is 64px of content (the two meters set the height; +1px divider,
-     which the placeholder excludes) at the default text size: a matching placeholder means
-     revealing a row on scroll does not resize it (no relayout of everything below). */
-  .row-cv-guest {
-    contain-intrinsic-size: auto 64px;
+    contain-intrinsic-size: auto var(--row-h, 60.5px);
   }
   .no-scrollbar {
     scrollbar-width: none;

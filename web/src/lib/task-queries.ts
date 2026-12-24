@@ -1,11 +1,13 @@
 /** Queries for the Tasks screens: paged node task history, one task's status, and the
  *  incremental log tail. */
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import type { UseQueryResult } from "@tanstack/react-query";
+import type { QueryClient, QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
 import type { PveTask, TaskLogLine, TaskStatus } from "./pve-types.ts";
-import { POLL_MS } from "./queries.ts";
+import { POLL_MS, isRunningTask, queryClient } from "./queries.ts";
+import { parseUpid } from "./tasks.ts";
 import type { ParsedUpid } from "./tasks.ts";
 
 export const TASK_PAGE = 50;
@@ -33,6 +35,17 @@ function serverParams(p: TaskHistoryParams, start: number) {
   };
 }
 
+const historyKey = (node: string, p: TaskHistoryParams) =>
+  ["pve", "nodes", node, "tasks", "history", p.filter, p.vmid ?? null, p.typefilter ?? ""] as const;
+
+const firstPageQuery = (node: string, params: TaskHistoryParams) => ({
+  queryKey: [...historyKey(node, params), "first"],
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<PveTask[]>(pvePath("nodes", node, "tasks"), serverParams(params, 0), signal),
+});
+
+/** What the Tasks screen asks for first (lib/ahead.ts). */
+export const taskListReads = (node: string, params: TaskHistoryParams): Reads => [firstPageQuery(node, params)];
+
 export interface TaskHistory {
   /** De-duplicated, newest first. Undefined until the first page arrived. */
   tasks: PveTask[] | undefined;
@@ -55,11 +68,10 @@ export interface TaskHistory {
  *  PVE's `data`, so there is no `total`: a full page means "there may be more". Offsets
  *  shift while new tasks arrive, hence the de-duplication by UPID. */
 export function useTaskHistory(node: string | undefined, params: TaskHistoryParams): TaskHistory {
-  const key = ["pve", "nodes", node ?? "", "tasks", "history", params.filter, params.vmid ?? null, params.typefilter ?? ""] as const;
+  const key = historyKey(node ?? "", params);
 
   const first = useQuery({
-    queryKey: [...key, "first"],
-    queryFn: ({ signal }) => pve.get<PveTask[]>(pvePath("nodes", node ?? "", "tasks"), serverParams(params, 0), signal),
+    ...firstPageQuery(node ?? "", params),
     enabled: !!node,
     refetchInterval: POLL_MS,
     placeholderData: keepPreviousData,
@@ -114,13 +126,43 @@ export function useTaskHistory(node: string | undefined, params: TaskHistoryPara
   };
 }
 
-/** Status of one task; polled every second while it runs, never again once stopped. */
+/** The row of a task in any list that is loaded: what a tap on it already showed. */
+export function listedTask(upid: string, client: QueryClient = queryClient): PveTask | undefined {
+  let found: PveTask | undefined;
+  for (const { queryKey, state } of client.getQueryCache().getAll()) {
+    if (queryKey[0] !== "pve" || !queryKey.includes("tasks")) continue;
+    const data = state.data as PveTask[] | { pages?: PveTask[][] } | undefined;
+    const row = (Array.isArray(data) ? data : data?.pages?.flat())?.find((t) => t.upid === upid);
+    // Lists are not equally recent: one that saw the task end is right.
+    if (row && (!found || isRunningTask(found))) found = row;
+  }
+  return found;
+}
+
+const taskStatusQuery = (upid: string, node: string) => ({
+  queryKey: ["pve", "nodes", node, "tasks", upid, "status"],
+  queryFn: ({ signal }: QueryFunctionContext) => pve.get<TaskStatus>(pvePath("nodes", node, "tasks", upid, "status"), undefined, signal),
+});
+
+/** What a task's screen asks for first (lib/ahead.ts). */
+export function taskReads(upid: string): Reads {
+  const parsed = parseUpid(upid);
+  return parsed ? [taskStatusQuery(upid, parsed.node)] : [];
+}
+
+/** Status of one task; polled every second while it runs, never again once stopped. Until the
+ *  first answer, what the task lists say. */
 export function useTaskStatus(upid: string, parsed: ParsedUpid | undefined): UseQueryResult<TaskStatus> {
   return useQuery({
-    queryKey: ["pve", "nodes", parsed?.node ?? "", "tasks", upid, "status"],
-    queryFn: ({ signal }) =>
-      pve.get<TaskStatus>(pvePath("nodes", parsed?.node ?? "", "tasks", upid, "status"), undefined, signal),
+    ...taskStatusQuery(upid, parsed?.node ?? ""),
     enabled: !!parsed,
+    placeholderData: () => {
+      const row = listedTask(upid);
+      if (!row) return undefined;
+      const { status: exitstatus, ...task } = row;
+      if (isRunningTask(row)) return { ...task, status: "running" as const };
+      return { ...task, status: "stopped" as const, ...(exitstatus !== undefined ? { exitstatus } : {}) };
+    },
     // Stop when the task has stopped, or when it was never found (unknown UPID). A failed
     // poll of a task we were following must not freeze the header on "running".
     refetchInterval: (q) => (q.state.data?.status === "stopped" || (!q.state.data && q.state.status === "error") ? false : 1000),
@@ -142,6 +184,7 @@ export function useTaskEndTime(upid: string, parsed: ParsedUpid | undefined, sto
       return list.find((t) => t.upid === upid)?.endtime ?? null;
     },
     enabled: !!parsed && stopped,
+    initialData: () => listedTask(upid)?.endtime,
     staleTime: Number.POSITIVE_INFINITY,
     // The archive entry appears a moment after the task stops.
     refetchInterval: (query) => (query.state.data === null && query.state.dataUpdateCount < 4 ? 1500 : false),

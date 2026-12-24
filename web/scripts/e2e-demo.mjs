@@ -66,37 +66,69 @@ await step("1 loads the demo with its badge", async () => {
   await shot("1-home");
 });
 
+/** Records every frame from `act` until the screen titled `title` stands: how many titles were
+ *  shown, the most placeholders at once, whether the tab bar stayed, and how far things jumped. */
+const watch = async (act, title) => {
+  await page.evaluate(() => {
+    const w = (window.__watch = { titles: [], placeholders: 0, shift: 0, first: "", tags: new Set(), on: true, nav: document.querySelector('nav[aria-label="Main"]') });
+    w.shifts = new PerformanceObserver((list) => list.getEntries().forEach((e) => (w.shift += e.value)));
+    w.shifts.observe({ type: "layout-shift" });
+    const frame = () => {
+      if (!w.on) return;
+      const h1 = document.querySelector("h1")?.textContent;
+      if (w.titles.at(-1) !== h1) {
+        w.titles.push(h1);
+        w.first = document.querySelector("main")?.innerText.replace(/\s+/g, " ") ?? "";
+      }
+      const tag = [...document.querySelectorAll("main span")].find((e) => !e.children.length && e.textContent === "media")?.parentElement;
+      if (tag) w.tags.add(getComputedStyle(tag).backgroundColor);
+      w.placeholders = Math.max(w.placeholders, document.querySelectorAll("main .animate-skeleton").length);
+      requestAnimationFrame(frame);
+    };
+    frame();
+  });
+  await act();
+  await page.getByRole("heading", { level: 1, name: title }).waitFor();
+  await page.waitForTimeout(400);
+  const seen = await page.evaluate(() => {
+    const w = window.__watch;
+    w.on = false;
+    w.shifts.disconnect();
+    return { titles: w.titles.length, placeholders: w.placeholders, shift: w.shift, first: w.first, tags: [...w.tags], sameNav: w.nav === document.querySelector('nav[aria-label="Main"]') };
+  });
+  if (seen.titles !== 2 || !seen.sameNav) throw new Error(`${title}: ${JSON.stringify(seen)}`);
+  return seen;
+};
+const filledIn = async (act, title) => {
+  const seen = await watch(act, title);
+  if (seen.placeholders) throw new Error(`${title}: ${JSON.stringify(seen)}`);
+  return seen;
+};
+
 // 1b. Opening a host and switching between hosts: one change on screen, no placeholders.
 await step("1b switching hosts shows no placeholders and keeps the tab bar", async () => {
   const cards = page.getByRole("button", { name: /Open this host/ });
   const strip = page.getByRole("navigation", { name: "Hosts" });
   await cards.nth(1).waitFor();
   await page.waitForTimeout(2500); // the hosts are loaded ahead one second after the start
-  const watch = async (act, title) => {
-    await page.evaluate(() => {
-      const w = (window.__watch = { titles: [], placeholders: 0, on: true, nav: document.querySelector('nav[aria-label="Main"]') });
-      const frame = () => {
-        if (!w.on) return;
-        const h1 = document.querySelector("h1")?.textContent;
-        if (w.titles.at(-1) !== h1) w.titles.push(h1);
-        w.placeholders = Math.max(w.placeholders, document.querySelectorAll("main .animate-shimmer").length);
-        requestAnimationFrame(frame);
-      };
-      frame();
-    });
-    await act();
-    await page.getByRole("heading", { level: 1, name: title }).waitFor();
-    await page.waitForTimeout(400);
-    const seen = await page.evaluate(() => {
-      const w = window.__watch;
-      w.on = false;
-      return { titles: w.titles.length, placeholders: w.placeholders, sameNav: w.nav === document.querySelector('nav[aria-label="Main"]') };
-    });
-    if (seen.titles !== 2 || seen.placeholders || !seen.sameNav) throw new Error(`${title}: ${JSON.stringify(seen)}`);
-  };
-  await watch(() => cards.nth(0).click(), /home/);
-  await watch(() => strip.getByRole("button", { name: /lab/ }).click(), /lab/);
-  await watch(() => strip.getByRole("button", { name: /home/ }).click(), /home/);
+  await filledIn(() => cards.nth(0).click(), /home/);
+  await filledIn(() => strip.getByRole("button", { name: /lab/ }).click(), /lab/);
+  await filledIn(() => strip.getByRole("button", { name: /home/ }).click(), /home/);
+});
+
+// 1c. The other screens, opened for the first time: filled in, and nothing jumps.
+await step("1c screens open filled in the first time", async () => {
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await page.waitForTimeout(3000); // the nav bar's screens are loaded ahead once Home is quiet
+  for (const [label, title] of [["Storage", /Storage/], ["Tasks", /Tasks/], ["Node", /proxmox/], ["Guests", /Guests/]]) {
+    const { shift, tags } = await filledIn(() => nav.getByRole("link", { name: label }).click(), title);
+    if (label === "Guests" && tags.length !== 1) throw new Error(`the colour of a tag changed: ${tags.join(", ") || "no tag seen"}`);
+    if (shift > 0.02) throw new Error(`${label} jumped by ${shift.toFixed(3)}`);
+  }
+  // A guest is read on the tap, but its usage is known from the list.
+  const { first, shift } = await watch(() => page.getByRole("link", { name: /jellyfin/ }).first().click({ delay: 80 }), /jellyfin/);
+  if (!/CPU [\d.]+ ?%/.test(first)) throw new Error(`the first frame has no usage: ${first.slice(0, 200)}`);
+  if (shift > 0.02) throw new Error(`the guest's page jumped by ${shift.toFixed(3)}`);
   await page.goto(BASE);
 });
 

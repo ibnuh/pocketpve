@@ -7,10 +7,11 @@ import { errorMessage } from "../lib/api.ts";
 import { dayLabel } from "../lib/activity.ts";
 import { useNow } from "../lib/hooks.ts";
 import type { PveTask } from "../lib/pve-types.ts";
-import { isConsoleTask, isRunningTask, useGuests, useNodeName, useSession } from "../lib/queries.ts";
+import type { PageReads } from "../lib/ahead.ts";
+import { isConsoleTask, isRunningTask, selectedNodeName, useGuests, useNodeName, useSession } from "../lib/queries.ts";
 import { taskInfo } from "../lib/task-names.ts";
-import { useTaskHistory } from "../lib/task-queries.ts";
-import type { TaskFilter } from "../lib/task-queries.ts";
+import { taskListReads, useTaskHistory } from "../lib/task-queries.ts";
+import type { TaskFilter, TaskHistoryParams } from "../lib/task-queries.ts";
 
 const FILTERS: { value: TaskFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -42,18 +43,30 @@ function GroupHeader({ children, count, live }: { children: string; count?: numb
 
 const LIST_CARD = "rounded-none border-x-0 sm:mx-gutter sm:rounded-card sm:border-x";
 
+/** The part of the address the server filters on. */
+function historyParams(params: URLSearchParams): TaskHistoryParams {
+  const filter = params.get("f");
+  const vmid = params.get("vmid");
+  return {
+    filter: isFilter(filter) ? filter : "all",
+    vmid: vmid && /^\d{1,9}$/.test(vmid) ? Number(vmid) : undefined,
+    typefilter: params.get("type") ?? undefined,
+  };
+}
+
+export const reads: PageReads = ({ search }) => {
+  const node = selectedNodeName();
+  return node ? taskListReads(node, historyParams(search)) : [];
+};
+
 export default function TaskList() {
   const node = useNodeName();
   const ownUser = useSession()?.pve.tokenId;
   const guests = useGuests().data;
   const [params, setParams] = useSearchParams();
 
-  const fParam = params.get("f");
-  const filter: TaskFilter = isFilter(fParam) ? fParam : "all";
+  const { filter, vmid, typefilter } = historyParams(params);
   const showConsoles = params.get("consoles") === "1";
-  const vmidParam = params.get("vmid");
-  const vmid = vmidParam && /^\d{1,9}$/.test(vmidParam) ? Number(vmidParam) : undefined;
-  const typefilter = params.get("type") ?? undefined;
 
   const setParam = useCallback(
     (key: string, value: string | undefined) => {

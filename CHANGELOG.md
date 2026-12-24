@@ -24,6 +24,11 @@ on your network holds the API token and serves an installable app.
   of them: alerts, a pending reboot, stopped guests set to start at boot. Single-host `.env` setups work unchanged.
 - Switching hosts shows the other host at once: its last numbers are kept for ten minutes and
   the first visit is loaded ahead, then everything refreshes. No placeholders in between.
+- The screens of the nav bar open filled in: they are read quietly once Home is done, and any
+  other screen is read from the moment its link is pressed. What still has to load keeps its
+  place, so the page does not jump under your thumb. Not done when the browser is asked to
+  save data.
+- The "Server unreachable" pill waits 2.5 seconds, so it no longer flashes when a phone wakes up.
 - Favourite guests, starred per device.
 - A host that is switched off does not hold up the others: Home and the sign-in check wait
   for it once, then keep trying in the background.
@@ -36,7 +41,8 @@ on your network holds the API token and serves an installable app.
 - A stopped guest starts from its row in the list, and a guest's main address is at the top
   of its page: tap to copy.
 - Start, shut down, reboot and stop, with a confirmation that names the guest and node for
-  anything that can lose data, and a task pill that follows each action.
+  anything that can lose data, and a task pill that follows each action. The lists show the new
+  state as soon as the task ends.
 - Guest detail: summary with addresses, graphs, configuration, snapshots, backups,
   firewall and tasks; notes rendered as Markdown.
 - New container and New VM wizards, cloning, and deleting guests.

@@ -18,7 +18,7 @@ import { EDITABLE_TYPES, useNetworkLocks, type NetLocks } from "../../lib/networ
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Notice } from "../guest/shared.tsx";
-import { Button, Card, EmptyState, ErrorState, Gap, KeyValue, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { After, Button, Card, EmptyState, ErrorState, Gap, KeyValue, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 import { ApplyStatus, DiffView, IfaceSheet, NewBridgeSheet, PendingActions } from "./NetworkEdit.tsx";
 
 function Line({ label, value, mono = true }: { label: string; value: string | undefined; mono?: boolean }) {
@@ -88,6 +88,14 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
 function Certificates({ node }: { node: string }) {
   const certs = useCertificates(node);
   const now = useNow(60_000);
+  if (certs.isPending)
+    return (
+      <Section title="Certificates">
+        <Card pad="none">
+          <SkeletonRows count={2} />
+        </Card>
+      </Section>
+    );
   if (!certs.data?.length) return null;
   return (
     <Section title="Certificates">
@@ -197,41 +205,49 @@ export function NetworkTab({ node }: { node: string }) {
             </>
           )}
         </div>
-        <div>
-          {dns.data && (
+        <After ready={!!groups || net.isError} className="desk:visible">
+          {!dns.isError && (
             <Section title="DNS">
               <Card pad="none">
-                <KeyValue
-                  items={[
-                    { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
-                    { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
-                    !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
-                    !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
-                  ]}
-                />
+                {!dns.data ? (
+                  <SkeletonKeyValue count={2} />
+                ) : (
+                  <KeyValue
+                    items={[
+                      { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
+                      { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
+                      !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
+                      !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
+                    ]}
+                  />
+                )}
               </Card>
             </Section>
           )}
 
-          {time.data && (
+          {!time.isError && (
             <Section title="Time">
               <Card pad="none">
-                <KeyValue
-                  items={[
-                    { label: "Time zone", value: time.data.timezone },
-                    { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
-                    drift !== undefined && {
-                      label: "Against this device",
-                      value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
-                    },
-                  ]}
-                />
+                {!time.data ? (
+                  <SkeletonKeyValue count={3} />
+                ) : (
+                  <KeyValue
+                    items={[
+                      { label: "Time zone", value: time.data.timezone },
+                      { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
+                      drift !== undefined && {
+                        label: "Against this device",
+                        value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
+                      },
+                    ]}
+                  />
+                )}
               </Card>
             </Section>
           )}
 
           <Certificates node={node} />
-        </div>
+        </After>
       </div>
     </>
   );

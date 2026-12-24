@@ -1,5 +1,25 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import { appendLogRows } from "./task-queries.ts";
+import type { PveTask } from "./pve-types.ts";
+import { appendLogRows, listedTask } from "./task-queries.ts";
+
+describe("listedTask", () => {
+  const upid = "UPID:pve:0001:0002:6720C000:vzstart:104:root@pam:";
+  const running: PveTask = { upid, type: "vzstart", id: "104", node: "pve", starttime: 100 };
+  const done: PveTask = { ...running, endtime: 103, status: "OK" };
+  const other: PveTask = { ...done, upid: "other" };
+
+  it("finds the row in any loaded list, and prefers one that saw the end", () => {
+    const client = new QueryClient();
+    expect(listedTask(upid, client)).toBeUndefined();
+    client.setQueryData(["pve", "nodes", "pve", "tasks", upid, "status"], { status: "running" });
+    client.setQueryData(["pve", "cluster", "tasks"], [other, running]);
+    expect(listedTask(upid, client)).toEqual(running);
+    client.setQueryData(["pve", "nodes", "pve", "tasks", "history", "all", null, "", "older"], { pages: [[other], [done]], pageParams: [50, 100] });
+    expect(listedTask(upid, client)).toEqual(done);
+    client.clear();
+  });
+});
 
 describe("appendLogRows", () => {
   it("appends in order", () => {

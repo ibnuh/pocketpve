@@ -45,6 +45,21 @@ export function useOnline(): boolean {
   return online;
 }
 
+/** True once `on` has held for `ms`, false as soon as it no longer does: for a state that often
+ *  passes by itself, like a failed request in the second after a phone wakes up. */
+export function useLasting(on: boolean, ms: number): boolean {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => setLasting(true), ms);
+    return () => {
+      clearTimeout(timer);
+      setLasting(false);
+    };
+  }, [on, ms]);
+  return on && lasting;
+}
+
 export interface LongPressHandlers {
   onPointerDown: (e: React.PointerEvent) => void;
   onPointerMove: (e: React.PointerEvent) => void;
