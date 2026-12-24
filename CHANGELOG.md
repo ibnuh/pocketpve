@@ -106,6 +106,13 @@ on your network holds the API token and serves an installable app.
   select, Alt as Meta and keep-awake; a customisable key bar with F1 to F12, custom keys
   and saved snippets.
 - Key bar layouts (classic, laptop inverted T, compact, split, swipe pad) and a sticky Shift.
+- A quick terminal on a phone's link: typing shows before the host echoes it, Ctrl+C stops a
+  flood of output at once instead of after everything already underway, the GPU draws the text,
+  and the connection opens while the terminal's code is still loading. Both the instant typing
+  and the GPU can be turned off.
+- Touch in the terminal: scrolling by the pixel with a flick, also in less, vim, htop and tmux;
+  hold to select a word, drag to select more, and a Copy button; a button back to the latest
+  output. A terminal that lost its connection reconnects as soon as you return to the app.
 
 ### Alerts, tasks and activity
 

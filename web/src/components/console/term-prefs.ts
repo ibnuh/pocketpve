@@ -43,6 +43,10 @@ export interface TermPrefs {
   copyOnSelect: boolean;
   altIsMeta: boolean;
   wakeLock: boolean;
+  /** Show typed characters before the host has echoed them, on a slow link (echo-guess.ts). */
+  instantEcho: boolean;
+  /** Draw with WebGL when there is a GPU for it (gpu.ts). */
+  gpu: boolean;
   /** Arrangement of the key bar. Added without a version bump: a stored entry without it
    *  (or with an unknown value) reads as "classic", the bar it had before. */
   keyLayout: KeyLayout;
@@ -79,6 +83,8 @@ export const DEFAULT_PREFS: Readonly<TermPrefs> = Object.freeze({
   copyOnSelect: false,
   altIsMeta: true,
   wakeLock: true,
+  instantEcho: true,
+  gpu: true,
   keyLayout: DEFAULT_KEY_LAYOUT,
   keyBarWithMouse: false,
   keys: [...DEFAULT_KEYS],
@@ -201,6 +207,8 @@ export function parsePrefs(raw: string | null, legacyFont: string | null = null)
     copyOnSelect: bool(obj.copyOnSelect, d.copyOnSelect),
     altIsMeta: bool(obj.altIsMeta, d.altIsMeta),
     wakeLock: bool(obj.wakeLock, d.wakeLock),
+    instantEcho: bool(obj.instantEcho, d.instantEcho),
+    gpu: bool(obj.gpu, d.gpu),
     keyLayout: oneOf(obj.keyLayout, KEY_LAYOUTS, d.keyLayout),
     keyBarWithMouse: bool(obj.keyBarWithMouse, d.keyBarWithMouse),
     keys: parseKeyList(obj.keys, customKeys),
@@ -249,7 +257,7 @@ export function resetTermPrefs(part: "look" | "behaviour" | "keys"): void {
   if (part === "look")
     setTermPrefs({ scheme: d.scheme, font: d.font, fontSize: d.fontSize, lineHeight: d.lineHeight, letterSpacing: d.letterSpacing, cursorStyle: d.cursorStyle, cursorBlink: d.cursorBlink });
   else if (part === "behaviour")
-    setTermPrefs({ scrollback: d.scrollback, bell: d.bell, copyOnSelect: d.copyOnSelect, altIsMeta: d.altIsMeta, wakeLock: d.wakeLock });
+    setTermPrefs({ scrollback: d.scrollback, bell: d.bell, copyOnSelect: d.copyOnSelect, altIsMeta: d.altIsMeta, wakeLock: d.wakeLock, instantEcho: d.instantEcho, gpu: d.gpu });
   else setTermPrefs({ keys: [...DEFAULT_KEYS], keyLayout: d.keyLayout });
 }
 

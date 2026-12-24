@@ -11,7 +11,8 @@ import type { Activity } from "./activity/log.ts";
 import type { ActivityGuest } from "./activity/types.ts";
 import { PveError } from "./pve.ts";
 import { COOKIE_NAME, readCookie, verifySession, type Session } from "./session.ts";
-import { sshShellCommand } from "./shell.ts";
+import { parseTermFrame, sshShellCommand } from "./shell.ts";
+import { createOutput } from "./term-output.ts";
 import type { AppLock } from "./auth/applock.ts";
 
 const KEEPALIVE_MS = 30_000;
@@ -45,6 +46,12 @@ export function parseTermTarget(params: URLSearchParams): TermTarget | null {
   return vmid === null ? null : { kind, node, vmid };
 }
 
+/** `&cols=<n>&rows=<n>`: the size to start with, as the resize frame the browser would send. */
+function initialResize(params: URLSearchParams): Buffer | null {
+  const frame = Buffer.from(`1:${params.get("cols")}:${params.get("rows")}:`);
+  return parseTermFrame(frame) ? frame : null;
+}
+
 /**
  * Browsers always send Origin on websocket handshakes; it must name the host we were reached
  * on (Host, or a trusted proxy's X-Forwarded-Host). With the connection (`req`) at hand the
@@ -67,6 +74,9 @@ export function sameOrigin(headers: IncomingMessage["headers"], req?: IncomingMe
 
 const toBuffer = (data: RawData): Buffer =>
   Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+
+/** `2:<total>:` and `4:`, what a terminal page reports about itself: not something the user did. */
+const isReport = (frame: Buffer): boolean => (frame[0] === 0x32 || frame[0] === 0x34) && frame[1] === 0x3a;
 
 /** Forwards binary data and pauses the source while the sink is backed up (slow phone link). */
 function forward(from: WebSocket, to: WebSocket, data: Buffer): void {
@@ -162,10 +172,11 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       if (!set.size && bySid.get(sid) === set) bySid.delete(sid);
     });
     if (!session.lock) return;
-    // Typing in a console is activity; once the time is up the console closes instead.
-    ws.on("message", () => {
+    // Typing in a console is activity; once the time is up the console closes instead. The page
+    // reporting what it has drawn is not: a running log must not keep the session unlocked.
+    ws.on("message", (data, isBinary) => {
       if (lock.state(session).locked) ws.close(1008, "Locked");
-      else lock.touch(session);
+      else if (isBinary || !isReport(toBuffer(data))) lock.touch(session);
     });
   };
   const pendingVnc = new Map<string, PendingVnc>();
@@ -276,11 +287,13 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     let head = Buffer.alloc(0);
     const queued: string[] = [];
     let queuedBytes = 0;
+    const output = createOutput(browser);
 
     const close = (why?: string) => {
       if (closed) return;
       closed = true;
       clearInterval(keepalive);
+      output.close();
       stop(upstream);
       stop(browser);
       logClose(why);
@@ -292,7 +305,13 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
 
     browser.on("message", (data, isBinary) => {
       if (isBinary) return;
-      const text = toBuffer(data).toString("utf8");
+      const raw = toBuffer(data);
+      const frame = parseTermFrame(raw);
+      if (frame?.type === "ack") return output.ack(frame.total);
+      if (frame?.type === "skip") return output.skip();
+      if (frame?.type === "unwatched") return output.unwatched();
+      if (frame?.type === "input") output.typed();
+      const text = raw.toString("utf8");
       if (!/^[01]:/.test(text)) return; // only input and resize frames; the keepalive is ours
       if (ready && upstream) {
         // A slow PVE link: stop reading the browser until the upstream has caught up.
@@ -326,7 +345,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     up.on("open", () => up.send(`${ticket.user}:${ticket.ticket}\n`));
     up.on("message", (data) => {
       const chunk = toBuffer(data);
-      if (ready) return forward(up, browser, chunk);
+      if (ready) return output.send(chunk, up);
       // termproxy answers the ticket line with "OK", alone or glued to the first output.
       head = Buffer.concat([head, chunk]);
       if (head.length < 2) return;
@@ -335,7 +354,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       browser.send(JSON.stringify({ type: "ready" }));
       for (const text of queued.splice(0)) up.send(text);
       keepalive = setInterval(() => up.readyState === WebSocket.OPEN && up.send("2"), KEEPALIVE_MS);
-      if (head.length > 2) forward(up, browser, head.subarray(2));
+      if (head.length > 2) output.send(head.subarray(2), up);
     });
     up.on("error", (e) => failWith(`Console connection failed: ${e.message}`));
     up.on("close", () => (ready ? close() : failWith("Proxmox closed the console before it was ready")));
@@ -500,6 +519,9 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
           console.warn(`console term failed: ${errorMessage(e)}`);
           ws.terminate();
         });
+        // As if it were the first frame: whoever opens the terminal is listening by now.
+        const size = initialResize(url.searchParams);
+        if (size) ws.emit("message", size, false);
       });
     }
 

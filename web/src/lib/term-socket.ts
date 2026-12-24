@@ -2,7 +2,11 @@
  *
  *  - server -> browser: text frames are JSON control messages ({type:"ready"} /
  *    {type:"error",message}), binary frames are raw terminal output;
- *  - browser -> server: `0:<utf8 byte length>:<data>` (input), `1:<cols>:<rows>:` (resize).
+ *  - browser -> server: `0:<utf8 byte length>:<data>` (input), `1:<cols>:<rows>:` (resize),
+ *    `2:<bytes>:` (how much output has been drawn since the socket opened: the server keeps
+ *    little more than that underway, so that Ctrl+C is not stuck behind a flood), `3:` (after a
+ *    Ctrl+C: leave out what is still waiting), `4:` (the page is in the background and hardly
+ *    draws: do not hold output back for it, until the next `2:`).
  *
  *  No DOM imports: the socket is injected through a factory so the state machine is unit
  *  tested with a fake. There is deliberately no auto-reconnect; the UI offers a button. */
@@ -49,6 +53,10 @@ export function encodeResize(cols: number, rows: number): string | undefined {
   return `1:${c}:${r}:`;
 }
 
+/** Report drawn output this often. Well under the quarter of its window (128 KiB) at which the
+ *  server goes on, so that an unreported rest never holds it up. */
+export const ACK_EVERY = 16 * 1024;
+
 export type ControlMessage = { type: "ready" } | { type: "error"; message: string };
 
 /** Parse a text frame from the server. Unknown or malformed frames yield undefined. */
@@ -73,10 +81,15 @@ export interface TermTarget {
   vmid?: number | undefined;
 }
 
-/** Path + query of the terminal websocket (the caller prefixes ws(s)://host). */
-export function termSocketPath(target: TermTarget): string {
+/** Path + query of the terminal websocket (the caller prefixes ws(s)://host). With the size
+ *  known, the session can start before the first resize frame. */
+export function termSocketPath(target: TermTarget, size?: { cols: number; rows: number } | undefined): string {
   const q = new URLSearchParams({ kind: target.kind, node: target.node });
   if (target.kind !== "node" && target.kind !== "upgrade" && target.vmid !== undefined) q.set("vmid", String(target.vmid));
+  if (size && encodeResize(size.cols, size.rows)) {
+    q.set("cols", String(size.cols));
+    q.set("rows", String(size.rows));
+  }
   return `/api/console/term?${q.toString()}`;
 }
 
@@ -112,16 +125,22 @@ export interface SocketLike {
 }
 
 export interface TermSocketOptions {
-  url: string;
+  /** Asked for on every connect. */
+  url: () => string;
   createSocket: (url: string) => SocketLike;
   onState: (state: TermState) => void;
-  /** Raw terminal output. Pass the bytes straight to xterm (it decodes UTF-8 across frames). */
-  onData: (bytes: Uint8Array) => void;
+  /** Raw terminal output. Pass the bytes straight to xterm (it decodes UTF-8 across frames), and
+   *  call `drawn` once they are parsed. */
+  onData: (bytes: Uint8Array, drawn: () => void) => void;
+  /** May output that is still waiting be left out after a Ctrl+C? Not while a program draws the
+   *  whole screen: it would miss a part of its picture. Default: never. */
+  canSkip?: () => boolean;
   /** Give up when the server has not said "ready" after this long. Default 20 s. */
   connectTimeoutMs?: number;
 }
 
 const OPEN = 1;
+const INTERRUPT = "\x03";
 
 /** One connection attempt at a time: idle -> connecting -> connected -> closed.
  *  `connect()` from idle/closed starts a new attempt (the Reconnect button). */
@@ -132,6 +151,10 @@ export class TermSocket {
   private size: { cols: number; rows: number } | undefined;
   private serverError: string | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Bytes drawn from the current socket, and how many of them the server knows about. */
+  private drawn = 0;
+  private reported = 0;
+  private watched = true;
   /** Bumped on every attempt so that events of an abandoned socket are ignored. */
   private attempt = 0;
 
@@ -156,7 +179,7 @@ export class TermSocket {
 
     let ws: SocketLike;
     try {
-      ws = this.opts.createSocket(this.opts.url);
+      ws = this.opts.createSocket(this.opts.url());
     } catch (e) {
       this.finish(attempt, e instanceof Error ? e.message : "Could not open the console connection");
       return;
@@ -164,6 +187,13 @@ export class TermSocket {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     let opened = false;
+    this.drawn = 0;
+    const output = (bytes: Uint8Array) =>
+      this.opts.onData(bytes, () => {
+        if (attempt !== this.attempt) return;
+        this.drawn += bytes.length;
+        if (this.drawn - this.reported >= ACK_EVERY) this.report();
+      });
 
     this.timer = setTimeout(() => {
       if (attempt !== this.attempt || this.current.status !== "connecting") return;
@@ -175,6 +205,7 @@ export class TermSocket {
     ws.onopen = () => {
       if (attempt !== this.attempt) return;
       opened = true;
+      this.report(); // says that this page does
       // The server queues frames sent before "ready": the size goes out as early as possible.
       this.sendSize();
     };
@@ -193,8 +224,8 @@ export class TermSocket {
         } else if (msg?.type === "error") this.serverError = msg.message;
         return;
       }
-      if (data instanceof ArrayBuffer) this.opts.onData(new Uint8Array(data));
-      else if (ArrayBuffer.isView(data)) this.opts.onData(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      if (data instanceof ArrayBuffer) output(new Uint8Array(data));
+      else if (ArrayBuffer.isView(data)) output(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
     };
     ws.onerror = () => {
       // Always followed by onclose; nothing useful is exposed to scripts here.
@@ -237,10 +268,26 @@ export class TermSocket {
     if (frame) this.ws.send(frame);
   }
 
+  /** Tells the server how much is drawn. A page in the background does not, see `setWatched`. */
+  private report(): void {
+    if (!this.watched || !this.ws || this.ws.readyState !== OPEN) return;
+    this.reported = this.drawn;
+    this.ws.send(`2:${this.drawn}:`);
+  }
+
+  /** Is the page in view? Browsers slow down one that is not. */
+  setWatched(watched: boolean): void {
+    if (watched === this.watched) return;
+    this.watched = watched;
+    if (watched) this.report();
+    else if (this.ws?.readyState === OPEN) this.ws.send("4:");
+  }
+
   /** Terminal input (keys, paste). Dropped unless the session is established. */
   send(data: string): boolean {
     if (this.current.status !== "connected" || !this.ws || this.ws.readyState !== OPEN) return false;
     for (const frame of encodeInput(data)) this.ws.send(frame);
+    if (data === INTERRUPT && this.opts.canSkip?.()) this.ws.send("3:");
     return true;
   }
 

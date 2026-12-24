@@ -28,8 +28,14 @@ import time
 
 CONTROL_FD = 3
 CHUNK = 65536
-# Stop reading a source while this much is waiting for its sink.
+# Stop reading the caller while this much input is waiting for the terminal.
 HIGH_WATER = 1 << 20
+# The same for output, but short: what waits here is printed after a Ctrl+C.
+OUT_HIGH_WATER = 1 << 16
+# The kernel hands out terminal output about 4 KiB at a time. After a full piece the rest of the
+# same redraw is a moment away: wait this long for it, so that it leaves as one piece.
+PTY_PIECE = 4095
+MORE_WAIT = 0.002
 MAX_DIM = 1000
 
 
@@ -198,7 +204,7 @@ def main():
 
         readers = [wake_r]
         writers = []
-        if master_open and len(to_parent) < HIGH_WATER:
+        if master_open and len(to_parent) < OUT_HIGH_WATER:
             readers.append(master)
         if stdin_open and len(to_child) < HIGH_WATER:
             readers.append(0)
@@ -273,6 +279,14 @@ def main():
                 master_open = False
             elif data:
                 to_parent.extend(data)
+                while len(data) >= PTY_PIECE and len(to_parent) < OUT_HIGH_WATER:
+                    if not select.select([master], [], [], MORE_WAIT)[0]:
+                        break
+                    try:
+                        data = os.read(master, CHUNK)
+                    except OSError:
+                        break  # closed: the next round sees it
+                    to_parent.extend(data)
 
         if master in writable and to_child:
             try:

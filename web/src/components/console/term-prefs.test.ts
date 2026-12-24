@@ -72,6 +72,11 @@ describe("key bar config", () => {
     const p = parsePrefs(stored({ v: 1, keyBarWithMouse: true }));
     expect(parsePrefs(serializePrefs(p)).keyBarWithMouse).toBe(true);
   });
+  it("shows typing at once and draws with the GPU unless turned off, also for older stored prefs", () => {
+    expect(parsePrefs(stored({ v: 1 }))).toMatchObject({ instantEcho: true, gpu: true });
+    const p = parsePrefs(stored({ v: 1, instantEcho: false, gpu: false }));
+    expect(parsePrefs(serializePrefs(p))).toMatchObject({ instantEcho: false, gpu: false });
+  });
   it("defaults when missing, keeps an explicitly empty bar", () => {
     expect(parsePrefs(stored({ v: 1 })).keys).toEqual(DEFAULT_KEYS);
     expect(parsePrefs(stored({ v: 1, keys: [] })).keys).toEqual([]);

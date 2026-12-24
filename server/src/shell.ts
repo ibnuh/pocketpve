@@ -3,23 +3,25 @@ import { resolve } from "node:path";
 import type { Writable } from "node:stream";
 import { WebSocket, type RawData } from "ws";
 import { sshEnv } from "./sensors.ts";
+import { createOutput } from "./term-output.ts";
 
 // A local command (in production: ssh to the PVE host) on a real pseudo terminal, bridged to
 // a browser websocket in the same framing the PVE termproxy bridge uses. Node has no PTY API,
 // so the terminal lives in a small python helper that talks plain pipes.
 
 export const PTY_HELPER = resolve(import.meta.dirname, "../helpers/pty-bridge.py");
-const HIGH_WATER = 4 * 1024 * 1024;
 const MAX_QUEUED_BYTES = 64 * 1024;
 const MAX_STDERR = 4000;
 const MAX_DIM = 1000;
 const DEFAULT_SIZE = { cols: 80, rows: 24 };
 
-export type TermFrame = { type: "input"; data: Buffer } | { type: "resize"; cols: number; rows: number };
+export type TermFrame = { type: "input"; data: Buffer } | { type: "resize"; cols: number; rows: number } | { type: "ack"; total: number } | { type: "skip" } | { type: "unwatched" };
 
-/** Parses a browser frame: input `0:<utf8 byte length>:<data>` or resize `1:<cols>:<rows>:`. */
+/** Parses a browser frame: input `0:<utf8 byte length>:<data>`, resize `1:<cols>:<rows>:`,
+ *  ack `2:<bytes drawn since connecting>:`, skip `3:` or unwatched `4:` (term-output.ts explains
+ *  the last three). */
 export function parseTermFrame(frame: Buffer): TermFrame | null {
-  if (frame.length < 4 || frame[1] !== 0x3a) return null;
+  if (frame[1] !== 0x3a) return null;
   if (frame[0] === 0x30) {
     // The data may itself contain ":" and multi-byte characters, so cut by byte length.
     const colon = frame.indexOf(0x3a, 2);
@@ -39,6 +41,12 @@ export function parseTermFrame(frame: Buffer): TermFrame | null {
     // drop it, so the first resize always starts the shell.
     return { type: "resize", cols: Math.min(cols, MAX_DIM), rows: Math.min(rows, MAX_DIM) };
   }
+  if (frame[0] === 0x32) {
+    const m = /^2:(\d{1,15}):$/.exec(frame.toString("latin1"));
+    return m ? { type: "ack", total: Number(m[1]) } : null;
+  }
+  if (frame.length === 2 && frame[0] === 0x33) return { type: "skip" };
+  if (frame.length === 2 && frame[0] === 0x34) return { type: "unwatched" };
   return null;
 }
 
@@ -163,12 +171,14 @@ export function createShells(options: ShellOptions): Shells {
     const queued: Buffer[] = [];
     let queuedBytes = 0;
     let sizeTimer: NodeJS.Timeout | undefined;
+    const output = createOutput(browser);
 
     const close = (why?: string) => {
       if (closed) return;
       closed = true;
       active--;
       clearTimeout(sizeTimer);
+      output.close(); // a pipe that stays paused never ends, and the child would never be forgotten
       if (child) kill(child);
       if (browser.isPaused) browser.resume(); // paused for backpressure: let the close handshake through
       if (browser.readyState === WebSocket.OPEN) browser.close();
@@ -179,15 +189,6 @@ export function createShells(options: ShellOptions): Shells {
     const failWith = (message: string) => {
       send({ type: "error", message });
       close(message);
-    };
-
-    const output = (chunk: Buffer, source: { pause(): unknown; resume(): unknown; isPaused(): boolean }) => {
-      if (browser.readyState !== WebSocket.OPEN) return;
-      browser.send(chunk, { binary: true }, () => {
-        if (source.isPaused() && browser.bufferedAmount < HIGH_WATER / 4) source.resume();
-      });
-      // A slow phone link: stop reading, the helper and the terminal then hold the command back.
-      if (browser.bufferedAmount > HIGH_WATER && !source.isPaused()) source.pause();
     };
 
     function start(): void {
@@ -215,7 +216,7 @@ export function createShells(options: ShellOptions): Shells {
           send({ type: "ready" });
           for (const data of queued.splice(0)) stdin!.write(data);
         }
-        output(chunk, proc.stdout!);
+        output.send(chunk, proc.stdout!);
       });
       proc.stderr!.on("data", (chunk: Buffer) => {
         if (!ready) {
@@ -223,7 +224,7 @@ export function createShells(options: ShellOptions): Shells {
           return;
         }
         // Later diagnostics ("Connection to host closed.") belong on the terminal.
-        output(Buffer.from(chunk.toString("utf8").replace(/\r?\n/g, "\r\n")), proc.stderr!);
+        output.send(Buffer.from(chunk.toString("utf8").replace(/\r?\n/g, "\r\n")), proc.stderr!);
       });
       proc.on("error", (e) => {
         // A failed spawn never emits "close" in every Node version: forget it here as well.
@@ -250,11 +251,15 @@ export function createShells(options: ShellOptions): Shells {
       if (isBinary || closed) return;
       const frame = parseTermFrame(toBuffer(data));
       if (!frame) return;
-      if (frame.type === "resize") {
+      if (frame.type === "ack") output.ack(frame.total);
+      else if (frame.type === "skip") output.skip();
+      else if (frame.type === "unwatched") output.unwatched();
+      else if (frame.type === "resize") {
         size = frame;
         if (control) control.write(`${frame.cols} ${frame.rows}\n`);
         else start(); // the first resize is the size the session starts with
       } else if (ready) {
+        output.typed();
         // A busy terminal: stop reading the browser until the helper has taken the input.
         if (!stdin!.write(frame.data) && !browser.isPaused) {
           browser.pause();
