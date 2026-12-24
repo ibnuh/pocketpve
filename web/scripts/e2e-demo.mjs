@@ -213,6 +213,23 @@ await step("7 reset brings back the initial state", async () => {
   await shot("7-reset");
 });
 
+// 8. Watching a screen: a poll moves the usage bars without animating them. A width transition
+// costs a layout per frame for every bar, dozens after each poll; without one it is one or two.
+await step("8 idle usage bars cost no layout", async () => {
+  await go("/guests");
+  await page.getByRole("meter").first().waitFor();
+  await page.waitForTimeout(2000);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Performance.enable");
+  const layouts = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "LayoutCount").value;
+  const before = await layouts();
+  await page.waitForTimeout(11_000); // two polls
+  const n = (await layouts()) - before;
+  await cdp.detach();
+  await page.goto(BASE);
+  if (n > 20) throw new Error(`${n} layouts in 11 s of idle`);
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();

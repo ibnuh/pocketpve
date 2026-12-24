@@ -56,7 +56,7 @@ function TaskPill({ task }: { task: TrackedTask }) {
       {running && (
         <span className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-track" aria-hidden>
           {task.progress !== undefined ? (
-            <span className="block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${task.progress}%` }} />
+            <span className="block h-full rounded-full bg-accent" style={{ width: `${task.progress}%` }} />
           ) : (
             <span className="block h-full w-2/5 animate-indeterminate rounded-full bg-accent" />
           )}

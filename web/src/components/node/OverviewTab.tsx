@@ -214,7 +214,7 @@ function TempCell({ r, max }: { r: SensorReading; max: number }) {
       >
         <div className="absolute inset-0 overflow-hidden rounded-full bg-track">
           <div
-            className={cx("h-full rounded-full transition-[width] duration-500 ease-out", level === "crit" ? "bg-err" : level === "warn" ? "bg-warn" : "bg-accent")}
+            className={cx("h-full rounded-full", level === "crit" ? "bg-err" : level === "warn" ? "bg-warn" : "bg-accent")}
             style={{ width: pos(r.temp) }}
           />
         </div>
