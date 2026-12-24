@@ -36,6 +36,7 @@ import {
   SkeletonRows,
   StatusBadge,
 } from "../ui/index.ts";
+import { useSettled } from "./layout-memory.ts";
 
 const healthWord = (h: string | undefined) => (h ? h.toLowerCase() : "unknown");
 
@@ -60,7 +61,8 @@ function DiskRow({ d, warnings, onOpen }: { d: Disk; warnings: string[] | undefi
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-15 font-medium leading-snug">{d.model?.replace(/_/g, " ") || d.devpath}</span>
-          <StatusBadge className="shrink-0" tone={warn ? "warn" : tone} label={warn ? "warning" : healthWord(d.health)} />
+          {/* Another word is another badge, not one that grew to the left. */}
+          <StatusBadge key={warn ? "warning" : "health"} className="shrink-0" tone={warn ? "warn" : tone} label={warn ? "warning" : healthWord(d.health)} />
         </span>
         {/* The badge says it is a warning; this line says why, in plain text. */}
         {!!warnings?.length && (
@@ -349,7 +351,10 @@ export function DisksTab({ node }: { node: string }) {
   const [open, setOpen] = useState<string | undefined>();
   const list = disks.data;
   const devpaths = useMemo(() => (list ?? []).map((d) => d.devpath), [list]);
-  const warnings = useSmartWarnings(node, devpaths);
+  const { warnings, settled } = useSmartWarnings(node, devpaths);
+  // A SMART warning is one more line in its disk's row. A sleeping disk takes seconds to answer:
+  // the pools do not wait for that.
+  const rowsSettled = useSettled(!!list && settled, 1500);
   // SMART is read once (no polling); the button re-reads the list and every disk's SMART.
   const refresh = () => {
     void disks.refetch();
@@ -391,7 +396,7 @@ export function DisksTab({ node }: { node: string }) {
           </>
         )}
       </Section>
-      <After ready={!!list || disks.isError}>
+      <After ready={(!!list && rowsSettled) || disks.isError}>
         <Pools node={node} />
       </After>
       <SmartSheet node={node} disk={list?.find((d) => d.devpath === open)} onClose={() => setOpen(undefined)} />
