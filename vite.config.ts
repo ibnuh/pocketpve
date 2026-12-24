@@ -19,6 +19,8 @@ function demoPublicFiles(): Plugin {
   return {
     name: "pocketpve:demo-public",
     apply: "build",
+    // The demo answers /api inside the page: nothing to ask a server ahead.
+    transformIndexHtml: (html) => html.replace(" data-early></script>", "></script>"),
     // After Vite copied web/public (which holds the root-relative originals).
     writeBundle: { order: "post", handler(out) {
       const manifest = JSON.parse(readFileSync("web/public/manifest.webmanifest", "utf8")) as Record<string, unknown>;

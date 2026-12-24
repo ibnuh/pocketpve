@@ -1,6 +1,7 @@
 // Runs before first paint (classic blocking script, CSP friendly: no inline code).
 // Applies the saved appearance: mode, colour palette, accent and text size.
 // Keep in sync with web/src/lib/theme.ts and palettes.ts (theme.test.ts compares them).
+// Then asks for the session and the first screen's data (below).
 (function () {
   // Palette id -> [dark bg, light bg]; 0 = the palette has no such mode.
   var P = {
@@ -47,4 +48,30 @@
   else root.removeAttribute("data-accent");
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", bgs[light ? 1 : 0]);
+})();
+
+// Sends what the app asks for first, so that the answers travel while its scripts still do.
+// The app takes each answer once (web/src/lib/api.ts, takeEarly), so the request here must be
+// the one it would send: early-fetch.test.ts compares them. Not in the demo (no data-early).
+(function () {
+  try {
+    if (!document.currentScript || !document.currentScript.hasAttribute("data-early")) return;
+    var hosts = localStorage.getItem("pocketpve.hosts"); // only there after a sign-in
+    // A lock the server has not heard of yet must be sent before anything is asked.
+    if ((hosts !== "one" && hosts !== "many") || localStorage.getItem("pocketpve.lockPending") !== null) return;
+    if (/[?&]host=/.test(location.search)) return; // the app picks that host first
+    var host = localStorage.getItem("pocketpve.host");
+    if (!host || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(host)) host = null;
+    var headers = { Accept: "application/json", "X-Requested-With": "pocketpve" };
+    if (host) headers["X-PocketPVE-Host"] = host;
+    var urls = ["/api/auth/me"];
+    var path = location.pathname;
+    if (path !== "/console" && path.indexOf("/console/") !== 0) urls.push(path === "/" && hosts === "many" ? "/api/overview" : "/api/pve/cluster/resources");
+    var sent = {};
+    urls.forEach(function (url) {
+      sent[url] = fetch(url, { method: "GET", headers: headers, credentials: "same-origin" });
+      sent[url].catch(function () {}); // the app asks again
+    });
+    window.ppEarly = { at: Date.now(), host: host, sent: sent };
+  } catch (e) {}
 })();

@@ -66,11 +66,48 @@ export interface RequestOptions {
   onHeaders?: (headers: Headers) => void;
 }
 
+/** How long an answer to a request public/theme.js sent stays usable. */
+export const EARLY_MS = 15_000;
+
+declare global {
+  interface Window {
+    /** Sent by public/theme.js before the app's code had arrived. */
+    ppEarly?: { at: number; host: string | null; sent: Record<string, Promise<Response> | undefined> };
+  }
+}
+
+export function dropEarlyRequests(): void {
+  if (typeof window !== "undefined") delete window.ppEarly;
+}
+
+/** The answer already on its way for this GET, if there is one: handed out once, only while
+ *  fresh and only for the same host. A request that failed is sent again. */
+export function takeEarly(url: string, init: RequestInit = {}): Promise<Response> | undefined {
+  const early = typeof window === "undefined" ? undefined : window.ppEarly;
+  const sent = early?.sent[url];
+  if (!early || !sent || init.method !== "GET") return undefined;
+  delete early.sent[url];
+  const host = (init.headers as Record<string, string> | undefined)?.[HOST_HEADER] ?? null;
+  if (host !== early.host || Date.now() - early.at > EARLY_MS) return undefined;
+  const { signal } = init;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("The request was aborted", "AbortError"));
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort);
+    sent
+      // The body too, so that the time limit of the caller covers a body that stalls.
+      .then(async (res) => new Response((await res.text()) || null, res))
+      .catch(() => fetch(url, init))
+      .then(resolve, reject)
+      .finally(() => signal?.removeEventListener("abort", abort));
+  });
+}
+
 /** The transport. The demo build answers every `/api` request in the browser, from a
  *  simulated backend loaded on first use (web/src/demo); the normal build has only `fetch`. */
 export const apiFetch: (url: string, init?: RequestInit) => Promise<Response> = import.meta.env.VITE_DEMO
   ? async (url, init) => (await import("../demo/server.ts")).demoFetch(url, init)
-  : (url, init) => fetch(url, init);
+  : (url, init) => takeEarly(url, init) ?? fetch(url, init);
 
 /** API paths whose answer depends on the selected host (the X-PocketPVE-Host header). */
 const HOST_SCOPED = ["/api/pve/", "/api/host/", "/api/forecast/", "/api/backups", "/api/backup-tests", "/api/console/"];
