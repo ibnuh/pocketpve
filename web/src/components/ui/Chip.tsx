@@ -6,8 +6,8 @@ import { DEFAULT_TAG_STYLE, orderTags, tagColor, type TagStyle } from "../../lib
 export interface ChipProps {
   selected?: boolean;
   onClick?: () => void;
-  /** Count after the label. */
-  count?: number;
+  /** Count after the label. null: one is coming, keep its room. */
+  count?: number | null;
   icon?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -28,7 +28,7 @@ export function Chip({ selected, onClick, count, icon, children, className }: Ch
     >
       {icon}
       {children}
-      {count !== undefined && <span className={cx("num", selected ? "opacity-70" : "text-fg-3")}>{count}</span>}
+      {count !== undefined && <span className={cx("num", selected ? "opacity-70" : "text-fg-3", count === null && "invisible")}>{count ?? 0}</span>}
     </button>
   );
 }
