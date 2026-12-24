@@ -620,6 +620,9 @@ export function createRestoreTests(deps: RestoreTestDeps) {
   }
 
   return {
+    /** The guests on a host that are copies made by a test, left-over ones included. */
+    temporary: (hostId: string): number[] => (store?.data.runs ?? []).filter((r) => r.host === hostId).map((r) => r.vmid),
+
     status(host: Host) {
       const data = store?.data;
       const runs = data?.runs.filter((r) => r.host === host.id) ?? [];
@@ -692,7 +695,6 @@ export function createRestoreTests(deps: RestoreTestDeps) {
         busy.delete(host.id);
         throw e;
       }
-      log(host, run, "backup-test.start", true);
       launch(run, async () => {
         await runTest(host, run);
         await finish(host, run, await cleanup(host, run));

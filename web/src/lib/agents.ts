@@ -234,10 +234,10 @@ export function cardSettler(now: () => number = () => performance.now()) {
 }
 
 /** Actions whose title does not say what exactly changes: their request line is shown from the start. */
-export const VAGUE_ACTIONS = /^(pve\.write|guest\.(change|firewall|agent)|node\.(status|network|firewall|disks|config)|storage\.change|backup\.(job|prune)|cluster\.firewall)$/;
+export const VAGUE_ACTIONS = /^(pve\.(write|delete)|guest\.(change|firewall|agent)|node\.(status|network|firewall|disks|config)|storage\.change|backup\.(job|prune)|cluster\.(firewall|ha))$/;
 
 /** Actions whose approval goes through a confirm step (they take something down or undo work). */
-export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|backup\.(risky|prune)|volume\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;
+export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|backup\.(risky|prune)|(volume|pve)\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;
 
 /** "/api/pve/..." -> the MCP endpoint and config snippets for this origin. */
 export function mcpSnippets(origin: string, token: string) {

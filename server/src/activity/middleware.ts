@@ -210,9 +210,9 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
       return { kind: "power", action: "wol.send", ...base, ...who, host: target.id, hostName: target.name };
     }
     const test = /^\/api\/backup-tests(?:\/[^/]+\/(cancel|retry|forget))?$/.exec(path);
-    // A started test is recorded by the job itself (with its result and cleanup); only refusals here.
-    if (test && (test[1] || failed))
-      return { kind: "backup", action: `backup-test.${test[1] ?? "start"}`, ...base, ...who, ...at, ...(note?.fields ? { fields: note.fields } : {}) };
+    // The result and the cleanup are recorded by the job itself, which knows no device.
+    if (test)
+      return { kind: "backup", action: `backup-test.${test[1] ?? "start"}`, ...base, ...who, ...at, ...note };
     if (path === "/api/host/sensors/install") return { kind: "config", action: "sensors.install", ...base, ...who, ...at };
     // The route's note wins: it knows the guest's name, and whether apt itself failed.
     if (/^\/api\/host\/updates\/\d+\/check$/.test(path)) return { kind: "config", action: "guest.apt-update", ...base, ...at, ...who, ...note };

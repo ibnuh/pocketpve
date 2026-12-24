@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RISKY_ACTIONS, SETTLE_MS, cardSettler, approvalTimeLeft, approvalTitle, approvalsPollMs, mcpSnippets, SHOWN_AT_FIRST, hasUnseen, parseGuestLimit, shortened, sortApprovals, spellOut, type AgentToken } from "./agents.ts";
+import { RISKY_ACTIONS, SETTLE_MS, VAGUE_ACTIONS, cardSettler, approvalTimeLeft, approvalTitle, approvalsPollMs, mcpSnippets, SHOWN_AT_FIRST, hasUnseen, parseGuestLimit, shortened, sortApprovals, spellOut, type AgentToken } from "./agents.ts";
 
 describe("approvals", () => {
   it("keeps the request under your thumb where it is when another comes in", () => {
@@ -58,6 +58,7 @@ describe("agents", () => {
   it("confirms risky approvals only", () => {
     expect(RISKY_ACTIONS.test("guest.reboot")).toBe(true);
     expect(RISKY_ACTIONS.test("snapshot.rollback")).toBe(true);
+    for (const a of ["cluster.ha", "node.disks", "pve.delete"]) expect(RISKY_ACTIONS.test(a) && VAGUE_ACTIONS.test(a), a).toBe(true);
     expect(RISKY_ACTIONS.test("guest.start")).toBe(false);
     expect(RISKY_ACTIONS.test("snapshot.create")).toBe(false);
   });

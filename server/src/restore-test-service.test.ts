@@ -61,7 +61,7 @@ describe("test this backup", () => {
     expect(status.leftovers).toEqual([]);
     expect(status.results[0]).toMatchObject({ outcome: "passed", agent: "answered", vmid: 103, volid: QEMU_VOLID });
     expect(status.results[0]!.ranSeconds).toBeGreaterThanOrEqual(60);
-    expect(world.activity.map((e) => e.action)).toEqual(["backup-test.start", "backup-test.result", "backup-test.cleanup"]);
+    expect(world.activity.map((e) => e.action)).toEqual(["backup-test.result", "backup-test.cleanup"]);
     expect(world.data().runs).toEqual([]);
   });
 

@@ -107,6 +107,12 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "node.stopall": admin("nodePower"),
   "node.suspendall": admin("nodePower"),
   "cluster.bulk": admin("nodePower"),
+  // HA stops a guest whose state is set to stopped, and restarts one it relocates.
+  "cluster.ha": admin("config", "stop"),
+  // Wiping a disk, or removing a pool on it.
+  "node.disks": admin("config", "delete"),
+  // Any other DELETE.
+  "pve.delete": admin("config", "delete"),
   "node.wake": admin("nodePower"),
   "wol.send": admin("nodePower"),
 };

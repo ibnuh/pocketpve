@@ -79,6 +79,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     config,
     activity: deps.activity,
     notify: deps.alerts && !("unavailable" in deps.alerts) ? deps.alerts.notify : undefined,
+    temporary: deps.restoreTests?.temporary,
   });
 
   app.use(async (c, next) => {

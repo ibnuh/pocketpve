@@ -14,6 +14,7 @@ import { signSession } from "../session.ts";
 import { AppLock } from "../auth/applock.ts";
 import type { ActivityInput } from "../activity/types.ts";
 import type { ActivityLog } from "../activity/log.ts";
+import type { RestoreTests } from "../restore-test-service.ts";
 import { AgentStore, emptyAgentsData, normalizeAgentsData, parseSettings, type TokenSettings } from "./tokens.ts";
 import { Approvals } from "./approvals.ts";
 import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal, taskGuest } from "./policy.ts";
@@ -48,7 +49,7 @@ const settings = (over: Partial<TokenSettings> = {}): TokenSettings => ({
   ...over,
 });
 
-function setup(extra: Record<string, string> = {}, alertList?: object, agentStore = AgentStore.memory()) {
+function setup(extra: Record<string, string> = {}, alertList?: object, agentStore = AgentStore.memory(), temporary: number[] = []) {
   const config = loadConfig({ ...env, ...extra });
   const calls: string[] = [];
   const pve: Pve = {
@@ -91,6 +92,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
     agentStore,
     alerts,
     lock,
+    restoreTests: { temporary: () => temporary } as unknown as RestoreTests,
     activity: { record: (e: ActivityInput) => events.push(e), query: async () => ({ events: [], nextBefore: null }) } as unknown as ActivityLog,
   });
   const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "owner-sid")}`;
@@ -193,6 +195,16 @@ describe("policy", () => {
     expect(needsApproval({ ...none, network: true }, "guest.network")).toBe(true);
     expect(needsApproval({ ...none, config: true }, "guest.network")).toBe(true);
     expect(needsApproval(none, "guest.network")).toBe(false);
+  });
+
+  it("holds HA changes like a stop, and disk changes and other deletes like a delete", () => {
+    const free = { ...DEFAULT_APPROVAL, config: false };
+    for (const [action, key] of [["cluster.ha", "stop"], ["node.disks", "delete"], ["pve.delete", "delete"]] as const) {
+      expect(actionPolicy(action).scope, action).toBe("admin");
+      expect(needsApproval(free, action), action).toBe(true);
+      expect(needsApproval({ ...DEFAULT_APPROVAL, [key]: false }, action), action).toBe(true);
+      expect(needsApproval({ ...free, [key]: false }, action), action).toBe(false);
+    }
   });
 
   it("holds disk moves and deletes at least as strictly as resize and delete", () => {
@@ -565,6 +577,22 @@ describe("scopes and guards", () => {
     expect(t.calls.filter((c) => c.includes("nextid"))).toEqual(["GET cluster/nextid", "GET cluster/nextid?vmid=112"]);
     const free = await t.token({ name: "free", scope: "read" });
     expect((await free.call("GET", `${nextid}?vmid=113`)).status).toBe(200);
+  });
+
+  it("keeps the copy a backup test makes out of every guest limit", async () => {
+    const temporary = [112];
+    const t = setup({}, undefined, undefined, temporary);
+    const config = "/api/pve/nodes/pve/lxc/112/config";
+    const byId = await t.token({ name: "id", guests: { vmids: [112], tags: [] } });
+    const byTag = await t.token({ name: "tag", guests: { vmids: [], tags: ["media"] } });
+    const free = await t.token({ name: "free" });
+    for (const { call } of [byId, byTag]) {
+      expect((await call("GET", config)).status).toBe(403);
+      expect(await (await call("GET", "/api/pve/cluster/resources")).text()).not.toContain("jellyfin");
+    }
+    expect((await free.call("GET", config)).status).toBe(200);
+    temporary.length = 0;
+    for (const { call } of [byId, byTag]) expect((await call("GET", config)).status).toBe(200);
   });
 
   it("refuses a guest-limited token waking a host", async () => {

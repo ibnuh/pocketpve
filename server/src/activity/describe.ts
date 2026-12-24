@@ -58,6 +58,8 @@ function classify(method: string, segments: readonly string[], params: Record<st
     ...extra,
   });
 
+  const other = m === "DELETE" ? "pve.delete" : "pve.write";
+
   if (s[0] === "nodes" && segments[1]) {
     const node = segments[1];
     const type = s[2];
@@ -138,12 +140,13 @@ function classify(method: string, segments: readonly string[], params: Record<st
     if (s[2] === "disks") return base("config", "node.disks", { node });
     if (s[2] === "config" || s[2] === "dns" || s[2] === "hosts" || s[2] === "time")
       return withFields(base("config", "node.config", { node }), { keys: changedKeys(params) });
-    return withFields(base("config", "pve.write", { node }), {});
+    return base("config", other, { node });
   }
   if (s[0] === "cluster" && s[1] === "bulk-action") return withFields(base("power", "cluster.bulk"), { command: s[3], vms: params.vms });
   if (s[0] === "cluster" && s[1] === "backup") return base("backup", "backup.job");
   if (s[0] === "cluster" && s[1] === "firewall") return base("config", "cluster.firewall");
-  return base("config", "pve.write");
+  if (s[0] === "cluster" && s[1] === "ha") return withFields(base("config", "cluster.ha"), { sid: segments[3] ?? params.sid, state: params.state });
+  return base("config", other);
 }
 
 /* ---------------------------------------------------------------- summary */
@@ -442,6 +445,8 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, [`${String(f.command ?? "change")} several guests`, `Asked several guests to ${String(f.command ?? "change")}`], "", f.vms ? ` (${String(f.vms)})` : "");
     case "backup.job":
       return done(e, ["change a backup job", "Changed a backup job"], "");
+    case "cluster.ha":
+      return done(e, ["change the HA settings", "Changed the HA settings"], f.sid ? `of ${String(f.sid)}` : "", f.state ? ` (${String(f.state)})` : "");
     case "cluster.firewall":
       return done(e, ["change the cluster firewall", "Changed the cluster firewall"], "");
   }
