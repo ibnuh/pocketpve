@@ -34,6 +34,7 @@ import { toast } from "../../lib/toast.ts";
 import { copyText } from "../guest/shared.tsx";
 import { AppLockSettings, VerifySheet, needsVerify } from "./AppLock.tsx";
 import {
+  After,
   BottomSheet,
   Button,
   Card,
@@ -796,7 +797,8 @@ function OtherDevices({ state }: { state: SecurityState }) {
   );
 }
 
-export function SecuritySettings() {
+/** `children` follow these sections and wait for them: their length is not known before. */
+export function SecuritySettings({ children }: { children?: React.ReactNode }) {
   const q = useSecurity();
   const qc = useQueryClient();
   const refresh = () => void qc.invalidateQueries({ queryKey: securityKey });
@@ -818,6 +820,7 @@ export function SecuritySettings() {
         {q.data && <Passkeys state={q.data} refresh={refresh} />}
         {q.data && <Totp state={q.data} refresh={refresh} />}
         {q.data && <AppLockSettings state={q.data} />}
+        <After ready={!q.isPending}>{children}</After>
     </>
   );
 }
