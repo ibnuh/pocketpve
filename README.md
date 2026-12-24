@@ -43,6 +43,17 @@ internet.
 All 30 screens, in light and dark, are in [docs/screenshots.md](docs/screenshots.md). The data
 in them is invented.
 
+## Why I built this
+
+I run a few Proxmox hosts, and most of what I need to do on them is small: restart a
+container, see why a backup failed, check whether a disk is filling up. The Proxmox web
+interface is great on a desktop, but I'm usually on my phone when something breaks. I wanted
+an app that does those jobs properly on a small screen and doesn't put my API token in a
+browser.
+
+Most of the code was written by AI coding agents, under my direction. I run it on my own
+hosts. Read the [security model](docs/security.md) before you trust it with yours.
+
 ## Features
 
 - **Hosts**: several Proxmox installs or clusters in one app, with Wake-on-LAN.
