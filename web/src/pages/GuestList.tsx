@@ -1,5 +1,5 @@
 import { Check, CheckSquare, Ellipsis, Lock, Plus, SearchX, ShieldCheck, SquareTerminal } from "lucide-react";
-import { Suspense, lazy, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
 import { NewGuestSheet } from "../components/guest/NewGuestSheet.tsx";
@@ -8,12 +8,13 @@ import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
 import { headerState, selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
 import { cx } from "../lib/cx.ts";
 import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
+import { keepGuestCounts, readGuestCounts } from "../lib/guest-counts.ts";
 import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
 import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../lib/guest-row.ts";
 import { DEFAULT_DIR, sortGuests, type GuestSort, type SortDir } from "../lib/guest-sort.ts";
 import { useLongPress } from "../lib/hooks.ts";
-import { currentHost, useHostId } from "../lib/host.ts";
+import { currentHost, getHostId, useHostId } from "../lib/host.ts";
 import { matchingAddress } from "../lib/quick-search.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
@@ -45,6 +46,7 @@ import { tagStyleQuery, useTagStyle, type TagStyle } from "../lib/tag-colors.ts"
 // Lazy-loaded once something is selected.
 const BulkActions = lazy(() => import("../components/guest/BulkActions.tsx"));
 const NONE: ReadonlySet<string> = new Set();
+const LIST_CARD = "rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t";
 
 type Filter = "all" | "running" | "stopped" | "qemu" | "lxc";
 type Sort = GuestSort;
@@ -288,6 +290,10 @@ export default function GuestList() {
     for (const g of all ?? []) for (const x of FILTERS) if (matches(g, x.value)) c[x.value]++;
     return c;
   }, [all]);
+  const [seenCounts] = useState(() => readGuestCounts(getHostId()));
+  useEffect(() => {
+    if (all) keepGuestCounts(getHostId(), counts);
+  }, [all, counts]);
 
   const found = useGuestFind(dq);
   const hostId = useHostId();
@@ -389,7 +395,10 @@ export default function GuestList() {
     <Page
       title="Guests"
       subtitle={
-        all ? (
+        !all && desk ? (
+          // The line the count will take: the title moves up when it appears.
+          <span aria-hidden>&nbsp;</span>
+        ) : all ? (
           <span className="num">
             {filtered ? `${shown.length} of ${all.length}` : `${all.length} guests`}
             {guests.isError && (
@@ -414,8 +423,9 @@ export default function GuestList() {
           </Button>
         ) : (
           <>
-            {hasSelectable && (
-              <IconButton label="Select guests" icon={<CheckSquare size={20} />} onClick={() => setSelecting(true)} />
+            {/* In place before the list is: it would push the search button aside. */}
+            {(!all || hasSelectable) && (
+              <IconButton label="Select guests" icon={<CheckSquare size={20} />} disabled={!all} onClick={() => setSelecting(true)} />
             )}
             <IconButton label="New guest" icon={<Plus size={22} />} onClick={() => setCreating(true)} />
           </>
@@ -458,6 +468,11 @@ export default function GuestList() {
             {FILTERS.map((x) => (
               <Chip key={x.value} selected={f === x.value} count={all ? counts[x.value] : undefined} onClick={() => setParam("f", x.value, "all")}>
                 {x.label}
+                {!all && (
+                  <span className="num invisible" aria-hidden>
+                    {seenCounts[x.value]}
+                  </span>
+                )}
               </Chip>
             ))}
             {tagOptions.length > 0 && <span className="h-5 w-px shrink-0 bg-line-strong" aria-hidden />}
@@ -479,7 +494,8 @@ export default function GuestList() {
         guests.isError ? (
           <ErrorState error={guests.error} onRetry={() => void guests.refetch()} retrying={guests.isFetching} />
         ) : (
-          <Card pad="none" className="mx-gutter mt-3">
+          // The same box as the list, with rows as high as a guest's.
+          <Card pad="none" className={cx(desk ? "mx-gutter mt-3" : LIST_CARD, "[&>*>*]:min-h-16")}>
             <SkeletonRows count={8} />
           </Card>
         )
@@ -517,7 +533,7 @@ export default function GuestList() {
           onSelectAll={onSelectAll}
         />
       ) : (
-        <Card pad="none" className="rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t">
+        <Card pad="none" className={LIST_CARD}>
           {shown.map((g) => (
             <GuestRow
               key={g.id}

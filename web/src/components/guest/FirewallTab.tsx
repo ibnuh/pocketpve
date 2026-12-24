@@ -29,7 +29,7 @@ import {
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
 import { guestApi, useGuestConfig, useGuestConfigNow } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName } from "../../lib/guests.ts";
-import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, KeyValue, Meta, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { After, Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, KeyValue, Meta, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
 import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
 import { FirewallLog } from "../firewall/FirewallLog.tsx";
 import { GuestSets } from "../firewall/GuestSets.tsx";
@@ -208,15 +208,17 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
             )}
           </Section>
 
-          {used.length > 0 && (
-            <Section title="Security groups">
-              <GroupList groups={used.map((name) => ({ name, comment: groupComments.get(name) }))} />
-            </Section>
-          )}
+          <After ready={!rules.isPending}>
+            {used.length > 0 && (
+              <Section title="Security groups">
+                <GroupList groups={used.map((name) => ({ name, comment: groupComments.get(name) }))} />
+              </Section>
+            )}
 
-          <ReadOnlyRulesNote>
-            Security groups, the firewall options and the node and datacenter firewall are changed in the Proxmox web interface.
-          </ReadOnlyRulesNote>
+            <ReadOnlyRulesNote>
+              Security groups, the firewall options and the node and datacenter firewall are changed in the Proxmox web interface.
+            </ReadOnlyRulesNote>
+          </After>
         </>
       )}
 

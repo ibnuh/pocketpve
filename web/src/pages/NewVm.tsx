@@ -157,19 +157,23 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
     setBios(p.bios);
   };
 
+  // Until the storages are here and one of them is picked.
+  const storageLoading = !storagesQ.data || (diskStores.length > 0 && !picked);
+
   const jumpSections: JumpSection[] = useMemo(
     () => [
       {
         id: "vm-identity",
         label: "Identity",
-        status: errors.vmid || errors.name ? (attempted || name || vmid.text ? "error" : "incomplete") : "ok",
+        // No mark for what is still being loaded: it would come and go, moving the strip.
+        status: (errors.vmid && !vmid.loading) || errors.name ? (attempted || name || vmid.text ? "error" : "incomplete") : "ok",
       },
       { id: "vm-system", label: "System", status: "ok" },
       { id: "vm-resources", label: "Resources", status: "ok" },
       {
         id: "vm-disk",
         label: "Disk",
-        status: errors.storage || errors.disk ? (attempted ? "error" : "incomplete") : "ok",
+        status: (errors.storage && !storageLoading) || errors.disk ? (attempted ? "error" : "incomplete") : "ok",
       },
       {
         id: "vm-network",
@@ -178,7 +182,7 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
       },
       { id: "vm-finish", label: "Finish", status: "ok" },
     ],
-    [errors.vmid, errors.name, errors.storage, errors.disk, errors.bridge, attempted, name, vmid.text],
+    [errors.vmid, errors.name, errors.storage, errors.disk, errors.bridge, attempted, name, vmid.text, vmid.loading, storageLoading],
   );
 
   const openReview = () => {
@@ -233,7 +237,7 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
           ]}
           hint={
             <>
-              {isoStores.length === 0 ? "No storage here holds ISO images. " : isos.length === 0 && storagesQ.data ? "No ISO image on this node yet. " : ""}
+              {!storagesQ.data ? "" : isoStores.length === 0 ? "No storage here holds ISO images. " : isos.length === 0 ? "No ISO image on this node yet. " : ""}
               <Link to="/storage/library/iso" className="tap-area font-medium text-accent">
                 ISO images
               </Link>

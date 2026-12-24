@@ -194,12 +194,17 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
   const hasCredErr = Boolean(errors.password || errors.confirm || errors.keys);
   const credTouched = Boolean(password || confirm || sshKeys);
 
+  // Loading covers the moment before a default is picked from what arrived.
+  const templatePending = templatesLoading || (templates.length > 0 && !templates.includes(ostemplate));
+  const storageLoading = !storagesQ.data || (diskStores.length > 0 && !picked);
+
   const jumpSections: JumpSection[] = useMemo(
     () => [
       {
         id: "ct-template",
         label: "Template",
-        status: errors.template ? (attempted ? "error" : "incomplete") : "ok",
+        // No mark for what is still being loaded: it would come and go, moving the strip.
+        status: errors.template && !templatePending ? (attempted ? "error" : "incomplete") : "ok",
       },
       {
         id: "ct-identity",
@@ -215,7 +220,7 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
       {
         id: "ct-disk",
         label: "Disk",
-        status: errors.storage || errors.disk ? (attempted ? "error" : "incomplete") : "ok",
+        status: (errors.storage && !storageLoading) || errors.disk ? (attempted ? "error" : "incomplete") : "ok",
       },
       {
         id: "ct-network",
@@ -224,7 +229,7 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
       },
       { id: "ct-finish", label: "Finish", status: "ok" },
     ],
-    [errors.template, errors.vmid, errors.hostname, errors.storage, errors.disk, hasCredErr, credTouched, hasNetErr, netTouched, attempted, hostname],
+    [errors.template, errors.vmid, errors.hostname, errors.storage, errors.disk, hasCredErr, credTouched, hasNetErr, netTouched, attempted, hostname, templatePending, storageLoading],
   );
 
   // Without the storages there is nothing to pick a disk or a template from.
@@ -249,8 +254,16 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
       <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} />
 
       <FormSection id="ct-template" title="Template">
-        {templatesLoading ? (
-          <Skeleton className="h-12 w-full" />
+        {templatePending ? (
+          // Label, field and hint as the picker has them. The invisible file name is of the
+          // usual length, so the hint wraps as the real one will.
+          <div role="status" aria-label="Loading">
+            <div className="mb-1.5 text-13 font-medium text-fg-2">Template</div>
+            <Skeleton className="h-12 w-full" />
+            <p className="invisible mt-1.5 text-13" aria-hidden>
+              <span className="font-mono [overflow-wrap:anywhere]">debian-12-standard_12.7-1_amd64.tar.zst</span> on local. <span className="font-medium">More templates</span>
+            </p>
+          </div>
         ) : templates.length === 0 ? (
           <EmptyState
             icon={<PackageOpen size={22} aria-hidden />}
