@@ -298,7 +298,9 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     const alertInfo = alertSummary(alerts, source.id);
     let resources: unknown;
     try {
-      resources = (await until(source.pve.request("GET", "cluster/resources", { timeoutMs, maxAgeMs: SHARED_MAX_AGE_MS }), signal)).data;
+      // A host remembered as down is asked itself: this is how it is seen to be back.
+      const how = down.get(source.id) ? { probe: true } : { maxAgeMs: SHARED_MAX_AGE_MS };
+      resources = (await until(source.pve.request("GET", "cluster/resources", { timeoutMs, ...how }), signal)).data;
     } catch (e) {
       const error = e instanceof Deadline ? "Proxmox did not answer in time" : (e as Error).message;
       return downEntry(source, error, alerts);

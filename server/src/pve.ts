@@ -7,11 +7,15 @@ import { pveTls } from "./tls.ts";
 export class PveError extends Error {
   status: number;
   errors?: Record<string, string>;
+  /** Set when Proxmox gave no answer: "unreachable" means nothing was sent to it,
+   *  "no-answer" that the request left and what became of it is unknown. */
+  code?: "unreachable" | "no-answer";
 
-  constructor(status: number, message: string, errors?: Record<string, string>) {
+  constructor(status: number, message: string, errors?: Record<string, string>, code?: PveError["code"]) {
     super(message);
     this.status = status;
     if (errors) this.errors = errors;
+    if (code) this.code = code;
   }
 }
 
@@ -34,12 +38,16 @@ export interface RequestOptions {
    * Every write to the host drops the cache.
    */
   maxAgeMs?: number;
+  /** GET only: asks the host even while it counts as down (what finds out that it is back). */
+  probe?: boolean;
 }
 
 export const GET_TIMEOUT_MS = 15_000;
 export const WRITE_TIMEOUT_MS = 60_000;
 /** A TCP + TLS connect that takes longer than this fails: a dead host answers 502 early. */
 export const CONNECT_TIMEOUT_MS = 5_000;
+/** After a failed connect, reads fail with the same error this long while one of them asks again. */
+export const DOWN_WINDOW_MS = 5_000;
 /** Shared reads per host: nothing older than SHARED_TTL_MS, at most SHARED_MAX entries. */
 export const SHARED_TTL_MS = 30_000;
 export const SHARED_MAX = 32;
@@ -77,7 +85,7 @@ export function withSharedReads(pve: Pve, options: { ttlMs?: number; maxEntries?
   if ((pve as Pve & { [SHARED]?: true })[SHARED]) return pve;
   const shared = createReadCache((path) => pve.request("GET", path), { ttlMs: SHARED_TTL_MS, maxEntries: SHARED_MAX, ...options });
   async function request(method: string, path: string, options: RequestOptions = {}): Promise<PveResult> {
-    if (method === "GET" && options.maxAgeMs !== undefined) {
+    if (method === "GET" && options.maxAgeMs !== undefined && !options.probe) {
       const read = shared.get(path, options.maxAgeMs);
       return options.timeoutMs === undefined ? read : within(read, options.timeoutMs);
     }
@@ -108,8 +116,8 @@ function within<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export function createPve(config: HostConfig): Pve {
-  const tls = pveTls(config, CONNECT_TIMEOUT_MS);
+export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEOUT_MS, now = Date.now } = {}): Pve {
+  const tls = pveTls(config, connectTimeoutMs);
   const authorization = `PVEAPIToken=${config.tokenId}=${config.tokenSecret}`;
   const base = `${config.pveUrl.origin}/api2/json/`;
 
@@ -117,11 +125,39 @@ export function createPve(config: HostConfig): Pve {
   const dispatcher = new Agent({
     connections: 4,
     pipelining: 1,
+    // pveproxy speaks HTTP/1.1 only. With HTTP/2 on offer, undici connects for one queued
+    // request at a time until it knows: six reads to a dead host took six connect timeouts.
+    allowH2: false,
     keepAliveTimeout: 4000, // pveproxy drops idle connections after 5 s
     connect: tls.undici,
   });
 
+  /** The last connect failed; cleared by any answer from the host. */
+  let down: { error: PveError; at: number } | null = null;
+  let probing = false;
+  /** Reads not yet on a connection: a failed connect is their answer too. */
+  const waiting = new Set<AbortController>();
+
+  async function probe(method: string, path: string, options: RequestOptions): Promise<PveResult> {
+    probing = true;
+    try {
+      return await send(method, path, options);
+    } finally {
+      probing = false;
+    }
+  }
+
   async function request(method: string, path: string, options: RequestOptions = {}): Promise<PveResult> {
+    if (method !== "GET" || options.probe || !down) return send(method, path, options);
+    if (!probing) {
+      // Old news: this read asks again itself, and the ones behind it wait for what it finds.
+      if (now() - down.at >= DOWN_WINDOW_MS) return probe(method, path, options);
+      void probe("GET", "version", {}).catch(() => {});
+    }
+    throw down.error;
+  }
+
+  async function send(method: string, path: string, options: RequestOptions): Promise<PveResult> {
     const isGet = method === "GET";
     const headers: Record<string, string> = { authorization, accept: "application/json" };
     if (options.form !== undefined) headers["content-type"] = "application/x-www-form-urlencoded";
@@ -129,23 +165,46 @@ export function createPve(config: HostConfig): Pve {
     let status: number;
     let statusText: string;
     let text: string;
+    let sent = false;
+    const cancel = new AbortController();
+    if (isGet && !options.probe) waiting.add(cancel);
     try {
       const res = await fetch(base + path, {
         method,
         headers,
         body: options.form,
-        dispatcher,
+        dispatcher: dispatcher.compose((dispatch) => (opts, handler) => {
+          // Called when the request is about to be written to a connection.
+          const start = handler.onRequestStart;
+          handler.onRequestStart = function (controller, context) {
+            sent = true;
+            waiting.delete(cancel);
+            start?.call(this, controller, context);
+          };
+          return dispatch(opts, handler);
+        }),
         redirect: "manual",
-        signal: AbortSignal.timeout(options.timeoutMs ?? (isGet ? GET_TIMEOUT_MS : WRITE_TIMEOUT_MS)),
+        signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(options.timeoutMs ?? (isGet ? GET_TIMEOUT_MS : WRITE_TIMEOUT_MS))]),
       });
+      down = null;
       status = res.status;
       statusText = res.statusText;
       text = await res.text();
     } catch (e) {
+      if (cancel.signal.aborted) throw cancel.signal.reason;
       const err = e as Error & { cause?: Error & { code?: string } };
-      if (err.name === "TimeoutError" || err.name === "AbortError") throw new PveError(504, "Proxmox did not answer in time");
+      const code = sent ? "no-answer" : "unreachable";
+      if (err.name === "TimeoutError" || err.name === "AbortError") throw new PveError(504, "Proxmox did not answer in time", undefined, code);
       const detail = err.cause?.code ?? err.cause?.message ?? err.message;
-      throw new PveError(502, `Proxmox is unreachable (${detail})`);
+      const error = new PveError(502, `Proxmox is unreachable (${detail})`, undefined, code);
+      if (!sent) {
+        down = { error, at: now() };
+        for (const read of waiting) read.abort(error);
+        waiting.clear();
+      }
+      throw error;
+    } finally {
+      waiting.delete(cancel);
     }
 
     let body: unknown;

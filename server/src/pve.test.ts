@@ -1,0 +1,143 @@
+import { createServer as createHttps } from "node:https";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPve, DOWN_WINDOW_MS, PveError, withSharedReads } from "./pve.ts";
+
+const CONNECT_MS = 1000;
+
+/** A Proxmox that is switched off (TCP accepts, TLS never answers), or on. */
+async function fakeHost(dir: string) {
+  const state = { on: false, status: 200, hang: false, connects: 0 };
+  const held = new Set<Socket>();
+  const https = createHttps({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, (_req, res) => {
+    if (state.hang) return;
+    res.statusCode = state.status;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ data: "ok" }));
+  });
+  await new Promise<void>((r) => https.listen(0, "127.0.0.1", r));
+  const front = createServer((socket) => {
+    state.connects++;
+    held.add(socket);
+    socket.on("error", () => {});
+    socket.on("close", () => held.delete(socket));
+    if (!state.on) return;
+    const up = connect((https.address() as AddressInfo).port, "127.0.0.1");
+    up.on("error", () => socket.destroy());
+    socket.pipe(up).pipe(socket);
+  });
+  await new Promise<void>((r) => front.listen(0, "127.0.0.1", r));
+  const config = {
+    id: "h", name: "h", pveUrl: new URL(`https://127.0.0.1:${(front.address() as AddressInfo).port}`),
+    tokenId: "a@pve!t", tokenSecret: "s", ca: null, fingerprint: null, insecure: true,
+    protectedVmids: [], sshTarget: null, sshPort: null, wol: null,
+  };
+  const close = () => {
+    for (const s of held) s.destroy();
+    front.close();
+    https.closeAllConnections();
+    https.close();
+  };
+  return { state, config, close };
+}
+
+const outcome = async (p: Promise<unknown>, since = Date.now()) => {
+  const result = await p.then(() => "ok", (e: PveError) => `${e.status} ${e.code ?? "answered"}`);
+  return { result, ms: Date.now() - since };
+};
+
+describe("a host that is switched off", () => {
+  let dir: string;
+  let host: Awaited<ReturnType<typeof fakeHost>>;
+  let clock = 0;
+  const client = () => createPve(host.config, { connectTimeoutMs: CONNECT_MS, now: () => clock });
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "pve-test-"));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
+    host = await fakeHost(dir);
+  });
+  afterAll(() => {
+    host.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("fails every read that waits with the first failed connect", async () => {
+    host.state.on = false;
+    const pve = client();
+    const since = Date.now();
+    const all = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => outcome(pve.request("GET", `r${i}`), since)));
+    expect(all.map((o) => o.result)).toEqual(Array(6).fill("502 unreachable"));
+    // One connect timeout for all of them, not one after another.
+    expect(Math.max(...all.map((o) => o.ms))).toBeLessThan(CONNECT_MS * 2);
+  });
+
+  it("then fails reads at once while one probe asks, but never writes or probes", async () => {
+    host.state.on = false;
+    const pve = client();
+    await outcome(pve.request("GET", "first"));
+    const before = host.state.connects;
+    for (let i = 0; i < 3; i++) {
+      const next = await outcome(pve.request("GET", `next${i}`));
+      expect(next.result).toBe("502 unreachable");
+      expect(next.ms).toBeLessThan(100);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    expect(host.state.connects - before).toBe(1);
+    expect((await outcome(pve.request("GET", "version", { probe: true }))).ms).toBeGreaterThan(CONNECT_MS / 2);
+    expect((await outcome(pve.request("POST", "write"))).ms).toBeGreaterThan(CONNECT_MS / 2);
+  });
+
+  it("is up again as soon as anything gets an answer, a refusal included", async () => {
+    host.state.on = false;
+    const pve = client();
+    await outcome(pve.request("GET", "first"));
+    host.state.on = true;
+    host.state.status = 403;
+    expect((await outcome(pve.request("GET", "version", { probe: true }))).result).toBe("403 answered");
+    expect((await outcome(pve.request("GET", "next"))).result).toBe("403 answered");
+    host.state.status = 200;
+  });
+
+  it("finds out by itself: an old failure lets the next read through", async () => {
+    host.state.on = false;
+    const pve = client();
+    await outcome(pve.request("GET", "first"));
+    host.state.on = true;
+    clock += DOWN_WINDOW_MS;
+    expect((await outcome(pve.request("GET", "next"))).result).toBe("ok");
+  });
+
+  it("does not remember a refusal as down", async () => {
+    host.state.on = true;
+    const pve = client();
+    for (const status of [401, 500, 596]) {
+      host.state.status = status;
+      expect((await outcome(pve.request("GET", `s${status}`))).result).toBe(`${status} answered`);
+    }
+    host.state.status = 200;
+    expect((await outcome(pve.request("GET", "fine"))).result).toBe("ok");
+  });
+
+  it("tells a request that left from one that never did", async () => {
+    host.state.on = true;
+    host.state.hang = true;
+    const pve = client();
+    expect((await outcome(pve.request("POST", "write", { timeoutMs: 500 }))).result).toBe("504 no-answer");
+    host.state.hang = false;
+    host.state.on = false;
+    expect((await outcome(client().request("POST", "write"))).result).toBe("502 unreachable");
+  });
+
+  it("asks the host for a probe even when the answer would be shared", async () => {
+    host.state.on = false;
+    const pve = withSharedReads(client());
+    await outcome(pve.request("GET", "cluster/resources", { maxAgeMs: 1000 }));
+    host.state.on = true;
+    expect((await outcome(pve.request("GET", "cluster/resources", { probe: true }))).result).toBe("ok");
+  });
+});
