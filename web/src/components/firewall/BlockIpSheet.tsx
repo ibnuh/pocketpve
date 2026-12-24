@@ -1,10 +1,13 @@
 /** "Block this IP" on one guest: a DROP rule at the top for the address, or an entry in
- *  the guest's `blocked` IP set (created with its DROP rule when missing). */
+ *  the guest's `blocked` IP set (created with its DROP rule when missing). Warns
+ *  when the block would not apply. */
 import { Ban } from "lucide-react";
 import { useState } from "react";
 import { BLOCK_SET, blockComment, blockMessage, blockTargetError } from "../../lib/firewall-edit.ts";
-import { blockIp } from "../../lib/firewall-queries.ts";
+import { blockIp, useClusterFirewallOptions, useFirewallOptions } from "../../lib/firewall-queries.ts";
 import type { BlockMethod } from "../../lib/firewall-queries.ts";
+import { blockWarnings, nicLabel } from "../../lib/firewall.ts";
+import { useGuestConfig } from "../../lib/guest-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.ts";
@@ -25,7 +28,6 @@ export function BlockIpSheet({
   target,
   ip,
   block,
-  firewallOn,
 }: {
   open: boolean;
   onClose: () => void;
@@ -33,8 +35,6 @@ export function BlockIpSheet({
   /** Prefilled address (from a log line); empty to type one. */
   ip?: string | undefined;
   block: string | undefined;
-  /** Whether the guest firewall is on (a block does nothing while it is off). */
-  firewallOn?: boolean | undefined;
 }) {
   const [value, setValue] = useState(ip ?? "");
   const [method, setMethod] = useState<BlockMethod>("rule");
@@ -45,6 +45,12 @@ export function BlockIpSheet({
     setTried(false);
     setBusy(false);
   });
+
+  const guestOptions = useFirewallOptions(target ? { kind: "guest", g: target.g } : undefined);
+  const clusterOptions = useClusterFirewallOptions();
+  const config = useGuestConfig(target?.g);
+  // Without a target the guest options hook answers with the datacenter's.
+  const warnings = target ? blockWarnings(guestOptions, clusterOptions, config) : undefined;
 
   const error = blockTargetError(value);
   const cidr = value.trim();
@@ -119,9 +125,22 @@ export function BlockIpSheet({
             )}
           </p>
         </div>
-        {firewallOn === false && (
+        {warnings?.guestOff && (
           <Notice tone="warn">This guest&apos;s firewall is off: the block is saved but takes effect only once the firewall is enabled.</Notice>
         )}
+        {warnings?.datacenterOff && (
+          <Notice tone="warn">
+            The datacenter firewall is off: the block is saved but takes effect only once it is switched on in the Proxmox web interface.
+          </Notice>
+        )}
+        {!!warnings?.unfiltered.length && (
+          <Notice tone="warn">
+            {warnings.unfiltered.map(nicLabel).join(", ")} {warnings.unfiltered.length === 1 ? "does" : "do"} not set{" "}
+            <span className="font-mono">firewall=1</span>: the block does not apply to traffic on{" "}
+            {warnings.unfiltered.length === 1 ? "this network device" : "these network devices"}.
+          </Notice>
+        )}
+        {!!warnings?.unread.length && <Notice tone="warn">Could not read {warnings.unread.join(", ")}: the block may have no effect.</Notice>}
       </div>
     </BottomSheet>
   );

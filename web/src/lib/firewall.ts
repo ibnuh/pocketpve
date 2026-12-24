@@ -189,6 +189,30 @@ export function nicsWithoutFirewall(config: Record<string, unknown> | undefined)
 /** "net0 (eth0)" for a container, "net0" for a VM. */
 export const nicLabel = (n: Pick<ParsedNet, "key" | "name">): string => (n.name ? `${n.key} (${n.name})` : n.key);
 
+/** One read a warning depends on: a TanStack query result fits. */
+interface Read<T> {
+  data: T | undefined;
+  isError: boolean;
+}
+
+/** What keeps a block on a guest from applying. A read still loading says nothing; one
+ *  that failed with nothing cached is named in `unread`, so silence never stands for it. */
+export function blockWarnings(
+  guest: Read<FirewallOptions>,
+  datacenter: Read<FirewallOptions>,
+  config: Read<Record<string, unknown>>,
+): { guestOff: boolean; datacenterOff: boolean; unfiltered: ParsedNet[]; unread: string[] } {
+  const failed = (r: Read<unknown>) => !r.data && r.isError;
+  return {
+    guestOff: !!guest.data && !firewallEnabled(guest.data),
+    datacenterOff: !!datacenter.data && !firewallEnabled(datacenter.data),
+    unfiltered: nicsWithoutFirewall(config.data),
+    unread: [failed(guest) && "the guest firewall", failed(datacenter) && "the datacenter firewall", failed(config) && "the network devices"].filter(
+      (x) => x !== false,
+    ),
+  };
+}
+
 /** Short count summary for a rule list header: "4 rules · 1 disabled". */
 export function rulesSummary(rules: readonly FirewallRule[]): string {
   const disabled = rules.filter((r) => !ruleEnabled(r)).length;

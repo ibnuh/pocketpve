@@ -70,7 +70,7 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 - A recovery code that cannot be saved as used is not accepted, so it never works twice.
 - Agent tokens limited to some guests do not reach the temporary copy a backup test makes.
 - "Block this IP" no longer counts a rule that is off, narrower or below an accepting one as
-  already blocking the address.
+  already blocking the address, and warns wherever the block would not apply.
 - Nobody can push the history out of the activity log with refused requests, or forge lines in
   the server log. Every action records the client address, a started backup test names the device,
   and push devices are logged.

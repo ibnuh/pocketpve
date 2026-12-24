@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   actionTone,
+  blockWarnings,
   firewallEnabled,
   firewallPolicy,
   formatAddress,
@@ -149,5 +150,35 @@ describe("rulesSummary", () => {
     expect(rulesSummary([])).toBe("0 rules");
     expect(rulesSummary([rule({ enable: 1 })])).toBe("1 rule");
     expect(rulesSummary([rule({ enable: 1 }), rule({ enable: 0 })])).toBe("2 rules · 1 disabled");
+  });
+});
+
+describe("blockWarnings", () => {
+  const read = <T>(data?: T, isError = false) => ({ data, isError });
+  const onOpts = read({ enable: 1 });
+  const filtered = read({ net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0,firewall=1" });
+  const none = { guestOff: false, datacenterOff: false, unfiltered: [], unread: [] };
+
+  it("says nothing when the block applies", () => {
+    expect(blockWarnings(onOpts, onOpts, filtered)).toEqual(none);
+  });
+  it("names a guest or datacenter firewall that is off", () => {
+    expect(blockWarnings(read({}), onOpts, filtered)).toEqual({ ...none, guestOff: true });
+    expect(blockWarnings(onOpts, read({ enable: 0 }), filtered)).toEqual({ ...none, datacenterOff: true });
+  });
+  it("lists the network devices that are not filtered", () => {
+    const config = read({ net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0,firewall=1", net1: "virtio=BC:24:11:00:00:02,bridge=vmbr1" });
+    expect(blockWarnings(onOpts, onOpts, config).unfiltered.map((n) => n.key)).toEqual(["net1"]);
+  });
+  it("says nothing about a read that is still loading", () => {
+    expect(blockWarnings(read(), read(), read())).toEqual(none);
+  });
+  it("names what could not be read", () => {
+    const failed = read(undefined, true);
+    expect(blockWarnings(failed, failed, failed).unread).toEqual(["the guest firewall", "the datacenter firewall", "the network devices"]);
+    expect(blockWarnings(onOpts, failed, filtered)).toEqual({ ...none, unread: ["the datacenter firewall"] });
+  });
+  it("goes by the cached answer when a later read fails", () => {
+    expect(blockWarnings(read({ enable: 0 }, true), onOpts, filtered)).toEqual({ ...none, guestOff: true });
   });
 });

@@ -294,7 +294,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
         block={block}
       />
 
-      <BlockIpSheet open={!!blockIp} onClose={() => setBlockIp(undefined)} target={target} ip={blockIp?.ip} block={block} firewallOn={on} />
+      <BlockIpSheet open={!!blockIp} onClose={() => setBlockIp(undefined)} target={target} ip={blockIp?.ip} block={block} />
 
       <ConfirmSheet
         open={!!deleting}
