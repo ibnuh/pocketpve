@@ -27,7 +27,7 @@ import {
   useSecurityGroups,
 } from "../../lib/firewall-queries.ts";
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
-import { guestApi, useGuestConfig } from "../../lib/guest-queries.ts";
+import { guestApi, useGuestConfig, useGuestConfigNow } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName } from "../../lib/guests.ts";
 import { Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, KeyValue, Meta, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
 import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
@@ -51,6 +51,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
   const cluster = useClusterFirewallOptions();
   const groups = useSecurityGroups();
   const config = useGuestConfig(gref);
+  const configNow = useGuestConfigNow(gref);
   const [view, setView] = useUrlParam<View>("fw", "rules", VIEWS);
   const [confirm, setConfirm] = useState<"enable" | "disable" | undefined>();
   const [picked, setPicked] = useState<number | undefined>();
@@ -80,7 +81,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
   const clusterOn = cluster.data ? firewallEnabled(cluster.data) : undefined;
   const policyIn = firewallPolicy(options.data, "in");
   const policyOut = firewallPolicy(options.data, "out");
-  const nics = nicsWithoutFirewall(config.data);
+  const nics = nicsWithoutFirewall(configNow.data);
   const nicKeys = config.data
     ? Object.keys(config.data)
         .filter((k) => /^net\d+$/.test(k))

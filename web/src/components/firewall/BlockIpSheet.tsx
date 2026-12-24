@@ -7,7 +7,7 @@ import { BLOCK_SET, blockComment, blockMessage, blockTargetError } from "../../l
 import { blockIp, useClusterFirewallOptions, useFirewallOptions } from "../../lib/firewall-queries.ts";
 import type { BlockMethod } from "../../lib/firewall-queries.ts";
 import { blockWarnings, nicLabel } from "../../lib/firewall.ts";
-import { useGuestConfig } from "../../lib/guest-queries.ts";
+import { useGuestConfigNow } from "../../lib/guest-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.ts";
@@ -48,7 +48,7 @@ export function BlockIpSheet({
 
   const guestOptions = useFirewallOptions(target ? { kind: "guest", g: target.g } : undefined);
   const clusterOptions = useClusterFirewallOptions();
-  const config = useGuestConfig(target?.g);
+  const config = useGuestConfigNow(target?.g);
   // Without a target the guest options hook answers with the datacenter's.
   const warnings = target ? blockWarnings(guestOptions, clusterOptions, config) : undefined;
 
@@ -125,6 +125,7 @@ export function BlockIpSheet({
             )}
           </p>
         </div>
+        {warnings?.checking && <p className="text-13 text-fg-3">Checking whether the block will apply…</p>}
         {warnings?.guestOff && (
           <Notice tone="warn">This guest&apos;s firewall is off: the block is saved but takes effect only once the firewall is enabled.</Notice>
         )}

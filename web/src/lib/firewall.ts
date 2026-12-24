@@ -192,17 +192,20 @@ export const nicLabel = (n: Pick<ParsedNet, "key" | "name">): string => (n.name 
 /** One read a warning depends on: a TanStack query result fits. */
 interface Read<T> {
   data: T | undefined;
-  isError: boolean;
+  /** When it last failed, 0 if never. `isError` will not do: asking again clears it
+   *  while there is no data. */
+  errorUpdatedAt: number;
 }
 
-/** What keeps a block on a guest from applying. A read still loading says nothing; one
- *  that failed with nothing cached is named in `unread`, so silence never stands for it. */
+/** What keeps a block on a guest from applying. A read with nothing cached is named in
+ *  `unread` once it has failed and sets `checking` until then, so silence never stands
+ *  for either. */
 export function blockWarnings(
   guest: Read<FirewallOptions>,
   datacenter: Read<FirewallOptions>,
   config: Read<Record<string, unknown>>,
-): { guestOff: boolean; datacenterOff: boolean; unfiltered: ParsedNet[]; unread: string[] } {
-  const failed = (r: Read<unknown>) => !r.data && r.isError;
+): { guestOff: boolean; datacenterOff: boolean; unfiltered: ParsedNet[]; unread: string[]; checking: boolean } {
+  const failed = (r: Read<unknown>) => !r.data && r.errorUpdatedAt > 0;
   return {
     guestOff: !!guest.data && !firewallEnabled(guest.data),
     datacenterOff: !!datacenter.data && !firewallEnabled(datacenter.data),
@@ -210,6 +213,7 @@ export function blockWarnings(
     unread: [failed(guest) && "the guest firewall", failed(datacenter) && "the datacenter firewall", failed(config) && "the network devices"].filter(
       (x) => x !== false,
     ),
+    checking: [guest, datacenter, config].some((r) => !r.data && !failed(r)),
   };
 }
 

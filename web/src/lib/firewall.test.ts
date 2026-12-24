@@ -154,10 +154,10 @@ describe("rulesSummary", () => {
 });
 
 describe("blockWarnings", () => {
-  const read = <T>(data?: T, isError = false) => ({ data, isError });
+  const read = <T>(data?: T, errorUpdatedAt = 0) => ({ data, errorUpdatedAt });
   const onOpts = read({ enable: 1 });
   const filtered = read({ net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0,firewall=1" });
-  const none = { guestOff: false, datacenterOff: false, unfiltered: [], unread: [] };
+  const none = { guestOff: false, datacenterOff: false, unfiltered: [], unread: [], checking: false };
 
   it("says nothing when the block applies", () => {
     expect(blockWarnings(onOpts, onOpts, filtered)).toEqual(none);
@@ -170,15 +170,24 @@ describe("blockWarnings", () => {
     const config = read({ net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0,firewall=1", net1: "virtio=BC:24:11:00:00:02,bridge=vmbr1" });
     expect(blockWarnings(onOpts, onOpts, config).unfiltered.map((n) => n.key)).toEqual(["net1"]);
   });
-  it("says nothing about a read that is still loading", () => {
-    expect(blockWarnings(read(), read(), read())).toEqual(none);
+  it("is still checking while a read is loading", () => {
+    expect(blockWarnings(read(), read(), read())).toEqual({ ...none, checking: true });
+    expect(blockWarnings(onOpts, onOpts, read())).toEqual({ ...none, checking: true });
   });
   it("names what could not be read", () => {
-    const failed = read(undefined, true);
-    expect(blockWarnings(failed, failed, failed).unread).toEqual(["the guest firewall", "the datacenter firewall", "the network devices"]);
+    const failed = read(undefined, 1);
+    expect(blockWarnings(failed, failed, failed)).toEqual({
+      ...none,
+      unread: ["the guest firewall", "the datacenter firewall", "the network devices"],
+    });
     expect(blockWarnings(onOpts, failed, filtered)).toEqual({ ...none, unread: ["the datacenter firewall"] });
   });
+  it("keeps naming a failed read while it is tried again", () => {
+    // What TanStack Query reports then: pending, no error, but the time of the last one.
+    const retrying = { data: undefined, errorUpdatedAt: 1, isError: false, status: "pending" };
+    expect(blockWarnings(onOpts, onOpts, retrying)).toEqual({ ...none, unread: ["the network devices"] });
+  });
   it("goes by the cached answer when a later read fails", () => {
-    expect(blockWarnings(read({ enable: 0 }, true), onOpts, filtered)).toEqual({ ...none, guestOff: true });
+    expect(blockWarnings(read({ enable: 0 }, 1), onOpts, filtered)).toEqual({ ...none, guestOff: true });
   });
 });
