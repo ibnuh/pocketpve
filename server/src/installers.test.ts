@@ -215,6 +215,13 @@ describe("pve-install.sh", () => {
     }
   });
 
+  it("says that an upgrade keeps the token when another kind was asked for", () => {
+    const note = (mode: string) => bash("pve-install.sh", `parse_args ${mode}; kept_token_note`).err;
+    expect(note("--strict")).toContain("run pve-setup.sh --strict");
+    expect(note("--root")).toContain("--root changes nothing here");
+    expect(note("--yes")).toBe("");
+  });
+
   it("takes --adopt only with --ctid", () => {
     expect(bash("pve-install.sh", "parse_args --adopt").err).toContain("--adopt needs --ctid");
     expect(bash("pve-install.sh", "parse_args --adopt --ctid 105").code).toBe(0);

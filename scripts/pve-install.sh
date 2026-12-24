@@ -795,6 +795,17 @@ create_token() {
   ok "Token $TOKEN_ID"
 }
 
+# An upgrade does not touch the token: say so when an option asked for another one.
+kept_token_note() {
+  case "$TOKEN_MODE" in
+    strict)
+      warn "an upgrade keeps the API token's rights, so --strict changes nothing here. To narrow
+      them, run pve-setup.sh --strict on this host (it changes the PocketPVE role, for every
+      install that uses it). A root@pam token stays as it is: replace it with a new one." ;;
+    root) warn "an upgrade keeps the API token, so --root changes nothing here." ;;
+  esac
+}
+
 # --- install inside the container -----------------------------------------------------
 
 run_install() {
@@ -1077,6 +1088,7 @@ main() {
   if [ "$UPGRADE" -eq 1 ]; then
     claim_install
     step "Upgrading PocketPVE in CT $CTID"
+    kept_token_note
     # A --pve-url given on the command line is checked now; otherwise the address comes
     # from the install's .env below, and the bridge default only if --ssh needs one.
     [ "$PVE_URL_GIVEN" -eq 0 ] || resolve_pve_url
