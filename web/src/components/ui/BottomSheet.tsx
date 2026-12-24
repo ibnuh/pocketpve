@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "../../lib/cx.ts";
 import { useDesk } from "../../lib/media.ts";
-import { IconButton } from "./Button.tsx";
+import { joinSheets } from "../../lib/sheets.ts";
+import { Button, IconButton } from "./Button.tsx";
 
 let openSheets = 0;
 /** Scroll lock, and the app behind the sheets (portalled to <body>) taken out of reach:
@@ -36,6 +37,11 @@ const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 const EXIT_MS = 180;
 
+/** A field whose content would be lost with the sheet: not a search, not a "type the name". */
+const draftField = (t: EventTarget | null) =>
+  (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) && !t.matches('[type="search"],[role="combobox"],[data-no-draft]') ? t : undefined;
+const fieldValue = (f: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) => (f.type === "checkbox" ? String((f as HTMLInputElement).checked) : f.value);
+
 export type BottomSheetDesktopMode = "dialog" | "drawer";
 
 export interface BottomSheetProps {
@@ -44,7 +50,8 @@ export interface BottomSheetProps {
   title?: ReactNode;
   /** Line under the title (e.g. "CT 104 · running"). */
   subtitle?: ReactNode;
-  /** Sticky area under the scrollable body for the main buttons. */
+  /** Sticky area under the scrollable body for the main buttons. A sheet with a footer asks
+   *  before the scrim, a drag, Escape or Back discard what was typed in it. */
   footer?: ReactNode;
   /** Prevent dismissal by scrim, Escape or drag (while a request is in flight). */
   locked?: boolean;
@@ -89,7 +96,7 @@ function useVisibleArea(active: boolean): { top: number; height: number } | unde
 }
 
 /** Modal sheet anchored to the bottom (centred column on wide screens, a centred dialog on desktop).
- *  Drag the header down to dismiss; Escape and scrim tap close it; focus is trapped inside
+ *  Drag the header down to dismiss; Escape, Back and scrim tap close it; focus is trapped inside
  *  and restored to the opener; the page behind does not scroll. */
 export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pad = "gutter", desktopMode = "dialog", children }: BottomSheetProps) {
   const [mounted, setMounted] = useState(open);
@@ -102,6 +109,11 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
   onCloseRef.current = onClose;
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
+  const footerRef = useRef(!!footer);
+  footerRef.current = !!footer;
+  const [asking, setAsking] = useState(false);
+  const dirty = useRef<() => boolean>(() => false);
+  const keepEditing = useRef<HTMLDivElement>(null);
   const visible = useVisibleArea(mounted);
   const desk = useDesk();
 
@@ -121,9 +133,53 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
     return () => clearTimeout(id);
   }, [open, mounted]);
 
+  /** A dismissal that was not asked for by name. False when the sheet stays. */
   const requestClose = useCallback(() => {
-    if (!lockedRef.current) onCloseRef.current();
+    if (lockedRef.current) return false;
+    if (footerRef.current && dirty.current()) {
+      setAsking(true);
+      return false;
+    }
+    onCloseRef.current();
+    return true;
   }, []);
+
+  useEffect(() => (open ? joinSheets({ close: requestClose }) : undefined), [open, requestClose]);
+
+  // What was typed or picked. Before the focus effect below, to see the first value.
+  useEffect(() => {
+    const el = panel.current;
+    if (!open || !mounted || !el) return;
+    setAsking(false);
+    const first = new Map<Element, string>();
+    const changed = new Set<Element>();
+    const onFocus = (e: Event) => {
+      const f = draftField(e.target);
+      if (f && !first.has(f)) first.set(f, fieldValue(f));
+    };
+    const onEdit = (e: Event) => {
+      const f = draftField(e.target);
+      if (!f) return;
+      if (f.type !== "radio" && first.get(f) === fieldValue(f)) changed.delete(f);
+      else changed.add(f);
+      // Only typing on: "change" also fires as the focus leaves for the question itself.
+      if (e.type === "input") setAsking(false);
+    };
+    el.addEventListener("focusin", onFocus);
+    el.addEventListener("input", onEdit);
+    el.addEventListener("change", onEdit);
+    dirty.current = () => [...changed].some((f) => f.isConnected);
+    return () => {
+      el.removeEventListener("focusin", onFocus);
+      el.removeEventListener("input", onEdit);
+      el.removeEventListener("change", onEdit);
+      dirty.current = () => false;
+    };
+  }, [open, mounted]);
+
+  useEffect(() => {
+    if (asking) keepEditing.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [asking]);
 
   // Scroll lock, focus trap, Escape, focus restore.
   useEffect(() => {
@@ -144,6 +200,8 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
       if (e.key === "Escape") {
         if (e.target instanceof HTMLElement && e.target.dataset.keepsEscape) return;
         e.stopPropagation();
+        // Also keeps CloseWatcher from closing a second time.
+        e.preventDefault();
         requestClose();
         return;
       }
@@ -204,8 +262,7 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
     if (!d) return;
     drag.current = undefined;
     const velocity = d.dy / Math.max(1, performance.now() - d.t);
-    if (d.dy > 110 || (d.dy > 30 && velocity > 0.6)) requestClose();
-    else setDragY(0);
+    if (!((d.dy > 110 || (d.dy > 30 && velocity > 0.6)) && requestClose())) setDragY(0);
   };
 
   const isDrawer = desk && desktopMode === "drawer";
@@ -275,13 +332,34 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
               )}
               {subtitle && <div className="mt-0.5 truncate text-13 text-fg-2">{subtitle}</div>}
             </div>
-            <IconButton label="Close" icon={<X size={20} />} onClick={requestClose} disabled={locked} />
+            <IconButton label="Close" icon={<X size={20} />} onClick={onClose} disabled={locked} />
           </div>
         </div>
         <div className={cx("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2", pad === "gutter" && "px-gutter pt-1")}>
           <PaddedSheet.Provider value={pad === "gutter"}>{children}</PaddedSheet.Provider>
         </div>
-        {footer && <div className="shrink-0 border-t border-line px-gutter pt-3">{footer}</div>}
+        {footer && !asking && <div className="shrink-0 border-t border-line px-gutter pt-3">{footer}</div>}
+        {footer && asking && (
+          <div ref={keepEditing} className="shrink-0 border-t border-line px-gutter pt-3">
+            <p role="alert" className="mb-2 text-15 font-semibold">
+              Discard changes?
+            </p>
+            <div className="flex gap-3">
+              <Button
+                full
+                onClick={() => {
+                  setAsking(false);
+                  panel.current?.focus({ preventScroll: true });
+                }}
+              >
+                Keep editing
+              </Button>
+              <Button variant="danger" full onClick={onClose}>
+                Discard
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="h-[max(var(--sab),12px)] shrink-0 wide:h-3" />
       </div>
     </div>,

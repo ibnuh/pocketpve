@@ -126,6 +126,7 @@ export function ConfirmSheet({
             value={typed}
             onChange={setTyped}
             autoCapitalize="off"
+            data-no-draft
             autoCorrect="off"
             autoComplete="off"
             spellCheck={false}

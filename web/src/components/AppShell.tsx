@@ -1,10 +1,11 @@
-import { Fragment, Suspense, lazy, useEffect, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useState } from "react";
 import type { ComponentType } from "react";
-import { Outlet, ScrollRestoration, useLocation, useNavigation } from "react-router";
+import { Outlet, ScrollRestoration, useBlocker, useLocation, useNavigation } from "react-router";
 import { cx } from "../lib/cx.ts";
 import { useHostId } from "../lib/host.ts";
 import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
+import { closeTopSheet, sheetOpen } from "../lib/sheets.ts";
 import { useDesk } from "../lib/media.ts";
 import { keepHostsWarm } from "../lib/warm-host.ts";
 import {
@@ -54,6 +55,17 @@ function NavProgress() {
 }
 
 /** The app lock's idle and background watch, while the app is unlocked. */
+/** Back with a sheet open closes the sheet. Links and buttons inside it still navigate. */
+function SheetBack() {
+  const blocker = useBlocker(useCallback(({ historyAction }: { historyAction: string }) => historyAction === "POP" && sheetOpen(), []));
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    closeTopSheet();
+    blocker.reset();
+  }, [blocker]);
+  return null;
+}
+
 function AppLockWatcher({ minutes }: { minutes: number | null }) {
   useAppLockWatcher(minutes);
   // With the lock on, have the lock screen ready (also offline) before it is needed.
@@ -203,6 +215,7 @@ export function AppShell() {
   return (
     <>
       <NavProgress />
+      <SheetBack />
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
       {DemoStrip && !fullscreen && (

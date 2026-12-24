@@ -259,6 +259,85 @@ await step("e2 a stepper value can be typed, in the unit shown", async () => {
   await dialog().waitFor({ state: "detached", timeout: 10_000 });
 });
 
+// Back and the scrim with sheets open, with CloseWatcher and without it (Safari).
+for (const watcher of [true, false]) {
+  await step(`e3 Back closes the sheet and typing is kept (${watcher ? "with" : "without"} CloseWatcher)`, async () => {
+    const p = await context.newPage();
+    p.on("pageerror", (e) => errors.push(e.message));
+    await p.addInitScript((keep) => {
+      if (!keep) return void delete window.CloseWatcher;
+      const Real = window.CloseWatcher;
+      window.CloseWatcher = class extends Real {
+        constructor() {
+          super();
+          window.__watcher = this;
+        }
+      };
+    }, watcher);
+    const sheet = p.getByRole("dialog").last(); // a menu that is sliding out is still there
+    const gone = () => p.waitForFunction(() => !document.querySelector('[role="dialog"]'), null, { timeout: 5000 });
+    const hashIs = async (want) => {
+      await p.waitForTimeout(250);
+      const got = new URL(p.url()).hash;
+      if (got !== want) throw new Error(`at ${got}, wanted ${want}`);
+    };
+    // What Android's Back does: CloseWatcher takes it where there is one, else history does.
+    const back = () => (watcher ? p.evaluate(() => window.__watcher.requestClose()) : p.goBack());
+    const scrim = () => p.touchscreen.tap(200, 40);
+    await p.goto(BASE);
+    await p.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guests" }).tap();
+    await p.getByRole("link", { name: /jellyfin/ }).first().tap();
+    const guest = "#/guests/lxc/112";
+    const reboot = p.getByRole("group", { name: "Power" }).getByRole("button", { name: /^Reboot/ });
+    await reboot.tap();
+    await sheet.waitFor();
+    await back();
+    await gone();
+    await hashIs(guest);
+    // The browser's own Back button, in any browser.
+    await reboot.tap();
+    await sheet.waitFor();
+    await p.goBack();
+    await gone();
+    await hashIs(guest);
+    // A menu, then its confirmation: Back closes the confirmation, nothing else.
+    await p.getByRole("button", { name: "Power actions" }).tap();
+    await sheet.getByRole("button", { name: /^Reboot/ }).tap();
+    await sheet.getByRole("button", { name: "Reboot CT 112" }).waitFor();
+    await back();
+    await gone();
+    await hashIs(guest);
+    // Typed text survives the scrim and Back.
+    await p.getByRole("button", { name: "Add", exact: true }).tap();
+    const note = sheet.locator("textarea");
+    await note.fill("typed on the phone");
+    await p.waitForTimeout(300); // the sheet has stopped sliding in
+    await scrim();
+    await sheet.getByText("Discard changes?").waitFor({ timeout: 3000 });
+    await back();
+    await p.goBack();
+    await hashIs(guest);
+    await sheet.getByRole("button", { name: "Keep editing" }).tap();
+    if ((await note.inputValue()) !== "typed on the phone") throw new Error("the note was lost");
+    await note.fill(""); // back to what it was: nothing to ask about
+    await back();
+    await gone();
+    await p.getByRole("button", { name: "Add", exact: true }).tap();
+    await note.fill("again");
+    await back();
+    await sheet.getByRole("button", { name: "Discard" }).tap();
+    await gone();
+    // With no sheet, history is as before.
+    await p.goBack();
+    await hashIs("#/guests");
+    await p.goForward();
+    await hashIs(guest);
+    await p.goBack();
+    await hashIs("#/guests");
+    await p.close();
+  });
+}
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();
