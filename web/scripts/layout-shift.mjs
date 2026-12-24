@@ -43,7 +43,7 @@ const tab = (label) => (page) => page.getByRole("tab", { name: label }).first().
 
 const SCENARIOS = [
   load("/", "all"),
-  ...["/guests", "/storage", "/storage/local", "/storage/local-lvm", "/storage/backup-nas", "/storage/library/iso", "/storage/library/templates", "/backups", "/tasks", "/alerts", "/activity", "/approvals", "/settings", "/guests/new/ct", "/guests/new/vm"].map((p) => load(p)),
+  ...["/guests", "/storage", "/storage/local", "/storage/local-lvm", "/storage/backup-nas", "/storage/library/iso", "/storage/library/templates", "/backups", "/tasks", "/alerts", "/activity", "/approvals", "/settings", "/settings?section=notifications", "/settings?section=security", "/settings?section=connection", "/guests/new/ct", "/guests/new/vm"].map((p) => load(p)),
   ...["qemu/100", "lxc/112"].flatMap((g) => GUEST_TABS.map((t) => load(`/guests/${g}?tab=${t}`))),
   ...NODE_TABS.map((t) => load(`/node?tab=${t}`)),
   ...["/guests", "/storage/ceph-vm", "/node?tab=overview", "/node?tab=cluster"].map((p) => load(p, "lab")),
@@ -52,6 +52,7 @@ const SCENARIOS = [
   ...["Metrics", "Config", "Firewall", "Snapshots", "Backups", "Tasks"].map((l) => tap(`lxc/112 > ${l}`, "/guests/lxc/112", tab(l))),
   ...["Metrics", "Services", "Disks", "Network", "Firewall", "Updates", "Logs"].map((l) => tap(`node > ${l}`, "/node", tab(l))),
   tap("lab node > Cluster", "/node", tab("Cluster"), "lab"),
+  ...["Notifications", "Security", "Connection"].map((l) => tap(`/settings > ${l}`, "/settings", tab(l))),
 ].filter((s) => s.name.includes(ONLY));
 
 const VIEWS = {
