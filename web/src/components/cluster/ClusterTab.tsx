@@ -16,7 +16,8 @@ import { formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from
 import { GUEST_KIND } from "../../lib/guests.ts";
 import { useClusterStatus } from "../../lib/node-queries.ts";
 import { useGuests } from "../../lib/queries.ts";
-import { Card, Gap, KeyValue, ListRow, Meter, MeterRow, Section, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { After, Card, Gap, KeyValue, ListRow, Meter, MeterRow, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { useSettled } from "../node/layout-memory.ts";
 
 /** HA and Ceph are changed in the PVE web UI on purpose: fencing and rebalancing surprises
  *  are not something to trigger from a phone. */
@@ -39,13 +40,21 @@ export function ClusterCard() {
   const local = useLocalNode();
   const items = status.data ?? [];
   const cluster = items.find((x) => x.type === "cluster");
-  const members = items.filter((x) => x.type === "node");
+  // Until cluster/status answers, the rows come from the resources poll, which has all but the
+  // address: the list is as long as it will be.
+  const loading = !status.data && !status.isError;
+  const members = loading
+    ? nodes.map((n) => ({ id: `node/${n.node}`, name: n.node, ip: undefined, online: n.status === "online" }))
+    : items.filter((x) => x.type === "node").sort((a, b) => String(a.name).localeCompare(String(b.name)));
   if (members.length < 2 && nodes.length < 2) return null;
   const online = members.filter((n) => n.online).length;
   const uptime = new Map(nodes.map((n) => [n.node, n]));
   return (
     <Section title="Cluster">
       <Card pad="none">
+        {loading ? (
+          <SkeletonKeyValue count={4} />
+        ) : (
         <KeyValue
           items={[
             { label: "Name", value: cluster?.name, mono: true },
@@ -64,6 +73,7 @@ export function ClusterCard() {
             cluster?.version !== undefined && { label: "Config version", value: String(cluster.version) },
           ]}
         />
+        )}
       </Card>
       <Card pad="none" className="mt-3">
         {members.map((n) => {
@@ -78,8 +88,10 @@ export function ClusterCard() {
                 <span className="font-mono">{n.name}</span>
               }
               subtitle={
-                <span className="num">
-                  <span className="font-mono">{n.ip}</span>
+                // A new element once the address is in, so that what stood after it does not count as
+                // moved. The dots keep the line its height until then.
+                <span key={loading ? "loading" : "ready"} className="num">
+                  <span className="font-mono">{n.ip ?? (loading ? "…" : null)}</span>
                   {n.online && r?.uptime ? <><Gap />up {formatUptime(r.uptime, true)}</> : n.online ? null : <><Gap />offline</>}
                   {n.name === local && <><Gap />this node</>}
                 </span>
@@ -104,16 +116,23 @@ function ruleLine(r: HaRule): string {
   return r.resources.join(", ");
 }
 
-export function HaCard() {
+/** The HA answers. The card is drawn once all of them are in (or after a while without the
+ *  slowest): one by one they would push each other down. */
+function useHa() {
   const cluster = useIsCluster();
   const status = useHaStatus(cluster);
   const resources = useHaResources(cluster);
   const rules = useHaRules(cluster);
+  const settled = useSettled(!cluster || !(status.isPending || resources.isPending || rules.isLoading), 2000);
+  return { cluster, status, resources, rules, settled };
+}
+
+export function HaCard({ ha: { cluster, status, resources, rules, settled } }: { ha: ReturnType<typeof useHa> }) {
   const guests = useGuests().data;
   if (!cluster) return null;
   const s = status.data;
   const res = resources.data ?? [];
-  if (!s && !resources.data) {
+  if (!settled || (!s && !resources.data)) {
     if (status.isError && resources.isError) return null;
     return (
       <Section title="High availability">
@@ -327,11 +346,14 @@ export function CephCard() {
 
 /** The Node page's Cluster tab: membership, HA and Ceph. */
 export function ClusterTab() {
+  const ha = useHa();
   return (
     <>
       <ClusterCard />
-      <HaCard />
-      <CephCard />
+      <HaCard ha={ha} />
+      <After ready={ha.settled}>
+        <CephCard />
+      </After>
     </>
   );
 }
