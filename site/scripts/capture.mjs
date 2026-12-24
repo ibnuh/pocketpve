@@ -5,11 +5,13 @@
 //
 // Options: --base=http://localhost:5173   --only=<substring of a scene name>
 //          --raw=shots/site-raw           (PNG masters, 390x844 @3x; gitignored)
+//          --jobs=6                       (scenes captured at the same time)
 //          --skip-extras                  (do not regenerate the OG image and favicons)
 //          --force                        (encode into site/assets even when the run had problems)
 //
 // Output: site/assets/screens/<scene>-<dark|light>.webp (780x1688) and <scene>-dark.jpg
-//         (fallback for browsers without WebP), site/assets/og.png, favicons.
+//         (fallback for browsers without WebP), <scene>-small-<theme>.webp (390x844, for
+//         standard-density displays) for the scenes the home page shows, site/assets/og.png, favicons.
 //
 // SAFETY
 //   * Every request to /api/** is answered here from site/scripts/demo-fixtures.mjs.
@@ -36,6 +38,7 @@ const RAW = resolve(arg("raw", join(SITE, "..", "shots", "site-raw")));
 const OUT = join(SITE, "assets", "screens");
 const OUT_W = 780;
 const OUT_H = 1688;
+const HOME_PAGE = readFileSync(join(SITE, "index.html"), "utf8");
 mkdirSync(RAW, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 
@@ -63,6 +66,10 @@ function mock(method, path, q, state, host = "home") {
   if (path === "forecast/storage") return ok(host === "home" ? fx.forecast() : { storages: [] });
   if (path === "security") return ok(fx.security());
   if (path === "activity") return ok(fx.activity());
+  if (path === "approvals") return ok({ approvals: [], pending: 0 });
+  if (path === "agents")
+    return ok({ tokens: [], hosts: fx.me.hosts?.map(({ id, name }) => ({ id, name })) ?? [], scopes: ["read", "operate", "admin"], approvalKeys: [], defaults: { approval: {}, ratePerMin: 60, approvalTimeoutMin: 15 }, pending: 0 });
+  if (path === "backup-tests") return ok({ available: true, reason: null, active: null, leftovers: [], results: [], last: null });
   if (/^hosts\/[^/]+\/status$/.test(path)) return ok({ online: !path.includes("/lab/") });
   if (!path.startsWith("pve/")) return undefined;
   const p = decodeURIComponent(path.slice(4));
@@ -89,6 +96,7 @@ function mock(method, path, q, state, host = "home") {
   if (p === "cluster/firewall/macros") return ok(fx.firewallMacros);
   if (p === "cluster/firewall/options") return ok({ enable: 1, policy_in: "DROP", policy_out: "ACCEPT", digest: "0123456789abcdef0123456789abcdef01234567" });
   if (p === "cluster/firewall/groups") return ok([]);
+  if (p === "cluster/options") return ok({ keyboard: "en-us" });
   if (p === "cluster/nextid") return ok(130);
   if (p === "version") return ok({ version: "9.2.3", release: "9.2", repoid: "0a1b2c3d4e5f6071" });
   if (p === "cluster/resources") return ok(fx.resources());
@@ -97,6 +105,10 @@ function mock(method, path, q, state, host = "home") {
   if (p === "nodes") return ok([fx.nodeResource]);
   if (p === "cluster/backup") return ok(fx.backupJobs);
   if (p === "cluster/backup-info/not-backed-up") return ok(fx.notBackedUp);
+
+  // Read ahead for the host cards; the second host is never opened in a scene.
+  if (p === "nodes/pve-office/status") return ok(fx.nodeStatus);
+  if (p === "nodes/pve-office/rrddata") return ok(fx.rrd(q.get("timeframe") ?? "hour", "node", 2));
 
   const n = new RegExp(`^nodes/${fx.NODE}/(.*)$`).exec(p);
   if (!n) return undefined;
@@ -224,7 +236,7 @@ const moreButton = (page, nth = 0) => page.getByRole("button", { name: /^Actions
 
 /** name, path, optional setup(state) before load, optional act(page, state) after load.
  *  Add a scene here when a new app screen lands, then reference <name>-dark.webp on the page. */
-const hostView = (page) => page.getByRole("radio", { name: "Home lab" }).click();
+const hostView = (page) => page.getByRole("link", { name: /^Home lab/ }).or(page.getByRole("button", { name: /^Home lab: reachable\. Open/ })).first().click();
 const SCENES = [
   {
     name: "home-hosts",
@@ -337,27 +349,36 @@ async function shoot(view, sc) {
 async function encode(page, item) {
   const b64 = readFileSync(item.file).toString("base64");
   const out = await page.evaluate(
-    async ({ b64, w, h, jpeg }) => {
+    async ({ b64, w, h, jpeg, small }) => {
       const img = new Image();
       img.src = `data:image/png;base64,${b64}`;
       await img.decode();
-      const c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
-      const ctx = c.getContext("2d");
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(img, 0, 0, w, h);
-      return { webp: c.toDataURL("image/webp", 0.82), jpg: jpeg ? c.toDataURL("image/jpeg", 0.8) : null };
+      const draw = (w, h) => {
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d");
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, w, h);
+        return c;
+      };
+      const c = draw(w, h);
+      return {
+        webp: c.toDataURL("image/webp", 0.82),
+        jpg: jpeg ? c.toDataURL("image/jpeg", 0.8) : null,
+        small: small ? draw(w / 2, h / 2).toDataURL("image/webp", 0.82) : null,
+      };
     },
-    { b64, w: OUT_W, h: OUT_H, jpeg: item.theme === "dark" },
+    { b64, w: OUT_W, h: OUT_H, jpeg: item.theme === "dark", small: HOME_PAGE.includes(`/${item.scene}-small-`) },
   );
-  const save = (dataUrl, ext) => {
+  const save = (dataUrl, ext, name = item.name) => {
     const buf = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
-    writeFileSync(join(OUT, `${item.name}.${ext}`), buf);
+    writeFileSync(join(OUT, `${name}.${ext}`), buf);
     return buf.length;
   };
   const webp = save(out.webp, "webp");
   const jpg = out.jpg ? save(out.jpg, "jpg") : 0;
+  if (out.small) save(out.small, "webp", `${item.scene}-small-${item.theme}`);
   console.log(`  ${item.name}: webp ${(webp / 1024).toFixed(0)} KB${jpg ? `, jpg ${(jpg / 1024).toFixed(0)} KB` : ""}`);
 }
 
@@ -381,7 +402,11 @@ async function extras(context) {
 }
 
 try {
-  for (const view of VIEWS) for (const sc of SCENES) await shoot(view, sc);
+  // A few scenes at a time: each has its own browser context, so they do not affect each other.
+  const queue = VIEWS.flatMap((view) => SCENES.map((sc) => [view, sc]));
+  await Promise.all(Array.from({ length: Number(arg("jobs", 6)) }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) await shoot(...next);
+  }));
   if (problems.length && !arg("force", false)) {
     console.log(`\n${problems.length} problem(s): raw PNGs are in ${RAW}; nothing in site/assets was changed (--force to encode anyway).`);
     shot.length = 0;

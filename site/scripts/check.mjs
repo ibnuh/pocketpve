@@ -40,7 +40,9 @@ for (const rel of PAGES) {
 let refs = 0;
 for (const rel of PAGES) {
   const html = readFileSync(join(SITE, rel), "utf8").replace(/<!--[\s\S]*?-->/g, "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, (s) => s.match(/<script\b[^>]*>/)[0]);
-  const urls = [...html.matchAll(/\s(?:href|src|srcset)="([^"]*)"/g)].map((m) => m[1]);
+  const urls = [...html.matchAll(/\s(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
+  // srcset: "a.webp 390w, b.webp 780w"
+  for (const m of html.matchAll(/\ssrcset="([^"]*)"/g)) urls.push(...m[1].split(",").map((c) => c.trim().split(/\s+/)[0]));
   for (const url of urls) {
     refs++;
     if (/^(https?:|mailto:|data:)/.test(url)) {
@@ -107,59 +109,60 @@ const VIEWS = [
   { width: 768, height: 1024 },
   { width: 1440, height: 900 },
 ];
-for (const path of ["", "install/"]) {
-  for (const view of VIEWS) {
-    for (const theme of ["dark", "light"]) {
-      const tag = `${path || "index"} ${view.width} ${theme}`;
-      const { context, page, sizes } = await open(path, { ...view, theme, tag });
-      const first = sizes.reduce((a, s) => a + s.bytes, 0);
-      const o = await overflow(page);
-      if (o > 0) {
-        const culprit = await page.evaluate(() => {
-          const w = document.documentElement.clientWidth;
-          const el = [...document.querySelectorAll("body *")].find((e) => e.getBoundingClientRect().right > w + 1 && !e.closest(".rail, pre, .table, .hero-phones, .keybar"));
-          return el ? `${el.tagName}.${el.className}` : "?";
-        });
-        problems.push(`${tag}: horizontal overflow of ${o}px (${culprit})`);
+const views = ["", "install/"].flatMap((path) => VIEWS.flatMap((view) => ["dark", "light"].map((theme) => ({ path, view, theme }))));
+// Several at a time: each has its own browser context, and none of them measures time.
+await Promise.all(Array.from({ length: 5 }, async () => {
+  for (let v = views.shift(); v; v = views.shift()) await checkView(v);
+}));
+async function checkView({ path, view, theme }) {
+  const tag = `${path || "index"} ${view.width} ${theme}`;
+  const { context, page, sizes } = await open(path, { ...view, theme, tag });
+  const first = sizes.reduce((a, s) => a + s.bytes, 0);
+  const o = await overflow(page);
+  if (o > 0) {
+    const culprit = await page.evaluate(() => {
+      const w = document.documentElement.clientWidth;
+      const el = [...document.querySelectorAll("body *")].find((e) => e.getBoundingClientRect().right > w + 1 && !e.closest(".rail, pre, .table, .hero-phones, .keybar"));
+      return el ? `${el.tagName}.${el.className}` : "?";
+    });
+    problems.push(`${tag}: horizontal overflow of ${o}px (${culprit})`);
+  }
+  if (theme === "dark" && (view.width === 390 || view.width === 1440)) {
+    note(`weight ${tag}: first view ${kb(first)} in ${sizes.length} requests`);
+    if (view.width === 390 && !path) for (const x of sizes) note(`    ${kb(x.bytes).padStart(7)}  ${x.url || "index.html"}`);
+    if (first > 300 * 1024) problems.push(`${tag}: first view is ${kb(first)}, over the 300 KB budget`);
+    const wrong = sizes.filter((s) => /-light\.webp$/.test(s.url));
+    if (wrong.length) problems.push(`${tag}: light screenshots fetched in dark mode: ${wrong.map((s) => s.url).join(", ")}`);
+  }
+  if (!NO_SHOTS) {
+    const name = `${path ? "install" : "index"}-${view.width}-${theme}`;
+    await page.screenshot({ path: join(SHOTS, `${name}-top.png`) });
+    // Scroll through once so lazy images are loaded for the full-page shot.
+    await page.evaluate(async () => {
+      for (let y = 0; y < document.body.scrollHeight; y += 400) {
+        window.scrollTo({ top: y, behavior: "instant" });
+        await new Promise((r) => setTimeout(r, 120));
       }
-      if (theme === "dark" && (view.width === 390 || view.width === 1440)) {
-        note(`weight ${tag}: first view ${kb(first)} in ${sizes.length} requests`);
-        if (view.width === 390 && !path) for (const x of sizes) note(`    ${kb(x.bytes).padStart(7)}  ${x.url || "index.html"}`);
-        if (first > 300 * 1024) problems.push(`${tag}: first view is ${kb(first)}, over the 300 KB budget`);
-        const wrong = sizes.filter((s) => /-light\.webp$/.test(s.url));
-        if (wrong.length) problems.push(`${tag}: light screenshots fetched in dark mode: ${wrong.map((s) => s.url).join(", ")}`);
-      }
-      if (!NO_SHOTS) {
-        const name = `${path ? "install" : "index"}-${view.width}-${theme}`;
-        await page.screenshot({ path: join(SHOTS, `${name}-top.png`) });
-        // Scroll through once so lazy images are loaded for the full-page shot.
-        await page.evaluate(async () => {
-          for (let y = 0; y < document.body.scrollHeight; y += 400) {
-            window.scrollTo({ top: y, behavior: "instant" });
-            await new Promise((r) => setTimeout(r, 120));
-          }
-          for (const rail of document.querySelectorAll(".rail")) {
-            for (let x = 0; x < rail.scrollWidth; x += 300) {
-              rail.scrollLeft = x;
-              await new Promise((r) => setTimeout(r, 120));
-            }
-            rail.scrollLeft = 0;
-          }
-          window.scrollTo({ top: 0, behavior: "instant" });
-        });
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.waitForTimeout(300);
-        const broken = await page.evaluate(() => [...document.images].filter((i) => i.complete && !i.naturalWidth).map((i) => i.currentSrc || i.src));
-        for (const b of broken) problems.push(`${tag}: image did not load: ${b}`);
-        await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
-        if (theme === "dark" && view.width === 390) {
-          const total = sizes.reduce((a, s) => a + s.bytes, 0);
-          note(`weight ${tag}: whole page after scrolling ${kb(total)} in ${sizes.length} requests`);
+      for (const rail of document.querySelectorAll(".rail")) {
+        for (let x = 0; x < rail.scrollWidth; x += 300) {
+          rail.scrollLeft = x;
+          await new Promise((r) => setTimeout(r, 120));
         }
+        rail.scrollLeft = 0;
       }
-      await context.close();
+      window.scrollTo({ top: 0, behavior: "instant" });
+    });
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(300);
+    const broken = await page.evaluate(() => [...document.images].filter((i) => i.complete && !i.naturalWidth).map((i) => i.currentSrc || i.src));
+    for (const b of broken) problems.push(`${tag}: image did not load: ${b}`);
+    await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
+    if (theme === "dark" && view.width === 390) {
+      const total = sizes.reduce((a, s) => a + s.bytes, 0);
+      note(`weight ${tag}: whole page after scrolling ${kb(total)} in ${sizes.length} requests`);
     }
   }
+  await context.close();
 }
 
 // Interactions (index, phone size).
@@ -182,11 +185,11 @@ for (const path of ["", "install/"]) {
   await page.getByRole("tab", { name: "Docker" }).focus();
   await page.keyboard.press("ArrowRight");
   if ((await page.getByRole("tab", { name: "Install script" }).getAttribute("aria-selected")) !== "true") problems.push(`${tag}: arrow keys do not move between tabs`);
-  // Hero copy button.
-  await page.locator(".hero .copy").click();
-  const hero = await page.evaluate(() => navigator.clipboard.readText());
-  if (!/^bash -c "\$\(curl -fsSL https:\/\/raw\.githubusercontent\.com\/ibnuh\/pocketpve\/main\/scripts\/pve-install\.sh\)"$/.test(hero)) problems.push(`${tag}: hero copy gave ${JSON.stringify(hero)}`);
-  if ((await page.locator(".hero .copy").innerText()).trim() !== "Copied") problems.push(`${tag}: copy button gives no feedback`);
+  // One-command copy button.
+  await page.locator("#install .method .copy").first().click();
+  const oneLine = await page.evaluate(() => navigator.clipboard.readText());
+  if (!/^bash -c "\$\(curl -fsSL https:\/\/raw\.githubusercontent\.com\/ibnuh\/pocketpve\/main\/scripts\/pve-install\.sh\)"$/.test(oneLine)) problems.push(`${tag}: install command copy gave ${JSON.stringify(oneLine)}`);
+  if ((await page.locator("#install .method .copy").first().innerText()).trim() !== "Copied") problems.push(`${tag}: copy button gives no feedback`);
   // Theme toggle: page and screenshots switch, and the choice survives a reload.
   const state = () => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.body).backgroundColor, shot: document.querySelector(".hero-phones img").currentSrc.split("/").pop() }));
   const before = await state();
@@ -218,7 +221,7 @@ for (const path of ["", "install/"]) {
   const tag = "no-js";
   const { context, page } = await open("", { width: 390, height: 844, theme: "light", js: false, tag });
   if ((await page.locator("[data-tabs] .panel:visible").count()) !== 3) problems.push(`${tag}: install panels are not all visible`);
-  if ((await page.locator("[data-tabs] .panel h4:visible").count()) !== 3) problems.push(`${tag}: panel headings are hidden`);
+  if ((await page.locator("[data-tabs] .panel h5:visible").count()) !== 3) problems.push(`${tag}: panel headings are hidden`);
   if (await page.locator(".theme-toggle:visible").count()) problems.push(`${tag}: theme toggle shows without JS`);
   if (await page.locator(".rail-nav:visible").count()) problems.push(`${tag}: rail buttons show without JS`);
   const shot = await page.evaluate(() => document.querySelector(".hero-phones img").currentSrc.split("/").pop());
