@@ -1,6 +1,6 @@
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
-import { AArrowDown, AArrowUp, Copy, Ellipsis, Keyboard, KeyboardOff, Monitor, RotateCw, ScrollText, Settings2, SquareTerminal, TextSelect, Unplug } from "lucide-react";
+import { AArrowDown, AArrowUp, ArrowDown, Copy, Ellipsis, Keyboard, KeyboardOff, Monitor, RotateCw, ScrollText, Settings2, SquareTerminal, TextSelect, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
@@ -11,7 +11,10 @@ import type { SocketLike, TermState, TermTarget } from "../../lib/term-socket.ts
 import { BottomSheet, Button, IconButton, Meta, SheetAction, Textarea } from "../ui/index.ts";
 import { copyText, readClipboard } from "./clipboard.ts";
 import { ConsoleFrame, ConsoleOverlay } from "./ConsoleFrame.tsx";
+import { attachEchoGuess } from "./echo-guess.ts";
+import { drawWithGpu, loadGpu } from "./gpu.ts";
 import { KeyBar } from "./KeyBar.tsx";
+import { lastSize, rememberSize, sizeKey } from "./last-size.ts";
 import { NO_MODS, anyMod, applyMods, keySequence } from "./keys.ts";
 import type { Mods, SpecialKey } from "./keys.ts";
 import { useWakeLock } from "./useWakeLock.ts";
@@ -23,6 +26,7 @@ import type { Snippet, TermPrefs } from "./term-prefs.ts";
 import type { TermColors } from "./term-schemes.ts";
 import { SnippetPicker, TerminalSettingsSheet, useSchemeColors } from "./TerminalSettingsSheet.tsx";
 import type { TermSettingsTab } from "./TerminalSettingsSheet.tsx";
+import { attachTouch } from "./touch.ts";
 
 export interface TerminalViewProps {
   target: TermTarget;
@@ -43,7 +47,9 @@ export interface TerminalViewProps {
 const FONT_MIN = LIMITS.fontSize.min;
 const FONT_MAX = LIMITS.fontSize.max;
 /** Bounded backoff (seconds) for automatic reconnects after an unexpected drop. */
-const RECONNECT_DELAYS = [3, 6, 12] as const;
+const RECONNECT_DELAYS = [1, 3, 6, 12] as const;
+/** Scrolled up by more than this many rows, the way back to the end is offered. */
+const AWAY_ROWS = 2;
 
 /** xterm options that follow the preferences (everything except the font family, which
  *  waits for a bundled font to load). */
@@ -69,7 +75,13 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
   const term = useRef<Terminal | undefined>(undefined);
   const fit = useRef<FitAddon | undefined>(undefined);
   const sock = useRef<TermSocket | undefined>(undefined);
+  const guess = useRef<ReturnType<typeof attachEchoGuess> | undefined>(undefined);
+  const gpu = useRef<(() => void) | undefined>(undefined);
   const [state, setState] = useState<TermState>({ status: "connecting" });
+  // Scrolled up into the scrollback; "new" once something was printed since.
+  const [away, setAway] = useState<false | "up" | "new">(false);
+  // Bumped to start over when the terminal itself could not be loaded.
+  const [round, setRound] = useState(0);
   const prefs = useTermPrefs();
   const colors = useSchemeColors(prefs.scheme);
   const prefsRef = useRef(prefs);
@@ -123,7 +135,21 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
   const sayRef = useRef(say);
   sayRef.current = say;
 
+  /** Everything that goes to the host. */
+  const transmit = useCallback((data: string) => {
+    if (sock.current?.send(data) && prefsRef.current.instantEcho) guess.current?.typed(data);
+  }, []);
+  const refit = useCallback(() => {
+    try {
+      fit.current?.fit();
+    } catch {
+      // not laid out yet
+    }
+  }, []);
+
   const path = termSocketPath(target);
+  const targetRef = useRef(target);
+  targetRef.current = target;
 
   // --- terminal + socket lifecycle. Depends ONLY on the target: guest names from the 5 s
   // poll, the font size or the modifiers must never reconnect. ---------------------------
@@ -141,21 +167,69 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     // does not open (and abandon) a first console session: each one is a PVE task.
     const starter = setTimeout(() => {
       void (async () => {
-        let mod: [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit"), unknown];
+        const demo = import.meta.env.VITE_DEMO ? import("../../demo/shell.ts") : undefined;
+        const loading = Promise.all([
+          import("@xterm/xterm"),
+          import("@xterm/addon-fit"),
+          prefsRef.current.gpu ? loadGpu() : undefined,
+          // The demo build answers the console from a pretend shell, never a websocket.
+          demo?.then((m) => m.createDemoSocket),
+          import("@xterm/xterm/css/xterm.css"),
+        ]);
+
+        // The connection opens while the terminal's code is still on its way: each takes a few
+        // round trips. Output that comes first waits here.
+        let live: Terminal | undefined;
+        const spaceKey = () => sizeKey(host.current?.clientWidth ?? 0, host.current?.clientHeight ?? 0, prefsRef.current);
+        const early: Parameters<Terminal["write"]>[] = [];
+        let createDemoSocket: ((url: string) => SocketLike) | undefined;
+        const s = new TermSocket({
+          url: () => wsUrl(termSocketPath(targetRef.current, live ?? lastSize(spaceKey())), window.location),
+          createSocket: (url) => createDemoSocket?.(url) ?? (new WebSocket(url) as unknown as SocketLike),
+          onState: (next) => {
+            if (disposed) return;
+            if (next.status === "connecting") gotOutput.current = false;
+            if (next.status !== "connected") guess.current?.reset();
+            setState(next);
+            if (next.status === "closed" && !next.wasConnected) {
+              // A refused upgrade looks like a network error to scripts. If the session
+              // expired, this flips the app to the login screen.
+              void queryClient.invalidateQueries({ queryKey: qk.me });
+            }
+          },
+          canSkip: () => live?.buffer.active.type === "normal",
+          // Bytes, not strings: xterm keeps UTF-8 state across frames.
+          onData: (bytes, drawn) => {
+            if (!gotOutput.current) {
+              gotOutput.current = true;
+              setQuiet(false);
+            }
+            if (live) live.write(bytes, drawn);
+            else early.push([bytes, drawn]);
+          },
+        });
+        const onVisibility = () => s.setWatched(document.visibilityState === "visible");
+        onVisibility();
+        document.addEventListener("visibilitychange", onVisibility);
+        const close = () => {
+          document.removeEventListener("visibilitychange", onVisibility);
+          s.dispose();
+        };
+        cleanup = close;
+        if (!import.meta.env.VITE_DEMO) s.connect();
+
+        let mod: Awaited<typeof loading>;
         try {
-          mod = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/xterm/css/xterm.css")]);
+          mod = await loading;
         } catch {
+          close();
           if (!disposed) setState({ status: "closed", reason: "Could not load the terminal. Check the connection and try again.", wasConnected: false });
           return;
         }
         const el = host.current;
-        if (disposed || !el) return;
-        const [{ Terminal: Xterm }, { FitAddon: Fit }] = mod;
-        // The demo build answers the console from a pretend shell, never a websocket.
-        const createSocket = import.meta.env.VITE_DEMO
-          ? (await import("../../demo/shell.ts")).createDemoSocket
-          : (url: string) => new WebSocket(url) as unknown as SocketLike;
-        if (disposed) return;
+        if (disposed || !el) return close();
+        const [{ Terminal: Xterm }, { FitAddon: Fit }, gpuModule] = mod;
+        createDemoSocket = mod[3];
 
         const p0 = prefsRef.current;
         const t = new Xterm({
@@ -168,44 +242,25 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
         const f = new Fit();
         t.loadAddon(f);
         t.open(el);
+        // Before the first fit: the size the session starts with is the GPU renderer's.
+        if (gpuModule) gpu.current = drawWithGpu(t, gpuModule, refit);
         term.current = t;
         fit.current = f;
-
-        const s = new TermSocket({
-          url: wsUrl(path, window.location),
-          createSocket,
-          onState: (next) => {
-            if (disposed) return;
-            if (next.status === "connecting") gotOutput.current = false;
-            setState(next);
-            if (next.status === "closed" && !next.wasConnected) {
-              // A refused upgrade looks like a network error to scripts. If the session
-              // expired, this flips the app to the login screen.
-              void queryClient.invalidateQueries({ queryKey: qk.me });
-            }
-          },
-          // Bytes, not strings: xterm keeps UTF-8 state across frames.
-          onData: (bytes) => {
-            if (!gotOutput.current) {
-              gotOutput.current = true;
-              setQuiet(false);
-            }
-            t.write(bytes);
-          },
-        });
         sock.current = s;
+        guess.current = attachEchoGuess(t, el, () => colorsRef.current);
 
         const dataSub = t.onData((data) => {
           const m = modsRef.current;
           if (anyMod(m)) {
             const res = applyMods(data, m);
             if (res.used) setMods(NO_MODS);
-            s.send(res.data);
-          } else s.send(data);
+            transmit(res.data);
+          } else transmit(data);
         });
         const resizeSub = t.onResize(({ cols, rows }) => {
           s.resize(cols, rows);
           setSize({ cols, rows });
+          rememberSize(spaceKey(), { cols, rows });
         });
         let copyTimer: ReturnType<typeof setTimeout> | undefined;
         const selSub = t.onSelectionChange(() => {
@@ -233,26 +288,35 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
         });
 
         const doFit = () => {
-          if (disposed || el.clientWidth < 20 || el.clientHeight < 20) return;
-          try {
-            f.fit();
-          } catch {
-            // not laid out yet
-          }
+          if (!disposed && el.clientWidth >= 20 && el.clientHeight >= 20) refit();
         };
         doFit();
         s.resize(t.cols, t.rows);
         setSize({ cols: t.cols, rows: t.rows });
-        s.connect();
+        rememberSize(spaceKey(), t);
+        live = t;
+        for (const args of early.splice(0)) t.write(...args);
+        if (import.meta.env.VITE_DEMO) s.connect();
+
+        const isAway = () => t.buffer.active.baseY - t.buffer.active.viewportY > AWAY_ROWS;
+        let shown: false | "up" | "new" = false;
+        const showAway = (next: typeof shown) => {
+          if (next === shown) return;
+          shown = next;
+          setAway(next);
+        };
+        const awaySubs = [t.onRender(() => showAway(isAway() && (shown || "up"))), t.onWriteParsed(() => shown && isAway() && showAway("new"))];
 
         // Every layout change (keyboard, rotation, key bar rows) refits, debounced.
         let fitTimer: ReturnType<typeof setTimeout> | undefined;
         const ro = new ResizeObserver(() => {
           clearTimeout(fitTimer);
           fitTimer = setTimeout(() => {
+            const reading = isAway();
             doFit();
-            // Keep the prompt in view when the keyboard takes half the screen.
-            t.scrollToBottom();
+            // Keep the prompt in view when the keyboard takes half the screen, unless the
+            // user is reading further up.
+            if (!reading) t.scrollToBottom();
           }, 60);
         });
         ro.observe(el);
@@ -273,57 +337,25 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           ta.setAttribute("enterkeyhint", "send");
         }
 
-        // One-finger drag scrolls the scrollback (the page itself never scrolls here); a
-        // two-finger pinch changes the text size.
-        let touch: { y: number; rest: number; moved: boolean } | undefined;
-        let pinch: { dist: number; size: number } | undefined;
-        const cellHeight = () => Math.max(8, el.clientHeight / Math.max(1, t.rows));
-        const spread = (e: TouchEvent) => Math.hypot(e.touches[0]!.clientX - e.touches[1]!.clientX, e.touches[0]!.clientY - e.touches[1]!.clientY);
-        const onTouchStart = (e: TouchEvent) => {
-          if (e.touches.length === 2) {
-            touch = undefined;
-            pinch = { dist: Math.max(1, spread(e)), size: prefsRef.current.fontSize };
-            return;
-          }
-          pinch = undefined;
-          touch = e.touches.length === 1 ? { y: e.touches[0]!.clientY, rest: 0, moved: false } : undefined;
-        };
-        const onTouchEnd = (e: TouchEvent) => {
-          if (e.touches.length < 2) pinch = undefined;
-        };
-        const onTouchMove = (e: TouchEvent) => {
-          if (pinch && e.touches.length === 2) {
-            if (e.cancelable) e.preventDefault();
-            const next = Math.round(Math.min(FONT_MAX, Math.max(FONT_MIN, pinch.size * (spread(e) / pinch.dist))));
+        let pinchFrom = p0.fontSize;
+        const touchOff = attachTouch({
+          term: t,
+          el,
+          onPinchStart: () => (pinchFrom = prefsRef.current.fontSize),
+          onPinch: (factor) => {
+            const next = Math.round(Math.min(FONT_MAX, Math.max(FONT_MIN, pinchFrom * factor)));
             if (next !== prefsRef.current.fontSize) setTermPrefs({ fontSize: next });
-            return;
-          }
-          if (!touch || e.touches.length !== 1) return;
-          const y = e.touches[0]!.clientY;
-          const dy = touch.y - y + touch.rest;
-          const lines = Math.trunc(dy / cellHeight());
-          if (lines !== 0) {
-            t.scrollLines(lines);
-            touch.moved = true;
-          }
-          touch.rest = dy - lines * cellHeight();
-          touch.y = y;
-          if (e.cancelable) e.preventDefault();
-        };
-        el.addEventListener("touchstart", onTouchStart, { passive: true });
-        el.addEventListener("touchmove", onTouchMove, { passive: false });
-        el.addEventListener("touchend", onTouchEnd, { passive: true });
-        el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+          },
+        });
         setReady((n) => n + 1);
 
         cleanup = () => {
           clearTimeout(fitTimer);
           clearTimeout(late);
           ro.disconnect();
-          el.removeEventListener("touchstart", onTouchStart);
-          el.removeEventListener("touchmove", onTouchMove);
-          el.removeEventListener("touchend", onTouchEnd);
-          el.removeEventListener("touchcancel", onTouchEnd);
+          touchOff();
+          for (const sub of awaySubs) sub.dispose();
+          setAway(false);
           clearTimeout(copyTimer);
           bellSub.dispose();
           ta?.removeEventListener("focus", onFocus);
@@ -331,8 +363,12 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           dataSub.dispose();
           resizeSub.dispose();
           selSub.dispose();
-          s.dispose();
+          close();
+          guess.current?.dispose();
+          gpu.current?.();
           t.dispose();
+          guess.current = undefined;
+          gpu.current = undefined;
           term.current = undefined;
           fit.current = undefined;
           sock.current = undefined;
@@ -346,20 +382,20 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
       clearTimeout(starter);
       cleanup?.();
     };
-  }, [path, setMods]);
+  }, [path, round, setMods, transmit, refit]);
 
   // Preferences: applied in place, never reconnect. A font change refits, and the new
   // cols x rows reach the server through onResize.
   useEffect(() => {
     const t = term.current;
     if (!t) return;
-    const refit = () => {
-      try {
-        fit.current?.fit();
-      } catch {
-        // not laid out
-      }
-    };
+    if (prefs.gpu && !gpu.current) gpu.current = drawWithGpu(t, undefined, refit);
+    else if (!prefs.gpu && gpu.current) {
+      gpu.current();
+      gpu.current = undefined;
+      refit();
+    }
+    if (!prefs.instantEcho) guess.current?.reset();
     const opts = prefOptions(prefs, colors);
     let changed = false;
     for (const [k, v] of Object.entries(opts) as [keyof typeof opts, unknown][]) {
@@ -380,7 +416,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     return () => {
       live = false;
     };
-  }, [prefs, colors, ready]);
+  }, [prefs, colors, ready, refit]);
 
   const changeFont = (delta: number) => setTermPrefs((p) => ({ fontSize: p.fontSize + delta }));
 
@@ -399,7 +435,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
 
   useEffect(() => {
     if (connected && window.matchMedia(FINE_POINTER_QUERY).matches) term.current?.focus();
-  }, [connected]);
+  }, [connected, ready]);
 
   // --- input from the key bar -------------------------------------------------------------
   const sendKey = useCallback(
@@ -407,32 +443,32 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
       const t = term.current;
       const seq = keySequence(key, modsRef.current, t?.modes.applicationCursorKeysMode ?? false);
       if (anyMod(modsRef.current)) setMods(NO_MODS);
-      if (seq) sock.current?.send(seq);
+      if (seq) transmit(seq);
       t?.scrollToBottom();
     },
-    [setMods],
+    [setMods, transmit],
   );
   const sendText = useCallback(
     (text: string) => {
       const res = applyMods(text, modsRef.current);
       if (res.used) setMods(NO_MODS);
-      sock.current?.send(res.data);
+      transmit(res.data);
       term.current?.scrollToBottom();
     },
-    [setMods],
+    [setMods, transmit],
   );
   const sendRaw = useCallback((data: string) => {
-    sock.current?.send(data);
+    transmit(data);
     term.current?.scrollToBottom();
-  }, []);
+  }, [transmit]);
   const sendSnippet = useCallback(
     (snip: Snippet) => {
       setSnippetsOpen(false);
       if (anyMod(modsRef.current)) setMods(NO_MODS);
-      sock.current?.send(snippetPayload(snip));
+      transmit(snippetPayload(snip));
       term.current?.scrollToBottom();
     },
-    [setMods],
+    [setMods, transmit],
   );
   const barKeys = useMemo(
     () => prefs.keys.map((id) => resolveKey(id, prefs.customKeys)).filter((k): k is KeyDef => k !== undefined),
@@ -500,8 +536,9 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     setAutoExhausted(false);
     userDisconnectedRef.current = false;
     autoAttemptsRef.current = 0;
+    if (!sock.current) return setRound((n) => n + 1);
     term.current?.write("\r\n\x1b[2m--- reconnecting ---\x1b[0m\r\n");
-    sock.current?.connect();
+    sock.current.connect();
   }, []);
 
   const cancelAutoReconnect = useCallback(() => {
@@ -555,6 +592,23 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     }, 1000);
     return () => window.clearTimeout(id);
   }, [retry]);
+  // A phone drops the connection of an app in the background, and tries made meanwhile are
+  // wasted: when the user is back, or the network is, connect at once and count from the start.
+  const wantsBack = retry !== undefined || autoExhausted;
+  useEffect(() => {
+    if (!wantsBack) return;
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      setAutoExhausted(false);
+      setRetry({ seconds: 0, attempt: 1 });
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("online", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("online", back);
+    };
+  }, [wantsBack]);
   const afterSheet = () => {
     // Give the keyboard back to the terminal on desktop; on phones the user taps.
     if (window.matchMedia(FINE_POINTER_QUERY).matches) term.current?.focus();
@@ -571,7 +625,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
         currentKey={currentKey}
         actions={
           <>
-            {hasSelection && (
+            {hasSelection && mouse && (
               <IconButton
                 label="Copy selection"
                 icon={<Copy size={19} />}
@@ -610,6 +664,39 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
               )}
               style={{ backgroundColor: colors.background }}
             />
+            {(away || (hasSelection && !mouse)) && !closed && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center gap-2 px-3 [&>*]:pointer-events-auto">
+                {hasSelection && !mouse && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="animate-pop-in shadow-pop"
+                    aria-label="Copy selection"
+                    icon={<Copy size={16} aria-hidden />}
+                    onClick={() => {
+                      void copy(term.current?.getSelection() ?? "", "Selection");
+                      term.current?.clearSelection();
+                    }}
+                  >
+                    Copy
+                  </Button>
+                )}
+                {away && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="animate-pop-in shadow-pop"
+                    icon={<ArrowDown size={16} aria-hidden />}
+                    onClick={() => {
+                      term.current?.scrollToBottom();
+                      if (mouse) term.current?.focus();
+                    }}
+                  >
+                    {away === "new" ? "New output" : "Latest"}
+                  </Button>
+                )}
+              </div>
+            )}
             {bellFlash > 0 && (
               <div
                 key={bellFlash}

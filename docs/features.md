@@ -187,6 +187,16 @@ containers never create it).
 - **Terminal settings**, per device and applied live: colour schemes (or match the app),
   bundled JetBrains Mono and Fira Code, size (also by pinch), line height, letter spacing,
   cursor, scrollback, bell, copy on select, Alt as Meta, keep the screen awake.
+- **Quick on a slow link**: typing shows at once, dimmed until the host has echoed it (never at
+  a password prompt), and Ctrl+C stops a runaway command without waiting for what it had
+  already printed; a note says how much was left out. Both the GPU drawing and the instant
+  typing can be turned off in the terminal settings.
+- **Touch**: scrolling follows the finger and a flick keeps going, also inside less, vim, htop
+  and tmux. Hold to select a word, move on to select more, and copy it from the button that
+  appears. Scrolled up, a button leads back to the latest output and says when there is more.
+- **Reconnects** by itself after a drop, and at once when you come back to the app or the
+  network returns. It is a new session: a program that ran in the old one has ended, so use
+  tmux for long jobs.
 - **Graphical console** (noVNC) for VMs.
 - **Host shell**: a real shell over SSH with `SSH_TARGET`; otherwise Proxmox's login prompt
   (an API token cannot log in to the host).

@@ -192,12 +192,12 @@ makes M2/M4 fail.
 | --- | --- | --- | --- | --- | --- |
 | B1 | No response body or header carries the PVE token secret (raw, base64, URL-encoded, or as `PVEAPIToken=`) for any Proxmox answer or error | server/src/pve.ts:113 | PROPERTY-TESTED | server/src/boundary.invariant.test.ts | Full app, 20 routes (auth, overview, sensors, activity, security, agents, passthrough reads and writes, guarded and refused writes, traversal, 404, login), with and without a session cookie. Proxmox answers drawn from `fc.jsonValue` and `PveError`s with arbitrary messages. The Proxmox client is a mock, so the real client's error strings (`createPve`, server/src/pve.ts) are not covered |
 | B2 | The changes header decodes to a UTF-8 prefix of `changes`, never splits a character, fits MAX_CHANGES_BYTES, is flagged iff cut, and keeps as much as fits | server/src/routes/pve.ts:29 | PROPERTY-TESTED | same | Grapheme, binary (lone surrogates) and ASCII strings |
-| W1 | The server parser gives back exactly the bytes of an input frame | server/src/shell.ts:21 | PROPERTY-TESTED | server/src/shell.invariant.test.ts | |
-| W1b | The browser encoder and the server parser agree: the frames of any text carry exactly its UTF-8 bytes | web/src/lib/term-socket.ts:24 | PROPERTY-TESTED | same | Includes lone surrogates and every chunk size from 4 to 2048 |
-| W2 | Resize frames round trip for 1..1000 and are refused outside it | server/src/shell.ts:21 | PROPERTY-TESTED | same | |
-| W2b | Every resize the browser sends for sizes ≤ 1000 is applied | web/src/lib/term-socket.ts:45 | PROPERTY-TESTED | same | |
+| W1 | The server parser gives back exactly the bytes of an input frame | server/src/shell.ts:23 | PROPERTY-TESTED | server/src/shell.invariant.test.ts | |
+| W1b | The browser encoder and the server parser agree: the frames of any text carry exactly its UTF-8 bytes | web/src/lib/term-socket.ts:28 | PROPERTY-TESTED | same | Includes lone surrogates and every chunk size from 4 to 2048 |
+| W2 | Resize frames round trip for 1..1000 and are refused outside it | server/src/shell.ts:23 | PROPERTY-TESTED | same | |
+| W2b | Every resize the browser sends for sizes ≤ 1000 is applied | web/src/lib/term-socket.ts:49 | PROPERTY-TESTED | same | |
 | W2c | Every resize the browser sends is applied | server/src/shell.ts:15 | **FIXED** | same | Shrunk: `(2, 1001)`. The browser has no upper bound; the server ignores anything over MAX_DIM = 1000 without a reply (server/src/shell.ts:231). Because the first resize starts the session (:235), a first resize that large leaves the shell unstarted until a smaller one arrives; later ones leave the old size in place. **Low**. Reachable with a zoomed-out browser on a large screen Fixed: the server clamps resizes to 1000 instead of dropping them. |
-| W3 | For any bytes, an input frame's data lies inside the frame and is at most the declared length | server/src/shell.ts:21 | PROPERTY-TESTED | same | A declared length longer than the data is accepted and the data cut short (lenient, not unsafe) |
+| W3 | For any bytes, an input frame's data lies inside the frame and is at most the declared length | server/src/shell.ts:23 | PROPERTY-TESTED | same | A declared length longer than the data is accepted and the data cut short (lenient, not unsafe) |
 | O1 | `base32Decode(base32Encode(b))` is the identity; decoding ignores case, spaces and padding | server/src/auth/totp.ts:16 | PROPERTY-TESTED | server/src/auth/totp.invariant.test.ts | |
 | O2 | A TOTP code made at t verifies within ±1 step and returns a step in the window, at or before its own | server/src/auth/totp.ts:78 | PROPERTY-TESTED | same | |
 | O3 | A TOTP step is never accepted twice (accepted step > lastCounter) | server/src/auth/totp.ts:78 | PROPERTY-TESTED | same | |
@@ -231,7 +231,8 @@ Not examined (no claim is made about these):
   (server/src/activity/redact.ts).
 - The per-token rate limiter (server/src/agents/service.ts `rateLimit`).
 - The WebSocket console proxy pass-through and back-pressure (server/src/console.ts `forward`).
-  It needs live sockets; only the framing (W1–W3) was tested.
+  It needs live sockets; only the framing (W1–W3) was tested. The flow control of terminal
+  output (server/src/term-output.ts) has example-based tests only.
 - `alerts.json` (server/src/alerts/store.ts `normalize`). It shares `writeAtomic` with T2.
 - Activity log rotation and parsing, backup coverage, the web firewall and network helpers, and
   guest power actions and task polling in the web app beyond `parseUpid`.
