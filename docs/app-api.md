@@ -768,7 +768,9 @@ and concurrent calls share one run.
 A host that was down at its last read is retried in the background, one retry at a time, and
 the answer does not wait for it: unless the retry has ended by the time the other hosts are
 read, the last `error` is sent again (`alerts` and `wol` are current). When that result is
-more than 15 s old, the retry gets up to 500 ms first. Once a retry finds the host up, the
+more than 15 s old, the retry gets up to 150 ms first, and is waited for to its end when the
+host has answered in that time. With several hosts the server also reads the overview once when
+it starts. Once a retry finds the host up, the
 cached answer is dropped, so the next call shows it.
 
 ```

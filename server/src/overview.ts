@@ -16,8 +16,11 @@ export const OVERVIEW_TIMEOUT_MS = 3000;
 export const OVERVIEW_TTL_MS = 5000;
 /** A "down" result older than this is from before anyone was looking: the retry gets a short grace. */
 export const STALE_DOWN_MS = 15_000;
-/** How long a build waits in total for such a retry before it answers with the old result. */
-export const DOWN_GRACE_MS = 500;
+/**
+ * How long a build waits in total for such a retry to hear from its host before it answers with
+ * the old result. A host that answers in that time is waited for like any other.
+ */
+export const DOWN_GRACE_MS = 150;
 /**
  * cluster/resources and the node status are read through the host's shared read cache and
  * may be this old: an answer the alert checker or a phone on the host's Home got a moment ago
@@ -264,6 +267,8 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   const down = new Map<string, { at: number; error: string } | null>();
   /** Background reads of hosts that are down, at most one per host. */
   const retries = new Map<string, Promise<OverviewHost>>();
+  /** Hosts whose running retry has had an answer. */
+  const alive = new Set<string>();
 
   /** Deleted guests leave the onboot cache, so it never holds more than the hosts' guests. */
   function forgetGone(hostId: string, guests: readonly OverviewGuest[]): void {
@@ -293,7 +298,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     return complete;
   }
 
-  async function hostSummary(source: OverviewSource, alerts: OverviewAlertInput[] | null): Promise<OverviewHost> {
+  async function hostSummary(source: OverviewSource, alerts: OverviewAlertInput[] | null, answered?: () => void): Promise<OverviewHost> {
     const signal = AbortSignal.timeout(timeoutMs);
     const alertInfo = alertSummary(alerts, source.id);
     let resources: unknown;
@@ -303,6 +308,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       const error = e instanceof Deadline ? "Proxmox did not answer in time" : (e as Error).message;
       return downEntry(source, error, alerts);
     }
+    answered?.();
     let soonest: OverviewForecast | null = null;
     if (forecasts) {
       // Never waits for the RRD: the first overview after a start shows none, later ones do.
@@ -359,9 +365,9 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   }
 
   /** Reads one host and remembers whether it answered. Never rejects. */
-  async function readHost(source: OverviewSource, alerts: OverviewAlertInput[] | null): Promise<OverviewHost> {
+  async function readHost(source: OverviewSource, alerts: OverviewAlertInput[] | null, answered?: () => void): Promise<OverviewHost> {
     try {
-      const result = await hostSummary(source, alerts);
+      const result = await hostSummary(source, alerts, answered);
       down.set(source.id, result.ok ? null : { at: now(), error: result.error });
       return result;
     } catch (e) {
@@ -374,7 +380,10 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   function retry(source: OverviewSource, alerts: OverviewAlertInput[] | null): Promise<OverviewHost> {
     let run = retries.get(source.id);
     if (!run) {
-      run = readHost(source, alerts).finally(() => retries.delete(source.id));
+      run = readHost(source, alerts, () => alive.add(source.id)).finally(() => {
+        retries.delete(source.id);
+        alive.delete(source.id);
+      });
       retries.set(source.id, run);
     }
     return run;
@@ -391,7 +400,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     const results = new Map<string, OverviewHost>();
     const lastErrors = new Map<string, string>();
     const awaited: Promise<void>[] = [];
-    const stale: Promise<void>[] = [];
+    const stale: { id: string; run: Promise<void> }[] = [];
     for (const source of hosts) {
       const memory = down.get(source.id);
       const run = (memory ? retry(source, alerts) : readHost(source, alerts)).then((r) => void results.set(source.id, r));
@@ -401,10 +410,13 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       }
       // A host that was down is not waited for: its old result stands in until the retry ends.
       lastErrors.set(source.id, memory.error);
-      if (now() - memory.at > STALE_DOWN_MS) stale.push(run);
+      if (now() - memory.at > STALE_DOWN_MS) stale.push({ id: source.id, run });
     }
     await Promise.all(awaited);
-    if (stale.length) await atMost(Promise.all(stale), graceMs - (performance.now() - started));
+    if (stale.length) {
+      await atMost(Promise.all(stale.map((s) => s.run)), graceMs - (performance.now() - started));
+      await Promise.all(stale.filter((s) => alive.has(s.id)).map((s) => s.run));
+    }
     const list = hosts.map((h): OverviewHost => {
       const result = results.get(h.id);
       // Alerts are always this build's: a retry may have started in an earlier one.

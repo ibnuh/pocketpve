@@ -172,7 +172,8 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.route("/api/host/updates", ctUpdateRoutes(deps));
   app.route("/api/hosts", wolRoutes(deps));
   if (deps.alerts) app.route("/api/alerts", alertRoutes(deps.alerts));
-  app.route("/api/overview", overviewRoutes(deps));
+  const overview = overviewRoutes(deps);
+  app.route("/api/overview", overview);
   if (deps.forecasts) app.route("/api/forecast", forecastRoutes(deps.forecasts));
   if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups));
   // Not on the agent allowlist (agents/service.ts), so no token reaches it.
@@ -181,5 +182,9 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
 
   app.all("*", serveSpa(deps.distDir));
   agents.setDispatch((req, env) => app.fetch(req, env));
-  return Object.assign(app, { agents, warm: signIn.warm });
+  const warm = () => {
+    signIn.warm();
+    overview.warm();
+  };
+  return Object.assign(app, { agents, warm });
 }

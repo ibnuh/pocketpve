@@ -70,3 +70,27 @@ describe("/me and a host that hangs", () => {
     expect((await me()).node).toBe("pve1");
   });
 });
+
+describe("the overview at start", () => {
+  it("is read for several hosts without being waited for", () => {
+    const asked: string[] = [];
+    const config = loadConfig(env);
+    const hosts = [config.hosts[0]!, { ...config.hosts[0]!, id: "other" }].map((h) =>
+      makeHost(h, {
+        pve: {
+          request: (_method, path) => {
+            asked.push(`${h.id} ${path}`);
+            return new Promise<never>(() => {});
+          },
+          websocket: () => {
+            throw new Error("not used");
+          },
+          localNode: () => new Promise<never>(() => {}),
+          close: async () => {},
+        },
+      }),
+    );
+    createApp({ config, hosts: createHostRegistry(hosts), vnc: async () => ({ id: "0".repeat(32), password: "pw" }), distDir: "/nonexistent" }).warm();
+    expect(asked).toEqual(["default cluster/resources", "other cluster/resources"]);
+  });
+});
