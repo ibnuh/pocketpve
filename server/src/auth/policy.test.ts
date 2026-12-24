@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { passwordLoginPolicy, relyingParty, requestRpId } from "./policy.ts";
+import { passkeyAddressRefusal, passwordLoginPolicy, relyingParty, requestRpId } from "./policy.ts";
 import { emptyAuthData, type StoredPasskey } from "./store.ts";
 
 const passkey = { id: "x", rpId: "a.test" } as StoredPasskey;
@@ -19,6 +19,21 @@ describe("passwordLoginPolicy", () => {
   it("keeps password-only sign-in next to passkeys unless AUTH_REQUIRE_2FA is set", () => {
     expect(passwordLoginPolicy({ passkeys: [passkey], totp: null }, false)).toBe("password");
     expect(passwordLoginPolicy({ passkeys: [passkey], totp: null }, true)).toBe("refused");
+  });
+});
+
+describe("passkeyAddressRefusal", () => {
+  const added = { origin: "https://pve.example.com" };
+  const at = (origin: string) => ({ origin, rpId: "pve.example.com" });
+
+  it("wants the address the passkey was added at, or a host:port the owner listed", () => {
+    expect(passkeyAddressRefusal(added, at("https://pve.example.com"), [])).toBeNull();
+    for (const allowed of [[], ["pve.example.com"], ["pve.example.com:443"]])
+      expect(passkeyAddressRefusal(added, at("https://pve.example.com:8443"), allowed)).toMatch(/added at https:\/\/pve\.example\.com\. .* add pve\.example\.com:8443 to APP_ALLOWED_HOSTS/);
+    expect(passkeyAddressRefusal(added, at("https://pve.example.com:8443"), ["pve.example.com", "pve.example.com:8443"])).toBeNull();
+    const old = { origin: "https://pve.example.com:8443" };
+    expect(passkeyAddressRefusal(old, at("https://pve.example.com"), ["pve.example.com"])).toMatch(/pve\.example\.com:443/);
+    expect(passkeyAddressRefusal(old, at("https://pve.example.com"), ["pve.example.com:443"])).toBeNull();
   });
 });
 

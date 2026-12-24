@@ -558,6 +558,9 @@ describe("request helpers", () => {
     expect(hostAllowed(allowed, "127.0.0.1:8600")).toBe(true);
     expect(hostAllowed(allowed, "127.0.0.1")).toBe(false);
     expect(hostAllowed(allowed, "127.0.0.1:1")).toBe(false);
+    // A browser leaves the default port out.
+    expect(hostAllowed(["pve.example.com:443"], "pve.example.com")).toBe(true);
+    expect(hostAllowed(["pve.example.com:443"], "pve.example.com:8443")).toBe(false);
     expect(hostAllowed(allowed, "pve.tail.ts.net.evil.example")).toBe(false);
     expect(hostAllowed(allowed, undefined)).toBe(false);
     expect(hostAllowed(allowed, "")).toBe(false);

@@ -99,8 +99,9 @@ export function commit(store: AuthStore, change: (data: AuthData) => () => void)
 export type SecondFactor = "totp" | "recovery" | null;
 
 /**
- * Checks a TOTP code or a recovery code. A match is spent in memory at once (before any save),
- * so the same code cannot pass twice, even in concurrent requests.
+ * Checks a TOTP code or a recovery code. A match is spent in memory at once, so the same code
+ * cannot pass twice, even in concurrent requests. A recovery code counts only once the file says
+ * it is spent, else it would work again after a restart: throws when that cannot be written.
  */
 export async function checkSecondFactor(store: AuthStore, code: string): Promise<SecondFactor> {
   const totp = store.data.totp;
@@ -115,13 +116,19 @@ export async function checkSecondFactor(store: AuthStore, code: string): Promise
   const salt = store.data.recovery?.salt;
   if (!salt) return null;
   const hash = await hashRecoveryCode(code, salt);
-  // Read the list again after the await: another request may have spent a code meanwhile.
-  const recovery = store.data.recovery;
-  const i = recovery && recovery.salt === salt ? matchHash(hash, recovery.hashes) : -1;
-  if (i < 0 || !recovery) return null;
-  recovery.hashes.splice(i, 1);
-  saveQuietly(store);
-  return "recovery";
+  // Looked up again whenever something was awaited: another request may have spent a code meanwhile.
+  const find = () => (store.data.recovery?.salt === salt ? matchHash(hash, store.data.recovery.hashes) : -1);
+  if (find() < 0) return null;
+  let spent = false;
+  await commit(store, (data) => {
+    const i = find();
+    const hashes = data.recovery?.hashes;
+    if (i < 0 || !hashes) return () => {};
+    const [code] = hashes.splice(i, 1);
+    spent = true;
+    return () => void hashes.splice(i, 0, code!);
+  });
+  return spent ? "recovery" : null;
 }
 
 export type PasswordCheck =
@@ -178,7 +185,14 @@ export async function checkCode(kit: AuthKit, ip: string, code: unknown, wrong: 
   // A recovery code check awaits a hash: count the failure first, forgive it on success.
   const counted = limiter.fail(ip);
   const countedAll = isTotp ? kit.totpLimiter.fail(ALL) : null;
-  const factor = await checkSecondFactor(store, code);
+  let factor: SecondFactor;
+  try {
+    factor = await checkSecondFactor(store, code);
+  } catch (e) {
+    console.warn(`Cannot write ${store.file}: ${(e as Error).message}`);
+    limiter.forgive(ip, counted);
+    return { ok: false, status: 500, message: "The server cannot save that this recovery code is used, so it was not accepted. Check that DATA_DIR can be written to." };
+  }
   if (!factor) return { ok: false, status: wrong, message: "Wrong code" };
   limiter.forgive(ip, counted);
   if (countedAll !== null) kit.totpLimiter.forgive(ALL, countedAll);
