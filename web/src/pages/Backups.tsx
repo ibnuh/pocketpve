@@ -26,6 +26,7 @@ import {
   type StorageCoverage,
 } from "../lib/backups.ts";
 import { formatBytes, formatDateTime, formatDuration, formatRelative } from "../lib/format.ts";
+import { rememberCount, rememberedCount } from "../lib/remembered.ts";
 import { GUEST_KIND } from "../lib/guests.ts";
 import type { PageReads } from "../lib/ahead.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
@@ -254,7 +255,12 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
   const tests = useBackupTests();
   const results = tests.data?.results;
   // A test result adds a line to its guest's row: the rows wait for them, or they would move.
-  const known = !tests.isPending;
+  // Not where there were none last time, the usual case: nothing would be added.
+  const known = !tests.isPending || rememberedCount("testResults", 1) === 0;
+  const resultCount = results?.length;
+  useEffect(() => {
+    if (resultCount !== undefined) rememberCount("testResults", resultCount);
+  }, [resultCount]);
   const testOf = (g: Pick<GuestCoverage, "type" | "vmid">) => results?.find((r) => r.vmid === g.vmid && r.type === g.type);
   const list = filterGuests(c.guests, filter);
   const counts = {
@@ -654,7 +660,7 @@ export default function Backups() {
               }
             />
           </div>
-          <After ready={!tests.isPending}>
+          <After ready={!tests.isPending || rememberedCount("testResults", 1) === 0}>
             <Orphans c={c} />
             <Storages c={c} />
             <Freshness className="px-1 text-13" updatedAt={q.dataUpdatedAt} stale={q.isError} />
