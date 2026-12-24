@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="https://ibnuh.github.io/pocketpve/demo/"><strong>Try the demo</strong></a> ·
   <a href="docs/features.md">Features</a> ·
   <a href="docs/screenshots.md">Screenshots</a> ·
   <a href="docs/install.md">Install guide</a> ·
@@ -40,8 +41,9 @@ internet.
   </tr>
 </table>
 
-All 30 screens, in light and dark, are in [docs/screenshots.md](docs/screenshots.md). The data
-in them is invented.
+All 30 screens, in light and dark, are in [docs/screenshots.md](docs/screenshots.md). Or try the
+[demo](https://ibnuh.github.io/pocketpve/demo/): it runs in your browser with made-up data,
+nothing to install.
 
 ## Why I built this
 
