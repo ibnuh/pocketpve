@@ -1230,6 +1230,20 @@ describe("MCP", () => {
     await client.close();
   });
 
+  it("answers the same for a host outside the limit and one that does not exist", async () => {
+    const t = setup();
+    const { secret } = await t.token({ hosts: ["elsewhere"] });
+    const client = await connect(t, secret);
+    for (const id of ["default", "nosuch"]) {
+      for (const [name, args] of [["list_guests", {}], ["start_guest", { vmid: 112 }], ["storage_status", {}]] as const) {
+        const res = (await client.callTool({ name, arguments: { host: id, ...args } })) as { content: { text: string }[]; isError?: boolean };
+        expect(res.isError).toBe(true);
+        expect(res.content[0]!.text).toBe(`This token may not use host "${id}"; name an allowed one in X-PocketPVE-Host (HTTP 403)`);
+      }
+    }
+    await client.close();
+  });
+
   it("a held tool call says it waits for approval, and approval_status follows it", async () => {
     const t = setup();
     const { secret } = await t.token({ approval: { ...DEFAULT_APPROVAL, start: true } });
