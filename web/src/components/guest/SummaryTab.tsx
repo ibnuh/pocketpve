@@ -1,8 +1,9 @@
-import { ArrowDown, ArrowUp, Copy, Cpu, HardDrive, MemoryStick, Repeat } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Copy, Cpu, HardDrive, MemoryStick, Repeat } from "lucide-react";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 import { cx } from "../../lib/cx.ts";
-import { DASH, formatBytes, formatBytesPair, formatRate, rate, ratio } from "../../lib/format.ts";
-import { useGuestConfig, useGuestRrd, useGuestStatus } from "../../lib/guest-queries.ts";
+import { DASH, formatBytes, formatBytesPair, formatRate, formatRelative, rate, ratio } from "../../lib/format.ts";
+import { useGuestConfig, useGuestRrd, useGuestStatus, useGuestTasks } from "../../lib/guest-queries.ts";
 import type { GuestStatus } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
 import { Card, ErrorState, Gap, KeyValue, Markdown, Meter, Section, Skeleton, SkeletonRows, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
@@ -10,7 +11,7 @@ import { useDesk } from "../../lib/media.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
-import { normaliseInterfaces, pressureValue } from "./parse.ts";
+import { normaliseInterfaces, pressureValue, stopReason } from "./parse.ts";
 import type { GuestInterface } from "./parse.ts";
 import { SectionButton, copyText, useGuestAddresses } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -101,6 +102,25 @@ function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean
         </button>
       ))}
     </>
+  );
+}
+
+const STOP_WORDS = { failed: "Start failed", shutdown: "Shut down", stop: "Stopped" };
+
+/** One line above Start when a task explains why the guest is stopped. */
+function WhyStopped({ gref }: { gref: GuestTabProps["gref"] }) {
+  const why = stopReason(useGuestTasks(gref).data ?? []);
+  if (!why) return null;
+  const { task, kind } = why;
+  return (
+    <Link to={`/tasks/${encodeURIComponent(task.upid)}`} className="pressable mb-2 flex min-h-touch items-center gap-2 rounded-control px-1 text-13 leading-snug text-fg-2">
+      <span className="num min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {kind === "failed" && task.type.endsWith("reboot") ? "Reboot failed" : STOP_WORDS[kind]} {formatRelative((task.endtime ?? 0) * 1000)}
+        <Gap />
+        {kind === "failed" ? task.status : `by ${task.tokenid || task.user}`}
+      </span>
+      <ChevronRight size={16} className="shrink-0 text-fg-3" aria-hidden />
+    </Link>
   );
 }
 
@@ -201,6 +221,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
     <>
       {!template && (
         <Section>
+          {!running && <WhyStopped gref={gref} />}
           <PowerPanel g={g} paused={paused} hasSerial={cfg?.serial0 !== undefined} block={block} />
         </Section>
       )}

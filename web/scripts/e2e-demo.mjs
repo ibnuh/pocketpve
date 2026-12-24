@@ -377,6 +377,25 @@ await step("e4 the new guest forms keep what was set while you fetch a template 
   await p.close();
 });
 
+await step("e5 a stopped guest says why, and the line leads to the task", async () => {
+  const why = (text) => page.getByRole("link", { name: text });
+  await go("/guests/qemu/104");
+  await why(/Start failed .* start failed: QEMU exited with code 1/).tap();
+  await page.getByText("Exit status").waitFor();
+  await go("/guests/lxc/112"); // running: nothing to explain
+  await page.getByRole("group", { name: "Power" }).waitFor();
+  if (await why(/Start failed|Shut down .* by|Stopped .* by/).count()) throw new Error("a running guest has the line");
+  await page.getByRole("group", { name: "Power" }).getByRole("button", { name: /^Shutdown/ }).tap();
+  await dialog().getByRole("button", { name: "Shutdown CT 112" }).tap();
+  await why(/Shut down .* by /).waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Start/ }).first().tap();
+  await page.getByRole("button", { name: /^Shutdown/ }).waitFor({ timeout: 20_000 });
+  // The alert of a failed task opens the task.
+  await go("/alerts");
+  await page.getByRole("button", { name: /Start VM 104 failed/ }).first().tap();
+  await page.getByText("Exit status").waitFor();
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();

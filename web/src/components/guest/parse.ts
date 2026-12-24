@@ -1,7 +1,7 @@
 /** Pure parsers and shaping helpers for the guest screen (no React, no fetch): PVE
  *  property strings, the snapshot tree, RRD downsampling, guest interfaces. Tested in
  *  parse.test.ts. */
-import type { GuestType } from "../../lib/pve-types.ts";
+import type { GuestType, PveTask } from "../../lib/pve-types.ts";
 
 // --- property strings -----------------------------------------------------------------
 
@@ -735,6 +735,18 @@ export function taskVerb(type: string | undefined): string {
   const m = /^(?:qm|vz)(.+)$/.exec(type);
   const verb = m?.[1] ? TASK_VERBS[m[1]] : undefined;
   return verb ?? type;
+}
+
+/** The task that explains why a guest is stopped: its failed start, or the shutdown or stop
+ *  that was its last power action. Undefined when the newest one says neither (it went
+ *  down from inside, or nothing is in the history). */
+export function stopReason(tasks: readonly PveTask[]): { task: PveTask; kind: "failed" | "shutdown" | "stop" } | undefined {
+  const task = [...tasks].sort((a, b) => (b.starttime ?? 0) - (a.starttime ?? 0)).find((t) => /^(qm|vz|ha)(start|stop|shutdown|reboot)$/.test(t.type));
+  if (!task?.endtime) return undefined;
+  const action = task.type.slice(2);
+  const failed = !!task.status && task.status !== "OK" && !/^WARNINGS/i.test(task.status);
+  if (action === "start" || action === "reboot") return failed ? { task, kind: "failed" } : undefined;
+  return failed ? undefined : { task, kind: action as "shutdown" | "stop" };
 }
 
 /** The part of a volume id after "storage:" and any "backup/" folder. */

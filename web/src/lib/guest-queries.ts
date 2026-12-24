@@ -171,7 +171,8 @@ const TASKS_SHOWN = 30;
  *  firewall-queries.ts. */
 export function guestReads(g: GuestRef, tab: string, running: boolean): Reads {
   const byTab: Record<string, () => Reads> = {
-    summary: () => [guestQuery.rrd(g, "hour")],
+    // A stopped guest says why, from its tasks.
+    summary: () => [guestQuery.rrd(g, "hour"), !running && guestQuery.tasks(g, TASKS_SHOWN)],
     metrics: () => [guestQuery.rrd(g, "hour")],
     config: () => [guestQuery.pending(g)],
     backups: () => backupStorages(storagesSoFar(g.node))?.map((s) => guestQuery.backups(g, s.storage)) ?? [],

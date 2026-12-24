@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  stopReason,
   agentEnabled,
   buildConfigView,
   defaultSnapshotName,
@@ -373,5 +374,23 @@ describe("mainAddress", () => {
     expect(main(nic("eth0", "fe80::1", "fd00::5"))).toBe("fd00::5");
     expect(main(nic("docker0", "172.17.0.1"))).toBe("172.17.0.1");
     expect(main(nic("lo", "127.0.0.1", "::1"))).toBeUndefined();
+  });
+});
+
+describe("why a guest is stopped", () => {
+  const task = (type: string, starttime: number, status = "OK", endtime: number | undefined = starttime + 1) =>
+    ({ upid: `${type}-${starttime}`, type, starttime, status, endtime, id: "104", node: "pve", user: "root@pam" }) as Parameters<typeof stopReason>[0][number];
+
+  it("is the failed start or the last shutdown", () => {
+    expect(stopReason([task("qmshutdown", 1), task("qmstart", 2, "start failed")])).toMatchObject({ kind: "failed" });
+    expect(stopReason([task("qmsnapshot", 9), task("vzshutdown", 3), task("vzstart", 2)])).toMatchObject({ kind: "shutdown" });
+    expect(stopReason([task("qmstop", 3)])).toMatchObject({ kind: "stop" });
+  });
+
+  it("says nothing when the history does not explain it", () => {
+    expect(stopReason([task("vzshutdown", 1), task("vzstart", 2)])).toBeUndefined(); // went down from inside
+    expect(stopReason([task("vzshutdown", 1, "timeout")])).toBeUndefined();
+    expect(stopReason([task("vzstop", 1, "RUNNING", undefined)])).toBeUndefined();
+    expect(stopReason([])).toBeUndefined();
   });
 });
