@@ -800,8 +800,9 @@ kept_token_note() {
   case "$TOKEN_MODE" in
     strict)
       warn "an upgrade keeps the API token's rights, so --strict changes nothing here. To narrow
-      them, run pve-setup.sh --strict on this host (it changes the PocketPVE role, for every
-      install that uses it). A root@pam token stays as it is: replace it with a new one." ;;
+      them, run on this host: pve-setup.sh --strict --token-name pocketpve-$CTID
+      (it changes the PocketPVE role, for every install that uses it). It does not change a
+      root@pam token: replace that one with a new one." ;;
     root) warn "an upgrade keeps the API token, so --root changes nothing here." ;;
   esac
 }

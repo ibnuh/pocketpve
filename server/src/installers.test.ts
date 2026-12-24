@@ -1,7 +1,7 @@
 // The shell installers: their functions run here with the privileged commands stubbed.
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -73,16 +73,37 @@ describe("install.sh", () => {
     expect(readFileSync(ref, "utf8")).toMatch(/^ref=main\n/);
   });
 
-  it("knows whether the service itself listens on the port", async () => {
-    const server = createServer();
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const { port } = server.address() as AddressInfo;
-    const listens = (pid: string, p = port) => bash("install.sh", `SERVICE=x; systemctl() { echo ${pid}; }; service_listens ${p} && echo yes || echo no`).out;
-    expect(listens(String(process.pid))).toBe("yes\n");
-    expect(listens(String(process.pid), port === 1 ? 2 : 1)).toBe("no\n");
-    expect(listens("$$")).toBe("no\n"); // another process
-    expect(listens("0")).toBe("no\n"); // not running
-    await new Promise((done) => server.close(done));
+  it("knows whether the service itself listens where the probe arrives", async () => {
+    const open = async (host: string) => {
+      const server = createServer();
+      await new Promise<void>((done) => server.listen(0, host, done));
+      return server;
+    };
+    const listens = (server: Server, probe: string, pid = String(process.pid)) => {
+      const url = `http://${probe}:${(server.address() as AddressInfo).port}`;
+      return bash("install.sh", `SERVICE=x; systemctl() { echo ${pid}; }; service_listens '${url}' && echo yes || echo no`).out;
+    };
+    const [own, any, other, any6] = await Promise.all(["127.0.0.1", "0.0.0.0", "127.0.0.2", "::"].map(open));
+    expect(listens(own!, "127.0.0.1")).toBe("yes\n");
+    expect(listens(any!, "127.0.0.1")).toBe("yes\n");
+    expect(listens(any6!, "[::1]")).toBe("yes\n");
+    expect(listens(other!, "127.0.0.2")).toBe("yes\n");
+    expect(listens(other!, "127.0.0.1")).toBe("no\n"); // only on another address
+    expect(listens(own!, "[::1]")).toBe("no\n");
+    expect(listens(own!, "127.0.0.1", "$$")).toBe("no\n"); // another process
+    expect(listens(own!, "127.0.0.1", "0")).toBe("no\n"); // not running
+    for (const server of [own, any, other, any6]) await new Promise((done) => server!.close(done));
+  });
+
+  it("probes the address the service is told to listen on", () => {
+    const url = (listen: string) => bash("install.sh", `health_url "$(first_address '${listen}')" 8600`).out;
+    expect(url("0.0.0.0")).toBe("http://127.0.0.1:8600");
+    expect(url("127.0.0.1")).toBe("http://127.0.0.1:8600");
+    expect(url("127.0.0.2")).toBe("http://127.0.0.2:8600");
+    expect(url("::")).toBe("http://[::1]:8600");
+    expect(url("::1")).toBe("http://[::1]:8600");
+    expect(url("192.0.2.7")).toBe("http://192.0.2.7:8600");
+    expect(url("localhost")).toMatch(/^http:\/\/(127\.0\.0\.1|\[::1\]):8600$/);
   });
 
   it("starts the old version again when an upgrade fails after stopping it", () => {
@@ -230,7 +251,7 @@ describe("pve-install.sh", () => {
 
   it("says that an upgrade keeps the token when another kind was asked for", () => {
     const note = (mode: string) => bash("pve-install.sh", `parse_args ${mode}; kept_token_note`).err;
-    expect(note("--strict")).toContain("run pve-setup.sh --strict");
+    expect(bash("pve-install.sh", "parse_args --strict --ctid 105; kept_token_note").err).toContain("pve-setup.sh --strict --token-name pocketpve-105\n");
     expect(note("--root")).toContain("--root changes nothing here");
     expect(note("--yes")).toBe("");
   });
