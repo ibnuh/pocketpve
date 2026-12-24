@@ -267,6 +267,7 @@ export function normalizeHost(raw: unknown): HostHistory {
 }
 
 export interface TempHistory {
+  /** The same object until the answer changes, so it is serialised once (never mutate it). */
   query(hostId: string, tf: Timeframe): HistoryResponse;
   start(): void;
   stop(): void;
@@ -301,6 +302,9 @@ export async function createTempHistory(opts: {
     }
   }
   let dirty = false;
+  /** The last answer per host and timeframe: a day of minutes is slow to build and to send. */
+  const answers = new Map<string, { of: string; answer: HistoryResponse }>();
+  let samples = 0;
   let writing: Promise<void> = Promise.resolve();
   const timers = new Set<NodeJS.Timeout>();
   let running = false;
@@ -336,6 +340,7 @@ export async function createTempHistory(opts: {
     let h = data.get(host.id);
     if (!h) data.set(host.id, (h = emptyHost()));
     addSample(h, Math.floor(now() / 1000), values);
+    samples++;
     dirty = true;
     return true;
   }
@@ -354,7 +359,17 @@ export async function createTempHistory(opts: {
   return {
     query(hostId, tf) {
       const host = opts.hosts.find((h) => h.id === hostId);
-      return { available: !!host?.hasSensors, ...query(data.get(hostId), tf, Math.floor(now() / 1000)) };
+      const s = Math.floor(now() / 1000);
+      // Between two samples the rows only move at a bucket boundary (and just after it).
+      const step = TIERS[TF[tf].tier]!.step;
+      const of = `${samples} ${Math.floor(s / step)} ${s % step === 0}`;
+      const key = `${tf} ${hostId}`;
+      const last = answers.get(key);
+      if (last?.of === of) return last.answer;
+      const answer = { available: !!host?.hasSensors, ...query(data.get(hostId), tf, s) };
+      // `since` follows the clock while the clock is behind the first sample: not kept then.
+      if (host && answer.since !== s) answers.set(key, { of, answer });
+      return answer;
     },
     start() {
       if (running) return;

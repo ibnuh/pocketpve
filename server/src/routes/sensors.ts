@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { fail } from "../http.ts";
 import type { AppEnv, Deps } from "../http.ts";
+import { sharedJson } from "../answer.ts";
 import { TIMEFRAMES, type Timeframe } from "../temp-history.ts";
 
 export function sensorRoutes({ config, temps }: Deps) {
@@ -11,7 +12,8 @@ export function sensorRoutes({ config, temps }: Deps) {
     const tf = c.req.query("timeframe") ?? "hour";
     if (!TIMEFRAMES.includes(tf as Timeframe)) return fail(c, 400, "timeframe must be hour, day, week, month or year");
     if (!temps) return c.json({ available: false, step: 60, series: [], rows: [], since: null });
-    return c.json(temps.query(c.var.host.id, tf as Timeframe));
+    const answer = temps.query(c.var.host.id, tf as Timeframe);
+    return sharedJson(c, answer, answer);
   });
   // Installs lm-sensors on the selected host over SSH: a fixed apt-get command, nothing from
   // the request. Refused in read-only mode, like every other change.
