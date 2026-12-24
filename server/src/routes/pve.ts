@@ -4,7 +4,7 @@ import type { AppEnv, Ctx, Deps } from "../http.ts";
 import { CSRF_HEADER, CSRF_VALUE, fail, failFrom } from "../http.ts";
 import type { Host } from "../hosts.ts";
 import type { PveResult } from "../pve.ts";
-import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, toForm } from "../pvepath.ts";
+import { canonicalQuery, encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, toForm } from "../pvepath.ts";
 import { describePve } from "../activity/describe.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { asUpid } from "../activity/redact.ts";
@@ -92,12 +92,15 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
     const rawUrl = c.env?.incoming?.url ?? c.req.url.replace(/^[a-z]+:\/\/[^/]+/i, "");
     const q = rawUrl.indexOf("?");
     const rawPath = q < 0 ? rawUrl : rawUrl.slice(0, q);
-    const query = q < 0 ? "" : rawUrl.slice(q + 1);
+    const rawQuery = q < 0 ? "" : rawUrl.slice(q + 1);
     const segments = rawPath.startsWith(PREFIX) ? parsePvePath(rawPath.slice(PREFIX.length)) : null;
     if (!segments) return fail(c, 400, "Invalid Proxmox API path");
     // No ";": PVE splits parameters on it as well as on "&", which URLSearchParams (and so the
     // guard below) does not. Encoded as %3B it is just a character.
-    if (!/^[A-Za-z0-9._~!$&'()*+,=:@/?%-]*$/.test(query)) return fail(c, 400, "Invalid query string");
+    if (!/^[A-Za-z0-9._~!$&'()*+,=:@/?%-]*$/.test(rawQuery)) return fail(c, 400, "Invalid query string");
+    // Written anew from here on, so that PVE cannot read it differently than the guards do: of
+    // `a=b=c` URLSearchParams takes `b=c`, and PVE only `b`.
+    const query = canonicalQuery(rawQuery);
 
     const path = encodePvePath(segments);
     const target = query ? `${path}?${query}` : path;

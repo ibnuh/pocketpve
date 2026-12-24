@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, toForm, volumeOwners } from "./pvepath.ts";
+import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, pathVolid, toForm, volumeOwners } from "./pvepath.ts";
 
 describe("parsePvePath", () => {
   it("allows hand-copied file names in storage content volume segments only", () => {
@@ -519,6 +519,12 @@ describe("guard fuzz", () => {
 });
 
 describe("volumeOwners", () => {
+  it("finds it for a volume named without its storage too", () => {
+    expect(volumeOwners(pathVolid(["nodes", "pve", "storage", "local", "content", "103", "custom.raw"]))).toEqual([103]);
+    expect(pathVolid(["nodes", "pve", "storage", "local", "content", "local:103", "custom.raw"])).toBe("local:103/custom.raw");
+    const input = { method: "DELETE", segments: ["nodes", "pve", "storage", "local", "content", "103", "custom.raw"], readOnly: false, protectedVmids: [103] };
+    expect(guardDecision(input)).toMatch(/protected/);
+  });
   it("finds the guest a volume belongs to", () => {
     expect(volumeOwners("local:backup/vzdump-qemu-103-2026_11_19-02_07_10.vma.zst")).toEqual([103]);
     expect(volumeOwners("nfs:103/vm-103-disk-0.qcow2").sort()).toEqual([103, 103]);

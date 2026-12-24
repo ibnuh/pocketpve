@@ -1,8 +1,8 @@
-// Invariants of the PVE passthrough helpers (docs/invariants.md, rows P1-P8).
+// Invariants of the PVE passthrough helpers (docs/invariants.md, rows P1-P8 and P11).
 // FC_RUNS sets the fast-check run count (exploration ran with FC_RUNS=2000).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { encodePvePath, guardDecision, mergeParams, parsePvePath, toForm, volumeOwners } from "./pvepath.ts";
+import { canonicalQuery, encodePvePath, guardDecision, mergeParams, parsePvePath, toForm, volumeOwners } from "./pvepath.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 // The browser's path builders, loaded at run time so `tsc -p server` does not check web code.
@@ -200,6 +200,35 @@ describe("volumeOwners", () => {
         expect(volumeOwners(v)).toContain(n);
       }),
       { numRuns },
+    );
+  });
+});
+
+/** PVE's own reading of a query or form (PVE::APIServer::AnyEvent::decode_urlencoded): split on `&`
+ *  and `;`, then on `=`, and whatever follows a second `=` is dropped. */
+function pveDecode(data: string): Record<string, string | undefined> {
+  const res: Record<string, string | undefined> = Object.create(null);
+  const plain = (s: string) => Buffer.from(s.replace(/\+/g, " ").replace(/%([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))), "latin1").toString("utf8");
+  for (const kv of data.split(/[&;]/).filter(Boolean)) {
+    const [k, v] = kv.split("=");
+    res[plain(k!)] = v === undefined ? undefined : plain(v);
+  }
+  return res;
+}
+
+describe("canonicalQuery", () => {
+  it("P11: PVE reads the query that is sent on exactly as the guards read the one that came", () => {
+    // What the route lets through before this (routes/pve.ts), from pieces that matter for parsing.
+    const piece = fc.constantFrom("vmid", "delete", "scsi1", "103", "unused0", "=", "==", "&", "+", "%3D", "%26", "%3B", "%25", "%2B", "%20", "%zz", "%", "%c3%a9", "%ff", ",", ":", "/", "?", "local-lvm:vm-103-disk-0");
+    fc.assert(
+      fc.property(fc.array(piece, { maxLength: 12 }).map((xs) => xs.join("")), (raw) => {
+        const seen = mergeParams("", raw);
+        if (typeof seen === "string") return;
+        const sent = pveDecode(canonicalQuery(raw));
+        for (const [k, v] of Object.entries(seen)) expect(sent[k] ?? "").toBe(v);
+        expect(Object.keys(sent).sort()).toEqual(Object.keys(seen).sort());
+      }),
+      { numRuns: Math.max(numRuns, 500), examples: [["scsi1=local-lvm:vm-103-disk-0=z"], ["delete=unused0=x"], ["a"], ["=b=c"]] },
     );
   });
 });
