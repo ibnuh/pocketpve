@@ -258,6 +258,13 @@ on the request's host (its `url` in `HOSTS_FILE`).
     - non-GET under `access/` (users, API tokens, ACLs, passwords, TFA, realms, `access/ticket`)
       is refused unless `ALLOW_ACCESS_WRITES=1` is set. A stolen PocketPVE session must not be
       able to mint lasting Proxmox credentials that survive a password change. Reads stay allowed.
+    - the guest agent and the raw QEMU monitor of a VM: every `nodes/<node>/qemu/<vmid>/monitor`
+      and `.../agent/...` request is refused, reads included (`file-read` is a GET), since they run
+      commands and read files as root inside the VM with no guest login. Only the agent commands
+      that report something and take no input pass: `ping`, `info`, `get-fsinfo`, `get-host-name`,
+      `get-memory-block-info`, `get-memory-blocks`, `get-osinfo`, `get-time`, `get-timezone`,
+      `get-users`, `get-vcpus` and `network-get-interfaces`, also as the `command` of
+      `POST .../agent`. `GET .../agent` (the list of commands) passes.
     - `POST nodes/<node>/execute` (a batch of arbitrary API calls) is refused, since it would
       carry any call past these guards.
     - the management interface: the interface holding the node's IP is never deleted or

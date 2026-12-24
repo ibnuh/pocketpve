@@ -80,7 +80,9 @@ This page describes how PocketPVE protects that access and what it expects from 
   `PVE_CA_FILE`.
 - **Least privilege.** The default token from `pve-setup.sh` cannot touch the host's power,
   users or guest hardware; add privileges only for the features you use. On PVE 8 the default
-  role includes `VM.Monitor`, which also allows guest agent commands; `--strict` leaves it out. `SSH_TARGET`
+  role includes `VM.Monitor`, which also allows guest agent commands; `--strict` leaves it out.
+  PocketPVE itself passes on only the agent's reports (such as a VM's addresses), never its
+  commands or the raw QEMU monitor; the API token can still use them outside PocketPVE. `SSH_TARGET`
   gives anyone with the sign-in a shell as that user, whatever the token allows. After you take its
   key off the host, a connection already open can be used for up to 10 minutes more: restart
   PocketPVE to end it at once.

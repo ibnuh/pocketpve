@@ -41,6 +41,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 From an audit of the whole app with Cloudflare's `security-audit` skill, run twice.
 
+- On Proxmox VE 8 with the default role, a signed-in session could run commands and read files as
+  root inside a VM through its guest agent, without a guest login. Reading files worked for
+  protected guests and in read-only mode too. PocketPVE now passes on only the agent's reports
+  (such as a VM's addresses), and not the QEMU monitor.
 - Signing out ends the session on the server: a copy of its cookie no longer works. Taking
   someone off the OpenID Connect rules (and restarting) now ends their sessions, the passkeys
   they added, their push subscriptions and the agent tokens they make from now on. Before, a
