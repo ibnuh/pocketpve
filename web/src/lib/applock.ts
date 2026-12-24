@@ -3,7 +3,8 @@
  * it: it knows the timeout from the session cookie, tracks activity per session, and answers
  * 423 once the device is locked. This module is the face of it:
  * - idle while visible: no touch or key for N minutes locks (the polls would keep the
- *   server's timer going, so the server cannot see this kind of idle);
+ *   server's timer going, so the server cannot see this kind of idle). A reload does not
+ *   start the N minutes over;
  * - hidden: the screen is covered at once (so the app switcher's snapshot shows nothing).
  *   The idle time runs on, so coming back N minutes after the last touch or key locks;
  * - a 423 from any call shows the lock screen.
@@ -14,7 +15,7 @@ import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/brow
 import { useEffect } from "react";
 import { app, setLockedHandler } from "./api.ts";
 import { loadWebAuthn, passkeysSupported } from "./auth.ts";
-import { sendLock } from "./lock-pending.ts";
+import { forgetTouch, lastTouch, saveTouch, sendLock } from "./lock-pending.ts";
 import type { LockState, LockedMe, Me } from "./pve-types.ts";
 import { dropSessionData, qk, queryClient } from "./queries.ts";
 
@@ -52,6 +53,9 @@ export function showLocked(opts?: { refetch?: boolean }): void {
       // Until /me answers with what this server offers.
       unlock: { passkey: false, password: false, oidc: null },
     };
+    // A `me` already under way may still answer "unlocked". Cancelling puts back what was
+    // there before it, at once, so this has to come before the write.
+    void queryClient.cancelQueries({ queryKey: qk.me, exact: true });
     queryClient.setQueryData<Me>(qk.me, placeholder);
   }
   dropSessionData();
@@ -74,7 +78,10 @@ export interface UnlockResult {
   need?: "totp";
 }
 
-const unlocked = () => queryClient.invalidateQueries({ queryKey: qk.me });
+const unlocked = () => {
+  forgetTouch(); // the idle time starts from now
+  return queryClient.invalidateQueries({ queryKey: qk.me });
+};
 
 export async function unlockWithPassword(password: string, code?: string): Promise<UnlockResult> {
   const res = await app.post<UnlockResult>("lock/unlock", code ? { password, code } : { password });
@@ -134,7 +141,7 @@ export function useAppLockWatcher(minutes: number | null): void {
 
   useEffect(() => {
     cover(false);
-    if (!minutes) return;
+    if (!minutes) return forgetTouch(); // off: nothing to keep, and nothing old to find later
     return watchIdle(minutes);
   }, [minutes]);
 }
@@ -159,15 +166,36 @@ function swallowClick(): void {
   for (const e of ends) window.addEventListener(e, done, { capture: true });
 }
 
+const SAVE_TOUCH_MS = 5_000;
+
+/** When this session last verified a factor, by this device's clock; 0 when that is not known. */
+function verifiedAt(): number {
+  const state = queryClient.getQueryState<Me>(qk.me);
+  const me = state?.data;
+  const ago = me?.authenticated ? me.lock?.verifiedAgo : undefined;
+  return state && ago !== undefined ? Math.min(state.dataUpdatedAt, Date.now()) - ago : 0;
+}
+
 /** Locks after `minutes` without a touch or key, in view or not. Returns how to stop watching. */
 export function watchIdle(minutes: number): () => void {
   const limit = minutes * 60_000;
-  let lastInput = Date.now();
+  // A check with the provider reloads the page, and may have taken longer than the limit: it
+  // counts as input. Only the server says when one was made.
+  let lastInput = Math.max(lastTouch() ?? Date.now(), verifiedAt());
+  let savedAt = 0;
+  const save = () => {
+    saveTouch(lastInput);
+    savedAt = Date.now();
+  };
+  // Another tab of this device may have been touched since.
+  const idle = () => Date.now() - Math.max(lastInput, lastTouch() ?? 0);
+  saveTouch(lastInput, true);
   // A touch or key after the limit locks (the device may have slept past the next check),
   // and does not reach the screen underneath.
   const input = (e: Event) => {
-    if (Date.now() - lastInput < limit) {
+    if (idle() < limit) {
       lastInput = Date.now();
+      if (lastInput - savedAt >= SAVE_TOUCH_MS) save();
       return;
     }
     e.stopPropagation();
@@ -176,16 +204,17 @@ export function watchIdle(minutes: number): () => void {
     void lockNow();
   };
   const check = () => {
-    if (document.visibilityState === "visible" && Date.now() - lastInput >= limit) void lockNow();
+    if (document.visibilityState === "visible" && idle() >= limit) void lockNow();
   };
   const visibility = () => {
     if (document.visibilityState === "hidden") {
       cover(true);
+      save();
       return;
     }
     // Timers are throttled in the background, so the time is measured, not counted. Coming back
     // is not input: it must not give whoever holds the device another full timeout.
-    if (Date.now() - lastInput >= limit) void lockNow();
+    if (idle() >= limit) void lockNow();
     else {
       cover(false);
       // The server may have locked it meanwhile (it measures from the last request).
@@ -195,9 +224,14 @@ export function watchIdle(minutes: number): () => void {
   const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
   for (const e of events) window.addEventListener(e, input, { passive: e === "wheel" || e === "touchstart", capture: true });
   document.addEventListener("visibilitychange", visibility);
-  const hide = () => cover(true);
+  const hide = () => {
+    cover(true);
+    save();
+  };
   window.addEventListener("pagehide", hide);
   const timer = setInterval(check, 10_000);
+  // Reloaded, or started again, after the limit: at once.
+  if (idle() >= limit) void lockNow();
   return () => {
     for (const e of events) window.removeEventListener(e, input, { capture: true });
     document.removeEventListener("visibilitychange", visibility);

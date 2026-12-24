@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, pathVolid, toForm, volumeOwners, backupJobRefusal } from "./pvepath.ts";
+import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, pathVolid, toForm, volumeOwners, backupJobRefusal, haRuleRefusal } from "./pvepath.ts";
 
 describe("parsePvePath", () => {
   it("allows hand-copied file names in storage content volume segments only", () => {
@@ -658,5 +658,42 @@ describe("backupJobRefusal", () => {
   it("does not read the job when the edit is judged by what it sends", async () => {
     expect((await judge({}, { vmid: "100" })).read).toEqual([]);
     expect((await judge({}, { mode: "snapshot", remove: "0" })).read).toEqual([]);
+  });
+});
+
+describe("haRuleRefusal", () => {
+  const judge = async (rule: unknown, method: string, path = "cluster/ha/rules/r1", protectedVmids = [103]) => {
+    const read: string[] = [];
+    const pve = {
+      request: async (_m: string, p: string) => {
+        read.push(p);
+        if (rule instanceof Error) throw rule;
+        return { status: 200, data: rule };
+      },
+    };
+    return { refusal: await haRuleRefusal(pve, protectedVmids, method, path.split("/")), read };
+  };
+
+  it("refuses to change or delete a rule that holds a protected guest", async () => {
+    for (const method of ["PUT", "DELETE"]) {
+      const r = await judge({ resources: "vm:103,ct:104" }, method);
+      expect(r.refusal).toMatch(/protected/);
+      expect(r.read).toEqual(["cluster/ha/rules/r1"]);
+      expect((await judge({ resources: "vm:104" }, method)).refusal).toBeNull();
+    }
+  });
+
+  it("fails closed when the rule cannot be read", async () => {
+    for (const rule of [new Error("down"), null, {}, "x"]) expect((await judge(rule, "PUT")).refusal).toMatch(/could not read/);
+  });
+
+  it("reads nothing for other requests, or with no protected guest", async () => {
+    for (const r of [
+      await judge({}, "POST", "cluster/ha/rules"),
+      await judge({}, "GET"),
+      await judge({}, "PUT", "cluster/ha/groups/g1"),
+      await judge({}, "PUT", "cluster/ha/rules/r1", []),
+    ])
+      expect(r).toEqual({ refusal: null, read: [] });
   });
 });

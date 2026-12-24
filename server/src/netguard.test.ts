@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
-import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, netWriteDecision, prefixOf } from "./netguard.ts";
+import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, netWriteDecision, prefixOf } from "./netguard.ts";
 import type { NetIfaceConfig } from "./netguard.ts";
 import type { Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
@@ -158,6 +158,45 @@ describe("netWriteDecision", () => {
   });
 });
 
+describe("addresses inside the management network", () => {
+  const l = computeLocks(
+    [
+      { ...VMBR0, cidr6: "2001:db8:1::5/64", pending: { cidr: "192.0.2.10/24" } },
+      { iface: "nic0", type: "eth" },
+      { iface: "nic1", type: "eth", address6: "fe80::1", netmask6: "64" },
+    ],
+    ["10.20.0.179"],
+  );
+  const post = (p: Record<string, string>) => netWriteDecision({ method: "POST", segments: ["nodes", "proxmox", "network"], params: p, locks: l });
+  const put = (p: Record<string, string>, current?: NetIfaceConfig) =>
+    netWriteDecision({ method: "PUT", segments: ["nodes", "proxmox", "network", "vmbr1"], params: p, locks: l, ...(current ? { current } : {}) });
+
+  it("refuses the same or a narrower network, in every form", () => {
+    expect(post({ cidr: "10.20.0.5/24" })).toBe("Refused: 10.20.0.5/24 is inside the management network of this host (10.20.0.179/24 on vmbr0)");
+    expect(post({ cidr: "10.20.0.5/28" })).toMatch(/inside/);
+    expect(post({ address: "10.20.0.5", netmask: "255.255.255.0" })).toMatch(/inside/);
+    expect(post({ cidr: "192.0.2.20/24" })).toMatch(/inside/); // the pending address
+    expect(post({ cidr6: "2001:db8:1::9/64" })).toMatch(/inside/);
+    expect(post({ address6: "2001:db8:1::9", netmask6: "128" })).toMatch(/inside/);
+    expect(post({ address: "10.20.0.5", netmask: "junk" })).toMatch(/inside/);
+    expect(post({ address: "10.20.0.5" })).toMatch(/inside/);
+    expect(put({ type: "bridge", cidr: "10.20.0.5/24" }, { iface: "vmbr1", cidr: "10.30.0.1/24" })).toMatch(/inside/);
+    expect(put({ type: "bridge", cidr: "10.20.0.5/28" }, { iface: "vmbr1", cidr: "10.20.0.5/24" })).toMatch(/inside/);
+    expect(put({ type: "bridge", cidr: "10.20.0.5/24" })).toMatch(/inside/);
+  });
+
+  it("allows wider and other networks, link-local, and an address the interface already has", () => {
+    expect(post({ cidr: "10.20.0.5/16" })).toBeNull();
+    expect(post({ cidr: "10.30.0.5/24" })).toBeNull();
+    expect(post({ address: "10.30.0.5", netmask: "junk" })).toBeNull();
+    expect(post({ cidr6: "2001:db8:2::9/64" })).toBeNull();
+    expect(post({ cidr6: "2001:db8:1::9/48" })).toBeNull();
+    expect(post({ cidr6: "fe80::9/64" })).toBeNull();
+    const current = { iface: "vmbr1", address: "10.20.0.5", netmask: "24", autostart: 0 };
+    expect(put({ type: "bridge", cidr: "10.20.0.5/24", comments: "x", autostart: "1" }, current)).toBeNull();
+  });
+});
+
 function fakePve(over: { status?: () => unknown; network?: () => unknown } = {}) {
   const calls: string[] = [];
   const pve: Pve = {
@@ -187,6 +226,8 @@ describe("createNetGuard", () => {
     expect(calls).toEqual(["GET cluster/status", "GET nodes/proxmox/network"]);
     expect(await g.check("PUT", ["nodes", "proxmox", "network", "vmbr0"], { type: "bridge", cidr: "10.20.0.179/24", comments: "x" })).toBeNull();
     expect(calls.at(-1)).toBe("GET nodes/proxmox/network/vmbr0");
+    await g.check("PUT", ["nodes", "proxmox", "network", "vmbr1"], { type: "bridge" });
+    expect(calls.at(-1)).toBe("GET nodes/proxmox/network/vmbr1");
     t += 6 * 60_000;
     await g.check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {});
     expect(calls.filter((c) => c === "GET cluster/status").length).toBe(2);
@@ -209,6 +250,41 @@ describe("createNetGuard", () => {
 
     const down: Pve = { ...pve, request: async () => Promise.reject(new Error("unreachable")) };
     expect(await createNetGuard(down, new URL("https://pve.test:8006"), Date.now, async () => []).check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {})).toMatch(/could not tell/);
+  });
+});
+
+describe("SDN subnets", () => {
+  const make = (gateway: string | undefined, subnet = "10.20.0.0/24") => ({ path: "cluster/sdn/vnets/v1/subnets", params: { type: "subnet", subnet, ...(gateway ? { gateway } : {}) } });
+  const guard = (over?: Parameters<typeof fakePve>[0]) => createNetGuard(fakePve(over).pve, new URL("https://pve.test:8006"), Date.now, async () => []);
+  const ask = ({ path, params }: { path: string; params: Record<string, string> }, g = guard()) => g.checkSubnet(path.split("/"), params);
+
+  it("picks creating and editing one", () => {
+    const at = (p: string) => p.split("/");
+    expect(isSdnSubnetWrite("POST", at("cluster/sdn/vnets/v1/subnets"))).toBe(true);
+    expect(isSdnSubnetWrite("PUT", at("cluster/sdn/vnets/v1/subnets/z-10.20.0.0-24"))).toBe(true);
+    for (const [m, p] of [["DELETE", "cluster/sdn/vnets/v1/subnets/z-10.20.0.0-24"], ["POST", "cluster/sdn/vnets"], ["PUT", "cluster/sdn"]] as const)
+      expect(isSdnSubnetWrite(m, at(p))).toBe(false);
+  });
+
+  it("refuses a gateway inside the management network, and a route to one address in it", async () => {
+    expect(await ask(make("10.20.0.50"))).toMatch(/inside the management network/);
+    expect(await ask(make("10.20.0.179"))).toMatch(/is the management IP/);
+    expect(await ask(make(undefined, "10.20.0.1/32"))).toMatch(/inside the management network/);
+    expect(await ask({ path: "cluster/sdn/vnets/v1/subnets/z-10.20.0.0-24", params: { gateway: "10.20.0.50" } })).toMatch(/inside/);
+    expect(await ask({ path: "cluster/sdn/vnets/v1/subnets/z-10.20.0.1-32", params: { snat: "1" } })).toMatch(/inside/);
+  });
+
+  it("allows other networks, a wider one, and a subnet without a gateway", async () => {
+    expect(await ask(make("10.30.0.1", "10.30.0.0/24"))).toBeNull();
+    expect(await ask(make("10.20.0.50", "10.20.0.0/16"))).toBeNull();
+    expect(await ask(make(undefined))).toBeNull();
+    expect(await ask({ path: "cluster/sdn/vnets/v1/subnets/z-10.30.0.0-24", params: { gateway: "10.30.0.1" } })).toBeNull();
+  });
+
+  it("looks at every node, and fails closed when one cannot be read", async () => {
+    const two = () => [...STATUS, { type: "node", name: "other", ip: "10.40.0.2" }];
+    expect(await ask(make("10.30.0.1", "10.30.0.0/24"), guard({ status: two }))).toMatch(/every node/);
+    expect(await ask(make("10.30.0.1", "10.30.0.0/24"), guard({ status: () => [] }))).toMatch(/no node is known/);
   });
 });
 
@@ -250,6 +326,9 @@ describe("passthrough", () => {
     expect((await send("PUT", "/api/pve/nodes/proxmox/network/vmbr0", { type: "bridge", cidr: "10.0.0.1/24" })).status).toBe(403);
     expect((await send("PUT", "/api/pve/nodes/proxmox/network/vmbr0?gateway=10.0.0.1", { type: "bridge", cidr: "10.20.0.179/24" })).status).toBe(403);
     expect(calls.some((c) => c.startsWith("DELETE") || c.startsWith("PUT"))).toBe(false);
+
+    expect((await send("POST", "/api/pve/cluster/sdn/vnets/v1/subnets", { subnet: "10.20.0.0/24", type: "subnet", gateway: "10.20.0.9" })).status).toBe(403);
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
 
     // Creating an isolated bridge, revert and apply pass.
     expect((await send("POST", "/api/pve/nodes/proxmox/network", { iface: "vmbr99", type: "bridge", autostart: true })).status).toBe(200);

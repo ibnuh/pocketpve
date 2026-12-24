@@ -84,6 +84,17 @@ describe("app lock", () => {
     expect((await s.req("GET", "/api/overview")).status).toBe(200);
   });
 
+  it("says how long ago a factor was verified, only while unlocked", () => {
+    const lock = new AppLock();
+    const session = { iat: 0, exp: 0, method: "password", sid: "a", lock: 5 } as const;
+    lock.verify("a", 1_000);
+    expect(lock.state(session, 61_000).verifiedAgo).toBe(60_000);
+    lock.lock("a");
+    expect(lock.state(session, 61_000)).not.toHaveProperty("verifiedAgo");
+    lock.start("b", 5, 1_000);
+    expect(lock.state({ ...session, sid: "b" }, 2_000)).not.toHaveProperty("verifiedAgo");
+  });
+
   it("an older cookie put back by a late answer does not turn the lock off", async () => {
     const s = setup();
     await s.signIn();

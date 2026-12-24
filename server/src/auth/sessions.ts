@@ -4,7 +4,9 @@
  * was ended early: the ids that signed out, and the time of "Sign out other devices". Also
  * which sessions had the app lock on: a browser whose cookies were deleted looks like a new
  * device, and an OIDC sign-in from it must not slip past the lock (`lockInUse`).
- * Every check of a cookie and every new cookie goes through here.
+ * Every check of a cookie and every new cookie goes through here. So does the limit on a session
+ * with an OpenID Connect user behind it: it ends `OIDC_VOUCH_TTL_S` after the provider last
+ * vouched for them, however much it is used.
  *
  * - A missing file means nothing was ended. A damaged one stops the server: starting without it
  *   would let signed-out cookies in again.
@@ -13,7 +15,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "../alerts/store.ts";
-import { COOKIE_NAME, SESSION_TTL_S, readCookies, signClaims, verifySession, type Session, type SessionClaims } from "../session.ts";
+import { COOKIE_NAME, OIDC_VOUCH_TTL_S, SESSION_TTL_S, readCookies, sessionCookie, signClaims, verifySession, type Session, type SessionClaims } from "../session.ts";
 
 export const SESSIONS_FILE = "sessions.json";
 /** Signed-out ids kept at most; past it the one that expires first goes. */
@@ -24,8 +26,11 @@ export const MAX_REVOKED = 5000;
  */
 export const GRACE_S = 30;
 
-/** `ending`: the old cookie of a session that has a new one; it is never signed again. */
-export type LiveSession = Session & { ending?: true };
+/**
+ * `ending`: the old cookie of a session that has a new one; it is never signed again.
+ * `revouched`: the provider vouched again since the cookie was signed; sign it anew.
+ */
+export type LiveSession = Session & { ending?: true; revouched?: true };
 
 const nowS = () => Math.floor(Date.now() / 1000);
 
@@ -55,22 +60,27 @@ export class Sessions {
   /** Sessions with the app lock on, each with the time its last possible cookie expires. */
   private locks = new Map<string, number>();
   private spared: { sid: string; until: number } | null = null;
+  /** Whether OpenID Connect is configured: only then does its user's vouching run out. */
+  private readonly oidc: boolean;
+  /** When the provider last vouched for each subject since the server started (epoch s). */
+  private vouched = new Map<string, number>();
   private listeners = new Set<(before: number) => void>();
   private chain: Promise<void> = Promise.resolve();
 
-  private constructor(secret: string, file: string | null) {
+  private constructor(secret: string, file: string | null, oidc: boolean) {
     this.secret = secret;
     this.file = file;
+    this.oidc = oidc;
   }
 
-  static memory(secret: string): Sessions {
-    return new Sessions(secret, null);
+  static memory(secret: string, oidc = false): Sessions {
+    return new Sessions(secret, null, oidc);
   }
 
   /** Reads `<dir>/sessions.json`. Missing is fine; unreadable or damaged throws. Writes nothing. */
-  static async open(dir: string, secret: string): Promise<Sessions> {
+  static async open(dir: string, secret: string, oidc = false): Promise<Sessions> {
     const file = join(dir, SESSIONS_FILE);
-    const sessions = new Sessions(secret, file);
+    const sessions = new Sessions(secret, file, oidc);
     let text: string;
     try {
       text = await readFile(file, "utf8");
@@ -101,7 +111,23 @@ export class Sessions {
     const session = verifySession(this.secret, token, now);
     if (!session) return null;
     const state = this.state(session, now);
-    return state === "ended" ? null : state === "ending" ? { ...session, ending: true } : session;
+    if (state === "ended") return null;
+    const live: LiveSession = state === "ending" ? { ...session, ending: true } : session;
+    if (!this.oidc || !live.owner) return live;
+    // A cookie from before the time was kept counts from its own; renewing it keeps that.
+    const had = live.ownerAt ?? live.iat;
+    const seen = this.vouched.get(live.owner.sub) ?? 0;
+    // A time from the future is from a clock that was set back since.
+    const at = seen > had && seen <= now + 60 ? seen : had;
+    if (at + OIDC_VOUCH_TTL_S <= now) return null;
+    live.ownerAt = at;
+    if (at > had) live.revouched = true;
+    return live;
+  }
+
+  /** The provider just vouched for this subject (an OIDC sign-in or unlock). */
+  vouch(sub: string, at: number): void {
+    this.vouched.set(sub, at);
   }
 
   /**
@@ -123,8 +149,28 @@ export class Sessions {
 
   /** A new cookie value, always issued after the last "Sign out other devices". */
   sign(claims: SessionClaims, now = nowS()): string {
+    return signClaims(this.secret, claims, this.stamp(now), this.until(claims));
+  }
+
+  /** `sign` as a Set-Cookie value; the browser keeps it no longer than it is valid. */
+  cookie(claims: SessionClaims, secure: boolean, now = nowS()): string {
+    const maxAge = Math.max(0, Math.min(SESSION_TTL_S, this.until(claims) - now));
+    return sessionCookie(this.sign(claims, now), secure, maxAge);
+  }
+
+  private until({ owner, ownerAt }: SessionClaims): number {
+    return this.oidc && owner && ownerAt !== undefined ? ownerAt + OIDC_VOUCH_TTL_S : Infinity;
+  }
+
+  /** The time to note for something that happens now: after the last "Sign out other devices". */
+  stamp(now = nowS()): number {
     // The times are whole seconds: one signed in that same second must not fall under it.
-    return signClaims(this.secret, claims, Math.max(now, this.cutoff(now) + 1));
+    return Math.max(now, this.cutoff(now) + 1);
+  }
+
+  /** When "Sign out other devices" was last used (epoch s); 0 when never. */
+  othersSignedOutAt(now = nowS()): number {
+    return this.cutoff(now);
   }
 
   /** Signs this session out for good. In effect at once; the promise is the save. */

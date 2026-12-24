@@ -175,7 +175,7 @@ An action PocketPVE does not know is treated as `admin`, and needs approval.
   tag is in). Guest paths of other guests are refused, guest listings
   (`cluster/resources`, `nodes/<node>/qemu|lxc`, task lists, storage contents, pool members,
   HA resources and rules, guests without a backup, network counters) leave them out, reads outside the read list are
-  refused even to an `admin` token (the configuration inside a backup, for one), and a write that cannot be shown to touch only allowed guests (a node-wide action,
+  refused even to an `admin` token (the configuration inside a backup, for one), and a write that cannot be shown to touch only allowed guests (migrating one that an HA rule keeps together with another, a node-wide action,
   `vzdump --all`, a `vzdump` with `stop`, `dumpdir` or `tmpdir`, a pool, waking a host) is refused. So is a read whose query names another
   guest (`cluster/nextid?vmid=…`, `cluster/ha/rules?resource=vm:…`) or a `resource` that names no guest. `/api/overview` is refused to it; `GET /api/alerts`
   leaves out alerts about other guests (stopped, without a backup, a failed task) and task

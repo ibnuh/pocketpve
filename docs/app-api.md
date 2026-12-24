@@ -15,7 +15,7 @@ agent token (`Authorization: Bearer ppa_…`, no cookie, no `X-Requested-With`);
 
 | Route | Notes |
 |---|---|
-| `POST /api/auth/login` | Body `{ "password": string, "code"?: string }` (at most 4 KiB, else `413`). `200 { ok: true }` and sets the `pp_session` cookie (HttpOnly, SameSite=Strict, `Secure` when the request arrived over HTTPS, 30 day rolling). When TOTP is on and the password is right but `code` is missing: `200 { ok: false, need: "totp" }`, no cookie, no failure counted; send the password again with `code`, either a 6-digit TOTP code (one step of clock drift either side; each code works once) or a recovery code (dashes, spaces and case ignored; each works once). A recovery-code sign-in answers `{ ok: true, recoveryCodesLeft: number }`. `401` on a wrong password (`"Wrong password"`) or code (`"Wrong code"`). `500` when a recovery code cannot be saved as used; it is not accepted then. `403` when `AUTH_REQUIRE_2FA=1` and passkeys exist but no TOTP (checked only after a right password), and always with `OIDC_ONLY=1` (`"Password sign-in is turned off on this server (OIDC_ONLY)"`, no failure counted). `429` (with `Retry-After`) after 5 failures in 5 minutes from one client (IPv6 clients count per /64; when 10,000 clients are being tracked, new ones share one bucket). Wrong passwords, wrong codes, failed passkey sign-ins and wrong passwords re-entered in Settings all count against the same limit. Wrong TOTP codes sent with the right password are also counted across all clients: after 10 in 15 minutes every TOTP code gets `429` until the window has passed, while recovery codes, passkeys and OIDC keep working. Passwords have no such shared limit, so nobody can lock you out. |
+| `POST /api/auth/login` | Body `{ "password": string, "code"?: string }` (at most 4 KiB, else `413`). `200 { ok: true }` and sets the `pp_session` cookie (HttpOnly, SameSite=Strict, `Secure` when the request arrived over HTTPS, 30 day rolling; see [OpenID Connect](#openid-connect) for the limit on its users). When TOTP is on and the password is right but `code` is missing: `200 { ok: false, need: "totp" }`, no cookie, no failure counted; send the password again with `code`, either a 6-digit TOTP code (one step of clock drift either side; each code works once) or a recovery code (dashes, spaces and case ignored; each works once). A recovery-code sign-in answers `{ ok: true, recoveryCodesLeft: number }`. `401` on a wrong password (`"Wrong password"`) or code (`"Wrong code"`). `500` when a recovery code cannot be saved as used; it is not accepted then. `403` when `AUTH_REQUIRE_2FA=1` and passkeys exist but no TOTP (checked only after a right password), and always with `OIDC_ONLY=1` (`"Password sign-in is turned off on this server (OIDC_ONLY)"`, no failure counted). `429` (with `Retry-After`) after 5 failures in 5 minutes from one client (IPv6 clients count per /64; when 10,000 clients are being tracked, new ones share one bucket). Wrong passwords, wrong codes, failed passkey sign-ins and wrong passwords re-entered in Settings all count against the same limit. Wrong TOTP codes sent with the right password are also counted across all clients: after 10 in 15 minutes every TOTP code gets `429` until the window has passed, while recovery codes, passkeys and OIDC keep working. Passwords have no such shared limit, so nobody can lock you out. |
 | `POST /api/auth/passkey/options` | Body `{}`. WebAuthn `PublicKeyCredentialRequestOptionsJSON` for this host name: empty `allowCredentials` (discoverable passkeys), `userVerification: "required"`, a single-use challenge valid 2 minutes. See [Passkeys](#passkeys) for how the origin is checked. `400` when the page origin cannot carry a passkey. |
 | `POST /api/auth/passkey/login` | Body `{ response: AuthenticationResponseJSON }` (at most 16 KiB). `200 { ok: true }` and the session cookie (method `passkey`; no TOTP asked). `401` when the challenge is unknown, used or expired, the passkey is not registered for this host name, the signature does not verify, or the OIDC user who added it no longer passes the access rules; counts against the login limit. |
 | `POST /api/auth/logout` | Ends the session: the server remembers its id in `DATA_DIR/sessions.json` (up to 5000, each for 30 days), so a copy of the cookie stops working too, and clears the cookie. If the file cannot be written this holds until a restart. Changing `SESSION_SECRET`, `APP_PASSWORD` or a sign-in setting (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_ALLOWED_*`, `OIDC_GROUPS_CLAIM`, `OIDC_ONLY`, `AUTH_REQUIRE_2FA`) invalidates every session at the next start (the signing key is derived from them). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail, and the OIDC user behind it (also for a passkey that user added); cookies from before passkeys count as `password`), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey or turning TOTP on or off never ends a session by itself, including sessions signed in with a credential that was since removed: use `POST /api/security/sign-out-others`. |
@@ -100,7 +100,19 @@ and similar), set up with `OIDC_*` ([install guide](install.md#openid-connect-si
   that recent; an ordinary sign-in sends a very large `max_age` to get it. A provider that sends
   no `auth_time` is trusted at every sign-in.
 - A passkey added from an OIDC session remembers that user (subject, verified e-mail, allowed
-  groups) and is refused once the rules no longer let them in.
+  groups) and is refused once the rules no longer let them in. After
+  `POST /api/security/sign-out-others` it also needs a sign-in or unlock through the provider by
+  the same subject since (`"Sign in with <name> once to use this passkey again"`); that sign-in
+  updates what the passkey remembers. A passkey sign-in, or adding a passkey from one, does not
+  count. Agent tokens are not affected by this.
+- The provider's word counts for 30 days. A session with an OIDC user behind it (signed in with
+  OIDC, or with a passkey that user added) ends that long after the provider last vouched for
+  them, however much it is used; `Max-Age` never goes past that. Their passkey is refused then
+  too, with the same message. A sign-in or unlock through the provider by the same subject in
+  between moves it, and the next request of each of their sessions gets a new cookie. A cookie
+  from before this counts from its own issue time. A passkey from before this counts from when
+  it was added. Password sessions, passkeys without an owner, agent tokens and servers without
+  OIDC have no such limit.
 - `OIDC_ONLY=1` turns password sign-in (and password unlock) off; passkeys still work. Settings actions that ask for the password again (adding a passkey, TOTP) ask for a verification in the last 5 minutes instead (`403 { need: "verify" }`).
 
 ### App lock
@@ -146,7 +158,8 @@ The server enforces it; the client sends nothing extra:
 | `POST /api/lock/settings` | Body `{ minutes: 0 \| 1 \| 5 \| 15 \| 60 }` (0 = off). Re-signs the cookie. Turning it off or making it longer needs a verification in the last 5 minutes (sign-in or unlock), else `403 { need: "verify" }`; `423` while locked. |
 | `GET /api/auth/oidc/start?purpose=unlock` | Unlock through the provider, or the fresh check of a session without an app lock: asks for a fresh login (`prompt=login`, `max_age=0`, `auth_time` checked) and, for a session that signed in with OIDC, the same subject. The session id and subject travel in the signed transaction cookie: the callback does not get the `SameSite=Strict` session cookie after a login form on the provider's site. |
 
-`Lock = { minutes: number | null, locked: boolean, unlockedUntil: number | null }` (ms).
+`Lock = { minutes: number | null, locked: boolean, unlockedUntil: number | null, verifiedAgo?: number }`
+(ms; `verifiedAgo` is how long ago a factor was verified, given while the lock is on and open).
 The app also remembers the timeout in `localStorage`, so signing in again on that device
 turns it back on. A browser whose site data was deleted, or that opens the app at another of its
 addresses, says nothing about a lock. So while any session of the last 30 days has the lock on
@@ -173,7 +186,7 @@ a passkey) then also need a sign-in or unlock with every factor in the last 5 mi
 | `POST /api/security/passkeys` | Body `{ response: RegistrationResponseJSON, name?: string }`. Verifies against the challenge, origin and rpId and stores the passkey; answers the new `Passkey`. `400` when it does not verify, `409` when it is already registered. |
 | `POST /api/security/passkeys/:id/rename` | Body `{ name }`, 1 to 64 printable characters. |
 | `POST /api/security/passkeys/:id/delete` | Removes it. Sessions stay signed in. |
-| `POST /api/security/sign-out-others` | Body `{ password }`, checked like the other changes here. Every session issued up to now is refused and its consoles close; this one gets a new cookie (its old one still passes for 30 seconds, for requests already sent). Agent tokens and push devices are not affected. |
+| `POST /api/security/sign-out-others` | Body `{ password, endpoint? }`, the password checked like the other changes here. Every session issued up to now is refused and its consoles close; this one gets a new cookie (its old one still passes for 30 seconds, for requests already sent). Every push subscription is removed except the one with `endpoint` (this device's). OIDC users' passkeys need a new sign-in at the provider (see [OpenID Connect](#openid-connect)). Agent tokens are not affected. |
 | `POST /api/security/totp/setup` | Body `{ password }`. `{ secret, uri, period }`: a new base32 secret (160 bits) and its `otpauth://totp/PocketPVE:<host>?...` URI, which the app draws as a QR code locally. Kept in memory for 10 minutes until confirmed; `409` when TOTP is already on. |
 | `POST /api/security/totp/enable` | Body `{ code }` from the new secret. `{ recoveryCodes: string[] }`: 10 one-time codes (`xxxx-xxxx-xxxx`, about 60 bits each), shown this once; the server keeps only scrypt hashes. `400` on a wrong code (counted), `409` when the setup expired. |
 | `POST /api/security/totp/disable` | Body `{ password }`. Turns TOTP off and drops the recovery codes. |
@@ -283,7 +296,11 @@ on the request's host (its `url` in `HOSTS_FILE`).
         any other key, and a `delete` of anything but the comments.
       - `POST nodes/<node>/network` and `PUT` on any other interface are refused when they put a
         locked device in `bridge_ports`/`slaves`/`ovs_ports`/`ovs_bonds`/`ovs_bridge`, or use the
-        management IP.
+        management IP, or give it a new or changed address whose network equals or lies inside
+        the network of a management interface (IPv6 link-local aside).
+      - `POST` and `PUT cluster/sdn/vnets/<vnet>/subnets[/<subnet>]` are refused when the gateway,
+        or a subnet of a single address, lies inside such a network of any node, or a node cannot
+        be read. Other SDN writes are not judged.
       - When the lookup fails (PVE unreachable, no interface holds the IP), all of the above
         writes are refused for that node (fail closed).
       Applying (`PUT nodes/<node>/network`) and reverting (`DELETE nodes/<node>/network`) the
@@ -334,9 +351,12 @@ on the request's host (its `url` in `HOSTS_FILE`).
       protected.
     - HA: writes to `cluster/ha/resources/<sid>` and `POST cluster/ha/resources` for a protected
       guest (`vm:<id>`, `ct:<id>` or `<id>`) are refused, and so are writes to `cluster/ha/rules`
-      (PVE 9) whose `resources` names a protected guest or something that is not a guest id. A
-      rule edit that leaves `resources` out is let through (its current list is not looked up);
-      a protected guest cannot become an HA resource through PocketPVE in the first place.
+      (PVE 9) whose `resources` names a protected guest or something that is not a guest id. `PUT`
+      and `DELETE cluster/ha/rules/<rule>` are also refused when the stored rule holds such a
+      guest, whatever the request says, or cannot be read. A migration (of a guest, of several, or
+      `migrate` and `relocate` of an HA resource) and a rule change are refused too when a positive
+      affinity rule in `cluster/ha/rules` would take a protected guest along, or the rules cannot
+      be read (PVE 8 has none).
       `PUT` and `DELETE cluster/ha/groups/<group>` (PVE 8) are refused when a protected guest is
       a resource of that group, or `cluster/ha/resources` cannot be read.
     - pools: a write under `pools` whose `vms` names a protected guest is refused, whether it
@@ -1053,9 +1073,14 @@ Recorded:
   sign-in, and a refused OIDC callback that has a valid transaction cookie, with its reason),
   with the client address from `X-Forwarded-For` when the peer is loopback or in
   `TRUSTED_PROXIES`, as for the rate limit. Rate-limited attempts (`429`) and "a code is
-  needed" answers are not recorded. Sign-out, and signing out all other devices;
+  needed" answers to a change in Settings are not recorded. Sign-out, and signing out all other devices;
+- a right password answered with "a code is needed" at sign-in or unlock
+  (`password.code-asked`; the sign-in or unlock that follows with the code is its own entry);
 - passkeys added, renamed and removed (with the passkey's name), TOTP turned on or off,
   new recovery codes;
+- a right password entered in Settings where nothing above records it: the first step of adding a
+  passkey or codes (also when it answers `409`), and any change that then asks to verify first
+  (`password.check`; never the password);
 - app lock: `lock` (lock now), `unlock` (with its method; failures too) and
   `lock.settings` (with `minutes`);
 - alert actions (`ack`, `unack`, `snooze` with its duration, `unsnooze`, `dismiss`, `mute`),
@@ -1074,7 +1099,8 @@ Recorded:
 
 Requests refused because there is no session or the device is locked (`401`, `423`) are not
 recorded. So that nobody can push the history out of the log, failed sign-ins and OIDC
-callbacks share one budget with what a locked device gets refused (and its sign-outs): 30
+callbacks share one budget with what a locked device gets refused (and its sign-outs) and with
+`password.code-asked`: 30
 events an hour from all clients together. Past that they are only counted, and one
 `signin.refused` event ("N more refused sign-in attempts", `fields.count`) is written when the
 hour ends. The refused requests (`4xx`) of each agent token have the same budget, summed up in

@@ -305,6 +305,31 @@ describe("pve-install.sh", () => {
     expect(r.err).toBe("bad[2J\n");
   });
 
+  it("keeps what a container prints for its file checks off the terminal", () => {
+    const loud = `pct() { case "$1 $4" in "exec test"|"exec grep") printf '\\033[2Jout\\n'; printf '\\033[2Jerr\\n' >&2 ;; esac; }`;
+    const upgrade = bash(
+      "pve-install.sh",
+      `${loud}
+       APP_DIR=/opt/pocketpve
+       preflight() { :; }; choose_target() { CTID=105; UPGRADE=1; }; claim_install() { :; }; get_sources() { :; }
+       wait_for_network() { :; }; run_install() { :; }; wait_app() { :; }; summary() { :; }
+       main`,
+    );
+    expect(upgrade.code, upgrade.err).toBe(0);
+    expect(upgrade.out + upgrade.err).not.toContain("[2J");
+    const end = bash("pve-install.sh", `${loud}; CTID=105 CT_IP=192.0.2.5 TOKEN_ID='pocketpve@pve!pocketpve-105'; summary`);
+    expect(end.code, end.err).toBe(0);
+    expect(end.out).toContain("on (unchanged)");
+    expect(end.out + end.err).not.toContain("[2J");
+  });
+
+  it("offers --vm-monitor with the least token only", () => {
+    expect(bash("pve-install.sh", "parse_args --vm-monitor; echo $VM_MONITOR").out).toBe("1\n");
+    for (const mode of ["--strict", "--root"]) {
+      expect(bash("pve-install.sh", `parse_args --vm-monitor ${mode}`).err).toContain("--vm-monitor cannot be used");
+    }
+  });
+
   it("uses sibling scripts only when it runs from its own file", () => {
     const source = `${readFileSync(join(dir, "pve-install.sh"), "utf8")}\nfind_script_dir; echo "[$SCRIPT_DIR]"\n`;
     // With -c and with a pipe, bash names its functions' source "bash": a file of that name.
@@ -319,13 +344,14 @@ describe("pve-install.sh", () => {
 
 describe("pve-setup.sh", () => {
   const PVE8 = "Sys.Audit,Sys.Modify,VM.Audit,VM.Monitor";
+  const DEFAULT = "Sys.Audit,Sys.Modify,VM.Audit";
 
   // A host whose release knows PVE8's privileges and whose PocketPVE role has `role` (null: none).
-  function setup(args: string[], role: string | null) {
+  function setup(args: string[], role: string | null, known = PVE8) {
     // Without the checks that need root on a real host.
     const script = readFileSync(join(root, "scripts/pve-setup.sh"), "utf8").replace(/^(\[ "\$\(id -u\)"|command -v pveum|\[ -d \/etc\/pve).*$/gm, "");
     writeFileSync(join(dir, "pve-setup.sh"), script);
-    const roles = [{ roleid: "Administrator", privs: PVE8 }, ...(role === null ? [] : [{ roleid: "PocketPVE", privs: role }])];
+    const roles = [{ roleid: "Administrator", privs: known }, ...(role === null ? [] : [{ roleid: "PocketPVE", privs: role }])];
     writeFileSync(join(dir, "roles"), JSON.stringify(roles));
     writeFileSync(
       join(dir, "pveum"),
@@ -348,9 +374,26 @@ esac
     const again = setup(["--rotate", "--token-name", "pocketpve-105"], "Sys.Audit,VM.Audit");
     expect(again.privs).toBe("Sys.Audit,VM.Audit");
     expect(again.err).toContain("==> Role PocketPVE has no Sys.Modify: keeping it strict (to add it: bash pve-setup.sh --no-strict --token-name pocketpve-105)");
-    expect(setup(["--no-strict"], "Sys.Audit,VM.Audit").privs).toBe(PVE8);
-    expect(setup([], PVE8).privs).toBe(PVE8);
-    expect(setup([], null).privs).toBe(PVE8);
+    expect(setup(["--no-strict"], "Sys.Audit,VM.Audit").privs).toBe(DEFAULT);
+    expect(setup([], PVE8).privs).toBe(DEFAULT);
+    expect(setup([], null).privs).toBe(DEFAULT);
+  });
+
+  it("gives VM.Monitor only with --vm-monitor, and says when it takes it away", () => {
+    expect(setup(["--vm-monitor"], null).privs).toBe(PVE8);
+    const again = setup([], PVE8);
+    expect(again.privs).toBe(DEFAULT);
+    expect(again.err).toContain("==> Removing VM.Monitor from role PocketPVE");
+    expect(again.err).toContain("--vm-monitor");
+    expect(setup([], null).err).not.toContain("Removing VM.Monitor");
+    const pve9 = setup(["--vm-monitor"], null, DEFAULT);
+    expect(pve9.privs).toBe(DEFAULT);
+    expect(pve9.err).toContain("--vm-monitor does nothing here");
+    for (const other of ["--strict", "--root"]) {
+      const r = spawnSync("bash", [join(root, "scripts/pve-setup.sh"), "--vm-monitor", other], { encoding: "utf8" });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("--vm-monitor");
+    }
   });
 
   it("leaves VM.Monitor out with --strict", () => {

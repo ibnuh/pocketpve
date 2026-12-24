@@ -58,6 +58,8 @@ describe("AuthStore", () => {
     expect((await AuthStore.open(dir)).data.passkeys[0]!.owner).toEqual(owner);
     await write(passkey);
     expect((await AuthStore.open(dir)).data.passkeys[0]).toEqual(passkey);
+    await write({ ...passkey, owner, ownerConfirmedAt: 1234 });
+    expect((await AuthStore.open(dir)).data.passkeys[0]!.ownerConfirmedAt).toBe(1234);
     await write({ ...passkey, owner: { sub: "" } });
     await expect(AuthStore.open(dir)).rejects.toThrow(/passkey 1 has a damaged owner/);
   });

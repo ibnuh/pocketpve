@@ -5,6 +5,8 @@
  * password alone no longer signs in, it does not change the factors alone either: a full
  * verification in the last 5 minutes, or a TOTP or recovery code, is needed too.
  *
+ * A password that was checked and accepted is noted for the activity log (`passwordAccepted`).
+ *
  * Changing credentials never ends a session by itself; "Sign out other devices" does, with the
  * same check as a change (auth/sessions.ts).
  */
@@ -28,8 +30,9 @@ import {
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps, requestHost } from "../http.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
+import type { AlertsDep } from "./alerts.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { claimsOf, newSid, safeEqual, sessionCookie } from "../session.ts";
+import { claimsOf, newSid, safeEqual } from "../session.ts";
 
 export const MAX_PASSKEYS = 50;
 /** How long a TOTP secret shown for enrolment waits for its first code. */
@@ -83,7 +86,7 @@ function oidcStatus(config: AuthKit["config"], c: Ctx) {
   };
 }
 
-export function securityRoutes(kit: AuthKit) {
+export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
   const { config, store, challenges, limiter, lock, sessions } = kit;
   const app = new Hono<AppEnv>();
   /** TOTP enrolments in progress, per session (sid): two tabs or devices never mix them up. */
@@ -128,6 +131,8 @@ export function securityRoutes(kit: AuthKit) {
       limiter.fail(ip);
       return fail(c, 403, "Wrong password");
     }
+    // Recorded whatever comes next: a stolen session could otherwise test guesses unseen.
+    addAudit(c, { passwordAccepted: true });
     if (recent || passwordSignsIn()) return null;
     if (!store.data.totp || code === undefined || code === null || code === "") return verifyFirst(c);
     const second = await checkCode(kit, ip, code, 403);
@@ -154,9 +159,13 @@ export function securityRoutes(kit: AuthKit) {
     });
   });
 
-  /** Every other device has to sign in again; this one gets a new cookie. */
+  /**
+   * Every other device has to sign in again; this one gets a new cookie. Their notifications end
+   * too (one could have been added with a stolen cookie): `endpoint` names this device's.
+   */
   app.post("/sign-out-others", async (c) => {
-    const refused = await refusePassword(c, await readBody(c));
+    const body = await readBody(c);
+    const refused = await refusePassword(c, body);
     if (refused) return refused;
     const session = c.var.session;
     // Asked again: another device may have done the same while the check ran.
@@ -164,8 +173,14 @@ export function securityRoutes(kit: AuthKit) {
     const sid = session.sid ?? newSid();
     const saved = sessions.endOthers(sid);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
-    c.header("Set-Cookie", sessionCookie(sessions.sign({ ...claimsOf(session), sid }), secure), { append: true });
+    c.header("Set-Cookie", sessions.cookie({ ...claimsOf(session), sid }, secure), { append: true });
     await saved;
+    if (alerts && !("unavailable" in alerts)) {
+      const keep = typeof body.endpoint === "string" ? body.endpoint : undefined;
+      // The sessions are ended by now: a save that fails is not a failure of the request.
+      const count = await alerts.removeOtherDevices(keep).catch((e: Error) => void console.warn(`alerts: cannot save: ${e.message}`));
+      if (count) addAudit(c, { fields: { count } });
+    }
     return c.json({ ok: true });
   });
 
@@ -219,6 +234,7 @@ export function securityRoutes(kit: AuthKit) {
     if (!verified.verified) return fail(c, 400, "The passkey could not be verified");
     const { credential, credentialBackedUp } = verified.registrationInfo;
     if (store.passkey(credential.id)) return fail(c, 409, "This passkey is already registered");
+    const { owner, ownerAt = 0 } = c.var.session;
     const passkey: StoredPasskey = {
       id: credential.id,
       publicKey: Buffer.from(credential.publicKey).toString("base64url"),
@@ -230,7 +246,8 @@ export function securityRoutes(kit: AuthKit) {
       createdAt: Date.now(),
       lastUsedAt: null,
       backedUp: credentialBackedUp,
-      ...(c.var.session.owner ? { owner: c.var.session.owner } : {}),
+      // When the provider last vouched for them: adding a passkey is no new word from it.
+      ...(owner ? { owner, ownerConfirmedAt: ownerAt } : {}),
     };
     const couldBefore = passwordSignsIn();
     try {

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { NetIface } from "./node-queries.ts";
-import { changedIfaces, computeLocks, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
+import { applyNetwork, changedIfaces, dismissApply, computeLocks, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
 
 const VMBR0: NetIface = {
   iface: "vmbr0",
@@ -90,5 +90,43 @@ describe("helpers", () => {
     ].join("\n");
     expect([...changedIfaces(diff)].sort()).toEqual(["vmbr0", "vmbr99"]);
     expect([...changedIfaces("@@ -1 +1 @@\n+\tbridge-vlan-aware yes\n")]).toEqual(["?"]);
+  });
+});
+
+describe("applying while the page is hidden", () => {
+  it("asks nothing, and the minute waits for the page to be back", async () => {
+    vi.useFakeTimers();
+    const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", doc);
+    const reads: number[] = [];
+    let answers = false;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") return new Response(JSON.stringify({ data: null }));
+      reads.push(Date.now());
+      if (!answers) throw new TypeError("unreachable");
+      return new Response(JSON.stringify({ data: [] }));
+    });
+    const see = (state: string) => {
+      doc.visibilityState = state;
+      doc.dispatchEvent(new Event("visibilitychange"));
+    };
+
+    let done = false;
+    void applyNetwork("proxmox", "+iface vmbr1").then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(10_000);
+    const before = reads.length;
+    see("hidden");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reads.length).toBe(before);
+
+    see("visible");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(done).toBe(false); // about 20 s of the minute are used up
+    answers = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(done).toBe(true);
+    dismissApply();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });

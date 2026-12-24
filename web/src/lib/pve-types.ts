@@ -219,6 +219,8 @@ export interface LockState {
   locked: boolean;
   /** Epoch ms when it locks unless there is activity first. */
   unlockedUntil: number | null;
+  /** How long ago a passkey, password or provider check was verified (ms). */
+  verifiedAgo?: number;
 }
 
 export type SignInMethod = "password" | "password+2fa" | "passkey" | "oidc";

@@ -521,6 +521,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
     deviceList: (endpoint?: string) => pusher.list(endpoint),
     removeDevice: (id: string) => pusher.remove(id),
     removeAllDevices: () => pusher.removeAll(),
+    removeOtherDevices: (endpoint?: string) => pusher.removeOthers(endpoint),
     /** A push to every device that is not about an alert (an agent waiting for approval). */
     notify: (note: { title: string; body: string; url: string }) => {
       // Every enabled channel (as critical, so a channel set to critical-only still gets it), then push.

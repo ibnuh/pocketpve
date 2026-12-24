@@ -14,6 +14,7 @@ import { ownerRefusal } from "../auth/oidc.ts";
 import { summarise, type PveDescription } from "../activity/describe.ts";
 import { asUpid } from "../activity/redact.ts";
 import { foreignDiskRefusal } from "../diskguard.ts";
+import { affinityRefusal } from "../haguard.ts";
 import type { ActivityInput } from "../activity/types.ts";
 import type { Config } from "../config.ts";
 import type { Host, Hosts } from "../hosts.ts";
@@ -480,7 +481,11 @@ export function createAgents(deps: AgentsDeps) {
         const allowed = await guestCheck(t, c.var.host);
         const outside = targets.vmids.find((id) => !Number.isFinite(id) || !allowed(id));
         if (outside !== undefined) return `This token may not use guest ${Number.isFinite(outside) ? outside : "(unknown)"}`;
-        if (method !== "GET") return foreignDiskRefusal(c.var.host.pve, allowed, method, segments, params);
+        if (method !== "GET")
+          return (
+            (await foreignDiskRefusal(c.var.host.pve, allowed, method, segments, params)) ??
+            affinityRefusal(c.var.host.pve, allowed, method, segments, params, "outside this token's guests")
+          );
       }
     }
     return null;

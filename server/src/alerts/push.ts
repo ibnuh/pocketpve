@@ -23,6 +23,8 @@ function base64urlBytes(v: unknown): Buffer | null {
 
 export function pushHostAllowed(hostname: string): boolean {
   const h = hostname.toLowerCase();
+  // "127.0.0.1;.push.apple.com" is one name to `new URL`, but not to every URL parser.
+  if (!/^[a-z0-9.-]+$/.test(h)) return false;
   return PUSH_HOST_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`));
 }
 
@@ -123,6 +125,8 @@ export function createPusher(store: AlertStore, subject: string, send: Send = we
     unsubscribe: async (endpoint: string) => (await removeWhere((s) => s.endpoint === endpoint)) > 0,
     remove: async (id: string) => (await removeWhere((s) => s.id === id)) > 0,
     removeAll: () => removeWhere(() => true),
+    /** Every device but the one with this endpoint; without one, all. */
+    removeOthers: (endpoint?: string) => removeWhere((s) => s.endpoint !== endpoint),
     /** Newest first. */
     list: (endpoint?: string): PushDevice[] =>
       store.data.subscriptions

@@ -5,6 +5,7 @@
  */
 import type { Config } from "../config.ts";
 import type { Ctx } from "../http.ts";
+import type { OidcIdentity } from "../session.ts";
 import { clientIp } from "../http.ts";
 import { LoginLimiter, safeEqual } from "../session.ts";
 import { AppLock } from "./applock.ts";
@@ -49,7 +50,7 @@ export interface AuthKit {
   oidc: OidcClient | null;
 }
 
-export function createAuthKit(config: Config, store: AuthStore, lock = new AppLock(), sessions = Sessions.memory(config.sessionKey)): AuthKit {
+export function createAuthKit(config: Config, store: AuthStore, lock = new AppLock(), sessions = Sessions.memory(config.sessionKey, config.oidc !== null)): AuthKit {
   return {
     config,
     store,
@@ -71,6 +72,17 @@ export function requestIp(c: Ctx, config: Config): string {
 /** Saves the store. A failure is logged, not thrown: used where the change must stand anyway. */
 export function saveQuietly(store: AuthStore): void {
   store.save().catch((e: unknown) => console.warn(`Cannot write ${store.file}: ${(e as Error).message}`));
+}
+
+/**
+ * The provider just vouched for this user: their passkeys keep what it says about them now, and
+ * work again after "Sign out other devices". A failed save does not fail the sign-in.
+ */
+export function confirmOwner(kit: AuthKit, owner: OidcIdentity, at: number): void {
+  kit.sessions.vouch(owner.sub, at);
+  const theirs = kit.store.data.passkeys.filter((p) => p.owner?.sub === owner.sub);
+  for (const p of theirs) Object.assign(p, { owner, ownerConfirmedAt: at });
+  if (theirs.length) saveQuietly(kit.store);
 }
 
 /** The last change of each store: the next one waits for it. */

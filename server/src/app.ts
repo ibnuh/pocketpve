@@ -158,7 +158,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     c.set("session", session);
     await next();
   });
-  app.route("/api/security", securityRoutes(auth));
+  app.route("/api/security", securityRoutes(auth, deps.alerts));
   // Token management and approvals: the owner's session only. What agents call themselves.
   app.route("/api", ownerAgentRoutes(deps, agents, auth.lock));
   app.route("/api/agent", agentRoutes(deps, agents));
@@ -171,10 +171,10 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   // Every route below works on one Proxmox host: the one the request names, or the first.
   app.use("/api/*", async (c, next) => {
     const named = c.req.header(HOST_HEADER);
-    // One answer for every host outside a token's limit, whether it exists or not. (An approved
-    // request carries the host it was made with.)
+    // One answer for every host outside a token's limit, whether it exists or not, over MCP too.
+    // (An approved request carries the host it was made with.)
     const agent = c.get("agent") as AgentPrincipal | undefined;
-    if (named && agent?.token.hosts && !agent.internal && !agent.token.hosts.includes(named))
+    if (named && agent?.token.hosts && !agent.approvalId && !agent.token.hosts.includes(named))
       return fail(c, 403, `${hostRefusal(named)}; name an allowed one in X-PocketPVE-Host`);
     const host = deps.hosts.pick(named);
     if (!host) return fail(c, 400, "Unknown Proxmox host (X-PocketPVE-Host)");

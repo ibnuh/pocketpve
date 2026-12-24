@@ -4,7 +4,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { logSafe } from "../activity/redact.ts";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
-import { ownerRefusal } from "../auth/oidc.ts";
+import { ownerConfirmedAt, passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty, requestRpId } from "../auth/policy.ts";
 import type { Host } from "../hosts.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
@@ -46,8 +46,8 @@ export function currentSession(c: Ctx, { config, lock, sessions }: Pick<AuthKit,
   if (stale && chosen) session.lock = chosen;
   else if (stale) delete session.lock;
   if (session.sid && session.lock) sessions.noteLock(session.sid, true);
-  const renew = !session.ending && (stale || Date.now() / 1000 - session.iat > RENEW_AFTER_S);
-  if (renew) c.header("Set-Cookie", sessionCookie(sessions.sign(claimsOf(session)), secure), { append: true });
+  const renew = !session.ending && (stale || session.revouched || Date.now() / 1000 - session.iat > RENEW_AFTER_S);
+  if (renew) c.header("Set-Cookie", sessions.cookie(claimsOf(session), secure), { append: true });
   const differs = c.req.path.startsWith(`${LOCK_COOKIE_PATH}/`) && signedOutLock(c, secret) !== session.lock;
   if (differs || (renew && session.lock)) keepLock(c, secret, session.lock, secure);
   return session;
@@ -89,7 +89,7 @@ export function startSession(
   c: Ctx,
   kit: AuthKit,
   method: AuthMethod,
-  extra: Pick<Session, "sub" | "email" | "owner"> = {},
+  extra: Pick<Session, "sub" | "email" | "owner" | "ownerAt"> = {},
   knownLock?: number,
   verified = true,
 ): string {
@@ -102,7 +102,7 @@ export function startSession(
   if (verified) lock.verify(sid);
   if (previous) sessions.noteLock(sid, true);
   const claims: SessionClaims = { method, sid, ...extra, ...(previous ? { lock: previous } : {}) };
-  const cookie = sessionCookie(sessions.sign(claims), secure);
+  const cookie = sessions.cookie(claims, secure);
   c.header("Set-Cookie", cookie, { append: true });
   // Kept next to the session, which a navigation from another site does not send. An invalid one goes.
   if (previous || readCookie(cookies, LOCK_COOKIE) !== undefined) keepLock(c, config.sessionKey, previous, secure);
@@ -155,7 +155,7 @@ function tooMany(c: Ctx, wait: number, message = "Too many failed sign-ins, try 
 export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
   const app = new Hono<AppEnv>();
   const { limiter, optionsLimiter, store, challenges } = kit;
-  const signIn = (c: Ctx, method: AuthMethod, extra: Pick<Session, "owner"> = {}) => startSession(c, kit, method, extra);
+  const signIn = (c: Ctx, method: AuthMethod, extra: Pick<Session, "owner" | "ownerAt"> = {}) => startSession(c, kit, method, extra);
   const nodeOf = nodeNames();
 
   app.post("/login", async (c) => {
@@ -222,14 +222,14 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     }
     if (!verified.verified) return fail(c, 401, "The passkey could not be verified");
     if (!challenges.useLogin(challenge)) return fail(c, 401, "The passkey request expired. Try again.");
-    const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? ownerRefusal(config.oidc, passkey.owner);
+    const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? passkeyOwnerRefusal(config.oidc, passkey, kit.sessions.othersSignedOutAt());
     if (refusal) return fail(c, 401, refusal);
     limiter.forgive(ip, counted);
     passkey.counter = verified.authenticationInfo.newCounter;
     passkey.backedUp = verified.authenticationInfo.credentialBackedUp;
     passkey.lastUsedAt = Date.now();
     saveQuietly(store);
-    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner } : {});
+    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner, ownerAt: ownerConfirmedAt(passkey) } : {});
     return c.json({ ok: true });
   });
 

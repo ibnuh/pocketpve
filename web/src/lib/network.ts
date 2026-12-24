@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { ApiError, errorMessage, pve, pvePath, type Params } from "./api.ts";
 import { getHostId } from "./host.ts";
+import { pageVisible } from "./page-visible.ts";
 import { useClusterStatus, type ClusterStatusItem, type NetIface } from "./node-queries.ts";
 import { queryClient, useSession } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
@@ -240,15 +241,40 @@ async function probe<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   }
 }
 
+/** How long the page has been hidden since the last `take`. */
+function hiddenTime(now: () => number) {
+  const doc = typeof document === "undefined" ? undefined : document;
+  let from: number | undefined;
+  let sum = 0;
+  const note = () => {
+    if (from !== undefined) sum += now() - from;
+    from = doc?.visibilityState === "hidden" ? now() : undefined;
+  };
+  note();
+  doc?.addEventListener("visibilitychange", note);
+  return {
+    take(): number {
+      note();
+      const t = sum;
+      sum = 0;
+      return t;
+    },
+    stop: () => doc?.removeEventListener("visibilitychange", note),
+  };
+}
+
 /**
- * `PUT nodes/<node>/network`, then poll for up to a minute. The host counts as back when the
+ * `PUT nodes/<node>/network`, then poll for up to a minute in view (a hidden page asks nothing:
+ * every request counts as use for the app lock). The host counts as back when the
  * reload task has stopped (when its status can be read at all) and a fresh read of the
  * network config answers. A dropped connection or a 5xx on the apply itself means "sent,
  * outcome unknown": it is watched the same way. Only a 4xx is a refusal.
  */
 export async function applyNetwork(node: string, diff: string, now: () => number = Date.now): Promise<void> {
   const host = getHostId();
-  const startedAt = now();
+  // Moved on by the time spent hidden, which is not part of the minute (nor of its counter).
+  let startedAt = now();
+  const hidden = hiddenTime(now);
   const set = (patch: Partial<ApplyState>) => applyStore.set((s) => (s && s.startedAt === startedAt ? { ...s, ...patch } : s));
   applyStore.set({ host, node, phase: "sending", startedAt, diff });
   const mine = () => applyStore.get()?.startedAt === startedAt && getHostId() === host;
@@ -263,6 +289,7 @@ export async function applyNetwork(node: string, diff: string, now: () => number
   } catch (e) {
     if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
       set({ phase: "error", message: errorMessage(e) });
+      hidden.stop();
       return;
     }
     // Sent; the answer was lost. Watch for the host anyway.
@@ -271,9 +298,14 @@ export async function applyNetwork(node: string, diff: string, now: () => number
 
   let taskDone = !upid;
   let exit: string | undefined;
-  while (mine() && now() - startedAt < APPLY_WAIT_MS) {
+  while (mine()) {
+    const next = startedAt + hidden.take();
+    set({ startedAt: next });
+    startedAt = next;
+    if (now() - startedAt >= APPLY_WAIT_MS) break;
     await sleep(POLL_EVERY_MS);
-    if (!mine()) return;
+    await pageVisible();
+    if (!mine()) break;
     try {
       if (!taskDone && upid) {
         const s = await probe((signal) => pve.get<TaskStatus>(pvePath("nodes", node, "tasks", upid, "status"), undefined, signal));
@@ -286,17 +318,18 @@ export async function applyNetwork(node: string, diff: string, now: () => number
       const good = !exit || exit === "OK" || /^WARNINGS/i.test(exit);
       if (!good) {
         set({ phase: "error", message: `The host answers, but the reload ended with: ${exit}` });
-        return;
+        break;
       }
       // Without a task to follow, pending changes that remain mean the apply has not run yet.
       if (!upid && net.changes && now() - startedAt < APPLY_WAIT_MS - POLL_EVERY_MS) continue;
       set({ phase: "back", stillPending: !!net.changes });
-      return;
+      break;
     } catch {
       // Unreachable for now: keep trying until the minute is up.
     }
   }
-  if (mine()) set({ phase: "lost" });
+  hidden.stop();
+  if (mine() && applyStore.get()?.phase === "waiting") set({ phase: "lost" });
 }
 
 /** `DELETE nodes/<node>/network`: drops /etc/network/interfaces.new. */

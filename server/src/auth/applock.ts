@@ -38,6 +38,8 @@ export interface LockState {
   locked: boolean;
   /** When it locks unless there is activity first (epoch ms); null when off or locked. */
   unlockedUntil: number | null;
+  /** How long ago a factor was verified (ms), while the lock is on and open; absent when unknown. */
+  verifiedAgo?: number;
 }
 
 export class AppLock {
@@ -61,7 +63,7 @@ export class AppLock {
       this.lock(session.sid!);
       return { minutes, locked: true, unlockedUntil: null };
     }
-    return { minutes, locked: false, unlockedUntil: until };
+    return { minutes, locked: false, unlockedUntil: until, ...(entry.verified ? { verifiedAgo: Math.max(0, now - entry.verified) } : {}) };
   }
 
   /** Activity of an unlocked session: moves the timer on. Call only after `state` said unlocked. */

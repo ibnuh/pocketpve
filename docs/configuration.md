@@ -92,6 +92,9 @@ has provider walk-throughs.
 | `OIDC_NAME` | | the issuer's host name | Shown on the button: "Sign in with ..." |
 | `OIDC_ONLY` | | off | Turns password sign-in (and password unlock) off; OIDC and passkeys remain. Needs `OIDC_ISSUER` |
 
+A sign-in lasts 30 days from the last use. With OpenID Connect, its users' sessions and passkeys
+also need the provider's word (a sign-in or unlock through it) within the last 30 days.
+
 Changing who may sign in or how (the issuer, client id, allow lists, groups claim, `OIDC_ONLY`
 or `AUTH_REQUIRE_2FA`) signs every session out at the next start.
 

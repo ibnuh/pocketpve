@@ -21,7 +21,7 @@ import type {
 import { isGuest, isStorage } from "./pve-types.ts";
 import { formatUptime, shortPveVersion } from "./format.ts";
 import { withPowerTasks } from "./power-state.ts";
-import { settleLock } from "./lock-pending.ts";
+import { forgetTouch, settleLock } from "./lock-pending.ts";
 import { clearTrackedTasks } from "./tasks.ts";
 
 /** Live data cadence. React Query pauses interval refetching while the tab is hidden
@@ -77,6 +77,7 @@ export function dropSessionData(client: QueryClient = queryClient): void {
   client.getMutationCache().clear();
   forgetHosts();
   clearTrackedTasks();
+  forgetTouch();
 }
 
 /**

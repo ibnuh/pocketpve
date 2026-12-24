@@ -1,5 +1,5 @@
 // Pure helpers for the PVE passthrough: path validation, body encoding and the write guard.
-// (backupJobRefusal, at the end, is the one that reads from Proxmox.)
+// (backupJobRefusal and haRuleRefusal, at the end, are the ones that read from Proxmox.)
 import type { Pve } from "./pve.ts";
 
 /** Characters PVE uses in path segments: ids, UPIDs (`:`, `@`, `!`), storage and volume names. */
@@ -230,6 +230,17 @@ function reachesIntoGuest(method: string, s: readonly string[], body: unknown): 
   return s.length !== 6 || !AGENT_REPORTS.has(s[5]!);
 }
 
+const HA_RULE_REFUSAL = "HA rules for a protected guest are not allowed (PROTECTED_VMIDS)";
+
+/** Whether a rule's `resources` names a protected guest, or something that is not a guest id. */
+function haRuleHolds(resources: unknown, protectedVmids: readonly number[]): boolean {
+  return String(resources)
+    .split(/[,;\s]+/)
+    .filter(Boolean)
+    .map((r) => /^(?:vm:|ct:)?(\d+)$/.exec(r)?.[1])
+    .some((id) => id === undefined || protectedVmids.includes(Number(id)));
+}
+
 /** Returns the refusal message, or null when the request may go to PVE. */
 export function guardDecision(input: GuardInput): string | null {
   const method = input.method.toUpperCase();
@@ -342,14 +353,8 @@ export function guardDecision(input: GuardInput): string | null {
   }
 
   // HA rules (PVE 9) place and move the guests they list in `resources` ("vm:103,ct:104").
-  if (s[0] === "cluster" && s[1] === "ha" && s[2] === "rules" && present(p.resources)) {
-    const ids = String(p.resources)
-      .split(/[,;\s]+/)
-      .filter(Boolean)
-      .map((r) => /^(?:vm:|ct:)?(\d+)$/.exec(r)?.[1]);
-    if (ids.some((id) => id === undefined || isProtected(Number(id)))) return "HA rules for a protected guest are not allowed (PROTECTED_VMIDS)";
-    return null;
-  }
+  if (s[0] === "cluster" && s[1] === "ha" && s[2] === "rules" && present(p.resources))
+    return haRuleHolds(p.resources, input.protectedVmids) ? HA_RULE_REFUSAL : null;
 
   // Storage replication jobs (`<vmid>-<n>`) snapshot the guest's disks and copy them away.
   const replication =
@@ -397,4 +402,28 @@ export async function backupJobRefusal(
   if (!backupSelectsProtected(after, protectedVmids, true)) return null;
   if (after.mode === "snapshot" && present(after.remove) && !truthy(after.remove)) return null;
   return "That backup job may stop a protected guest or prune its backups: it needs mode=snapshot and remove=0 (PROTECTED_VMIDS)";
+}
+
+/**
+ * Changing the nodes, strictness, affinity or `disable` of an HA rule, or deleting it, can move
+ * the guests it holds, and the request need not name them. So the stored rule is read: the
+ * guests sent are judged by guardDecision, the ones already in it here.
+ */
+export async function haRuleRefusal(
+  pve: Pick<Pve, "request">,
+  protectedVmids: readonly number[],
+  method: string,
+  segments: readonly string[],
+): Promise<string | null> {
+  if (!protectedVmids.length || !["PUT", "DELETE"].includes(method.toUpperCase())) return null;
+  if (segments.length !== 4 || segments.slice(0, 3).join("/").toLowerCase() !== "cluster/ha/rules") return null;
+  let rule: unknown;
+  try {
+    rule = (await pve.request("GET", `cluster/ha/rules/${encodeURIComponent(segments[3]!)}`)).data;
+  } catch {
+    rule = undefined;
+  }
+  const resources = (rule as { resources?: unknown } | null | undefined)?.resources;
+  if (typeof resources !== "string") return "PocketPVE could not read that HA rule, so it does not change it (PROTECTED_VMIDS)";
+  return haRuleHolds(resources, protectedVmids) ? HA_RULE_REFUSAL : null;
 }
