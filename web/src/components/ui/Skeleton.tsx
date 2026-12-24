@@ -25,12 +25,15 @@ export function SkeletonMeters({ count = 4 }: { count?: number }) {
     <div role="status" aria-label="Loading" className="divide-y divide-line">
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className="px-gutter py-3">
-          <div className="mb-1.5 flex h-[22.5px] items-center justify-between">
+          {/* The no-break spaces give each line the height of the text it stands for. */}
+          <div className="mb-1.5 flex items-center justify-between text-15">
+            &nbsp;
             <Skeleton className={i % 2 ? "h-3.5 w-24" : "h-3.5 w-32"} />
             <Skeleton className="h-3.5 w-9" />
           </div>
-          <Skeleton className="h-2 w-full rounded-full" />
-          <div className="mt-1.5 flex h-4 items-center justify-between">
+          <Skeleton className="h-1.5 w-full rounded-full" />
+          <div className="mt-1.5 flex items-center justify-between text-xs">
+            &nbsp;
             <Skeleton className="h-3 w-28" />
             <Skeleton className="h-3 w-20" />
           </div>
