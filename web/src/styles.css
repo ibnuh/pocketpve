@@ -287,13 +287,15 @@
     -webkit-touch-callout: none;
     user-select: none;
   }
-  /* Long lists: skip layout/paint of off-screen rows (cheap virtualisation). Until a row was
-     on screen once it is `--row-h` high (without its divider), and so is every row in the first
-     frame: give the real height at the default text size, or the list moves as it opens and
-     as it scrolls. */
+  /* Rows of long lists: a change in one row does not lay out or repaint the others.
+     Not `content-visibility: auto`: it lays out and paints each row as it scrolls in, which
+     with 300 guests cost more than twice the main thread time of scrolling. */
   .row-cv {
-    content-visibility: auto;
-    contain-intrinsic-size: auto var(--row-h, 60.5px);
+    contain: layout style paint;
+  }
+  /* The row clips what is painted outside it: draw the keyboard focus ring inside. */
+  .row-cv :focus-visible {
+    outline-offset: -2px;
   }
   .no-scrollbar {
     scrollbar-width: none;

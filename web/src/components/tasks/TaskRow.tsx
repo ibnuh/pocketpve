@@ -47,7 +47,7 @@ function TaskRowImpl({ task, info, now, ownUser }: TaskRowProps) {
 
   return (
     <ListRow
-      className="row-cv desk:[--row-h:50px]"
+      className="row-cv"
       to={`/tasks/${encodeURIComponent(task.upid)}`}
       leading={<TaskStatusIcon status={task.status} />}
       title={info.title}
