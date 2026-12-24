@@ -380,7 +380,7 @@ await step("e4 the new guest forms keep what was set while you fetch a template 
 await step("e5 a stopped guest says why, and the line leads to the task", async () => {
   const why = (text) => page.getByRole("link", { name: text });
   await go("/guests/qemu/104");
-  await why(/Start failed .* start failed: QEMU exited with code 1/).tap();
+  await why(/Start failed .* QEMU exited with code 1/).tap();
   await page.getByText("Exit status").waitFor();
   await go("/guests/lxc/112"); // running: nothing to explain
   await page.getByRole("group", { name: "Power" }).waitFor();

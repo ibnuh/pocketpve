@@ -117,7 +117,8 @@ function WhyStopped({ gref }: { gref: GuestTabProps["gref"] }) {
       <span className="num min-w-0 flex-1 [overflow-wrap:anywhere]">
         {kind === "failed" && task.type.endsWith("reboot") ? "Reboot failed" : STOP_WORDS[kind]} {formatRelative((task.endtime ?? 0) * 1000)}
         <Gap />
-        {kind === "failed" ? task.status : `by ${task.tokenid || task.user}`}
+        {/* PVE's own "start failed: " would say it twice. */}
+        {kind === "failed" ? task.status?.replace(/^(start|reboot) failed:\s*/i, "") : `by ${task.tokenid || task.user}`}
       </span>
       <ChevronRight size={16} className="shrink-0 text-fg-3" aria-hidden />
     </Link>
