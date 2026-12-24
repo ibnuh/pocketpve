@@ -144,7 +144,7 @@ Limits:
 | Pending updates with changelogs | default token (`Sys.Modify`; not with `--strict`) |
 | Upgrade terminal (`apt-get dist-upgrade` in a terminal you watch) and the "reboot required" banner and alert (new kernel or updated libraries) | `SSH_TARGET` |
 | [Updates in containers](#updates-in-containers): pending packages per running Debian or Ubuntu container, check for updates, and update in a terminal with a snapshot first | `SSH_TARGET` as root; `VM.Snapshot` for the snapshot |
-| Network: interfaces, pending changes, stage safe edits and new bridges, apply or revert; the server refuses a change that would cut the host off its management address | default token (`Sys.Modify`; not with `--strict`) |
+| Network: interfaces, pending changes, stage safe edits and new bridges, apply or revert; the server refuses a change that would cut the host off its management address or put another interface inside its network | default token (`Sys.Modify`; not with `--strict`) |
 | Reboot or shut down the host | `Sys.PowerMgmt` |
 
 ### Updates in containers

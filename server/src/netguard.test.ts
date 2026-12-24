@@ -158,6 +158,45 @@ describe("netWriteDecision", () => {
   });
 });
 
+describe("addresses inside the management network", () => {
+  const l = computeLocks(
+    [
+      { ...VMBR0, cidr6: "2001:db8:1::5/64", pending: { cidr: "192.0.2.10/24" } },
+      { iface: "nic0", type: "eth" },
+      { iface: "nic1", type: "eth", address6: "fe80::1", netmask6: "64" },
+    ],
+    ["10.20.0.179"],
+  );
+  const post = (p: Record<string, string>) => netWriteDecision({ method: "POST", segments: ["nodes", "proxmox", "network"], params: p, locks: l });
+  const put = (p: Record<string, string>, current?: NetIfaceConfig) =>
+    netWriteDecision({ method: "PUT", segments: ["nodes", "proxmox", "network", "vmbr1"], params: p, locks: l, ...(current ? { current } : {}) });
+
+  it("refuses the same or a narrower network, in every form", () => {
+    expect(post({ cidr: "10.20.0.5/24" })).toBe("Refused: 10.20.0.5/24 is inside the management network of this host (10.20.0.179/24 on vmbr0)");
+    expect(post({ cidr: "10.20.0.5/28" })).toMatch(/inside/);
+    expect(post({ address: "10.20.0.5", netmask: "255.255.255.0" })).toMatch(/inside/);
+    expect(post({ cidr: "192.0.2.20/24" })).toMatch(/inside/); // the pending address
+    expect(post({ cidr6: "2001:db8:1::9/64" })).toMatch(/inside/);
+    expect(post({ address6: "2001:db8:1::9", netmask6: "128" })).toMatch(/inside/);
+    expect(post({ address: "10.20.0.5", netmask: "junk" })).toMatch(/inside/);
+    expect(post({ address: "10.20.0.5" })).toMatch(/inside/);
+    expect(put({ type: "bridge", cidr: "10.20.0.5/24" }, { iface: "vmbr1", cidr: "10.30.0.1/24" })).toMatch(/inside/);
+    expect(put({ type: "bridge", cidr: "10.20.0.5/28" }, { iface: "vmbr1", cidr: "10.20.0.5/24" })).toMatch(/inside/);
+    expect(put({ type: "bridge", cidr: "10.20.0.5/24" })).toMatch(/inside/);
+  });
+
+  it("allows wider and other networks, link-local, and an address the interface already has", () => {
+    expect(post({ cidr: "10.20.0.5/16" })).toBeNull();
+    expect(post({ cidr: "10.30.0.5/24" })).toBeNull();
+    expect(post({ address: "10.30.0.5", netmask: "junk" })).toBeNull();
+    expect(post({ cidr6: "2001:db8:2::9/64" })).toBeNull();
+    expect(post({ cidr6: "2001:db8:1::9/48" })).toBeNull();
+    expect(post({ cidr6: "fe80::9/64" })).toBeNull();
+    const current = { iface: "vmbr1", address: "10.20.0.5", netmask: "24", autostart: 0 };
+    expect(put({ type: "bridge", cidr: "10.20.0.5/24", comments: "x", autostart: "1" }, current)).toBeNull();
+  });
+});
+
 function fakePve(over: { status?: () => unknown; network?: () => unknown } = {}) {
   const calls: string[] = [];
   const pve: Pve = {
@@ -187,6 +226,8 @@ describe("createNetGuard", () => {
     expect(calls).toEqual(["GET cluster/status", "GET nodes/proxmox/network"]);
     expect(await g.check("PUT", ["nodes", "proxmox", "network", "vmbr0"], { type: "bridge", cidr: "10.20.0.179/24", comments: "x" })).toBeNull();
     expect(calls.at(-1)).toBe("GET nodes/proxmox/network/vmbr0");
+    await g.check("PUT", ["nodes", "proxmox", "network", "vmbr1"], { type: "bridge" });
+    expect(calls.at(-1)).toBe("GET nodes/proxmox/network/vmbr1");
     t += 6 * 60_000;
     await g.check("DELETE", ["nodes", "proxmox", "network", "vmbr1"], {});
     expect(calls.filter((c) => c === "GET cluster/status").length).toBe(2);

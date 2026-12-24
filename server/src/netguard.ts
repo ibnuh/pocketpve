@@ -4,10 +4,11 @@
 // PVE_URL), and every device below it (bridge ports, bond members, a VLAN's parent; with Open
 // vSwitch also an internal port's bridge), is
 // "locked": it cannot be deleted, given to another bridge or bond, or changed in any way
-// except its comment. Writes go to /etc/network/interfaces.new only, but one tap on Apply
+// except its comment. No other interface may take an address inside the management network.
+// Writes go to /etc/network/interfaces.new only, but one tap on Apply
 // makes them live, and two of the hosts are a trip to another city away.
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import type { Pve } from "./pve.ts";
 
 export interface NetIfaceConfig {
@@ -23,6 +24,15 @@ export interface NetLocks {
   mgmt: string[];
   /** `mgmt` plus everything they sit on (ports, members, parents). */
   locked: Set<string>;
+  /** The networks of the `mgmt` interfaces, current and pending. */
+  nets: IfaceAddress[];
+}
+
+interface IfaceAddress {
+  iface: string;
+  ip: string;
+  /** Undefined when none can be read. */
+  prefix: number | undefined;
 }
 
 /** Canonical form of an IP (prefix and zone dropped), or undefined when it is not one. */
@@ -59,6 +69,32 @@ function ifaceIps(i: NetIfaceConfig): string[] {
     .filter((x): x is string => !!x);
 }
 
+/** The addresses of an interface configuration or of a request, each with its prefix length. */
+function addressesOf(c: Record<string, unknown>, iface: string): IfaceAddress[] {
+  const pair = (address: unknown, mask: unknown) => (address ? `${String(address)}/${String(mask ?? "")}` : undefined);
+  return [c.cidr, pair(c.address, c.netmask), c.cidr6, pair(c.address6, c.netmask6)].flatMap((raw) => {
+    if (typeof raw !== "string") return [];
+    const [addr, mask] = raw.split("/");
+    const ip = canonicalIp(addr);
+    if (!ip) return [];
+    const p = prefixOf(mask);
+    const prefix = /^\d{1,3}$/.test(p) && Number(p) <= (isIP(ip) === 4 ? 32 : 128) ? Number(p) : undefined;
+    return [{ iface, ip, prefix }];
+  });
+}
+
+/** The management network that `a` equals or lies inside, if any. A wider one loses to it in routing. */
+function insideNet(a: IfaceAddress, nets: IfaceAddress[]): IfaceAddress | undefined {
+  const family = isIP(a.ip) === 4 ? "ipv4" : "ipv6";
+  return nets.find((n) => {
+    const bits = family === "ipv4" ? 32 : 128;
+    if (isIP(n.ip) !== isIP(a.ip) || (a.prefix ?? bits) < (n.prefix ?? bits)) return false;
+    const list = new BlockList();
+    list.addSubnet(n.ip, n.prefix ?? bits, family);
+    return list.check(a.ip, family);
+  });
+}
+
 /** Devices an interface sits on: bridge ports, bond members, a VLAN's parent, an Open vSwitch port's bridge. */
 function lowerDevices(i: NetIfaceConfig): string[] {
   const out = [...list(i.bridge_ports), ...list(i.slaves), ...list(i.ovs_ports), ...list(i.ovs_bonds), ...list(i.ovs_bridge)];
@@ -84,7 +120,12 @@ export function computeLocks(ifaces: NetIfaceConfig[], ips: string[]): NetLocks 
     for (const port of ifaces) if (list(port.ovs_bridge).includes(name)) visit(port.iface);
   };
   mgmt.forEach(visit);
-  return { ips: [...wanted], mgmt, locked };
+  const nets = ifaces
+    .filter((i) => mgmt.includes(i.iface))
+    .flatMap((i) => [...addressesOf(i, i.iface), ...(isRecord(i.pending) ? addressesOf(i.pending, i.iface) : [])])
+    // Every interface has a link-local address: it is not a network to protect.
+    .filter((a) => !/^fe[89ab][0-9a-f]:/.test(a.ip));
+  return { ips: [...wanted], mgmt, locked, nets };
 }
 
 const truthy = (v: unknown) => v !== undefined && v !== null && v !== "" && !/^(0|false|no|off)$/i.test(String(v).trim());
@@ -131,7 +172,7 @@ export interface NetWriteInput {
   segments: string[];
   params: Record<string, string>;
   locks: NetLocks;
-  /** The interface's staged configuration (`GET nodes/<n>/network/<iface>`), for a PUT on a locked one. */
+  /** The interface's staged configuration (`GET nodes/<n>/network/<iface>`), for a PUT. */
   current?: NetIfaceConfig;
 }
 
@@ -152,6 +193,13 @@ export function netWriteDecision({ method, segments, params, locks, current }: N
     for (const key of ["address", "cidr", "address6", "cidr6"]) {
       const ip = canonicalIp(params[key]);
       if (ip && locks.ips.includes(ip)) return `Refused: ${ip} is the management IP of this host`;
+    }
+    // A second route to that network, or a narrower one, can take the host's answers with it.
+    const had = current ? addressesOf(current, "") : [];
+    for (const a of addressesOf(params, "")) {
+      if (had.some((h) => h.ip === a.ip && (a.prefix === undefined || h.prefix === a.prefix))) continue;
+      const net = insideNet(a, locks.nets);
+      if (net) return `Refused: ${a.ip}${a.prefix === undefined ? "" : `/${a.prefix}`} is inside the management network of this host (${net.ip}/${net.prefix ?? "?"} on ${net.iface})`;
     }
     return null;
   }
@@ -259,7 +307,7 @@ export function createNetGuard(pve: Pve, pveUrl: URL, now: () => number = Date.n
       }
       const iface = segments[3];
       let current: NetIfaceConfig | undefined;
-      if (method.toUpperCase() === "PUT" && iface !== undefined && l.locked.has(iface)) {
+      if (method.toUpperCase() === "PUT" && iface !== undefined) {
         try {
           const r = await pve.request("GET", `nodes/${encodeURIComponent(node)}/network/${encodeURIComponent(iface)}`);
           if (isRecord(r.data)) current = { ...r.data, iface };
