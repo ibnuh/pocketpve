@@ -279,7 +279,7 @@
     list.setAttribute("role", "tablist");
     list.setAttribute("aria-label", "Install method");
     var buttons = panels.map(function (panel, i) {
-      var heading = panel.querySelector("h4");
+      var heading = panel.querySelector("h5");
       var b = document.createElement("button");
       b.type = "button";
       b.id = panel.id + "-tab";
