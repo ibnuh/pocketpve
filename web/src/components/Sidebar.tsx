@@ -294,10 +294,11 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
             what="open"
             compact={compact}
           />
+          <Item to="/activity" label="Activity" icon={<History size={18} aria-hidden />} compact={compact} />
+          {/* Last: it comes and goes with the requests, and nothing above it moves. */}
           {approvals > 0 && (
             <Item to="/approvals" label="Approvals" icon={<Hand size={18} aria-hidden />} count={approvals} tone="warn" what="waiting" compact={compact} />
           )}
-          <Item to="/activity" label="Activity" icon={<History size={18} aria-hidden />} compact={compact} />
         </ul>
         {hostFavs.length > 0 && (
           <div className="mt-3 border-t border-line pt-3">

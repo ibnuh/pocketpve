@@ -1,7 +1,7 @@
 import { AlertsButton } from "../components/AlertsButton.tsx";
 import { ApprovalsButton } from "../components/ApprovalsButton.tsx";
 import { Activity, ChevronRight, CircleAlert, Clock, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   DASH,
@@ -14,6 +14,7 @@ import {
 } from "../lib/format.ts";
 import { guestCounts, topByCpu, topByMem, type ConsumerRowData } from "../lib/home-data.ts";
 import { useNow } from "../lib/hooks.ts";
+import { useDesk } from "../lib/media.ts";
 import { isNode } from "../lib/pve-types.ts";
 import type { ClusterResource, NodeResource, NodeStatus, PveTask, SensorReading } from "../lib/pve-types.ts";
 import { NodesSection } from "../components/cluster/NodesSection.tsx";
@@ -44,6 +45,7 @@ import { findForecast, forecastLevel, useStorageForecasts } from "../lib/forecas
 import { currentHost, useHostId } from "../lib/host.ts";
 import { hostsLine, setHomeView, topStorages, useOverview, type HostsLine } from "../lib/overview.ts";
 import {
+  After,
   Card,
   ErrorState,
   Gap,
@@ -442,7 +444,6 @@ const TaskSection = memo(function TaskSection() {
 
 const PageActions = () => (
   <div className="flex items-center desk:hidden">
-    <ApprovalsButton />
     <AlertsButton />
     <IconButton label="Settings" icon={<SettingsIcon size={21} />} to="/settings" />
   </div>
@@ -473,11 +474,13 @@ function AllHostsHome() {
   // Only the subtitle here: the sections subscribe to the overview themselves, so a poll that
   // changes data they do not show does not re-render this page (or its header links).
   const summary = useOverview({ select: hostsLine }).data;
+  const desk = useDesk();
   return (
     <Page
       wide
       title="All hosts"
       subtitle={summary ? <HostsSubtitle line={summary} /> : "Checking hosts…"}
+      leadingActions={desk ? undefined : <ApprovalsButton />}
       actions={<PageActions />}
       toolbar={<HostBar allHosts />}
     >
@@ -503,6 +506,14 @@ export default function Home() {
   return isHostView ? <HostHome several={several} /> : <AllHostsHome />;
 }
 
+const answered = () => true;
+
+/** Only the resources poll says whether this is a cluster, whose node rows come in above. */
+function BelowNodes({ children }: { children: ReactNode }) {
+  const q = useResources(answered, { notifyOnChangeProps: ["data", "isError"] });
+  return <After ready={!!q.data || q.isError}>{children}</After>;
+}
+
 // HostHome re-renders when its header text changes. The sections subscribe to their own
 // queries, so they are memoised to skip those re-renders.
 function HostHome({ several }: { several: boolean }) {
@@ -517,6 +528,7 @@ function HostHome({ several }: { several: boolean }) {
   const hostName = host?.name;
   const s = status.data;
   const down = useHostDown();
+  const desk = useDesk();
   return (
     <Page
       wide
@@ -541,6 +553,7 @@ function HostHome({ several }: { several: boolean }) {
           "Connecting…"
         )
       }
+      leadingActions={desk ? undefined : <ApprovalsButton />}
       actions={<PageActions />}
       toolbar={several ? <HostBar /> : undefined}
     >
@@ -555,8 +568,10 @@ function HostHome({ several }: { several: boolean }) {
                 <NodeHealth node={node} />
               </Section>
               <NodesSection />
-              <StorageSection node={node} />
-              <BackupsHomeRow hostId={hostId} />
+              <BelowNodes>
+                <StorageSection node={node} />
+                <BackupsHomeRow hostId={hostId} />
+              </BelowNodes>
             </div>
             <div>
               <GuestCountTiles />

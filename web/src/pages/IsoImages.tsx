@@ -45,7 +45,7 @@ export default function IsoImages() {
       desk
       back="/storage"
       title="ISO images"
-      subtitle={storages.data ? <span className="num">{count} on {node}</span> : undefined}
+      subtitle={storages.data ? <span className="num">{count} on {node}</span> : storages.isError ? undefined : ""}
     >
       <Section>
         <Button full className="desk:w-auto desk:px-6" variant="primary" icon={<Download size={18} aria-hidden />} disabled={!!block || isoStorages.length === 0} onClick={() => download()}>
