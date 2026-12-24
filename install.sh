@@ -855,9 +855,10 @@ UNIT
 }
 
 # The address behind a name such as localhost: the first one the system gives, which is the
-# one node listens on. An address comes back as it is.
+# one node listens on. An address comes back as it is. python3 -I, here and below: without it
+# a socket.py in the current folder would be imported, and run as root.
 first_address() {
-  python3 -c 'import socket, sys
+  python3 -I -c 'import socket, sys
 print(socket.getaddrinfo(sys.argv[1], None, type=socket.SOCK_STREAM)[0][4][0])' "$1" 2>/dev/null || printf '%s' "$1"
 }
 
@@ -910,7 +911,7 @@ service_listens() {
   pid="$(systemctl show -p MainPID --value "$SERVICE" 2>/dev/null)"
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   # As /proc/net/tcp and tcp6 write it: hex, each 32-bit word in the machine's byte order.
-  addr="$(python3 -c 'import socket, struct, sys
+  addr="$(python3 -I -c 'import socket, struct, sys
 a = sys.argv[1]
 b = socket.inet_pton(socket.AF_INET6 if ":" in a else socket.AF_INET, a)
 print("".join("%08X" % w for w in struct.unpack("=%dI" % (len(b) // 4), b)))' "$host")" || return 1
@@ -923,6 +924,14 @@ print("".join("%08X" % w for w in struct.unpack("=%dI" % (len(b) // 4), b)))' "$
     case "$inodes" in *" ${fd%]} "*) return 0 ;; esac
   done
   return 1
+}
+
+# The Docker form of service_listens: the container still runs, never restarted and publishes
+# port $1. If it had exited, anyone on this machine could hold the port.
+container_publishes() {
+  local state
+  state="$(docker inspect pocketpve -f '{{.State.Running}} {{.RestartCount}}{{range .NetworkSettings.Ports}}{{range .}} {{.HostPort}}{{end}}{{end}}' 2>/dev/null)" || return 1
+  [[ "$state " == "true 0 "* && "$state " == *" $1 "* ]]
 }
 
 # Logs in with the app password and asks Proxmox for its version through PocketPVE.
@@ -1184,8 +1193,13 @@ install_docker() {
   port="${port:-8600}"
   base="$(health_url "$listen" "$port")"
   if wait_healthy "$base"; then
-    ok "Container pocketpve is running and healthy"
-    verify_pve "$base" || health_ok=0
+    if container_publishes "$port"; then
+      ok "Container pocketpve is running and healthy"
+      verify_pve "$base" || health_ok=0
+    else
+      warn "Something else than the container pocketpve may answer at $base. See: docker ps -a, docker logs pocketpve"
+      health_ok=0
+    fi
   else
     printf '\n%sThe container did not become healthy. Recent log:%s\n' "$C_RED" "$C_OFF" >&2
     ( cd "$DIR" && docker compose logs --tail 25 ) >&2 || true

@@ -95,6 +95,26 @@ describe("install.sh", () => {
     for (const server of [own, any, other, any6]) await new Promise((done) => server!.close(done));
   });
 
+  it("runs no Python module left in the folder it is started from", () => {
+    for (const name of ["socket", "struct"]) writeFileSync(join(dir, `${name}.py`), `open("ran-${name}", "w")\n`);
+    // service_listens finds no listener here; only the imports matter.
+    const r = bash("install.sh", 'cd "$T"; SERVICE=x; systemctl() { echo $$; }; first_address localhost; service_listens http://127.0.0.1:1 || true');
+    expect(r.out, r.err).toMatch(/^(127\.0\.0\.1|::1)$/m);
+    for (const name of ["socket", "struct"]) expect(existsSync(join(dir, `ran-${name}`))).toBe(false);
+  });
+
+  it("sends the password only to a container that runs, never restarted and publishes the port", () => {
+    const publishes = (inspect: string) =>
+      bash("install.sh", `docker() { ${inspect}; }; container_publishes 8600 && echo yes || echo no`).out;
+    expect(publishes("echo 'true 0 8600'")).toBe("yes\n");
+    expect(publishes("echo 'true 0 8600 8600'")).toBe("yes\n"); // IPv4 and IPv6
+    expect(publishes("echo 'false 0 8600'")).toBe("no\n");
+    expect(publishes("echo 'true 1 8600'")).toBe("no\n");
+    expect(publishes("echo 'true 0'")).toBe("no\n");
+    expect(publishes("echo 'true 0 18600'")).toBe("no\n");
+    expect(publishes("return 1")).toBe("no\n"); // no such container
+  });
+
   it("probes the address the service is told to listen on", () => {
     const url = (listen: string) => bash("install.sh", `health_url "$(first_address '${listen}')" 8600`).out;
     expect(url("0.0.0.0")).toBe("http://127.0.0.1:8600");
