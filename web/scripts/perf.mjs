@@ -288,7 +288,7 @@ function defaultBackend(state) {
     if (path === `pve/nodes/${NODE}/tasks`) {
       const start = Number(q.get("start") ?? 0);
       const limit = Number(q.get("limit") ?? 50);
-      const list = state.tasks ?? tasksMany(220);
+      const list = (state.tasks ?? (() => tasksMany(220)))();
       return { body: list.slice(start, start + limit) };
     }
     if (path === `pve/nodes/${NODE}/firewall/log`) {
@@ -579,7 +579,7 @@ const SCENARIOS = [
         return points;
       };
       await page.goto(`${BASE}/node?tab=metrics`);
-      await page.getByRole("heading", { name: "CPU" }).waitFor({ timeout: 15_000 });
+      await page.getByRole("heading", { name: "CPU", exact: true }).first().waitFor({ timeout: 15_000 });
       await settle(page, 4000);
       const w = await window(page, cdp, 75_000);
       // What the 60s chart update cost: renders of TimeChart* and its layout/paint spike.
@@ -717,7 +717,7 @@ const SCENARIOS = [
     name: "scroll-tasks-220",
     desc: "task list with 220 rows (3x load older): wheel scroll, jank and layout cost",
     async run({ page, cdp, state }) {
-      state.tasks = tasksMany(220);
+      state.tasks = () => tasksMany(220);
       await page.goto(`${BASE}/tasks`);
       await page.getByRole("heading", { name: "Tasks" }).waitFor({ timeout: 15_000 });
       for (let i = 0; i < 3; i++) {

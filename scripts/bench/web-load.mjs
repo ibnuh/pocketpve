@@ -105,7 +105,7 @@ if (!REAL) {
 
 // --- scenarios ----------------------------------------------------------------------------
 // `ready` runs in the page every animation frame until it returns true.
-const homeReady = () => /\d+ \/ \d+ guests running/.test(document.body.innerText);
+const homeReady = () => /\d+ of \d+ guests running/.test(document.body.innerText);
 const chartReady = () => [...document.querySelectorAll(".uplot canvas")].some((c) => c.width > 0 && c.height > 0);
 const SCENARIOS = [
   { name: "home-cold", route: "", ready: homeReady },

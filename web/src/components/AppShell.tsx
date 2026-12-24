@@ -275,7 +275,14 @@ export function AppShell() {
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <StartOnAnsweringHost />}
       {DemoStrip && !fullscreen && (
-        <Suspense fallback={null}>
+        // As tall as the strip, so that the page does not move down when it comes.
+        <Suspense
+          fallback={
+            <div aria-hidden className="border-b border-line bg-accent-soft pt-sat">
+              <div className="py-1.5 text-13">&nbsp;</div>
+            </div>
+          }
+        >
           <DemoStrip />
         </Suspense>
       )}

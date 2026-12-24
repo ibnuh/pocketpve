@@ -59,7 +59,10 @@ export class DemoServer {
     this.random = opts.random ?? Math.random;
     this.latency =
       opts.latency ??
-      ((method) => {
+      ((method, path) => {
+        // web/scripts/layout-shift.mjs decides itself how slow each answer is.
+        const bench = (globalThis as { __DEMO_LATENCY__?: (method: string, path: string) => number }).__DEMO_LATENCY__;
+        if (bench) return bench(method, path);
         const r = this.random();
         // Just enough to feel like a network (a write still shows its spinner); more only
         // made every screen wait.
