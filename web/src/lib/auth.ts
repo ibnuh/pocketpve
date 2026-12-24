@@ -77,7 +77,7 @@ export function takeOidcError(): string | null {
   if (code === null) return null;
   url.searchParams.delete("oidc_error");
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-  return OIDC_ERRORS[code] ?? OIDC_ERRORS.failed!;
+  return Object.hasOwn(OIDC_ERRORS, code) ? OIDC_ERRORS[code]! : OIDC_ERRORS.failed!;
 }
 
 export interface LoginResult {
@@ -155,15 +155,49 @@ export const renamePasskey = (id: string, name: string) => app.post(`security/pa
 export const removePasskey = (id: string, password?: string) =>
   app.post(`security/passkeys/${encodeURIComponent(id)}/delete`, password !== undefined ? { password } : undefined);
 
+/** Every other phone and browser has to sign in again; this one gets a new session cookie. */
+export const signOutOthers = (password: string) => app.post("security/sign-out-others", { password });
+
 export const startTotp = (password: string) => app.post<{ secret: string; uri: string }>("security/totp/setup", { password });
 export const enableTotp = (code: string) => app.post<{ recoveryCodes: string[] }>("security/totp/enable", { code });
 export const disableTotp = (password: string) => app.post("security/totp/disable", { password });
 export const newRecoveryCodes = (password: string) => app.post<{ recoveryCodes: string[] }>("security/totp/recovery-codes", { password });
 
+/** What the login screen says when a sign-in is refused. */
+export function loginError(e: unknown, step: "password" | "code"): string {
+  if (e instanceof ApiError) {
+    if (e.status === 401) return step === "code" ? "That code is not right." : "Wrong password.";
+    if (e.unreachable) return "Cannot reach the PocketPVE server. Check your connection.";
+    return e.message;
+  }
+  return "Sign in failed.";
+}
+
+/** What the lock screen says when an unlock is refused (403: the session itself is fine). */
+export function unlockError(e: unknown, step: "password" | "code"): string {
+  if (e instanceof ApiError) {
+    if (e.status === 403 && /^Wrong (password|code)$/.test(e.message)) return step === "code" ? "That code is not right." : "Wrong password.";
+    if (e.unreachable) return "Cannot reach the PocketPVE server. Check your connection.";
+    return e.message;
+  }
+  return "Unlock failed.";
+}
+
+/**
+ * Ends the session on the server. Throws when it may still be there (no answer, a server or
+ * proxy error): only an answer that clears the cookie, or a 401, means signed out.
+ */
+export async function logout(): Promise<void> {
+  try {
+    await app.post("auth/logout");
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 401)) throw e;
+  }
+}
+
 /** A readable message for a failed passkey ceremony; null when the user simply cancelled. */
 export function passkeyError(e: unknown): string | null {
   if (e instanceof ApiError) {
-    if (e.status === 429) return "Too many failed attempts. Wait a few minutes and try again.";
     if (e.unreachable) return "Cannot reach the PocketPVE server. Check your connection.";
     return e.message;
   }

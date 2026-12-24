@@ -248,24 +248,35 @@ export function jobCovers(job: CovJob, g: Pick<CovGuest, "vmid" | "node">, pools
   return job.vmid.includes(g.vmid);
 }
 
+/** What may stand before vzdump's own text: the guest id and time a job log puts there. */
+const LOG_PREFIX = String.raw`^(?:\d+: )?(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} )?`;
+const FINISHED = new RegExp(LOG_PREFIX + String.raw`INFO: Finished Backup of VM (\d+)\b`);
+const FAILED = new RegExp(LOG_PREFIX + String.raw`ERROR: Backup of VM (\d+) failed([^]*)`);
+const STARTING = new RegExp(LOG_PREFIX + String.raw`INFO: Starting Backup of VM (\d+)\b`);
+
+/** A log line can hold a guest agent's error text of any length: only this much is matched. */
+const MAX_LOG_LINE = 4000;
+
 /**
  * Per-guest results of a vzdump log: "INFO: Starting Backup of VM 102 (lxc)", then
  * "INFO: Finished Backup of VM 102 (00:01:10)" or "ERROR: Backup of VM 110 failed - <why>".
+ * Only at the start of a line: the rest of a line can hold text a guest chose, such as a file name.
  */
 export function parseVzdumpLog(lines: readonly string[]): RunResult[] {
   const results = new Map<number, RunResult>();
-  for (const line of lines) {
-    let m = /Finished Backup of VM (\d+)\b/.exec(line);
+  for (const full of lines) {
+    const line = full.slice(0, MAX_LOG_LINE);
+    let m = FINISHED.exec(line);
     if (m) {
       results.set(Number(m[1]), { vmid: Number(m[1]), ok: true });
       continue;
     }
-    m = /ERROR: Backup of VM (\d+) failed\s*-?\s*(.*)$/.exec(line);
+    m = FAILED.exec(line);
     if (m) {
-      results.set(Number(m[1]), { vmid: Number(m[1]), ok: false, error: (m[2] ?? "").trim().slice(0, 200) || "failed" });
+      results.set(Number(m[1]), { vmid: Number(m[1]), ok: false, error: (m[2] ?? "").trim().replace(/^-/, "").trim().slice(0, 200) || "failed" });
       continue;
     }
-    m = /Starting Backup of VM (\d+)\b/.exec(line);
+    m = STARTING.exec(line);
     if (m && !results.has(Number(m[1]))) results.set(Number(m[1]), { vmid: Number(m[1]), ok: false, error: "did not finish" });
   }
   return [...results.values()];
@@ -281,14 +292,17 @@ export function parseMounts(out: string): { source: string; target: string }[] {
     .map((p) => ({ source: unescape(p[0]!), target: unescape(p[1]!) }));
 }
 
+/** Without trailing slashes (the lookbehind keeps a long run of them from going quadratic). */
+const trimSlashes = (path: string) => path.replace(/(?<!\/)\/+$/, "");
+
 /** The mount that holds `path`: the longest target that is `path` or a parent of it. */
 export function mountFor(path: string, mounts: readonly { source: string; target: string }[]): { source: string; target: string } | undefined {
-  const clean = path.replace(/\/+$/, "") || "/";
+  const clean = trimSlashes(path) || "/";
   let best: { source: string; target: string } | undefined;
   for (const m of mounts) {
-    const t = m.target.replace(/\/+$/, "") || "/";
+    const t = trimSlashes(m.target) || "/";
     const inside = t === "/" || clean === t || clean.startsWith(`${t}/`);
-    if (inside && (!best || t.length > best.target.replace(/\/+$/, "").length)) best = m;
+    if (inside && (!best || t.length > trimSlashes(best.target).length)) best = m;
   }
   return best;
 }
@@ -343,7 +357,7 @@ function locationOf(st: StorageCoverage | undefined, volume: CovVolume): string 
   if (!st) return `storage:${volume.node}/${volume.storage}`;
   if (st.device && st.device.disks.length) return `disks:${st.node}:${st.device.disks.map((d) => d.devpath).sort().join("+")}`;
   if (st.shared) return `shared:${st.storage}`;
-  if (st.path) return `path:${st.node}:${st.path.replace(/\/+$/, "")}`;
+  if (st.path) return `path:${st.node}:${trimSlashes(st.path)}`;
   return `storage:${st.node}/${st.storage}`;
 }
 
@@ -392,7 +406,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
   for (const a of storages) {
     if (!a.path) continue;
     for (const b of storages)
-      if (b !== a && b.node === a.node && b.path && b.path.replace(/\/+$/, "") === a.path.replace(/\/+$/, "") && !a.sameDeviceAs.includes(b.storage))
+      if (b !== a && b.node === a.node && b.path && trimSlashes(b.path) === trimSlashes(a.path) && !a.sameDeviceAs.includes(b.storage))
         a.sameDeviceAs.push(b.storage);
   }
   const storageAt = (node: string, storage: string) =>

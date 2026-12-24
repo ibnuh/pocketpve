@@ -54,6 +54,15 @@ describe("restore test decisions", () => {
     expect(memoryFits(4 * GiB, 10 * GiB, 64 * GiB)).toBe(false);
   });
 
+  it("takes the backup's tags off the temporary guest before it is started", () => {
+    const ctx = { vmid: 104, storage: "s" };
+    for (const type of ["qemu", "lxc"] as const) {
+      const config = { ...(type === "lxc" ? { rootfs: "s:vm-104-disk-0" } : {}), cores: 1, tags: "media" };
+      expect(sanitise(type, config, ctx)).toMatchObject({ ok: true, remove: ["tags"] });
+      expect(startBlocker(type, config, [], ctx)).toBe("tags is still in its config");
+    }
+  });
+
   it("caps a container's cores, unset meaning all of them, and blocks a pending change", () => {
     const config = { rootfs: "s:vm-104-disk-0", hostname: "x" };
     const ctx = { vmid: 104, storage: "s" };
@@ -61,5 +70,13 @@ describe("restore test decisions", () => {
     expect(startBlocker("lxc", config, [], ctx)).toMatch(/cores/);
     expect(startBlocker("lxc", { ...config, cores: 2 }, [{ key: "net0", delete: 1 }], ctx)).toMatch(/pending/);
     expect(startBlocker("lxc", { ...config, cores: 2 }, [{ key: "cores" }], ctx)).toBeNull();
+  });
+});
+
+describe("parseArchive with a hostile line", () => {
+  it("reads a 100 kB line with a carriage return at once", () => {
+    const started = Date.now();
+    parseArchive("qemu", `name:${" ".repeat(100_000)}x\ry\nmemory: 1024\n`);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });

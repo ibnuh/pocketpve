@@ -301,6 +301,10 @@ export function registerCore(r: Router): void {
     totp: { enabled: false, enabledAt: null, recoveryCodesLeft: 0 },
     oidc: null,
   }));
+  r.post("security/sign-out-others", (c) => {
+    record(c.server, { kind: "auth", action: "signout.others", ok: true, summary: "Signed out all other devices" });
+    return { ok: true };
+  });
   r.post("security/*rest", notInDemo);
 
   r.get("overview", overview);
@@ -330,7 +334,9 @@ export function registerCore(r: Router): void {
     return c.state.alertSettings;
   });
   r.get("alerts/push/key", notInDemo);
-  r.post("alerts/push/status", () => ({ subscribed: false, devices: 0 }));
+  r.post("alerts/push/status", () => ({ subscribed: false, devices: 0, list: [] }));
+  r.del("alerts/push/devices", () => ({ removed: 0 }));
+  r.del("alerts/push/devices/:id", notInDemo);
   r.post("alerts/push/subscription", notInDemo);
   r.del("alerts/push/subscription", () => ({ removed: false }));
   r.post("alerts/test", notInDemo);

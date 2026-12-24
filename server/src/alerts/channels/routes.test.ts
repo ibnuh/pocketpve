@@ -133,6 +133,9 @@ describe("channel routes", () => {
     });
     const hook = await put("webhook", { url: "https://hooks.example.com/x", headerName: "X-Api-Key", secrets: { headerValue: SECRETS.headerValue, hmacKey: SECRETS.hmacKey }, enabled: true });
     expect((hook.channels as { kind: string; secrets: unknown }[]).find((c) => c.kind === "webhook")!.secrets).toEqual({ headerValue: true, hmacKey: true });
+    // The URL and the topic are credentials too.
+    expect(JSON.stringify(hook)).not.toContain("hooks.example.com/x");
+    expect(JSON.stringify(hook)).not.toContain("pp-test");
     await call("PUT", "/api/alerts/channels", { appUrl: "https://pve.example.com", summary: { enabled: true, time: "08:00", channels: ["ntfy", "telegram", "email", "webhook", "gotify"] } });
     // A bad value is reported by field name, not echoed.
     const bad = await call("PUT", "/api/alerts/channels/ntfy", { topic: SECRETS.ntfyToken.replace(/-/g, " ") });
@@ -194,7 +197,7 @@ describe("channel routes", () => {
       async (url, init) => (got.push({ url, title: JSON.parse(String(init.body)).title ?? JSON.parse(String(init.body)).text }), new Response(null)),
       async (_s, payload) => (pushed.push(JSON.parse(payload).title), { statusCode: 201, body: "", headers: {} }),
     );
-    store.data.subscriptions.push({ endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "p", auth: "a" }, createdAt: 0 });
+    store.data.subscriptions.push({ endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "p", auth: "a" }, createdAt: 0, id: "x", device: "Unknown device" });
     await call("PUT", "/api/alerts/channels/ntfy", { topic: "pp-a", enabled: true, sendResolved: true });
     await call("PUT", "/api/alerts/channels/gotify", { url: "https://gotify.example.com", secrets: { appToken: "t" }, enabled: true });
     await alerts.check();

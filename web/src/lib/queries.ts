@@ -68,6 +68,17 @@ export const qk = {
 /** Everything cached except the session itself. */
 const notMe = (q: { queryKey: QueryKey }) => q.queryKey[0] !== "me";
 
+/** Drops everything loaded for the session: every cached answer but `me`, the results of
+ *  changes (a new agent token, typed secrets), what is remembered of other hosts, and the
+ *  followed tasks. */
+export function dropSessionData(client: QueryClient = queryClient): void {
+  void client.cancelQueries({ predicate: notMe });
+  client.removeQueries({ predicate: notMe });
+  client.getMutationCache().clear();
+  forgetHosts();
+  clearTrackedTasks();
+}
+
 /**
  * Ends the session on this device: signed out, or the cookie expired (a 401). Drops every
  * cached answer except `me` (nothing from the old session stays readable in memory), stops
@@ -75,10 +86,7 @@ const notMe = (q: { queryKey: QueryKey }) => q.queryKey[0] !== "me";
  * gets the server's sign-in options (OIDC button, OIDC_ONLY) instead of a bare placeholder.
  */
 export function clearSession(client: QueryClient = queryClient): void {
-  void client.cancelQueries({ predicate: notMe });
-  client.removeQueries({ predicate: notMe });
-  forgetHosts();
-  clearTrackedTasks();
+  dropSessionData(client);
   saveHostsHint(null);
   client.setQueryData<Me>(qk.me, { authenticated: false });
   void client.invalidateQueries({ queryKey: qk.me });
@@ -136,8 +144,8 @@ async function fetchMe({ signal, client }: QueryFunctionContext): Promise<Me> {
   }
   if (!me.authenticated) saveHostsHint(null);
   if (!me.authenticated || me.locked) {
-    // Nothing asked for early may stay behind.
-    dropEarly(client);
+    // Nothing loaded before, or asked for early, may stay behind.
+    dropSessionData(client);
     return me;
   }
   saveHostsHint((me.hosts?.length ?? 1) > 1 ? "many" : "one");

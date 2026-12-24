@@ -68,7 +68,8 @@ export interface AgentToken {
   revokedAt: number | null;
   lastUsedAt: number | null;
   lastIp: string | null;
-  status: "active" | "expired" | "revoked";
+  /** `blocked`: the OIDC user who made it may no longer sign in. */
+  status: "active" | "expired" | "revoked" | "blocked";
 }
 
 export interface AgentsState {
@@ -95,8 +96,8 @@ export interface Approval {
   guest?: { type: "qemu" | "lxc"; vmid: number; name?: string };
   node?: string;
   paramKeys: string[];
-  /** The parameters as they will be sent; `value` null is a secret, `more` the characters cut. Missing from an older server. */
-  params?: { name: string; value: string | null; more?: number }[];
+  /** The parameters as they will be sent, in full; `value` null is a secret. Missing from an older server. */
+  params?: { name: string; value: string | null }[];
   method: string;
   path: string;
   status: ApprovalStatus;
@@ -188,15 +189,52 @@ export function approvalTimeLeft(ms: number): string {
   return `${formatTimeLeft(ms, 0)} left`;
 }
 
-/** Text a bot sent, with what cannot be seen or turns the reading direction around spelled out. */
+/** Text a bot sent, with what cannot be seen (any blank but a plain space, too) or turns the reading direction around spelled out. */
 export const spellOut = (text: string): string =>
-  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (c === "\n" ? "\\n" : `\\u{${c.codePointAt(0)!.toString(16)}}`));
+  text.replace(/(?! )[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, (c) => (c === "\n" ? "\\n" : `\\u{${c.codePointAt(0)!.toString(16)}}`));
+
+/** The card's sentence, without `suffix` (the host has its own line). It holds names a bot chose. */
+export function approvalTitle(summary: string, suffix: string): string {
+  const what = spellOut(summary.endsWith(suffix) ? summary.slice(0, -suffix.length) : summary);
+  return what.charAt(0).toUpperCase() + what.slice(1);
+}
+
+/** A value longer than this is shown shortened until the owner asks for all of it. */
+export const SHOWN_AT_FIRST = 2000;
+
+/** The start of a long value, never ending in half a character. */
+export const shortened = (value: string): string => value.slice(0, /[\ud800-\udbff]/.test(value.charAt(SHOWN_AT_FIRST - 1)) ? SHOWN_AT_FIRST - 1 : SHOWN_AT_FIRST);
+
+/** Whether a long value has not been shown in full yet: nothing is approved unseen. */
+export const hasUnseen = (params: Approval["params"], shown: ReadonlySet<string>): boolean =>
+  !!params?.some((p) => p.value !== null && p.value.length > SHOWN_AT_FIRST && !shown.has(p.name));
 
 /** What waits, oldest first (a new request must not push the one under your thumb down), and the last decisions. */
 export function sortApprovals<T extends Pick<Approval, "status" | "createdAt">>(list: readonly T[]): { waiting: T[]; done: T[] } {
   const waits = (a: T) => a.status === "pending" || a.status === "approved";
   return { waiting: list.filter(waits).sort((a, b) => a.createdAt - b.createdAt), done: list.filter((a) => !waits(a)).slice(0, 50) };
 }
+
+/** How long Approve ignores a press after the cards moved. */
+export const SETTLE_MS = 700;
+
+/** Watches the waiting cards (one key each, in order). When one that was shown is no longer in its
+ *  place, or looks different, another may have slid under the finger: `settling` says to ignore
+ *  Approve for a moment. A card added at the end moves nothing. */
+export function cardSettler(now: () => number = () => performance.now()) {
+  let shown: readonly string[] = [];
+  let movedAt = -Infinity;
+  return {
+    show(keys: readonly string[]): void {
+      if (shown.some((key, i) => keys[i] !== key)) movedAt = now();
+      shown = keys;
+    },
+    settling: (): boolean => now() - movedAt < SETTLE_MS,
+  };
+}
+
+/** Actions whose title does not say what exactly changes: their request line is shown from the start. */
+export const VAGUE_ACTIONS = /^(pve\.write|guest\.(change|firewall|agent)|node\.(status|network|firewall|disks|config)|storage\.change|backup\.(job|prune)|cluster\.firewall)$/;
 
 /** Actions whose approval goes through a confirm step (they take something down or undo work). */
 export const RISKY_ACTIONS = /^(guest\.(stop|shutdown|reboot|reset|suspend|delete|restore)|snapshot\.(rollback|delete)|backup\.(risky|prune)|volume\.delete|node\.|wol\.|guest\.firewall|cluster\.)/;

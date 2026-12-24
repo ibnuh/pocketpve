@@ -1,6 +1,7 @@
 import { ApiError, MAY_STILL_RUN, errorMessage, noAnswer, pve, pvePath } from "./api.ts";
 import { getHostId } from "./host.ts";
 import { parseCopyProgress, parseDownloadProgress } from "./download-progress.ts";
+import { pageVisible } from "./page-visible.ts";
 import { forgetPowerTasks, notePowerTask, withPowerTasks } from "./power-state.ts";
 import type { ClusterResource, TaskLogLine, TaskStatus } from "./pve-types.ts";
 import { qk, queryClient } from "./queries.ts";
@@ -148,6 +149,8 @@ async function readProgress(upid: string, node: string): Promise<void> {
 }
 
 async function poll(upid: string, node: string, failures = 0): Promise<void> {
+  await pageVisible();
+  // Asked after the wait: a lock or sign-out meanwhile drops the followed tasks.
   if (!store.get().some((t) => t.upid === upid && t.state === "running")) return;
   let delay = POLL;
   try {

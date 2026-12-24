@@ -1,17 +1,19 @@
 /**
  * Settings > Security, for a signed-in session: passkeys (add, rename, remove) and TOTP
  * (enrol, turn off, new recovery codes). Adding a factor or turning TOTP off needs the
- * password again; wrong passwords and codes count against the sign-in limiter.
+ * password again; wrong passwords and codes count against the sign-in limiter. Where the
+ * password alone no longer signs in, it does not change the factors alone either: a full
+ * verification in the last 5 minutes, or a TOTP or recovery code, is needed too.
  *
- * Changing credentials never ends a session: sessions are stateless cookies signed with a key
- * derived from SESSION_SECRET and APP_PASSWORD only. Change one of those to sign everyone out.
+ * Changing credentials never ends a session by itself; "Sign out other devices" does, with the
+ * same check as a change (auth/sessions.ts).
  */
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { generateRegistrationOptions, verifyRegistrationResponse } from "@simplewebauthn/server";
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
-import { commit, requestIp, type AuthKit } from "../auth/kit.ts";
+import { checkCode, commit, requestIp, type AuthKit } from "../auth/kit.ts";
 import { passwordLoginPolicy, relyingParty, requestRpId } from "../auth/policy.ts";
 import type { StoredPasskey } from "../auth/store.ts";
 import {
@@ -27,7 +29,7 @@ import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps, requestHost } from "../http.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { safeEqual } from "../session.ts";
+import { claimsOf, newSid, safeEqual, sessionCookie } from "../session.ts";
 
 export const MAX_PASSKEYS = 50;
 /** How long a TOTP secret shown for enrolment waits for its first code. */
@@ -82,7 +84,7 @@ function oidcStatus(config: AuthKit["config"], c: Ctx) {
 }
 
 export function securityRoutes(kit: AuthKit) {
-  const { config, store, challenges, limiter, lock } = kit;
+  const { config, store, challenges, limiter, lock, sessions } = kit;
   const app = new Hono<AppEnv>();
   /** TOTP enrolments in progress, per session (sid): two tabs or devices never mix them up. */
   const pendingTotp = new Map<string, { secret: string; expires: number }>();
@@ -93,28 +95,45 @@ export function securityRoutes(kit: AuthKit) {
 
   const readBody = async (c: Ctx) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
 
+  const passwordSignsIn = () => passwordLoginPolicy(store.data, config.require2fa) === "password";
+
+  /** After a factor was added: what counted as verified before it may not any more. */
+  const tightened = (c: Ctx, couldBefore: boolean) => {
+    if (!couldBefore || passwordSignsIn()) return;
+    lock.expireVerified(c.var.session.sid);
+    challenges.clear("register");
+    pendingTotp.clear();
+  };
+
+  const verifyFirst = (c: Ctx) => c.json({ message: "Verify it is you first", need: "verify" }, 403);
+
   /**
-   * Checks a re-entered password. Returns a response to send when it is not accepted. Where
-   * password sign-in is off (OIDC_ONLY) there is no password to re-enter: a factor verified in
-   * the last few minutes (sign-in, unlock) stands in for it, else 403 with `need: "verify"`.
+   * Checks a re-entered password, and the second factor where the password alone does not sign
+   * in. Returns a response to send when it is not accepted. Where password sign-in is off
+   * (OIDC_ONLY) there is no password to re-enter: a factor verified in the last few minutes
+   * (sign-in, unlock) stands in for it, else 403 with `need: "verify"`.
    */
-  const refusePassword = (c: Ctx, password: unknown) => {
+  const refusePassword = async (c: Ctx, body: Record<string, unknown>) => {
     const ip = requestIp(c, config);
     const wait = limiter.retryAfter(ip);
     if (wait > 0) {
       c.header("Retry-After", String(wait));
       return fail(c, 429, "Too many failed attempts, try again later");
     }
-    if (config.oidcOnly || !config.appPassword) {
-      if (lock.recentlyVerified(c.var.session.sid)) return null;
-      return c.json({ message: "Verify it is you first", need: "verify" }, 403);
-    }
+    const recent = lock.recentlyVerified(c.var.session.sid);
+    if (config.oidcOnly || !config.appPassword) return recent ? null : verifyFirst(c);
     // 403, not 401: the session is fine, and a 401 would send the app to the login screen.
+    const { password, code } = body;
     if (typeof password !== "string" || !safeEqual(password, config.appPassword)) {
       limiter.fail(ip);
       return fail(c, 403, "Wrong password");
     }
-    return null;
+    if (recent || passwordSignsIn()) return null;
+    if (!store.data.totp || code === undefined || code === null || code === "") return verifyFirst(c);
+    const second = await checkCode(kit, ip, code, 403);
+    if (second.ok) return null;
+    if (second.retryAfter !== undefined) c.header("Retry-After", String(second.retryAfter));
+    return fail(c, second.status as 403 | 429, second.message);
   };
 
   app.get("/", (c) => {
@@ -135,11 +154,25 @@ export function securityRoutes(kit: AuthKit) {
     });
   });
 
+  /** Every other device has to sign in again; this one gets a new cookie. */
+  app.post("/sign-out-others", async (c) => {
+    const refused = await refusePassword(c, await readBody(c));
+    if (refused) return refused;
+    const session = c.var.session;
+    // Asked again: another device may have done the same while the check ran.
+    if (!sessions.current(session)) return fail(c, 401, "unauthenticated");
+    const sid = session.sid ?? newSid();
+    const saved = sessions.endOthers(sid);
+    const secure = isHttps(c.env?.incoming, config.trustedProxies);
+    c.header("Set-Cookie", sessionCookie(sessions.sign({ ...claimsOf(session), sid }), secure), { append: true });
+    await saved;
+    return c.json({ ok: true });
+  });
+
   // ---- Passkeys ------------------------------------------------------------------------
 
   app.post("/passkeys/options", async (c) => {
-    const body = await readBody(c);
-    const refused = refusePassword(c, body.password);
+    const refused = await refusePassword(c, await readBody(c));
     if (refused) return refused;
     const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
@@ -197,12 +230,19 @@ export function securityRoutes(kit: AuthKit) {
       createdAt: Date.now(),
       lastUsedAt: null,
       backedUp: credentialBackedUp,
+      ...(c.var.session.owner ? { owner: c.var.session.owner } : {}),
     };
+    const couldBefore = passwordSignsIn();
     try {
-      await commit(store, (d) => void d.passkeys.push(passkey));
+      await commit(store, (d) => {
+        const old = d.passkeys;
+        d.passkeys = [...old, passkey];
+        return () => void (d.passkeys = old);
+      });
     } catch (e) {
       return writeFailed(c, e);
     }
+    tightened(c, couldBefore);
     return c.json(publicPasskey(passkey));
   });
 
@@ -214,7 +254,10 @@ export function securityRoutes(kit: AuthKit) {
     try {
       await commit(store, (d) => {
         const p = d.passkeys.find((x) => x.id === id);
-        if (p) p.name = name;
+        if (!p) return () => {};
+        const old = p.name;
+        p.name = name;
+        return () => void (p.name = old);
       });
     } catch (e) {
       return writeFailed(c, e);
@@ -230,11 +273,15 @@ export function securityRoutes(kit: AuthKit) {
     if (!passkey) return fail(c, 404, "No such passkey");
     addAudit(c, { fields: { name: passkey.name } });
     if (!lock.recentlyVerified(c.var.session.sid)) {
-      const refused = refusePassword(c, body.password);
+      const refused = await refusePassword(c, body);
       if (refused) return refused;
     }
     try {
-      await commit(store, (d) => void (d.passkeys = d.passkeys.filter((p) => p.id !== id)));
+      await commit(store, (d) => {
+        const old = d.passkeys;
+        d.passkeys = old.filter((p) => p.id !== id);
+        return () => void (d.passkeys = old);
+      });
     } catch (e) {
       return writeFailed(c, e);
     }
@@ -245,7 +292,7 @@ export function securityRoutes(kit: AuthKit) {
 
   /** Starts enrolment: a new secret, kept in memory until a code from it is entered. */
   app.post("/totp/setup", async (c) => {
-    const refused = refusePassword(c, (await readBody(c)).password);
+    const refused = await refusePassword(c, await readBody(c));
     if (refused) return refused;
     if (store.data.totp) return fail(c, 409, "Two-factor codes are already on. Turn them off first to start again.");
     const secret = generateTotpSecret();
@@ -279,25 +326,31 @@ export function securityRoutes(kit: AuthKit) {
     // TOTP is on now: every other enrolment in progress is moot.
     pendingTotp.clear();
     const { codes, salt, hashes } = await newRecoveryCodes();
+    const couldBefore = passwordSignsIn();
     try {
       await commit(store, (d) => {
+        const { totp, recovery } = d;
         d.totp = { secret: pending.secret, enabledAt: Date.now(), lastCounter: step };
         d.recovery = { salt, hashes, createdAt: Date.now() };
+        return () => void Object.assign(d, { totp, recovery });
       });
     } catch (e) {
       return writeFailed(c, e);
     }
+    tightened(c, couldBefore);
     return c.json({ recoveryCodes: codes });
   });
 
   app.post("/totp/disable", async (c) => {
-    const refused = refusePassword(c, (await readBody(c)).password);
+    const refused = await refusePassword(c, await readBody(c));
     if (refused) return refused;
     pendingTotp.clear();
     try {
       await commit(store, (d) => {
+        const { totp, recovery } = d;
         d.totp = null;
         d.recovery = null;
+        return () => void Object.assign(d, { totp, recovery });
       });
     } catch (e) {
       return writeFailed(c, e);
@@ -307,12 +360,16 @@ export function securityRoutes(kit: AuthKit) {
 
   /** A new set of recovery codes; the old ones stop working. */
   app.post("/totp/recovery-codes", async (c) => {
-    const refused = refusePassword(c, (await readBody(c)).password);
+    const refused = await refusePassword(c, await readBody(c));
     if (refused) return refused;
     if (!store.data.totp) return fail(c, 409, "Two-factor codes are off");
     const { codes, salt, hashes } = await newRecoveryCodes();
     try {
-      await commit(store, (d) => void (d.recovery = { salt, hashes, createdAt: Date.now() }));
+      await commit(store, (d) => {
+        const { recovery } = d;
+        d.recovery = { salt, hashes, createdAt: Date.now() };
+        return () => void (d.recovery = recovery);
+      });
     } catch (e) {
       return writeFailed(c, e);
     }

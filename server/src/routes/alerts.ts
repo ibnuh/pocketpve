@@ -3,6 +3,7 @@ import { SNOOZE_DURATIONS, type AlertAction, type SnoozeDuration } from "../aler
 import { CHANNEL_KINDS, type ChannelKind } from "../alerts/channels/config.ts";
 import type { Alerts } from "../alerts/service.ts";
 import { addAudit } from "../activity/middleware.ts";
+import { uaFamily } from "../activity/device.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail } from "../http.ts";
 
@@ -72,19 +73,36 @@ export function alertRoutes(dep: AlertsDep) {
 
   app.get("/push/key", (c) => c.json({ publicKey: alerts.publicKey() }));
   app.post("/push/subscription", async (c) => {
-    const result = await alerts.subscribe(await body(c));
+    const result = await alerts.subscribe(await body(c), c.req.header("user-agent"));
     if ("error" in result) return fail(c, 400, result.error);
+    addAudit(c, { action: "push.subscribe", fields: { pushDevice: uaFamily(c.req.header("user-agent")) } });
     return c.json({ ok: true });
   });
   app.delete("/push/subscription", async (c) => {
     const endpoint = endpointOf(await body(c));
     if (!endpoint) return fail(c, 400, "Body must be { endpoint }");
-    return c.json({ removed: await alerts.unsubscribe(endpoint) });
+    const device = alerts.deviceList(endpoint).find((d) => d.current)?.device;
+    const removed = await alerts.unsubscribe(endpoint);
+    if (removed) addAudit(c, { action: "push.remove", ...(device ? { fields: { pushDevice: device } } : {}) });
+    return c.json({ removed });
   });
   // POST, not GET: the endpoint is a capability and does not belong in a URL or a log line.
   app.post("/push/status", async (c) => {
     const endpoint = endpointOf(await body(c));
-    return c.json({ subscribed: endpoint ? alerts.isSubscribed(endpoint) : false, devices: alerts.devices() });
+    return c.json({ subscribed: endpoint ? alerts.isSubscribed(endpoint) : false, devices: alerts.devices(), list: alerts.deviceList(endpoint ?? undefined) });
+  });
+  // By id, so the owner can end a device they do not have at hand.
+  app.delete("/push/devices/:id", async (c) => {
+    const id = c.req.param("id");
+    const device = alerts.deviceList().find((d) => d.id === id)?.device;
+    if (!(await alerts.removeDevice(id))) return fail(c, 404, "No such device");
+    addAudit(c, { action: "push.remove", ...(device ? { fields: { pushDevice: device } } : {}) });
+    return c.json({ ok: true });
+  });
+  app.delete("/push/devices", async (c) => {
+    const removed = await alerts.removeAllDevices();
+    if (removed) addAudit(c, { action: "push.remove-all", fields: { count: removed } });
+    return c.json({ removed });
   });
 
   // Notification channels (ntfy, Telegram, Gotify, email, webhook). Every answer goes through

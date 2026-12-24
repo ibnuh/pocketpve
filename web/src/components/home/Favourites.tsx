@@ -1,8 +1,8 @@
 import { SquareTerminal } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
-import { favouriteKey, rememberName, useFavourites, type Favourite } from "../../lib/favourites.ts";
+import { favouriteKey, useFavourites, type Favourite } from "../../lib/favourites.ts";
 import { DASH, formatBytes, formatPercent } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
 import { onHost, useCurrentHostId, useOverview } from "../../lib/overview.ts";
@@ -30,7 +30,7 @@ function FavouriteRow({
   onConsole?: () => void;
 }) {
   const { fav, live, hostName } = row;
-  const name = guestName({ type: fav.type, vmid: fav.vmid, name: live?.name ?? fav.name });
+  const name = guestName({ type: fav.type, vmid: fav.vmid, name: live?.name });
   const running = !!live?.status && isRunning({ status: live.status });
   const kind = `${GUEST_KIND[fav.type].short} ${fav.vmid}`;
   const showConsole = running && !live?.template && !!(consoleTo || onConsole);
@@ -73,14 +73,6 @@ export function HostFavourites() {
 function HostFavouritesLive({ mine }: { mine: Favourite[] }) {
   const guests = useGuests().data;
   const me = useSession();
-
-  // Keep the remembered name current, so the row reads well while the host is down.
-  useEffect(() => {
-    for (const f of mine) {
-      const g = guests?.find((x) => x.type === f.type && x.vmid === f.vmid);
-      if (g?.name) rememberName(f, g.name);
-    }
-  }, [mine, guests]);
 
   return (
     <Section title="Favourites">

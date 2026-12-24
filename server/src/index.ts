@@ -5,6 +5,7 @@ import { generateVAPIDKeys } from "web-push";
 import { createAlerts, type Alerts } from "./alerts/service.ts";
 import { Notifier } from "./alerts/channels/notifier.ts";
 import { AlertStore } from "./alerts/store.ts";
+import { Sessions } from "./auth/sessions.ts";
 import { AuthStore } from "./auth/store.ts";
 import { AgentStore } from "./agents/tokens.ts";
 import { AppLock } from "./auth/applock.ts";
@@ -77,7 +78,16 @@ if (config.activityLog) {
 }
 // The app lock state is shared: the API and the consoles both refuse a locked session.
 const lock = new AppLock();
-const consoles = createConsoles(config, hosts, {}, activity, lock);
+// Signed-out sessions, shared the same way. A damaged file stops the server: starting without
+// it would let signed-out cookies in again.
+let sessions: Sessions;
+try {
+  sessions = await Sessions.open(resolve(config.dataDir), config.sessionKey);
+} catch (e) {
+  console.error(`Cannot load signed-out sessions: ${(e as Error).message}`);
+  process.exit(1);
+}
+const consoles = createConsoles(config, hosts, {}, activity, lock, sessions);
 
 // Storage fill forecasts: kept in memory, shared by the alerts, the overview and the app.
 const forecasts = createStorageForecasts();
@@ -88,7 +98,7 @@ const backups = createBackupCoverage();
 let alerts: Alerts | null = null;
 let alertsUnavailable = "";
 try {
-  const store = await AlertStore.open(resolve(config.dataDir), generateVAPIDKeys);
+  const store = await AlertStore.open(resolve(config.dataDir), generateVAPIDKeys, config.sessionKey);
   // Channels are extra: a channels.json that cannot be read leaves push working.
   const notifier = await Notifier.open({ dir: resolve(config.dataDir) }).catch((e: Error) => {
     console.warn(`Notification channels are off: ${(e as NodeJS.ErrnoException).code ?? e.name}`);
@@ -150,6 +160,7 @@ const app = createApp({
   restoreTests,
   temps,
   lock,
+  sessions,
   vnc: consoles.vnc,
   distDir: config.staticDir ? resolve(config.staticDir) : resolve(import.meta.dirname, "../../dist"),
 });

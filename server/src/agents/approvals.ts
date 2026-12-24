@@ -35,24 +35,34 @@ export interface ShownParam {
   name: string;
   /** Null for a secret (a password, a token): only that it is set. */
   value: string | null;
-  /** How many characters of the value were left out. */
-  more?: number;
 }
 
-/** Longest value shown in an approval. */
-export const MAX_SHOWN = 2000;
+/**
+ * An approval shows a request's values and path in full, never cut: what the owner cannot read
+ * would still run. A request longer than this is not held at all.
+ */
+export const MAX_SHOWN_VALUES = 32_000;
+export const MAX_SHOWN_PATH = 2000;
+export const MAX_SHOWN_PARAMS = 200;
+/** Once decided there is nothing left to judge: long values go, so old requests stay small. */
+const MAX_DONE_VALUE = 500;
 /** Values the owner does not need to read. SSH keys are public, and the point of a request that sets them. */
 const SECRET = /pass|secret|token|ticket|private|encryption-key/i;
 
+const asText = (v: unknown): string => (typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
+
+/** Whether a request is too long to be shown to the owner in full (all values counted together). */
+export const tooLongToShow = (params: Record<string, unknown>, path: string): boolean =>
+  path.length > MAX_SHOWN_PATH || Object.keys(params).length > MAX_SHOWN_PARAMS || Object.values(params).reduce<number>((n, v) => n + asText(v).length, Object.keys(params).join("").length) > MAX_SHOWN_VALUES;
+
 /**
- * Every parameter of a request, none left out: the owner decides about all of it, not about the
- * ones a bot puts first. What is cut or hidden says so.
+ * Every parameter of a request, none left out and none cut: the owner decides about all of it,
+ * not about what a bot puts first. A secret says only that it is set.
  */
 export function shownParams(params: Record<string, unknown>): ShownParam[] {
   return Object.entries(params).map(([name, v]) => {
     if (SECRET.test(name)) return { name, value: null };
-    const value = typeof v === "string" ? v : (JSON.stringify(v) ?? "");
-    return value.length > MAX_SHOWN ? { name, value: value.slice(0, MAX_SHOWN), more: value.length - MAX_SHOWN } : { name, value };
+    return { name, value: asText(v) };
   });
 }
 
@@ -115,6 +125,10 @@ export class Approvals {
   }
 
   private changed(a: Approval): void {
+    if (a.status !== "pending" && a.status !== "approved") {
+      a.request = { ...a.request, body: "" };
+      a.params = a.params.map((p) => (p.value !== null && p.value.length > MAX_DONE_VALUE ? { ...p, value: `${p.value.slice(0, MAX_DONE_VALUE)}…` } : p));
+    }
     for (const fn of this.listeners) {
       try {
         fn(a);

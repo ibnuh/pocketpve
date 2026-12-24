@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RISKY_ACTIONS, approvalTimeLeft, approvalsPollMs, mcpSnippets, parseGuestLimit, sortApprovals, spellOut, type AgentToken } from "./agents.ts";
+import { RISKY_ACTIONS, SETTLE_MS, cardSettler, approvalTimeLeft, approvalTitle, approvalsPollMs, mcpSnippets, SHOWN_AT_FIRST, hasUnseen, parseGuestLimit, shortened, sortApprovals, spellOut, type AgentToken } from "./agents.ts";
 
 describe("approvals", () => {
   it("keeps the request under your thumb where it is when another comes in", () => {
@@ -14,6 +14,11 @@ describe("approvals", () => {
   it("spells out what cannot be seen", () => {
     expect(spellOut("a\u202eb\u200bc\nd\u0007")).toBe("a\\u{202e}b\\u{200b}c\\nd\\u{7}");
     expect(spellOut("local-lvm:vm-1, é 日本")).toBe("local-lvm:vm-1, é 日本");
+    // Characters that draw nothing without being controls: fillers, joiners, variation selectors.
+    expect(spellOut("a\u3164\u115f\u034f\ufe0f\u{e0100}")).toBe("a\\u{3164}\\u{115f}\\u{34f}\\u{fe0f}\\u{e0100}");
+    // Blanks that pass for a space, and one that is drawn as nothing.
+    expect(spellOut("a b\u00a0c\u3000d\u2800")).toBe("a b\\u{a0}c\\u{3000}d\\u{2800}");
+    expect(spellOut("مرحبا हिन्दी 한글 👍🏽")).toBe("مرحبا हिन्दी 한글 👍🏽");
   });
 });
 
@@ -55,5 +60,49 @@ describe("agents", () => {
     expect(RISKY_ACTIONS.test("snapshot.rollback")).toBe(true);
     expect(RISKY_ACTIONS.test("guest.start")).toBe(false);
     expect(RISKY_ACTIONS.test("snapshot.create")).toBe(false);
+  });
+});
+
+describe("long values in an approval", () => {
+  it("waits for every shortened value to be shown", () => {
+    const long = "x".repeat(SHOWN_AT_FIRST + 1);
+    const params = [
+      { name: "a", value: long },
+      { name: "b", value: long },
+      { name: "c", value: "short" },
+      { name: "password", value: null },
+    ];
+    expect(hasUnseen(params, new Set())).toBe(true);
+    expect(hasUnseen(params, new Set(["a"]))).toBe(true);
+    expect(hasUnseen(params, new Set(["a", "b"]))).toBe(false);
+    expect(hasUnseen([{ name: "a", value: "x".repeat(SHOWN_AT_FIRST) }], new Set())).toBe(false);
+    expect(shortened(long)).toHaveLength(SHOWN_AT_FIRST);
+    expect(shortened("x".repeat(SHOWN_AT_FIRST - 1) + "👍")).toBe("x".repeat(SHOWN_AT_FIRST - 1));
+  });
+});
+
+describe("approvalTitle", () => {
+  it("spells out what cannot be seen in the sentence, and drops the host", () => {
+    expect(approvalTitle("reboot CT 112 jelly\u202efin on pve", " on pve")).toBe("Reboot CT 112 jelly\\u{202e}fin");
+  });
+});
+
+describe("a card that moved", () => {
+  it("is not approved by a press meant for the one before it", () => {
+    let now = 0;
+    const cards = cardSettler(() => now);
+    cards.show(["a:pending", "b:pending"]);
+    expect(cards.settling()).toBe(false);
+    cards.show(["a:pending", "b:pending", "c:pending"]); // added at the end: nothing moved
+    expect(cards.settling()).toBe(false);
+    for (const next of [["b:pending", "c:pending"], ["b:approved", "c:pending"], ["d:pending"], []]) {
+      now += SETTLE_MS;
+      expect(cards.settling()).toBe(false);
+      cards.show(next);
+      expect(cards.settling()).toBe(true);
+      now += SETTLE_MS - 1;
+      expect(cards.settling()).toBe(true);
+      now += 1;
+    }
   });
 });

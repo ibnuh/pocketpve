@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { createPool, ctSummary, updateSnapshotName, type CtResult } from "./ct-updates.ts";
+import { describe, expect, it, vi } from "vitest";
+import { checkCt, createPool, ctSummary, updateSnapshotName, type CtResult } from "./ct-updates.ts";
+import { forgetHosts, sameSession } from "./host-memory.ts";
+import { queryClient } from "./queries.ts";
 import { termSocketPath } from "./term-socket.ts";
 
 const result = (over: Partial<CtResult> = {}): CtResult => ({ status: "ok", readAt: 1, listsAt: null, packages: [], security: 0, held: [], removed: [], rebootRequired: false, ...over });
@@ -32,6 +34,27 @@ describe("container updates", () => {
       ),
     );
     expect(most).toBe(2);
+  });
+  it("keeps no answer that arrives after a lock or sign-out", async () => {
+    let answer!: () => void;
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => (answer = () => resolve(new Response('{"vmid":101}', { headers: { "Content-Type": "application/json" } })))));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      for (const locked of [false, true]) {
+        queryClient.clear();
+        const current = sameSession();
+        const check = checkCt(101);
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(locked ? 2 : 1));
+        if (locked) forgetHosts(); // what a lock and a sign-out both do
+        answer();
+        await check;
+        expect(current()).toBe(!locked);
+        expect(queryClient.getQueryData(["host", "ct-updates", 101]) !== undefined).toBe(!locked);
+      }
+    } finally {
+      queryClient.clear();
+      vi.unstubAllGlobals();
+    }
   });
   it("names the container in the terminal address", () => {
     expect(termSocketPath({ kind: "ct-upgrade", node: "pve", vmid: 101 })).toBe("/api/console/term?kind=ct-upgrade&node=pve&vmid=101");

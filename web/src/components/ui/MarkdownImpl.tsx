@@ -32,11 +32,28 @@ function purifier() {
   return DOMPurify;
 }
 
+/** Plain text when it cannot be parsed: thousands of nested quotes overflow the stack. */
+function toHtml(text: string): string {
+  try {
+    return marked.parse(text) as string;
+  } catch {
+    return `<pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
+  }
+}
+
 export function renderMarkdown(text: string): string {
-  return purifier().sanitize(marked.parse(text) as string, {
+  return purifier().sanitize(toHtml(text), {
     // Also everything else that loads or links by URL: see lib/note-urls.ts.
-    FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "option", "iframe", "svg", "math", "video", "audio", "source", "track", "picture", "map", "area"],
-    FORBID_ATTR: ["style", "class", "id", "srcset", "poster", "background"],
+    // `id` and `name` would let a note stand in for a global of the page (window.CloseWatcher).
+    // A note stays text inside its card: nothing that floats over the app (dialog, popover), poses
+    // as part of it (role, aria: the shortcuts look for [role=dialog]) or takes keys and focus.
+    FORBID_TAGS: ["dialog", "style", "form", "input", "button", "textarea", "select", "option", "iframe", "svg", "math", "video", "audio", "source", "track", "picture", "map", "area"],
+    FORBID_ATTR: [
+      "style", "class", "id", "name", "srcset", "poster", "background",
+      "role", "popover", "popovertarget", "popovertargetaction", "command", "commandfor", "tabindex", "autofocus",
+      "contenteditable", "accesskey", "draggable", "inert", "slot", "is",
+    ],
+    ALLOW_ARIA_ATTR: false,
     ALLOW_DATA_ATTR: false,
   });
 }

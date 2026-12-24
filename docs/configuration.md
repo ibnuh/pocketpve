@@ -26,7 +26,7 @@ Beyond the four `PVE_*` lines, `APP_PASSWORD` and `SESSION_SECRET`:
 |---|---|
 | `APP_ALLOWED_HOSTS` | The name you open PocketPVE under; anything else gets `421` |
 | `PROTECTED_VMIDS` | Guests the server will never stop or change, starting with the one PocketPVE runs in |
-| `TRUSTED_PROXIES` | Your reverse proxy's IP, when it runs on another machine |
+| `TRUSTED_PROXIES` | Your reverse proxy's IP, when it runs on another machine; with Docker also a proxy on the same machine (the Docker gateway) |
 | `SSH_TARGET` | `root@<host>` for a real host shell, temperatures, the upgrade terminal and the reboot check |
 | `HOSTS_FILE` | [Several Proxmox hosts](#several-proxmox-hosts) |
 | `READ_ONLY` | No changes and no consoles at all |
@@ -92,6 +92,9 @@ has provider walk-throughs.
 | `OIDC_NAME` | | the issuer's host name | Shown on the button: "Sign in with ..." |
 | `OIDC_ONLY` | | off | Turns password sign-in (and password unlock) off; OIDC and passkeys remain. Needs `OIDC_ISSUER` |
 
+Changing who may sign in or how (the issuer, client id, allow lists, groups claim, `OIDC_ONLY`
+or `AUTH_REQUIRE_2FA`) signs every session out at the next start.
+
 Any one matching rule lets a user in. Without a rule the server refuses to start, so an
 open provider can never let all of its users in. Setting other `OIDC_*` variables without
 `OIDC_ISSUER` is an error too.
@@ -103,7 +106,7 @@ open provider can never let all of its users in. Setting other `OIDC_*` variable
 | `PORT` | | `8600` | Listen port |
 | `HOST` | | `127.0.0.1` | Listen address. `0.0.0.0` for all interfaces; the container image and the install script set it |
 | `APP_ALLOWED_HOSTS` | | any | Comma list of `host` or `host:port` the app answers to. Other `Host` headers get `421` (DNS-rebinding protection), except `/api/health`. Required for OIDC without `OIDC_REDIRECT_URI`, and it limits the names passkeys can be made for |
-| `TRUSTED_PROXIES` | | none | Comma list of reverse-proxy IP addresses (e.g. Nginx Proxy Manager on another machine) whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` headers are trusted (for rate limits, `Secure` cookies, HSTS, OIDC redirect URIs and console origins). Loopback is always trusted |
+| `TRUSTED_PROXIES` | | none | Comma list of reverse-proxy IP addresses (e.g. Nginx Proxy Manager on another machine; with Docker and a proxy on the same machine, the Docker gateway) whose `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` headers are trusted (for rate limits, `Secure` cookies, HSTS, OIDC redirect URIs and console origins). Loopback is always trusted |
 | `STATIC_DIR` | | `dist/` next to the server | Directory of the built frontend |
 
 ## Safety switches
@@ -209,6 +212,7 @@ What the server writes there, each file atomically and with mode 600:
 | `alerts.json` | Alert state and settings, mutes, push subscriptions and the VAPID key pair | New keys on the next start: every phone has to turn notifications on again |
 | `channels.json` | Notification channels (ntfy, Telegram, Gotify, email, webhook) with their tokens and passwords, the daily summary and the outage ping URL | Set the channels up again |
 | `auth.json` | Passkeys, the TOTP secret, hashed recovery codes | Every passkey and TOTP is gone; the password alone signs in. This is also the lockout escape |
+| `sessions.json` | Sessions that signed out, or were signed out from another device, and which ones have the app lock on | Those that have not expired work again. A damaged file stops the server |
 | `activity.jsonl` (+ `.1` to `.3`) | The activity log, rotated at 5 MB with 3 older files kept (20 MB at most) | The history is gone |
 | `temps.json` | Temperature history (a year of per-minute to per-day samples), saved every 5 minutes and on shutdown | The temperature charts start over |
 | `restore-tests.json` | [Backup tests](features.md#testing-a-backup): the running one, guests left behind, and the results | Results are gone; a test that was running leaves a `pp-test-…` guest to delete by hand |

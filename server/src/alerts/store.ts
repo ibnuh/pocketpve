@@ -4,7 +4,7 @@
  * in the same directory, fsync, rename). A file that exists but cannot be parsed is never
  * overwritten: new VAPID keys would orphan every phone's subscription.
  */
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizeAlert } from "./engine.ts";
@@ -13,10 +13,21 @@ import { normalizeSettings } from "./settings.ts";
 import { emptyState, type AlertSettings, type EngineState, type HeldItem, type HeldState } from "./types.ts";
 
 export interface StoredSubscription {
+  /** Names the device to the owner's list; says nothing about the endpoint. */
+  id: string;
   endpoint: string;
   keys: { p256dh: string; auth: string };
+  /** When it was added; 0 when the file does not say. */
   createdAt: number;
+  /** "Android Chrome", from the User-Agent that subscribed. */
+  device: string;
 }
+
+export const UNKNOWN_DEVICE = "Unknown device";
+export const newSubscriptionId = () => randomBytes(9).toString("base64url");
+
+/** Tells whether the sign-in credentials changed, without storing anything that signs a session. */
+const fingerprint = (sessionKey: string) => createHmac("sha256", sessionKey).update("pocketpve-push-subscriptions").digest("base64url");
 
 export interface VapidKeys {
   publicKey: string;
@@ -27,6 +38,8 @@ export interface StoreData {
   version: 1;
   vapid: VapidKeys;
   subscriptions: StoredSubscription[];
+  /** `fingerprint` of the session key the subscriptions were made under. */
+  sessionFingerprint?: string;
   settings: AlertSettings;
   /** Engine state per Proxmox host id. */
   engines: Record<string, EngineState>;
@@ -47,10 +60,18 @@ function normalize(raw: Record<string, unknown>, file: string): StoreData {
   if (!isRecord(vapid) || typeof vapid.publicKey !== "string" || typeof vapid.privateKey !== "string")
     throw new Error(`${file} has no VAPID keys; move it away to start over (phones must then enable push again)`);
   const subscriptions = Array.isArray(raw.subscriptions)
-    ? raw.subscriptions.filter(
-        (s): s is StoredSubscription =>
-          isRecord(s) && typeof s.endpoint === "string" && isRecord(s.keys) && typeof s.keys.p256dh === "string" && typeof s.keys.auth === "string",
-      )
+    ? raw.subscriptions
+        .filter(
+          (s): s is Record<string, unknown> & Pick<StoredSubscription, "endpoint" | "keys"> =>
+            isRecord(s) && typeof s.endpoint === "string" && isRecord(s.keys) && typeof s.keys.p256dh === "string" && typeof s.keys.auth === "string",
+        )
+        // Entries from older releases get an id, and no device name.
+        .map((s) => ({
+          ...s,
+          id: typeof s.id === "string" && s.id ? s.id : newSubscriptionId(),
+          createdAt: typeof s.createdAt === "number" ? s.createdAt : 0,
+          device: typeof s.device === "string" && s.device ? s.device.slice(0, 64) : UNKNOWN_DEVICE,
+        }))
     : [];
   const engines: Record<string, EngineState> = {};
   if (isRecord(raw.engines)) for (const [id, e] of Object.entries(raw.engines)) if (isRecord(e)) engines[id] = normalizeEngine(e);
@@ -59,6 +80,7 @@ function normalize(raw: Record<string, unknown>, file: string): StoreData {
     version: 1,
     vapid: { publicKey: vapid.publicKey, privateKey: vapid.privateKey },
     subscriptions,
+    ...(typeof raw.sessionFingerprint === "string" ? { sessionFingerprint: raw.sessionFingerprint } : {}),
     settings: normalizeSettings(raw.settings),
     engines,
     held: normalizeHeld(raw.held),
@@ -118,8 +140,22 @@ export class AlertStore {
     this.data = data;
   }
 
-  /** Opens (or creates) the store. Throws when the directory is not writable or the file is damaged. */
-  static async open(dir: string, generateKeys: () => VapidKeys): Promise<AlertStore> {
+  /** Drops every subscription made under other sign-in credentials. */
+  private bindSessionKey(sessionKey: string): void {
+    const now = fingerprint(sessionKey);
+    const before = this.data.sessionFingerprint;
+    if (before !== undefined && before !== now && this.data.subscriptions.length) {
+      console.warn("alerts: the sign-in credentials changed: push notifications have to be enabled again on each device");
+      this.data.subscriptions = [];
+    }
+    this.data.sessionFingerprint = now;
+  }
+
+  /**
+   * Opens (or creates) the store. Throws when the directory is not writable or the file is damaged.
+   * With `sessionKey`, push subscriptions end together with the sessions when it changes.
+   */
+  static async open(dir: string, generateKeys: () => VapidKeys, sessionKey?: string): Promise<AlertStore> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, STORE_FILE);
     let text: string | null = null;
@@ -137,6 +173,7 @@ export class AlertStore {
         engines: {},
         held: normalizeHeld(undefined),
       });
+      if (sessionKey !== undefined) store.bindSessionKey(sessionKey);
       await store.save(); // also proves the directory is writable
       return store;
     }
@@ -148,6 +185,7 @@ export class AlertStore {
     }
     if (!isRecord(parsed)) throw new Error(`${file} is not a JSON object`);
     const store = new AlertStore(file, normalize(parsed, file));
+    if (sessionKey !== undefined) store.bindSessionKey(sessionKey);
     await store.save(); // rewrites with mode 600 and fails early when the file became read-only
     return store;
   }

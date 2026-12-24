@@ -2,7 +2,8 @@
  * Notification channels besides Web Push: their settings, validation of API patches, and the
  * one function (`publicChannels`) that turns stored data into what the API may send. Secrets
  * (tokens, passwords, keys) live in `StoredChannel.secrets` and never leave the server: the
- * browser only learns whether each one is set.
+ * browser only learns whether each one is set. The webhook URL and the ntfy topic are stored
+ * as fields but are credentials too, so they are never sent back either.
  */
 import type { Severity } from "../types.ts";
 import { checkHostEgress } from "./egress.ts";
@@ -206,6 +207,12 @@ const SENT_SECRETS: Record<ChannelKind, readonly string[]> = {
   webhook: ["headerValue"],
 };
 
+/**
+ * Fields that are credentials all the same: a webhook URL often holds a token, and on a public
+ * ntfy server whoever knows the topic reads the messages. Written, never read back.
+ */
+const HIDDEN_FIELDS: Partial<Record<ChannelKind, readonly string[]>> = { ntfy: ["topic"], webhook: ["url"] };
+
 /** The server a channel talks to; empty when it has none yet, or always the same one. */
 function destination(kind: ChannelKind, c: Record<string, unknown>): string {
   if (kind === "email") return String(c.host).toLowerCase();
@@ -324,8 +331,8 @@ export function applyChannelPatch<K extends ChannelKind>(
       break;
   }
 
-  const before = destination(kind, current as unknown as Record<string, unknown>);
-  const moved = before !== "" && destination(kind, next) !== before;
+  // A first server counts as a move too: a secret saved without one was not entered for it.
+  const moved = destination(kind, next) !== destination(kind, current as unknown as Record<string, unknown>);
   const forgotten = new Set<string>();
   if (moved)
     for (const name of SENT_SECRETS[kind]) {
@@ -334,6 +341,11 @@ export function applyChannelPatch<K extends ChannelKind>(
       forgotten.add(name);
       changed.add(name);
     }
+  // The ntfy topic is sent to the server too. (`stored` reads one field at a time: no move.)
+  if (moved && !stored && kind === "ntfy" && patch.topic === undefined && next.topic) {
+    set("topic", "");
+    forgotten.add("topic");
+  }
 
   if (patch.secrets !== undefined) {
     if (!isRecord(patch.secrets)) errors.secrets = "must be an object";
@@ -544,6 +556,11 @@ function normalizeLast(v: unknown): LastResult | null {
 export type PublicChannel = ChannelCommon & Record<string, unknown> & {
   kind: ChannelKind;
   name: string;
+  /** Webhook: is a URL saved, and its scheme and host (never the path or query). */
+  urlSet?: boolean;
+  target?: string | null;
+  /** ntfy: is a topic saved? */
+  topicSet?: boolean;
   /** Per secret field: is it set? Never the value. */
   secrets: Record<string, boolean>;
   /** Fields still needed before it can send (empty when ready). */
@@ -575,8 +592,15 @@ export function publicPing({ enabled, lan, secrets, last }: StoredPing): PublicP
 export function publicChannel<K extends ChannelKind>(kind: K, ch: StoredChannel<K>): PublicChannel {
   const { secrets, last, enabled, minSeverity, sendResolved } = ch;
   const fields: Record<string, unknown> = {};
+  const all = ch as unknown as Record<string, unknown>;
   // Only the declared public fields of this kind, by name: nothing else can slip through.
-  for (const key of Object.keys(DEFAULT_FIELDS[kind])) fields[key] = structuredClone((ch as unknown as Record<string, unknown>)[key]);
+  for (const key of Object.keys(DEFAULT_FIELDS[kind])) if (!HIDDEN_FIELDS[kind]?.includes(key)) fields[key] = structuredClone(all[key]);
+  if (kind === "ntfy") fields.topicSet = !!all.topic;
+  if (kind === "webhook") {
+    const url = String(all.url ?? "");
+    fields.urlSet = !!url;
+    fields.target = URL.canParse(url) ? new URL(url).origin : null;
+  }
   const set: Record<string, boolean> = {};
   for (const name of SECRET_FIELDS[kind] as readonly string[]) set[name] = typeof (secrets as Record<string, unknown>)[name] === "string";
   return { ...fields, kind, name: CHANNEL_NAMES[kind], enabled, minSeverity, sendResolved, secrets: set, missing: missingFields(kind, ch), last };

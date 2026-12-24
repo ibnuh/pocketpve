@@ -5,6 +5,7 @@ import { ApiError } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
 import { followHost } from "../lib/guest-find.ts";
 import { useHostId } from "../lib/host.ts";
+import { takeOidcError } from "../lib/auth.ts";
 import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
 import { closeTopSheet, sheetOpen } from "../lib/sheets.ts";
@@ -65,6 +66,15 @@ function SheetBack() {
     closeTopSheet();
     blocker.reset();
   }, [blocker]);
+  return null;
+}
+
+/** Says why a check with the identity provider failed: it comes back here, signed in as before. */
+function ProviderCheck() {
+  useEffect(() => {
+    const text = takeOidcError();
+    if (text) toast("Not verified", { tone: "error", detail: text });
+  }, []);
   return null;
 }
 
@@ -259,6 +269,7 @@ export function AppShell() {
     <>
       <NavProgress />
       <SheetBack />
+      <ProviderCheck />
       {(me.data.hosts?.length ?? 0) > 1 && <HostHistory />}
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}

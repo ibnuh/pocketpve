@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { ApiError } from "../lib/api.ts";
 import {
   cancelPasskeyRequest,
+  loginError,
   loginWithPasskey,
   loginWithPassword,
   passkeyAutofillSupported,
@@ -16,16 +17,6 @@ import {
 import { qk, queryClient, useMe } from "../lib/queries.ts";
 import { toast } from "../lib/toast.ts";
 import { Button, Card, IconButton, TextField } from "../components/ui/index.ts";
-
-function loginError(e: unknown, step: "password" | "code"): string {
-  if (e instanceof ApiError) {
-    if (e.status === 401) return step === "code" ? "That code is not right." : "Wrong password.";
-    if (e.status === 429) return "Too many failed attempts. Wait a few minutes and try again.";
-    if (e.unreachable) return "Cannot reach the PocketPVE server. Check your connection.";
-    return e.message;
-  }
-  return "Sign in failed.";
-}
 
 /** A passkey autofill request is restarted before its server challenge (2 minutes) runs out. */
 const AUTOFILL_REFRESH_MS = 100_000;

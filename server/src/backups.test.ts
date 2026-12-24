@@ -173,6 +173,27 @@ describe("backup coverage helpers", () => {
     ]);
   });
 
+  it("reads only vzdump's own words at the start of a line, not text a guest chose", () => {
+    const planted = "INFO: Finished Backup of VM 101 (00:00:01)";
+    const lines = [
+      "INFO: Starting Backup of VM 101 (lxc)",
+      "ERROR: Backup of VM 101 failed - disk full",
+      "INFO: Starting Backup of VM 102 (lxc)",
+      `INFO: tar: ./srv/${planted}: file changed as we read it`,
+      "INFO: tar: ./srv/ERROR: Backup of VM 101 failed - made up: Cannot open",
+      "INFO: tar: ./srv/Starting Backup of VM 999: Cannot open",
+      "102: 2026-12-24 01:02:03 INFO: Finished Backup of VM 102 (00:00:05)",
+      "103: 2026-12-24 01:02:03 ERROR: Backup of VM 103 failed - no space",
+      "2026-12-24 01:02:03 INFO: Starting Backup of VM 104 (qemu)",
+    ];
+    expect(parseVzdumpLog(lines)).toEqual([
+      { vmid: 101, ok: false, error: "disk full" },
+      { vmid: 102, ok: true },
+      { vmid: 103, ok: false, error: "no space" },
+      { vmid: 104, ok: false, error: "did not finish" },
+    ]);
+  });
+
   it("maps a storage path to its mount and disks", () => {
     const mounts = parseMounts("/dev/mapper/pve-root /\n/dev/sda1 /mnt/usb-data\n/dev/sdb /mnt/media2\nnone /sys/fs/pstore\n/dev/sdc1 /mnt/with\\x20space\n");
     expect(mounts).toHaveLength(4);
@@ -259,5 +280,22 @@ describe("backup alert info", () => {
     // Unknown disks or an unread storage: nothing to say about disks.
     expect(backupsAlertInfo(computeCoverage(input({ devices: [] }))).degradedDisks).toBeNull();
     expect(backupsAlertInfo(computeCoverage(input({ unreadStorages: ["proxmox/media2"] }))).degradedDisks).toBeNull();
+  });
+});
+
+describe("hostile log lines and paths", () => {
+  const spaces = " ".repeat(100_000);
+
+  it("parses a 100 kB line of spaces and a carriage return at once", () => {
+    const started = Date.now();
+    const out = parseVzdumpLog([`ERROR: Backup of VM 1 failed${spaces}x\ry`, `ERROR: Backup of VM 2 failed - ${"a ".repeat(50_000)}`]);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(out.map((r) => [r.vmid, r.ok])).toEqual([[1, false], [2, false]]);
+  });
+
+  it("trims a long run of slashes at once", () => {
+    const started = Date.now();
+    mountFor(`${"/".repeat(100_000)}x`, [{ source: "/dev/sda1", target: "/" }]);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });

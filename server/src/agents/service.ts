@@ -10,20 +10,33 @@
  */
 import type { MiddlewareHandler } from "hono";
 import type { Activity } from "../activity/log.ts";
+import { ownerRefusal } from "../auth/oidc.ts";
 import { summarise, type PveDescription } from "../activity/describe.ts";
 import { asUpid } from "../activity/redact.ts";
+import { foreignDiskRefusal } from "../diskguard.ts";
 import type { ActivityInput } from "../activity/types.ts";
 import type { Config } from "../config.ts";
 import type { Host, Hosts } from "../hosts.ts";
 import { HOST_HEADER } from "../hosts.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { clientIp, fail } from "../http.ts";
-import { Approvals, publicApproval, shownParams, type Approval, type StoredRequest } from "./approvals.ts";
+import {
+  Approvals,
+  MAX_SHOWN_PARAMS,
+  MAX_SHOWN_PATH,
+  MAX_SHOWN_VALUES,
+  publicApproval,
+  shownParams,
+  tooLongToShow,
+  type Approval,
+  type StoredRequest,
+} from "./approvals.ts";
 import {
   actionPolicy,
   agentAction,
   alertGuest,
   filterListing,
+  guestOrTaskAlert,
   guestTargets,
   hostScriptRefusal,
   isReadPath,
@@ -110,7 +123,7 @@ const ROUTES: RouteRule[] = [
   // Every host's and guest's events, and the owner's sign-ins: only for an unlimited token.
   { method: "GET", re: /^\/api\/activity\/?$/, scope: "admin", allHosts: true, allGuests: true, host: "none" },
   { method: "GET", re: /^\/api\/hosts\/[^/]+\/status$/, scope: "read", host: "path" },
-  { method: "POST", re: /^\/api\/hosts\/[^/]+\/wake$/, scope: "admin", host: "path", action: () => "wol.send" },
+  { method: "POST", re: /^\/api\/hosts\/[^/]+\/wake$/, scope: "admin", allGuests: true, host: "path", action: () => "wol.send" },
   ...["GET", "POST", "PUT", "DELETE"].map((method): RouteRule => ({ method, re: /^\/api\/pve\/./, scope: "read" })),
 ];
 
@@ -136,9 +149,22 @@ export function actionPhrase(e: Omit<ActivityInput, "ok" | "kind"> & { kind?: Ac
   return text.startsWith("Could not ") ? text.slice("Could not ".length) : fallback;
 }
 
+export const hostRefusal = (id: string) => `This token may not use host "${id}"`;
+
+/** The path of a request target as its reader should see it: an agent may percent-encode every letter. */
+function readablePath(target: string): string {
+  const path = target.replace(/\?.*$/, "");
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 export function createAgents(deps: AgentsDeps) {
   const { store, hosts, config } = deps;
   const now = deps.now ?? Date.now;
+  store.ownerAllowed = (owner) => ownerRefusal(config.oidc, owner) === null;
   const approvals = new Approvals(now);
   const calls = new Map<string, number[]>();
   let dispatch: Dispatch | null = null;
@@ -219,7 +245,6 @@ export function createAgents(deps: AgentsDeps) {
   };
 
   const hostAllowed = (t: AgentToken, id: string) => t.hosts === null || t.hosts.includes(id);
-  const hostRefusal = (id: string) => `This token may not use host "${id}"`;
 
   /** The guests' tags on a host, for tag limits (from the shared read cache). */
   async function guestTags(host: Host): Promise<Map<number, string>> {
@@ -269,9 +294,12 @@ export function createAgents(deps: AgentsDeps) {
   /** Holds a request for the owner: 202 `{ approvalId, status: "pending" }`. */
   function hold(c: Ctx, p: AgentPrincipal, info: { action: string; host: Host; request: StoredRequest; described?: PveDescription; params: Record<string, unknown> }) {
     const { action, host, request, described } = info;
+    const path = readablePath(request.target);
+    if (tooLongToShow(info.params, path))
+      return fail(c, 413, `Too long to be approved: send less (at most ${MAX_SHOWN_PARAMS} parameters, ${MAX_SHOWN_VALUES} characters of them and ${MAX_SHOWN_PATH} of path)`);
     const summary = actionPhrase(
-      { action, host: host.id, hostName: host.name, ...(described?.node ? { node: described.node } : {}), ...(described?.guest ? { guest: described.guest } : {}), ...(described?.fields ? { fields: described.fields } : {}), method: request.method, path: request.target },
-      `${request.method} ${request.target.replace(/\?.*$/, "")} on ${host.name}`,
+      { action, host: host.id, hostName: host.name, ...(described?.node ? { node: described.node } : {}), ...(described?.guest ? { guest: described.guest } : {}), ...(described?.fields ? { fields: described.fields } : {}), method: request.method, path },
+      `${request.method} ${path} on ${host.name}`,
     );
     const made = approvals.create({
       tokenId: p.token.id,
@@ -285,7 +313,7 @@ export function createAgents(deps: AgentsDeps) {
       paramKeys: Object.keys(info.params),
       params: shownParams(info.params),
       method: request.method,
-      path: request.target.replace(/\?.*$/, "").slice(0, 300),
+      path,
       request,
       timeoutMin: p.token.approvalTimeoutMin,
     });
@@ -299,6 +327,27 @@ export function createAgents(deps: AgentsDeps) {
       },
       202,
     );
+  }
+
+  /**
+   * A request body can be held open for minutes after the token was checked, so it is checked
+   * again right before a write is held or sent on: revoked, expired, or no longer wide enough
+   * (route, host, and the action's scope). Null = carry on.
+   */
+  function lapsed(c: Ctx, p: AgentPrincipal, hostId: string | undefined, action?: string) {
+    const t = store.live(p.token.id, now());
+    if (!t) return fail(c, 401, "This agent token was revoked or has expired");
+    p.token = t;
+    const rule = routeRule(c.req.method, c.req.path);
+    const allowed =
+      rule &&
+      scopeAllows(t.scope, rule.scope) &&
+      (!action || scopeAllows(t.scope, actionPolicy(action).scope)) &&
+      !(rule.allHosts && t.hosts) &&
+      !(rule.allGuests && t.guests) &&
+      !(rule.host === "alert" && t.guests) &&
+      (hostId === undefined || hostAllowed(t, hostId));
+    return allowed ? null : fail(c, 403, "This token may no longer do this");
   }
 
   /** For an approved run: the stored request must be exactly this one, and run once. */
@@ -326,8 +375,9 @@ export function createAgents(deps: AgentsDeps) {
       } catch {
         return fail(c, 400, "Bad path encoding");
       }
+      // Before asking whether it exists: a limited token does not learn which hosts there are.
+      if (!hostAllowed(t, id)) return fail(c, 403, hostRefusal(id));
       host = hostById(id);
-      if (host && !hostAllowed(t, host.id)) return fail(c, 403, hostRefusal(id));
     } else if (rule.host === "alert") {
       bodyText = await c.req.text();
       let id = "";
@@ -338,7 +388,8 @@ export function createAgents(deps: AgentsDeps) {
         /* the route answers 400 */
       }
       host = hosts.list.find((h) => id.startsWith(`${h.id}/`));
-      if (host && !hostAllowed(t, host.id)) return fail(c, 403, hostRefusal(host.id));
+      const named = id.split("/", 1)[0]!;
+      if (!hostAllowed(t, named)) return fail(c, 403, hostRefusal(named));
       // Which guest an alert is about is not known here: a guest-limited token leaves alerts alone.
       if (t.guests) return fail(c, 403, "A token limited to some guests cannot act on alerts");
     } else if (rule.host !== "none") {
@@ -350,11 +401,13 @@ export function createAgents(deps: AgentsDeps) {
       const { scope } = actionPolicy(action);
       if (!scopeAllows(t.scope, scope)) return fail(c, 403, `This needs a token with the ${scope} scope`);
       if (rule.host === "path") bodyText = await c.req.text();
+      const gone = lapsed(c, p, host.id, action);
+      if (gone) return gone;
       const target = new URL(c.req.url).pathname + new URL(c.req.url).search;
       const request: StoredRequest = { method: c.req.method, target, body: bodyText, hostId: c.var.host.id };
       const refused = consumeOrRefuse(c, p, request);
       if (refused) return refused;
-      if (!p.approvalId && needsApproval(t.approval, action)) return hold(c, p, { action, host, request, params: jsonObject(bodyText) });
+      if (!p.approvalId && needsApproval(p.token.approval, action)) return hold(c, p, { action, host, request, params: jsonObject(bodyText) });
     }
 
     await next();
@@ -371,12 +424,26 @@ export function createAgents(deps: AgentsDeps) {
           if (!check) return false;
           const linked = /\/guests\/(?:qemu|lxc)\/(\d+)/.exec(String(a.url ?? ""));
           const guest = alertGuest(a.id) ?? (linked ? Number(linked[1]) : null);
-          return guest === null || check(guest);
+          // A guest-limited token does not see a guest or task alert whose guest cannot be told.
+          if (guest === null) return !t.guests || !guestOrTaskAlert(a.id);
+          return check(guest);
         };
         const mine = (list: unknown) => (Array.isArray(list) ? list.filter((a) => isRecord(a) && visible(a)) : list);
         const out: Record<string, unknown> = { ...data };
         for (const k of ["open", "acknowledged", "snoozed", "recent"]) out[k] = mine(data[k]);
-        out.hosts = Array.isArray(data.hosts) ? data.hosts.filter((h) => isRecord(h) && hostAllowed(t, String(h.id))) : data.hosts;
+        // What sums up the lists is worked out again from what is left of them, so that it
+        // says nothing about other hosts, or about other guests' alerts.
+        if (Array.isArray(data.hosts)) {
+          const open = Array.isArray(out.open) ? (out.open as Record<string, unknown>[]) : [];
+          const mineHosts = data.hosts.filter((h): h is Record<string, unknown> => isRecord(h) && hostAllowed(t, String(h.id)));
+          out.hosts = mineHosts.map((h) => {
+            const alerts = open.filter((a) => a.host === h.id);
+            return { ...h, open: alerts.length, critical: alerts.filter((a) => a.severity === "critical").length };
+          });
+          const times = mineHosts.map((h) => h.checkedAt).filter((x): x is number => typeof x === "number");
+          out.checkedAt = times.length ? Math.min(...times) : null;
+          out.pveReachable = mineHosts.every((h) => h.reachable !== false);
+        }
         c.res = new Response(JSON.stringify(out), { status: c.res.status, headers: c.res.headers });
       }
     }
@@ -409,6 +476,7 @@ export function createAgents(deps: AgentsDeps) {
         const allowed = await guestCheck(t, c.var.host);
         const outside = targets.vmids.find((id) => !Number.isFinite(id) || !allowed(id));
         if (outside !== undefined) return `This token may not use guest ${Number.isFinite(outside) ? outside : "(unknown)"}`;
+        if (method !== "GET") return foreignDiskRefusal(c.var.host.pve, allowed, method, segments, params);
       }
     }
     return null;
@@ -427,16 +495,20 @@ export function createAgents(deps: AgentsDeps) {
     return d;
   }
 
-  /** The passthrough, after its guards: an approved run is matched and consumed, a risky one is held. */
+  /**
+   * The passthrough, after its guards and last before the write: the token is checked again, an
+   * approved run is matched and consumed, a risky one is held.
+   */
   async function holdPve(c: Ctx, p: AgentPrincipal, info: { method: string; target: string; body: string; described: PveDescription; params: Record<string, string> }) {
     const request: StoredRequest = { method: info.method, target: info.target, body: info.body, hostId: c.var.host.id };
-    const refused = consumeOrRefuse(c, p, request);
-    if (refused) return refused;
     // Judged, and shown to the owner, as what it does: a shutdown by force is a stop.
     const action = agentAction(info.described.action, info.params);
-    if (p.approvalId || !needsApproval(p.token.approval, action)) return null;
+    const refused = lapsed(c, p, c.var.host.id, action) ?? consumeOrRefuse(c, p, request);
+    if (refused) return refused;
+    if (p.approvalId || !needsApproval(p.token.approval, action, info.params)) return null;
     const described = await named(c.var.host, { ...info.described, action });
-    return hold(c, p, { action: described.action, host: c.var.host, request, described, params: info.params });
+    // Asked once more: a token revoked while the name was looked up must not leave a request waiting.
+    return lapsed(c, p, c.var.host.id, action) ?? hold(c, p, { action: described.action, host: c.var.host, request, described, params: info.params });
   }
 
   /** A GET answer for a token with a guest limit: guests outside it are left out of listings. */

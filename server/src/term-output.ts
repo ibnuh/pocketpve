@@ -40,6 +40,9 @@ const SKIP_AGAIN_MS = 5000;
 const MODE = /\x1b\[\?[\d;]{1,20}[hl]/g;
 /** Longer than any match of MODE: what a piece keeps of the one before it. */
 const MODE_CARRY = 24;
+/** Mode switches remembered during a skip: far more than a terminal has, so that output made of
+ *  ever new ones cannot fill the server's memory. */
+export const MAX_MODES = 64;
 
 /** Where output comes from: a pipe of the shell helper, or the websocket of PVE's termproxy. */
 export interface OutputSource {
@@ -79,6 +82,7 @@ function createSkip() {
       const mode = seq.slice(3, -1);
       modes.delete(mode);
       modes.set(mode, seq);
+      if (modes.size > MAX_MODES) modes.delete(modes.keys().next().value!);
     }
     carry = text.slice(-MODE_CARRY);
   };

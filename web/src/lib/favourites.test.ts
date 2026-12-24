@@ -5,16 +5,14 @@ import {
   getFavourites,
   isFavourite,
   parseFavourites,
-  rememberName,
   reloadFavourites,
-  renameFavourite,
   toggle,
   toggleFavourite,
   type Favourite,
 } from "./favourites.ts";
 
-const web: Favourite = { host: "home", type: "qemu", vmid: 100, name: "web" };
-const db: Favourite = { host: "home", type: "lxc", vmid: 100, name: "db" };
+const web: Favourite = { host: "home", type: "qemu", vmid: 100 };
+const db: Favourite = { host: "home", type: "lxc", vmid: 100 };
 const away: Favourite = { host: "branch", type: "qemu", vmid: 100 };
 
 describe("favourite list", () => {
@@ -32,13 +30,6 @@ describe("favourite list", () => {
     expect(list.map((f) => `${f.host}/${f.type}`)).toEqual(["home/qemu", "home/lxc", "branch/qemu"]);
     list = toggleFavourite(list, { host: "home", type: "lxc", vmid: 100 });
     expect(list).toEqual([web, away]);
-  });
-
-  it("refreshes a remembered name and returns the same list when nothing changed", () => {
-    const list = [web];
-    expect(renameFavourite(list, web, "web")).toBe(list);
-    expect(renameFavourite(list, db, "other")).toBe(list);
-    expect(renameFavourite(list, web, "www")[0]?.name).toBe("www");
   });
 });
 
@@ -83,11 +74,17 @@ describe("stored favourites", () => {
     // A fresh load (another page load) sees the same list.
     reloadFavourites();
     expect(getFavourites()).toEqual([web, away]);
-    rememberName(away, "branch-web");
-    expect(JSON.parse(data.get(FAVOURITES_KEY)!)[1].name).toBe("branch-web");
     toggle(web);
     toggle(away);
     expect(data.has(FAVOURITES_KEY)).toBe(false);
+  });
+
+  it("reads a list with guest names and takes the names out of storage", () => {
+    const data = fakeStorage();
+    data.set(FAVOURITES_KEY, JSON.stringify([{ ...web, name: "web" }, { ...away, name: "branch-web" }]));
+    reloadFavourites();
+    expect(getFavourites()).toEqual([web, away]);
+    expect(data.get(FAVOURITES_KEY)).toBe(JSON.stringify([web, away]));
   });
 
   it("keeps working in memory when storage throws", () => {

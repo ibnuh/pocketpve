@@ -10,9 +10,15 @@ import { LoginLimiter, safeEqual } from "../session.ts";
 import { AppLock } from "./applock.ts";
 import { ChallengeStore } from "./challenges.ts";
 import { OidcClient } from "./oidc.ts";
+import { Sessions } from "./sessions.ts";
 import type { AuthData, AuthStore } from "./store.ts";
 import { passwordLoginPolicy } from "./policy.ts";
 import { hashRecoveryCode, looksLikeTotp, matchHash, verifyTotp } from "./totp.ts";
+
+/** Wrong TOTP codes after the right password, from all addresses together, per window. */
+export const TOTP_FAILURES_MAX = 10;
+export const TOTP_FAILURES_WINDOW_MS = 15 * 60_000;
+const ALL = "all";
 
 /** Passkey sign-in options one client address may ask for per minute. */
 export const PASSKEY_OPTIONS_PER_MINUTE = 30;
@@ -23,25 +29,36 @@ export interface AuthKit {
   challenges: ChallengeStore;
   limiter: LoginLimiter;
   /**
-   * Requests for passkey sign-in options, per client address. That endpoint is open to anyone
-   * and each answer holds a challenge in memory: far more than a person needs, far fewer than
-   * a flood. Kept apart from `limiter`, so asking for options never blocks a sign-in.
+   * Wrong TOTP codes whatever the address: six digits could otherwise be searched from many
+   * addresses at once. There is deliberately no such limit on passwords (anyone could then
+   * lock the owner out), nor on recovery codes (about 59 bits each, too many to guess),
+   * passkeys or OIDC, so the owner can always get in.
+   */
+  totpLimiter: LoginLimiter;
+  /**
+   * Requests for passkey sign-in options, per client address. That endpoint is open to anyone:
+   * far more than a person needs, far fewer than a flood. Kept apart from `limiter`, so asking
+   * for options never blocks a sign-in.
    */
   optionsLimiter: LoginLimiter;
   /** The app lock of every session (in memory). */
   lock: AppLock;
+  /** Which session cookies still count, and the signing of new ones. */
+  sessions: Sessions;
   /** OpenID Connect, when OIDC_ISSUER is set. */
   oidc: OidcClient | null;
 }
 
-export function createAuthKit(config: Config, store: AuthStore, lock = new AppLock()): AuthKit {
+export function createAuthKit(config: Config, store: AuthStore, lock = new AppLock(), sessions = Sessions.memory(config.sessionKey)): AuthKit {
   return {
     config,
     store,
     challenges: new ChallengeStore(),
     limiter: new LoginLimiter(),
+    totpLimiter: new LoginLimiter(TOTP_FAILURES_MAX, TOTP_FAILURES_WINDOW_MS),
     optionsLimiter: new LoginLimiter(PASSKEY_OPTIONS_PER_MINUTE, 60_000),
     lock,
+    sessions,
     oidc: config.oidc ? new OidcClient(config.oidc) : null,
   };
 }
@@ -56,19 +73,27 @@ export function saveQuietly(store: AuthStore): void {
   store.save().catch((e: unknown) => console.warn(`Cannot write ${store.file}: ${(e as Error).message}`));
 }
 
+/** The last change of each store: the next one waits for it. */
+const changes = new WeakMap<AuthStore, Promise<unknown>>();
+
 /**
- * Applies `change` and saves. When the file cannot be written the change is undone in memory
- * too, so what the app shows never disagrees with what survives a restart.
+ * Applies `change`, which returns how to take it back, and saves. When the file cannot be
+ * written the change is undone in memory too, so what the app shows never disagrees with what
+ * survives a restart. Only this change is undone, never the whole data: a one-time code spent
+ * meanwhile stays spent. One change at a time.
  */
-export async function commit(store: AuthStore, change: (data: AuthData) => void): Promise<void> {
-  const before = structuredClone(store.data);
-  change(store.data);
-  try {
-    await store.save();
-  } catch (e) {
-    store.data = before;
-    throw e;
-  }
+export function commit(store: AuthStore, change: (data: AuthData) => () => void): Promise<void> {
+  const next = (changes.get(store) ?? Promise.resolve()).then(async () => {
+    const undo = change(store.data);
+    try {
+      await store.save();
+    } catch (e) {
+      undo();
+      throw e;
+    }
+  });
+  changes.set(store, next.catch(() => {}));
+  return next;
 }
 
 export type SecondFactor = "totp" | "recovery" | null;
@@ -106,7 +131,7 @@ export type PasswordCheck =
   | { ok: false; status: number; message: string; retryAfter?: number };
 
 /**
- * The password sign-in rules, shared by sign-in and unlock: the limiter, OIDC_ONLY,
+ * The password sign-in rules, shared by sign-in and unlock: the limiters, OIDC_ONLY,
  * AUTH_REQUIRE_2FA and the second factor. `wrong` is the status for a wrong password or code
  * (401 at sign-in; 403 to a signed-in session, where a 401 would mean "signed out").
  */
@@ -128,14 +153,34 @@ export async function checkPassword(kit: AuthKit, ip: string, body: { password?:
   if (policy === "password") return { ok: true, method: "password" };
   const code = body?.code;
   if (code === undefined || code === null || code === "") return { ok: false, need: "totp" };
+  const second = await checkCode(kit, ip, code, wrong);
+  if (!second.ok) return second;
+  return { ok: true, method: "password+2fa", ...(second.factor === "recovery" ? { recoveryCodesLeft: store.data.recovery?.hashes.length ?? 0 } : {}) };
+}
+
+export type CodeCheck = { ok: true; factor: "totp" | "recovery" } | { ok: false; status: number; message: string; retryAfter?: number };
+
+/**
+ * A code sent with the right password, under the limiters. The caller has just asked
+ * `limiter.retryAfter` with no await since: the failure is counted before anything is awaited.
+ */
+export async function checkCode(kit: AuthKit, ip: string, code: unknown, wrong: 401 | 403): Promise<CodeCheck> {
+  const { limiter, store } = kit;
   if (typeof code !== "string" || code.length > 64) {
     limiter.fail(ip);
     return { ok: false, status: wrong, message: "Wrong code" };
   }
+  const isTotp = looksLikeTotp(code);
+  if (isTotp) {
+    const all = kit.totpLimiter.retryAfter(ALL);
+    if (all > 0) return { ok: false, status: 429, message: "Too many wrong codes. Use a recovery code or a passkey, or try again later.", retryAfter: all };
+  }
   // A recovery code check awaits a hash: count the failure first, forgive it on success.
   const counted = limiter.fail(ip);
+  const countedAll = isTotp ? kit.totpLimiter.fail(ALL) : null;
   const factor = await checkSecondFactor(store, code);
   if (!factor) return { ok: false, status: wrong, message: "Wrong code" };
   limiter.forgive(ip, counted);
-  return { ok: true, method: "password+2fa", ...(factor === "recovery" ? { recoveryCodesLeft: store.data.recovery?.hashes.length ?? 0 } : {}) };
+  if (countedAll !== null) kit.totpLimiter.forgive(ALL, countedAll);
+  return { ok: true, factor };
 }

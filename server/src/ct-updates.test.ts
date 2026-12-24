@@ -59,7 +59,9 @@ const report = (simulated: string, before = "@@lists\n@@stamp 1700000000\n@@stam
 describe("pctCommand", () => {
   it("is fixed words around the container id", () => {
     expect(pctCommand(101, "upgrade")).toEqual(["pct", "exec", "101", "--", "env", "LC_ALL=C.UTF-8", "apt-get", "dist-upgrade"]);
-    expect(pctCommand(101, "list")).toEqual(["pct", "exec", "101", "--", "sh", "-c", `'${LIST_SCRIPT}'`]);
+    // The host's own limit, a little over what the container's limits add up to (the upgrade above has none).
+    expect(pctCommand(101, "list")).toEqual(["timeout", "-k", "5", "50", "pct", "exec", "101", "--", "sh", "-c", `'${LIST_SCRIPT}'`]);
+    expect(pctCommand(101, "check").slice(0, 6)).toEqual(["timeout", "-k", "5", "205", "pct", "exec"]);
     expect(pctCommand(999_999_999, "check").slice(-1)).toEqual([`'${CHECK_SCRIPT}'`]);
   });
   it("refuses everything that is not a container id", () => {
@@ -239,7 +241,7 @@ describe("createCtUpdates", () => {
       protectedVmids: [103],
       now: () => now,
       run: async (t, p, command, timeout) => {
-        ran.push(`${command[2]} ${command.at(-1)!.includes(" update ") ? "check" : "list"}`);
+        ran.push(`${command[command.indexOf("exec") + 1]} ${command.at(-1)!.includes(" update ") ? "check" : "list"}`);
         return run ? run(t, p, command, timeout) : answer;
       },
     });

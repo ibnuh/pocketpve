@@ -164,6 +164,15 @@ describe("clearSession", () => {
     await vi.waitFor(() => expect(client.getQueryData(qk.me)).toMatchObject({ login: { oidc: { name: "SSO" } } }));
     unsubscribe();
   });
+
+  it("drops the results of changes too: a new agent token must not stay in memory", async () => {
+    const client = new QueryClient();
+    await client.getMutationCache().build(client, { mutationFn: async () => ({ token: "secret" }) }).execute(undefined);
+    expect(client.getMutationCache().getAll()).toHaveLength(1);
+    clearSession(client);
+    expect(client.getMutationCache().getAll()).toEqual([]);
+    client.clear();
+  });
 });
 
 describe("mutationBlock", () => {
@@ -175,5 +184,23 @@ describe("mutationBlock", () => {
   it("still opens a console on a protected guest", () => {
     expect(mutationBlock(me({ protectedVmids: [100] }), 100, "console")).toBeUndefined();
     expect(mutationBlock(me({ protectedVmids: [100] }), 100)).toMatch(/protected/);
+  });
+});
+
+describe("a session found locked or signed out through auth/me", () => {
+  it.each([
+    ["locked", { authenticated: true, locked: true }],
+    ["signed out", { authenticated: false }],
+  ])("%s: drops everything loaded, without asking for it again", async (_, me) => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(me), { headers: { "Content-Type": "application/json" } }));
+    const client = new QueryClient();
+    const queryFn = vi.fn(async () => 1);
+    for (const k of [["pve", "x"], ["host", "sensors"], ["agents"], ["hosts", "a", "online"]]) client.setQueryData(k, 1);
+    const unsubscribe = new QueryObserver(client, { queryKey: ["agents"], queryFn, staleTime: Infinity }).subscribe(() => {});
+    await prefetchMe(client);
+    expect(client.getQueryCache().getAll().map((x) => x.queryKey)).toEqual([qk.me]);
+    expect(queryFn).not.toHaveBeenCalled();
+    unsubscribe();
+    client.clear();
   });
 });

@@ -6,6 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { app, errorMessage } from "./api.ts";
 import { overviewKey } from "./overview.ts";
+import { pageVisible } from "./page-visible.ts";
 import { qk, queryClient } from "./queries.ts";
 import { createStore, useStore, type Store } from "./store.ts";
 
@@ -32,6 +33,8 @@ export interface WakeDeps {
   /** Called once the host answers: refresh whatever showed it as down. */
   onOnline?: (id: string) => void;
   now?: () => number;
+  /** Resolves once the page is visible (at once when it already is). */
+  visible?: () => Promise<void>;
 }
 
 export interface WakeTracker {
@@ -39,7 +42,7 @@ export interface WakeTracker {
   wake(id: string): Promise<void>;
 }
 
-export function createWakeTracker({ send, online, onOnline, now = Date.now }: WakeDeps): WakeTracker {
+export function createWakeTracker({ send, online, onOnline, now = Date.now, visible = pageVisible }: WakeDeps): WakeTracker {
   const store = createStore<Record<string, WakeState>>({});
   const set = (id: string, state: WakeState | null) =>
     store.set((all) => {
@@ -56,6 +59,8 @@ export function createWakeTracker({ send, online, onOnline, now = Date.now }: Wa
   async function poll(id: string, state: WakeState): Promise<void> {
     while (store.get()[id] === state) {
       await new Promise((r) => setTimeout(r, WAKE_POLL_MS));
+      // Every request counts as use for the app lock: none while nobody can see the page.
+      await visible();
       if (store.get()[id] !== state) return;
       let up = false;
       try {

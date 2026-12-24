@@ -4,12 +4,12 @@
  * or making it longer needs a passkey or the password again when the last check is more than
  * five minutes old.
  */
-import { KeyRound, Lock } from "lucide-react";
+import { KeyRound, Lock, LogIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, errorMessage } from "../../lib/api.ts";
 import { LOCK_CHOICES, lockNow, setLockMinutes, verifyWithPassword, verifyWithPasskey } from "../../lib/applock.ts";
-import { loadWebAuthn, passkeyError, passkeysSupported, type SecurityState } from "../../lib/auth.ts";
+import { loadWebAuthn, passkeyError, passkeysSupported, startOidc, type SecurityState } from "../../lib/auth.ts";
 import { useSession } from "../../lib/queries.ts";
 import { toast } from "../../lib/toast.ts";
 import { BottomSheet, Button, Card, Section, Segmented, TextField } from "../ui/index.ts";
@@ -25,7 +25,7 @@ const ITEMS: { value: Choice; label: string }[] = [
 
 export const needsVerify = (e: unknown) => e instanceof ApiError && e.status === 403 && (e.need === "verify" || e.message === "Verify it is you first");
 
-/** Asks for a passkey or the password again (`POST /api/lock/unlock`); `reason` says why. */
+/** Asks for a passkey, the password or the identity provider again; `reason` says why. */
 export function VerifySheet({
   open,
   onClose,
@@ -45,7 +45,7 @@ export function VerifySheet({
   const [busy, setBusy] = useState<"password" | "passkey" | null>(null);
   const [error, setError] = useState<string>();
   const passkey = passkeysSupported() && state.passkeys.some((p) => p.rpId === state.rpId);
-  const canPassword = !state.oidc?.only;
+  const canPassword = !state.oidc?.only && state.passwordLogin !== "refused";
 
   useEffect(() => {
     if (open && passkey) void loadWebAuthn().catch(() => {});
@@ -110,6 +110,14 @@ export function VerifySheet({
             Verify with a passkey
           </Button>
         )}
+        {state.oidc && (
+          <>
+            <Button full onClick={() => startOidc("unlock")} icon={<LogIn size={18} aria-hidden />}>
+              Verify with {state.oidc.name}
+            </Button>
+            <p className="text-13 leading-relaxed text-fg-3">This leaves the page. Come back to Settings and try again within 5 minutes.</p>
+          </>
+        )}
         {canPassword && step === "password" && (
           <TextField
             label="Password"
@@ -125,12 +133,20 @@ export function VerifySheet({
           />
         )}
         {canPassword && step === "code" && (
-          <TextField label="Authentication code" id="lock-verify-code" autoComplete="one-time-code" mono autoFocus value={code} onChange={setCode} error={error} />
+          <TextField
+            label="Authentication code"
+            id="lock-verify-code"
+            autoComplete="one-time-code"
+            mono
+            autoFocus
+            value={code}
+            onChange={setCode}
+            hint="From your authenticator app, or a recovery code."
+            error={error}
+          />
         )}
-        {!canPassword && !passkey && (
-          <p className="text-sm leading-relaxed text-fg-2">
-            Lock the app now and unlock it with {state.oidc?.name ?? "your identity provider"}; then change this within five minutes.
-          </p>
+        {!canPassword && !passkey && !state.oidc && (
+          <p className="text-sm leading-relaxed text-fg-2">Open PocketPVE at an address where your passkey works, then try again.</p>
         )}
         {!canPassword && error && <p tabIndex={-1} className="select-text text-sm text-err">{error}</p>}
       </form>

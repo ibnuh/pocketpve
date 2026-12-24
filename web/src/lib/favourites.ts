@@ -3,7 +3,8 @@
  *  Kept in localStorage (per device, never on the server), keyed by host id + type + vmid so
  *  they survive switching hosts. The host id is the RESOLVED one (`currentHost(me, id).id`,
  *  "default" on a single-host server), never the raw stored choice, which is null for the
- *  first host. The name is remembered so a favourite still reads well while its host is down. */
+ *  first host. No guest name is kept: the list stays on the device after sign-out, so a row
+ *  whose host gives no data shows the guest's kind and number. */
 import type { GuestType } from "./pve-types.ts";
 import { createStore, useStore } from "./store.ts";
 
@@ -15,10 +16,9 @@ export interface Favourite {
   host: string;
   type: GuestType;
   vmid: number;
-  name?: string;
 }
 
-export type FavouriteRef = Pick<Favourite, "host" | "type" | "vmid">;
+export type FavouriteRef = Favourite;
 
 export const favouriteKey = (f: FavouriteRef): string => `${f.host}/${f.type}/${f.vmid}`;
 const same = (a: FavouriteRef, b: FavouriteRef) => a.host === b.host && a.type === b.type && a.vmid === b.vmid;
@@ -37,11 +37,10 @@ export function parseFavourites(raw: string | null | undefined): Favourite[] {
   const seen = new Set<string>();
   for (const v of data) {
     if (typeof v !== "object" || v === null) continue;
-    const { host, type, vmid, name } = v as Record<string, unknown>;
+    const { host, type, vmid } = v as Record<string, unknown>;
     if (typeof host !== "string" || !host || (type !== "qemu" && type !== "lxc")) continue;
     if (typeof vmid !== "number" || !Number.isInteger(vmid) || vmid <= 0) continue;
     const f: Favourite = { host, type, vmid };
-    if (typeof name === "string" && name) f.name = name.slice(0, 200);
     if (seen.has(favouriteKey(f))) continue;
     seen.add(favouriteKey(f));
     out.push(f);
@@ -60,19 +59,16 @@ export function toggleFavourite(list: readonly Favourite[], fav: Favourite): Fav
   return [...list, fav].slice(-MAX_FAVOURITES);
 }
 
-/** Refreshes the remembered name when the guest was renamed; the same list when nothing changed. */
-export function renameFavourite(list: Favourite[], ref: FavouriteRef, name: string | undefined): Favourite[] {
-  const i = list.findIndex((f) => same(f, ref));
-  if (i < 0 || !name || list[i]!.name === name) return list;
-  return list.map((f, j) => (j === i ? { ...f, name } : f));
-}
-
 // Through `window`: Node (tests) has a global localStorage of its own that warns when touched.
 const storage = (): Storage | undefined => (typeof window === "undefined" ? undefined : window.localStorage);
 
 function load(): Favourite[] {
   try {
-    return parseFavourites(storage()?.getItem(FAVOURITES_KEY));
+    const raw = storage()?.getItem(FAVOURITES_KEY);
+    const list = parseFavourites(raw);
+    // Earlier releases stored guest names too: write the list back without them.
+    if (raw?.includes('"name":')) storage()?.setItem(FAVOURITES_KEY, JSON.stringify(list));
+    return list;
   } catch {
     return [];
   }
@@ -101,11 +97,6 @@ export const useFavourites = (): Favourite[] => useStore(store);
 
 export function toggle(fav: Favourite): void {
   save(toggleFavourite(store.get(), fav));
-}
-
-export function rememberName(ref: FavouriteRef, name: string | undefined): void {
-  const next = renameFavourite(store.get(), ref, name);
-  if (next !== store.get()) save(next);
 }
 
 /** Reloads from storage (tests, and after storage was changed outside the app). */

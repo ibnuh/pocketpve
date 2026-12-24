@@ -21,6 +21,7 @@ const calls: string[] = [];
 const pve: Pve = {
   request: async (method, path) => {
     calls.push(`${method} ${path}`);
+    if (path === "cluster/ha/resources") return { status: 200, data: [{ sid: "vm:103", group: "g1" }] };
     return { status: 200, data: "UPID:x" };
   },
   websocket: () => {
@@ -53,6 +54,15 @@ const send = (method: string, path: string) =>
 
 const word = fc.stringMatching(/^[a-z0-9]{1,8}$/);
 const pathPart = fc.constantFrom("version", "cluster/resources", "nodes/proxmox/status", "nodes/proxmox/vzdump", "nodes/proxmox/lxc/104/status/start");
+
+describe("PVE passthrough HA groups", () => {
+  it("asks Proxmox who is in a group and never forwards a change to one that holds a protected guest", async () => {
+    calls.length = 0;
+    for (const method of ["PUT", "DELETE"]) expect((await send(method, "/api/pve/cluster/ha/groups/g1")).status).toBe(403);
+    expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+    expect((await send("DELETE", "/api/pve/cluster/ha/groups/g2")).status).toBe(200);
+  });
+});
 
 describe("PVE passthrough (property)", () => {
   // routes/pve.ts: 'No ";": PVE splits parameters on it as well as on "&", which URLSearchParams

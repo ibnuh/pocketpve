@@ -15,12 +15,12 @@ agent token (`Authorization: Bearer ppa_…`, no cookie, no `X-Requested-With`);
 
 | Route | Notes |
 |---|---|
-| `POST /api/auth/login` | Body `{ "password": string, "code"?: string }` (at most 4 KiB, else `413`). `200 { ok: true }` and sets the `pp_session` cookie (HttpOnly, SameSite=Strict, `Secure` when the request arrived over HTTPS, 30 day rolling). When TOTP is on and the password is right but `code` is missing: `200 { ok: false, need: "totp" }`, no cookie, no failure counted; send the password again with `code`, either a 6-digit TOTP code (one step of clock drift either side; each code works once) or a recovery code (dashes, spaces and case ignored; each works once). A recovery-code sign-in answers `{ ok: true, recoveryCodesLeft: number }`. `401` on a wrong password (`"Wrong password"`) or code (`"Wrong code"`). `403` when `AUTH_REQUIRE_2FA=1` and passkeys exist but no TOTP (checked only after a right password), and always with `OIDC_ONLY=1` (`"Password sign-in is turned off on this server (OIDC_ONLY)"`, no failure counted). `429` (with `Retry-After`) after 5 failures in 5 minutes from one client (IPv6 clients count per /64; when 10,000 clients are being tracked, new ones share one bucket). Wrong passwords, wrong codes, failed passkey sign-ins and wrong passwords re-entered in Settings all count against the same limit. |
+| `POST /api/auth/login` | Body `{ "password": string, "code"?: string }` (at most 4 KiB, else `413`). `200 { ok: true }` and sets the `pp_session` cookie (HttpOnly, SameSite=Strict, `Secure` when the request arrived over HTTPS, 30 day rolling). When TOTP is on and the password is right but `code` is missing: `200 { ok: false, need: "totp" }`, no cookie, no failure counted; send the password again with `code`, either a 6-digit TOTP code (one step of clock drift either side; each code works once) or a recovery code (dashes, spaces and case ignored; each works once). A recovery-code sign-in answers `{ ok: true, recoveryCodesLeft: number }`. `401` on a wrong password (`"Wrong password"`) or code (`"Wrong code"`). `403` when `AUTH_REQUIRE_2FA=1` and passkeys exist but no TOTP (checked only after a right password), and always with `OIDC_ONLY=1` (`"Password sign-in is turned off on this server (OIDC_ONLY)"`, no failure counted). `429` (with `Retry-After`) after 5 failures in 5 minutes from one client (IPv6 clients count per /64; when 10,000 clients are being tracked, new ones share one bucket). Wrong passwords, wrong codes, failed passkey sign-ins and wrong passwords re-entered in Settings all count against the same limit. Wrong TOTP codes sent with the right password are also counted across all clients: after 10 in 15 minutes every TOTP code gets `429` until the window has passed, while recovery codes, passkeys and OIDC keep working. Passwords have no such shared limit, so nobody can lock you out. |
 | `POST /api/auth/passkey/options` | Body `{}`. WebAuthn `PublicKeyCredentialRequestOptionsJSON` for this host name: empty `allowCredentials` (discoverable passkeys), `userVerification: "required"`, a single-use challenge valid 2 minutes. See [Passkeys](#passkeys) for how the origin is checked. `400` when the page origin cannot carry a passkey. |
-| `POST /api/auth/passkey/login` | Body `{ response: AuthenticationResponseJSON }` (at most 16 KiB). `200 { ok: true }` and the session cookie (method `passkey`; no TOTP asked). `401` when the challenge is unknown, used or expired, the passkey is not registered for this host name, or the signature does not verify; counts against the login limit. |
-| `POST /api/auth/logout` | Clears the cookie. Sessions are stateless signed cookies, so this only forgets the cookie in the browser; changing `SESSION_SECRET` **or `APP_PASSWORD`** invalidates every session (the signing key is derived from both). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail; cookies from before passkeys count as `password`), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey, turning TOTP on or off, or turning on `AUTH_REQUIRE_2FA` never ends a session, including sessions signed in with a credential that was since removed. To sign every device out, change `SESSION_SECRET`. |
-| `GET /api/auth/oidc/start` | Browser navigation, not a fetch (only with `OIDC_ISSUER`, see [OpenID Connect](#openid-connect)). Sets the `pp_oidc` transaction cookie and redirects (302) to the provider. `?purpose=unlock` unlocks the current session instead (see [App lock](#app-lock)). |
-| `GET /api/auth/oidc/callback` | The redirect URI. Checks everything, then sets the session cookie (method `oidc`) and redirects (303) to `/`, or to `/?oidc_error=denied\|failed\|unavailable\|expired`. Logged in the activity log, refusals too. |
+| `POST /api/auth/passkey/login` | Body `{ response: AuthenticationResponseJSON }` (at most 16 KiB). `200 { ok: true }` and the session cookie (method `passkey`; no TOTP asked). `401` when the challenge is unknown, used or expired, the passkey is not registered for this host name, the signature does not verify, or the OIDC user who added it no longer passes the access rules; counts against the login limit. |
+| `POST /api/auth/logout` | Ends the session: the server remembers its id in `DATA_DIR/sessions.json` (up to 5000, each for 30 days), so a copy of the cookie stops working too, and clears the cookie. If the file cannot be written this holds until a restart. Changing `SESSION_SECRET`, `APP_PASSWORD` or a sign-in setting (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_ALLOWED_*`, `OIDC_GROUPS_CLAIM`, `OIDC_ONLY`, `AUTH_REQUIRE_2FA`) invalidates every session at the next start (the signing key is derived from them). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail, and the OIDC user behind it (also for a passkey that user added); cookies from before passkeys count as `password`), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey or turning TOTP on or off never ends a session by itself, including sessions signed in with a credential that was since removed: use `POST /api/security/sign-out-others`. |
+| `GET /api/auth/oidc/start` | Browser navigation, not a fetch (only with `OIDC_ISSUER`, see [OpenID Connect](#openid-connect)). Sets the `pp_oidc` transaction cookie and redirects (302) to the provider. `?purpose=unlock` unlocks or freshly verifies the current session instead, with or without an app lock (see [App lock](#app-lock)). |
+| `GET /api/auth/oidc/callback` | The redirect URI. Checks everything, then sets the session cookie (method `oidc`) and redirects (303) to `/`, or to `/?oidc_error=denied\|failed\|unavailable\|expired`. Logged in the activity log, refusals too when the transaction cookie is valid. |
 | `GET /api/auth/me` | Never 401. Signed out: `{ authenticated: false, login: { password: boolean, oidc: { name } \| null } }` (what the login screen offers). A session whose app lock is closed: `{ authenticated: true, locked: true, lock: Lock, unlock: { passkey: boolean, password: boolean, oidc: { name } \| null } }` and nothing about the hosts. Otherwise `{ authenticated: true, locked: false, lock: Lock, session: { method, user? }, pve: { url, tokenId }, node: string \| null, protectedVmids: number[], readOnly: boolean, features: { sensors: boolean, nodeShell: "ssh" \| "pve", upgrade: boolean, ctUpdates: boolean, wol: boolean }, hosts: Host[] }` with `Host = { id, name, pve: { url, tokenId }, node, protectedVmids, features }`. `hosts` lists every Proxmox host in configuration order (see [Hosts](#hosts)); the top-level `pve`, `node`, `protectedVmids` and `features` repeat those of the first host. The server looks the node names up when it starts. `node` is `null` when the host did not answer within 0.8 s; a host that did not answer the last time is not waited for at all, and its name is looked up in the background. `nodeShell` says what `kind=node` terminals give: `"ssh"` a root shell on the host, `"pve"` the host's `login:` prompt (see Consoles). `upgrade` says whether `kind=upgrade` and `kind=ct-upgrade` terminals exist (same condition as `"ssh"`). `ctUpdates` says whether [container updates](#container-updates) can be read (`SSH_TARGET`). `wol` says whether the host has Wake-on-LAN (see [Wake-on-LAN](#wake-on-lan)). This route ignores `X-PocketPVE-Host`, so a device with a stale host id still gets the list. |
 
 The server refuses to start when `APP_PASSWORD` is shorter than 12 characters, when
@@ -96,7 +96,12 @@ and similar), set up with `OIDC_*` ([install guide](install.md#openid-connect-si
 - Redirect URI: `OIDC_REDIRECT_URI`, or `<scheme>://<host>/api/auth/oidc/callback` of the
   address in use (then `APP_ALLOWED_HOSTS` must be set). With `OIDC_REDIRECT_URI` set, a
   sign-in started on another address is first redirected to that one.
-- `OIDC_ONLY=1` turns password sign-in (and password unlock) off; passkeys still work. Settings actions that ask for the password again (adding a passkey, TOTP) still use `APP_PASSWORD`.
+- A sign-in counts as a fresh check (the last 5 minutes) only when the ID token's `auth_time` is
+  that recent; an ordinary sign-in sends a very large `max_age` to get it. A provider that sends
+  no `auth_time` is trusted at every sign-in.
+- A passkey added from an OIDC session remembers that user (subject, verified e-mail, allowed
+  groups) and is refused once the rules no longer let them in.
+- `OIDC_ONLY=1` turns password sign-in (and password unlock) off; passkeys still work. Settings actions that ask for the password again (adding a passkey, TOTP) ask for a verification in the last 5 minutes instead (`403 { need: "verify" }`).
 
 ### App lock
 
@@ -106,46 +111,60 @@ verify again (passkey, password with its code, or OIDC) before the API answers i
 The server enforces it; the client sends nothing extra:
 
 - The timeout is signed into the session cookie. Per session id the server keeps, in memory,
-  the last activity (any API call or console input while unlocked) and the last verification.
+  the last activity (any API call, or what a person does in a console, while unlocked) and the
+  last verification.
   A second signed cookie, `pp_lock` (HttpOnly, `SameSite=Lax`, on `/api/auth` only), says that
   this browser has the lock on, for the moments the session cookie is not there: after signing
   out, and when an OIDC sign-in is started from another site. The timeout chosen last is kept
   in memory too and wins over an older cookie, which an answer still under way could put back.
-  What a terminal page reports about itself (`2:` and `4:` frames, see [Consoles](#consoles))
-  is not input, so a log running past does not keep a session unlocked.
+  In a terminal that is typed or pasted input: not resizes, not what a page reports about itself
+  (`2:` and `4:` frames, see [Consoles](#consoles)), and not the terminal's own answers to the
+  program (cursor position, colours and the like). In a graphical console it is keys, the pointer
+  and paste, not the viewer's requests for screen updates. So a screen left running does not keep
+  a session unlocked.
 - A request more than the timeout after the last activity locks the session. A locked
   session gets `423 { message: "This device is locked" }` from every API route except
   `/api/auth/*` and `/api/lock/*`, its console upgrades get `423`, and its open consoles are
-  closed. `/api/auth/me` answers the locked shape without host data. Locked stays locked until
+  closed, also those opened before the lock was turned on. From then on (and after sign-out)
+  their input is dropped, and a client that does not answer the close is cut off within a few
+  seconds. `/api/auth/me` answers the locked shape without host data. Locked stays locked until
   a verification; refused requests never count as activity.
 - After a restart (or with more than 10,000 sessions tracked) a session with the lock on and
   no record is locked: it fails closed.
 - The app polls while visible and stops while hidden, so the server's gap catches a phone that
   was put away. Idle while visible (the polls go on) is the client's part: no touch or key for
-  the timeout calls "lock now". When the server cannot be reached, that is the first thing the
+  the timeout calls "lock now", and so does the first touch or key after it. Time with the app
+  hidden counts, and coming back does not start it again. When the server cannot be reached, that is the first thing the
   app sends once it can be, before it asks for the session again. Hidden, the app covers its screen at once so the app switcher
   snapshot shows nothing.
 
 | Route | Notes |
 |---|---|
 | `POST /api/lock/lock` | Lock now. `409` when the lock is off. Answers `Lock`. |
-| `POST /api/lock/passkey/options` | Body `{}`. Request options with `userVerification: "required"` and this host name's passkeys; the challenge is bound to unlocking. |
-| `POST /api/lock/unlock` | Body `{ response }` (passkey) or `{ password, code? }`. `200 { ok: true, ...Lock }`; `{ ok: false, need: "totp" }` when TOTP is on and `code` is missing. Wrong ones answer `403` and count against the login limit (`429` after five). Password: `403` with `OIDC_ONLY`, or when `AUTH_REQUIRE_2FA` refuses the password. Also works while unlocked, as the fresh check below. |
+| `POST /api/lock/passkey/options` | Body `{}`. Request options with `userVerification: "required"` and this host name's passkeys; the challenge is bound to unlocking. A session holds at most 3 pending ones; its own oldest goes first. |
+| `POST /api/lock/unlock` | Body `{ response }` (passkey) or `{ password, code? }`. `200 { ok: true, ...Lock }`; `{ ok: false, need: "totp" }` when TOTP is on and `code` is missing. Wrong ones answer `403` and count against the login limit (`429` after five), as does a passkey whose OIDC user no longer passes the access rules. Password: `403` with `OIDC_ONLY`, or when `AUTH_REQUIRE_2FA` refuses the password. Also works while unlocked, as the fresh check below. |
 | `POST /api/lock/settings` | Body `{ minutes: 0 \| 1 \| 5 \| 15 \| 60 }` (0 = off). Re-signs the cookie. Turning it off or making it longer needs a verification in the last 5 minutes (sign-in or unlock), else `403 { need: "verify" }`; `423` while locked. |
-| `GET /api/auth/oidc/start?purpose=unlock` | Unlock through the provider: asks for a fresh login (`prompt=login`, `max_age=0`, `auth_time` checked) and, for a session that signed in with OIDC, the same subject. The session id and subject travel in the signed transaction cookie: the callback does not get the `SameSite=Strict` session cookie after a login form on the provider's site. |
+| `GET /api/auth/oidc/start?purpose=unlock` | Unlock through the provider, or the fresh check of a session without an app lock: asks for a fresh login (`prompt=login`, `max_age=0`, `auth_time` checked) and, for a session that signed in with OIDC, the same subject. The session id and subject travel in the signed transaction cookie: the callback does not get the `SameSite=Strict` session cookie after a login form on the provider's site. |
 
 `Lock = { minutes: number | null, locked: boolean, unlockedUntil: number | null }` (ms).
 The app also remembers the timeout in `localStorage`, so signing in again on that device
-turns it back on. What it does not cover: someone who has the phone unlocked and the app
-open before the timeout; and someone who deletes the site's data in the browser (or opens the
-app at another of its addresses) and signs in through a provider whose own session is still
-open. Nothing is left then that says the device had the lock on.
+turns it back on. A browser whose site data was deleted, or that opens the app at another of its
+addresses, says nothing about a lock. So while any session of the last 30 days has the lock on
+(kept in `sessions.json`), every OIDC sign-in asks the provider for a fresh login: its own open
+session is not enough. What the lock does not cover: someone who has the phone unlocked and the
+app open before the timeout.
 
 ### Security settings
 
 Signed-in routes for Settings > Security. A password re-entered here that is wrong answers
 `403 { message: "Wrong password" }` (not 401, which would read as a lost session) and counts
 against the login limit.
+
+Where the password alone no longer signs in (`passwordLogin` is not `"password"`), it does not
+change passkeys or TOTP alone either. The routes below that take `{ password }` (and removing
+a passkey) then also need a sign-in or unlock with every factor in the last 5 minutes, or a
+`code` (TOTP or recovery code) next to the password; else `403 { need: "verify" }`. A wrong
+`code` counts like one at sign-in.
 
 | Route | Notes |
 |---|---|
@@ -154,6 +173,7 @@ against the login limit.
 | `POST /api/security/passkeys` | Body `{ response: RegistrationResponseJSON, name?: string }`. Verifies against the challenge, origin and rpId and stores the passkey; answers the new `Passkey`. `400` when it does not verify, `409` when it is already registered. |
 | `POST /api/security/passkeys/:id/rename` | Body `{ name }`, 1 to 64 printable characters. |
 | `POST /api/security/passkeys/:id/delete` | Removes it. Sessions stay signed in. |
+| `POST /api/security/sign-out-others` | Body `{ password }`, checked like the other changes here. Every session issued up to now is refused and its consoles close; this one gets a new cookie (its old one still passes for 30 seconds, for requests already sent). Agent tokens and push devices are not affected. |
 | `POST /api/security/totp/setup` | Body `{ password }`. `{ secret, uri, period }`: a new base32 secret (160 bits) and its `otpauth://totp/PocketPVE:<host>?...` URI, which the app draws as a QR code locally. Kept in memory for 10 minutes until confirmed; `409` when TOTP is already on. |
 | `POST /api/security/totp/enable` | Body `{ code }` from the new secret. `{ recoveryCodes: string[] }`: 10 one-time codes (`xxxx-xxxx-xxxx`, about 60 bits each), shown this once; the server keeps only scrypt hashes. `400` on a wrong code (counted), `409` when the setup expired. |
 | `POST /api/security/totp/disable` | Body `{ password }`. Turns TOTP off and drops the recovery codes. |
@@ -243,9 +263,10 @@ on the request's host (its `url` in `HOSTS_FILE`).
     - the management interface: the interface holding the node's IP is never deleted or
       readdressed through PocketPVE, so a wrong edit cannot cut off a host that is only reachable
       remotely. Per host and node the server finds the node's IP (`ip` of its entry in
-      `cluster/status`, plus the IP in `PVE_URL` when it is a literal IP and names the API's own
-      node), matches it against `nodes/<node>/network` (current and pending addresses), and locks
-      that interface plus everything below it (bridge ports, bond members, a VLAN's parent). The
+      `cluster/status`, plus, for the API's own node, the IP in `PVE_URL`,
+      or what its host name resolves to), matches it against `nodes/<node>/network` (current and pending addresses), and locks
+      that interface plus everything below it (bridge ports, bond members, a VLAN's parent; with
+      Open vSwitch also an internal port's bridge, its ports and bonds, and their members). The
       result is cached for 5 minutes; a failed lookup is not cached. Then:
       - `DELETE nodes/<node>/network/<iface>` of a locked interface is refused.
       - `PUT nodes/<node>/network/<iface>` of a locked interface must leave everything but
@@ -254,7 +275,8 @@ on the request's host (its `url` in `HOSTS_FILE`).
         address when a PUT leaves it out), a different `gateway`, `bridge_ports`, `autostart` or
         any other key, and a `delete` of anything but the comments.
       - `POST nodes/<node>/network` and `PUT` on any other interface are refused when they put a
-        locked device in `bridge_ports`/`slaves`/`ovs_ports`, or use the management IP.
+        locked device in `bridge_ports`/`slaves`/`ovs_ports`/`ovs_bonds`/`ovs_bridge`, or use the
+        management IP.
       - When the lookup fails (PVE unreachable, no interface holds the IP), all of the above
         writes are refused for that node (fail closed).
       Applying (`PUT nodes/<node>/network`) and reverting (`DELETE nodes/<node>/network`) the
@@ -276,9 +298,13 @@ on the request's host (its `url` in `HOSTS_FILE`).
       is refused (moving a disk into it, allocating a volume for it, ...), and so is a guest
       config write whose disk key (`scsiN`, `virtioN`, `sataN`, `ideN`, `efidiskN`, `tpmstateN`,
       `unusedN`, `mpN`, `rootfs`) names a volume of a protected guest.
+    - a protected guest's disk attached to another guest: that guest's `move_disk` /
+      `move_volume` of it (copy, move or reassign) and the writes that would delete it
+      (`unlink`, `config` with `delete`) are refused. The server reads the guest's config to
+      see whose volume a key names, and refuses when it cannot.
     - bulk actions `nodes/<node>/(stopall|suspendall|migrateall)` and
-      `cluster/bulk-action/guest/(shutdown|suspend|migrate)` need a `vms` list that names no
-      protected guest.
+      `cluster/bulk-action/guest/(shutdown|suspend|migrate)` need a `vms` list that names at
+      least one guest, by plain ids, and no protected one.
     - backups: `POST nodes/<node>/vzdump` that includes a protected guest (by `vmid`, by `all`
       without excluding every protected guest, or by `pool`) must send `mode=snapshot` and
       `remove=0`, and must not send `prune-backups`. Stop and suspend mode would take the guest
@@ -289,8 +315,10 @@ on the request's host (its `url` in `HOSTS_FILE`).
       `exclude` or `delete` counts as including a protected guest (it can pull one into an
       existing all-guests job); one that touches none of
       `vmid`/`all`/`pool`/`exclude`/`delete`/`mode`/`prune-backups`/`remove` is let through
-      (schedule, storage, compression, notes, enabled). Jobs that were set up before keep what
-      they have: the guard sees requests, not the stored job.
+      (schedule, storage, compression, notes, enabled). An edit like that of a job that is
+      not disabled afterwards is judged by the stored job (read from PVE; refused when it cannot be
+      read): a job that covers a protected guest without `mode=snapshot` and `remove=0` cannot be
+      enabled or rescheduled.
     - volumes: `DELETE nodes/<node>/storage/<storage>/content/<volid>` is refused when the
       volume belongs to a protected guest (`vm-<id>-…`, `base-`, `subvol-`, `basevol-`,
       `<storage>:<id>/…`, `vzdump-(qemu|lxc|openvz)-<id>-…`, PBS `backup/(vm|ct)/<id>/…`), and so
@@ -302,6 +330,10 @@ on the request's host (its `url` in `HOSTS_FILE`).
       (PVE 9) whose `resources` names a protected guest or something that is not a guest id. A
       rule edit that leaves `resources` out is let through (its current list is not looked up);
       a protected guest cannot become an HA resource through PocketPVE in the first place.
+      `PUT` and `DELETE cluster/ha/groups/<group>` (PVE 8) are refused when a protected guest is
+      a resource of that group, or `cluster/ha/resources` cannot be read.
+    - pools: a write under `pools` whose `vms` names a protected guest is refused, whether it
+      adds or removes it.
     - replication: `POST cluster/replication` and writes to `cluster/replication/<id>` and
       `nodes/<node>/replication/<id>/…` are refused when the job id (`<vmid>-<n>`) names a
       protected guest or is missing.
@@ -356,8 +388,10 @@ The node and datacenter firewall are only read. Behaviour checked on PVE 9.2:
 | `GET log?start=&limit=`, `GET nodes/<node>/firewall/log` | `{ n, t }[]`, lines `VMID LOGID CHAIN TIMESTAMP POLICY: PACKET_DETAILS`; the next page starts at the last `n`. An empty guest log answers `[{ n: 1, t: "no content" }]`. Without `since` only the current (daily rotated) file is read. |
 
 "Block this IP" adds an enabled `in`/`DROP` rule at position 0 with `source=<cidr>`, or adds the
-address to the guest's IP set `blocked`, creating the set and a top `DROP` rule for `+blocked`
-when missing.
+address to the guest's IP set `blocked` (replacing a `nomatch` entry), creating the set and a top
+`DROP` rule for `+blocked` when missing. A rule that is already there counts only when it is
+enabled, limits nothing but the source and no `ACCEPT` or group rule before it could match; a
+disabled one for exactly that source is switched on when that is enough.
 
 ## Consoles
 
@@ -509,14 +543,15 @@ the newest of apt's periodic stamps and list directories, so it is approximate.
 commands are fixed; only that id, taken from the host's answer, varies:
 
 ```
-pct exec <id> -- sh -c '<fixed script>'
+timeout -k 5 <seconds> pct exec <id> -- sh -c '<fixed script>'
 ```
 
 The script sets `LC_ALL=C`, stops unless `/etc/debian_version` and `apt-get` exist, looks
 for `/run/reboot-required` and package lists, and runs
 `apt-get -s -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= dist-upgrade` (nothing is
 installed or written). A check first runs `apt-get -o APT::Update::Error-Mode=any update`.
-Both have a timeout inside the container and in the server, output is capped at 1 MB,
+Both have a timeout inside the container, on the host (`timeout`, 50 s for a read and 205 s
+for a check, since a container controls its own tools) and in the server, output is capped at 1 MB,
 control characters are stripped and only well-formed names and versions are returned. At
 most 3 containers per host are read at once.
 
@@ -603,12 +638,15 @@ When `DATA_DIR` is not usable every route below answers `503 { message }`.
 | `GET /api/alerts/push/key` | `{ publicKey }`: the VAPID key (base64url) for `pushManager.subscribe` |
 | `POST /api/alerts/push/subscription` | Body: `PushSubscription.toJSON()`. Only `https` endpoints of FCM, Mozilla, Apple and WNS push services are accepted (`400` otherwise); at most 20 devices, the oldest is dropped |
 | `DELETE /api/alerts/push/subscription` | Body `{ endpoint }`. `{ removed: boolean }` |
-| `POST /api/alerts/push/status` | Body `{ endpoint? }`. `{ subscribed: boolean, devices: number }` (POST so the endpoint stays out of URLs and logs) |
+| `POST /api/alerts/push/status` | Body `{ endpoint? }`. `{ subscribed: boolean, devices: number, list: { id, device, createdAt, current }[] }`, newest first: `device` is a label such as `Android Chrome` (`Unknown device` for older entries), `createdAt` epoch ms (0 unknown), `current` marks the given `endpoint`. Never endpoints or keys (POST so the endpoint stays out of URLs and logs) |
+| `DELETE /api/alerts/push/devices/:id` | Removes one device of the list. `{ ok: true }`; `404` unknown id |
+| `DELETE /api/alerts/push/devices` | Removes all. `{ removed: number }` |
 | `POST /api/alerts/test` | Body `{ endpoint? }`: a test push to that device, or to all. `{ sent, failed, removed }`; `409` when no device (or not that one) is subscribed |
 
 A push payload is JSON `{ title, body, url }` and nothing else; with several hosts the title
 starts with the host's name, and `url` always carries `?host=<id>`. Subscriptions the push
-service reports as gone (`404`/`410`) are removed. These routes are app state, not Proxmox
+service reports as gone (`404`/`410`) are removed, and all of them at the first start after
+`APP_PASSWORD`, `SESSION_SECRET` or a sign-in setting changed. These routes are app state, not Proxmox
 changes, so `READ_ONLY=1` does not refuse them; that includes acknowledge, snooze, dismiss and
 mute, which change only PocketPVE's own alert state.
 
@@ -669,8 +707,12 @@ never overwritten: the server logs it, channels stay off and writes answer `503`
 as `true`/`false`. On write, per secret: a string replaces it, `null` (or `""`) clears it, a
 missing key keeps it. A secret stays with the server it was entered for: when the origin of
 `server`/`url` or the mail `host` changes, the stored token, password or header value is
-forgotten unless a new one comes along (a channel that is on answers `400` for it), so
-pointing a channel elsewhere cannot read it out. The webhook's `hmacKey` is never sent and stays. Delivery errors are reported as fixed-form details (`HTTP 401`,
+forgotten unless a new one comes along (a channel that is on answers `400` for it), also
+when it was saved before any server was set, so
+pointing a channel elsewhere cannot read it out. The ntfy `topic` and the webhook `url` are
+fields you write that are never read back: a channel reports `topicSet`, or `urlSet` and
+`target` (scheme and host only). A missing key keeps them, and the topic is forgotten with
+the server like a token. The webhook's `hmacKey` is never sent and stays. Delivery errors are reported as fixed-form details (`HTTP 401`,
 `timeout`, `network error (ECONNREFUSED)`, `SMTP 535`, `EAUTH (login refused)`), never a
 server's reply text, a URL or a token. Bodies are never logged.
 
@@ -701,7 +743,8 @@ each connection, so a name that later resolves elsewhere is checked again:
   usual setup, and those hosts are reachable from this server anyway;
 - never loopback (127/8, ::1, `localhost`), link-local (169.254/16 including the cloud
   metadata address 169.254.169.254, fe80::/10), unspecified, multicast, broadcast,
-  reserved, benchmark, NAT64 or documentation ranges, also IPv4-mapped. Such a target fails
+  reserved, benchmark, NAT64 or documentation ranges, or the metadata addresses inside the
+  private ranges (100.100.100.200, fd00:ec2::254, fd20:ce::254), also IPv4-mapped. Such a target fails
   with `blocked address`, without retries.
 
 Redirects are never followed (a 3xx fails as `HTTP 301 (redirect not followed)`). Connecting
@@ -726,7 +769,8 @@ push setting `notifyResolved` is off); recovery from `unreachable` always goes, 
 acknowledged or snoozed alerts never send a resolve. More than 3 messages for one channel
 from one check become one ("5 alert updates"). Each message is tried up to 4 times (3
 retries, after about 2, 6 and 15 s) for network errors, timeouts, `408`, `429`, `5xx` and
-SMTP `4xx`; any other answer fails at once. Each attempt times out after 10 s. Channels run
+SMTP `4xx`; any other answer fails at once. Each attempt times out after 10 s
+(email: 10 s per step, and 60 s for the whole session). Channels run
 independently and the checker never waits for them.
 
 - **ntfy**: `POST <server>/` with JSON `{ topic, title, message, priority, tags, click }`
@@ -852,7 +896,8 @@ for 1.5 s at most. `unanswered` has the ids of the hosts left out.
 
 With `?addresses=1`, running guests carry their addresses (IPv4 first): containers from
 `lxc/<vmid>/interfaces`, VMs from the guest agent, without loopback, link-local and
-container-bridge addresses (`server/src/addresses.ts`). They are read two at a time per host and
+container-bridge addresses (`server/src/addresses.ts`); only real IP addresses count, from at most
+64 interfaces and 256 addresses a guest. They are read two at a time per host and
 each answer, a refusal or a silent agent too, is kept for 5 minutes. After 4 s the answer goes out with what has
 arrived and `partial: true`; the rest is in a later answer. Addresses of stopped guests are not
 listed.
@@ -920,7 +965,7 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
 - `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, noJob, singleCopy, onDegradedOnly, ageDays }`.
   `last` is the newest backup volume (`ctime`, epoch s); `lastAttempt` the newest outcome in
   the task history (a one-off backup, or the guest's line in a job log: "Finished Backup of
-  VM n" / "ERROR: Backup of VM n failed - why"). `copies` counts distinct places: storages on
+  VM n" / "ERROR: Backup of VM n failed - why", read only from the start of a line). `copies` counts distinct places: storages on
   the same disk(s), or with the same path, count once (the same file listed through two such
   storages counts once too). `jobs` are the enabled jobs that select it; `excludedBy` the
   all-guests or pool jobs whose `exclude` names it; `excludedVolumes` what a job leaves out
@@ -998,10 +1043,10 @@ Recorded:
 - checking a container for updates (`guest.apt-update`, with the container's name);
 - sign-in success (with `password`, `password+2fa`, `passkey` or `oidc`, the last with the
   user's e-mail or subject as `user`) and failure (`401` and `403`, `400` from a passkey
-  sign-in, and every refused OIDC callback with its reason), with the client address from `X-Forwarded-For`
-  when the peer is loopback or in `TRUSTED_PROXIES`, as for the rate limit. Rate-limited
-  attempts (`429`) and "a code is needed" answers are not recorded, so nobody can flood the
-  log from outside. Sign-out;
+  sign-in, and a refused OIDC callback that has a valid transaction cookie, with its reason),
+  with the client address from `X-Forwarded-For` when the peer is loopback or in
+  `TRUSTED_PROXIES`, as for the rate limit. Rate-limited attempts (`429`) and "a code is
+  needed" answers are not recorded. Sign-out, and signing out all other devices;
 - passkeys added, renamed and removed (with the passkey's name), TOTP turned on or off,
   new recovery codes;
 - app lock: `lock` (lock now), `unlock` (with its method; failures too) and
@@ -1009,6 +1054,8 @@ Recorded:
 - alert actions (`ack`, `unack`, `snooze` with its duration, `unsnooze`, `dismiss`, `mute`),
   with the alert id and title and the host it belongs to;
 - alert settings changes (the names of the keys sent, never their values);
+- push devices added and removed (`push.subscribe`, `push.remove`, `push.remove-all`), with
+  the device family (`fields.pushDevice`) or how many (`fields.count`), never an endpoint;
 - Wake-on-LAN sends and the lm-sensors install;
 - agent tokens made, changed, revoked and deleted (`agent.create` … `agent.delete`, with the
   token's name), and approvals: `approval.request`, `approval.approve`, `approval.deny`,
@@ -1018,8 +1065,16 @@ Recorded:
   token's name, `device: "Agent"`, its address in `ip`, and `fields.approval` when it ran
   through an approval; its summary ends in "(agent “hermes”)".
 
-Every event names the device: the User-Agent family ("Android Chrome", "iPhone Safari")
-and a 6-character session id. The id is an HMAC of a random `sid` that the session cookie
+Requests refused because there is no session or the device is locked (`401`, `423`) are not
+recorded. So that nobody can push the history out of the log, failed sign-ins and OIDC
+callbacks share one budget with what a locked device gets refused (and its sign-outs): 30
+events an hour from all clients together. Past that they are only counted, and one
+`signin.refused` event ("N more refused sign-in attempts", `fields.count`) is written when the
+hour ends. The refused requests (`4xx`) of each agent token have the same budget, summed up in
+an `agent.refused` event. Successful sign-ins and what a signed-in user does are always recorded.
+
+Every event of a session names the device: the User-Agent family ("Android Chrome", "iPhone
+Safari"), the client address (`ip`) and a 6-character session id. The id is an HMAC of a random `sid` that the session cookie
 gets at sign-in and keeps when it rolls over (cookies from before have none; their id
 then changes once a day). The cookie and the raw User-Agent are never stored.
 
@@ -1065,12 +1120,12 @@ gets `429` with `Retry-After`. A token is `ppa_` and 43 base64url characters.
 
 | Route | Notes |
 |---|---|
-| `GET /api/agents` | `{ tokens: Token[], hosts: { id, name }[], scopes, approvalKeys, defaults: { approval, ratePerMin, approvalTimeoutMin }, pending }`. A token: `{ id, name, prefix, scope, hosts, guests, ratePerMin, approval, approvalTimeoutMin, createdAt, expiresAt, revokedAt, lastUsedAt, lastIp, status: "active" \| "expired" \| "revoked" }` (never the token or its hash) |
+| `GET /api/agents` | `{ tokens: Token[], hosts: { id, name }[], scopes, approvalKeys, defaults: { approval, ratePerMin, approvalTimeoutMin }, pending }`. A token: `{ id, name, prefix, scope, hosts, guests, ratePerMin, approval, approvalTimeoutMin, createdAt, expiresAt, revokedAt, lastUsedAt, lastIp, status: "active" \| "expired" \| "revoked" \| "blocked" }` (never the token, its hash or who made it; `blocked`: the OIDC user who made it no longer passes the access rules) |
 | `POST /api/agents` | Body `{ name, scope?: "read" \| "operate" \| "admin", hosts?: string[] \| null, guests?: { vmids: number[], tags: string[] } \| null, ratePerMin?: 1-600, approval?: { <key>: boolean }, approvalTimeoutMin?: 1-1440, expiresAt?: epoch ms \| null }`. `201 { token, secret }`: the only time `secret` is sent. Needs a factor verified in the last 5 minutes (sign-in, or `POST /api/lock/unlock` with a passkey or the password while unlocked), else `403 { message: "Verify it is you first", need: "verify", widens }`. `400 { message, errors }` per field. At most 50 tokens (`409`) |
 | `PUT /api/agents/:id` | The same keys, partial. Answers the token. A change that widens it (scope, hosts, guests, rate limit, expiry later or none, an approval turned off) needs a fresh verification like `POST /api/agents` |
 | `POST /api/agents/:id/revoke` | Ends it at its next request and cancels its pending approvals; it stays listed as `revoked`. Creating a token, raising its scope and revoking (or deleting a live one) notify the owner by push and every notification channel |
 | `DELETE /api/agents/:id` | Removes it (revoked or not) |
-| `GET /api/approvals` | `{ approvals: Approval[], pending }`, newest first: the pending ones and the last 200 decided. An approval: `{ id, tokenId, tokenName, hostId, hostName, action, summary, guest?, node?, paramKeys, params, method, path, status, createdAt, expiresAt, decidedAt, result: { status, upid?, data?, message? } \| null }` (`summary` like "reboot CT 112 jellyfin on proxmox"; `params`: every parameter as `{ name, value, more? }`; `value` is `null` for a password or token, and `more` counts the characters left out after the first 2000) |
+| `GET /api/approvals` | `{ approvals: Approval[], pending }`, newest first: the pending ones and the last 200 decided. An approval: `{ id, tokenId, tokenName, hostId, hostName, action, summary, guest?, node?, paramKeys, params, method, path, status, createdAt, expiresAt, decidedAt, result: { status, upid?, data?, message? } \| null }` (`summary` like "reboot CT 112 jellyfin on proxmox"; `params`: every parameter as `{ name, value }`, in full; `value` is `null` for a password or token. `path` is whole too) |
 | `POST /api/approvals/:id/approve` | Runs the stored request once and answers the approval with its `result` (`executed` or `failed`). `409` when it is no longer pending |
 | `POST /api/approvals/:id/deny` | `409` when it is no longer pending |
 
@@ -1092,6 +1147,8 @@ Approval keys: `start`, `stop` (also suspend; stop, suspend and reset need the a
 A write that needs approval passes every check first and is then answered
 `202 { approvalId, status: "pending", expiresAt, message }`; the owner's devices get a push (and every enabled notification channel the same text, as a
 critical message) `{ title: "Approval needed", body: "Agent 'hermes' wants to reboot CT 112 jellyfin on proxmox", url: "/approvals?id=<id>" }`.
+A write too long to be shown in full (more than 200 parameters, over 32,000 characters of them together, or a path over 2,000) is refused with
+`413` instead of being held.
 Approved requests run inside the server as the same token, through every check again.
 Pending approvals are kept in memory: a restart drops them.
 

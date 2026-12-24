@@ -21,7 +21,7 @@ export const sheetOpen = (): boolean => stack.length > 0;
 export const closeTopSheet = (): void => stack.at(-1)?.close();
 
 function watch(): void {
-  if (watcher || !stack.length || typeof CloseWatcher === "undefined") return;
+  if (watcher || !stack.length || typeof CloseWatcher !== "function") return;
   watcher = new CloseWatcher();
   // A watcher is spent once it fired, and the sheet may have stayed: take a new one.
   watcher.onclose = () => {

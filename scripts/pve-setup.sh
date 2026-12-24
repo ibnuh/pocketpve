@@ -9,6 +9,7 @@
 #   bash pve-setup.sh --remove     delete what this script created
 #
 # It prints a block of settings to paste into PocketPVE's .env file.
+# On PVE 8 the default role has VM.Monitor, which also allows guest agent commands; --strict leaves it out.
 set -euo pipefail
 
 USER_ID="pocketpve@pve"
@@ -19,12 +20,13 @@ ACTION="setup"    # setup | remove
 ROTATE=0
 USER_SET=0
 STRICT=0
+NO_STRICT=0
 
 # What the least-privilege role is allowed to do. Names are the PVE 9 ones; anything
 # this host does not know (older releases) is skipped with a note.
 #   monitoring         Sys.Audit VM.Audit Datastore.Audit Pool.Audit SDN.Audit Mapping.Audit
 #   node log           Sys.Syslog
-#   guest agent info   VM.GuestAgent.Audit   (PVE 8: VM.Monitor)
+#   guest agent info   VM.GuestAgent.Audit   (PVE 8: VM.Monitor, left out with --strict)
 #   guest power        VM.PowerMgmt
 #   snapshots          VM.Snapshot VM.Snapshot.Rollback
 #   backups            VM.Backup Datastore.AllocateSpace
@@ -59,6 +61,10 @@ Modes
               privilege to list pending package updates and to stop tasks
               started by others, but it also allows changing node settings
               (network, DNS, time). With --strict those two features are lost.
+              On PVE 8 also without VM.Monitor, which allows guest agent
+              commands: VM addresses from the guest agent are then not shown.
+  --no-strict Add Sys.Modify to a role that lacks it. Without this option a
+              strict role stays strict when the script runs again.
   --root      Token root@pam!pocketpve with the full rights of root. Every
               feature works, including node power and node-level operations.
               Trade-off: whoever obtains this token (or the PocketPVE password)
@@ -87,6 +93,7 @@ while [ $# -gt 0 ]; do
     --root) MODE="root" ;;
     --rotate) ROTATE=1 ;;
     --strict) STRICT=1 ;;
+    --no-strict) NO_STRICT=1 ;;
     --remove) ACTION="remove" ;;
     --user) [ $# -ge 2 ] || die "--user needs a value"; USER_ID="$2"; USER_SET=1; shift ;;
     --role) [ $# -ge 2 ] || die "--role needs a value"; ROLE="$2"; shift ;;
@@ -99,9 +106,11 @@ done
 
 if [ "$MODE" = "root" ]; then
   [ "$STRICT" -eq 0 ] || die "--strict only applies to the least-privilege mode"
+  [ "$NO_STRICT" -eq 0 ] || die "--no-strict only applies to the least-privilege mode"
   [ "$USER_SET" -eq 0 ] || die "--root always uses root@pam; do not combine it with --user"
   USER_ID="root@pam"
 fi
+[ "$STRICT" -eq 0 ] || [ "$NO_STRICT" -eq 0 ] || die "use --strict or --no-strict, not both"
 [[ "$USER_ID" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$ ]] || die "invalid user: $USER_ID"
 [[ "$ROLE" =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid role name: $ROLE"
 [[ "$TOKEN_NAME" =~ ^[A-Za-z][A-Za-z0-9._-]+$ ]] || die "invalid token name: $TOKEN_NAME"
@@ -131,6 +140,14 @@ user_exists() { pveum user list --output-format json | json_has userid "$1"; }
 token_exists() {
   user_exists "$USER_ID" || return 1
   pveum user token list "$USER_ID" --output-format json | json_has tokenid "$TOKEN_NAME"
+}
+
+role_has_priv() {
+  pveum role list --output-format json | perl -MJSON::PP -e '
+    my ($id, $priv) = @ARGV;
+    local $/; my $list = decode_json(<STDIN>);
+    exit((grep { $_->{roleid} eq $id && grep { $_ eq $priv } split(/,/, $_->{privs} // "") } @$list) ? 0 : 1);
+  ' "$1" "$2"
 }
 
 # Every privilege this PVE release knows (the built-in Administrator role has them all).
@@ -177,9 +194,19 @@ setup_role_and_user() {
   local known priv privs="" skipped=""
   known="$(known_privs)"
   [ -n "$known" ] || die "could not read the privilege list from 'pveum role list'"
+  # Running again (--rotate, another install) must not give older tokens more rights.
+  if [ "$STRICT" -eq 0 ] && [ "$NO_STRICT" -eq 0 ] && role_exists "$ROLE" \
+      && ! role_has_priv "$ROLE" Sys.Modify; then
+    STRICT=1
+    local widen="--no-strict"
+    [ "$USER_ID" = "pocketpve@pve" ] || widen="$widen --user $USER_ID"
+    [ "$ROLE" = "PocketPVE" ] || widen="$widen --role $ROLE"
+    [ "$TOKEN_NAME" = "pocketpve" ] || widen="$widen --token-name $TOKEN_NAME"
+    info "Role $ROLE has no Sys.Modify: keeping it strict (to add it: bash pve-setup.sh $widen)"
+  fi
   for priv in "${WANTED_PRIVS[@]}"; do
-    if [ "$STRICT" -eq 1 ] && [ "$priv" = "Sys.Modify" ]; then
-      continue
+    if [ "$STRICT" -eq 1 ]; then
+      case "$priv" in Sys.Modify|VM.Monitor) continue ;; esac
     fi
     if grep -qxF "$priv" <<<"$known"; then
       privs="${privs:+$privs,}$priv"
@@ -213,7 +240,7 @@ setup_role_and_user() {
 
 SECRET=""
 setup_token() {
-  local out
+  local out comment="PocketPVE" old
   if token_exists; then
     if [ "$ROTATE" -eq 0 ]; then
       info "Token $TOKEN_ID already exists: keeping it"
@@ -222,11 +249,16 @@ setup_token() {
       note "stops working immediately, so update PocketPVE's .env afterwards)."
       return 0
     fi
+    # pve-install.sh keeps its install id in the comment: the new token gets the same one.
+    old="$(pveum user token list "$USER_ID" --output-format json | perl -MJSON::PP -e '
+      local $/; my $l = decode_json(<STDIN>); binmode STDOUT, ":utf8";
+      for (@$l) { print $_->{comment} // "" if $_->{tokenid} eq $ARGV[0] }' "$TOKEN_NAME")"
+    comment="${old:-$comment}"
     pveum user token remove "$USER_ID" "$TOKEN_NAME" >/dev/null
     info "Old token $TOKEN_ID removed"
   fi
   out="$(pveum user token add "$USER_ID" "$TOKEN_NAME" --privsep 0 \
-    --comment "PocketPVE" --output-format json)"
+    --comment "$comment" --output-format json)"
   SECRET="$(perl -MJSON::PP -e 'local $/; print decode_json(<STDIN>)->{value} // ""' <<<"$out")"
   [ -n "$SECRET" ] || die "token was created but its secret could not be read from pveum"
   info "Token $TOKEN_ID created (privilege separation off: it has the rights of $USER_ID)"
@@ -283,7 +315,8 @@ BLOCK
       echo "    creating, deleting or reconfiguring guests. For those: bash pve-setup.sh --root"
       if [ "$STRICT" -eq 1 ]; then
         echo "  * --strict: no Sys.Modify, so the pending-updates list and stopping other"
-        echo "    users' tasks are unavailable too."
+        echo "    users' tasks are unavailable too. On PVE 8 also no VM.Monitor, so no VM"
+        echo "    addresses from the guest agent."
       fi
     fi
   } >&2

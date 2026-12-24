@@ -52,6 +52,7 @@ import {
 } from "../ui/index.ts";
 import type { UsageLevel } from "../ui/index.ts";
 import { tempLevel, threshold } from "../../lib/temp-level.ts";
+import { sameSession } from "../../lib/host-memory.ts";
 
 // ---------------------------------------------------------------------------------------
 // Live meters
@@ -237,8 +238,9 @@ function InstallSensors({ node }: { node: string }) {
   const install = async () => {
     setBusy(true);
     try {
+      const current = sameSession();
       const result = await app.post<Sensors>("host/sensors/install");
-      queryClient.setQueryData(qk.sensors, result);
+      if (current()) queryClient.setQueryData(qk.sensors, result);
       toast(result.available ? "lm-sensors installed" : "lm-sensors installed, but no temperature sensors were found", {
         tone: result.available ? "ok" : "info",
       });

@@ -127,6 +127,14 @@ export class AppLock {
     return !!entry && !entry.locked && now - entry.verified < REVERIFY_MS;
   }
 
+  /**
+   * Forgets when every other session last verified: the sign-in rules got stricter, so a
+   * check made before (the password alone) no longer counts as a full one.
+   */
+  expireVerified(except: string | undefined): void {
+    for (const [sid, entry] of this.entries) if (sid !== except) entry.verified = 0;
+  }
+
   /** Called with the sid of every session that locks (the consoles close theirs). */
   onLock(fn: (sid: string) => void): () => void {
     this.listeners.add(fn);

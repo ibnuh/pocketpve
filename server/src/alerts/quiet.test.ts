@@ -137,7 +137,7 @@ describe("holding and summing up", () => {
   async function start() {
     const s = await boot();
     s.store.data.settings = { ...DEFAULT_SETTINGS, smart: { enabled: false }, temperature: { enabled: false, threshold: "crit" }, storageForecast: { ...DEFAULT_SETTINGS.storageForecast, enabled: false }, quietHours: night };
-    s.store.data.subscriptions = [{ endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "p", auth: "a" }, createdAt: 0 }];
+    s.store.data.subscriptions = [{ endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "p", auth: "a" }, createdAt: 0, id: "x", device: "Unknown device" }];
     await s.store.save();
     await s.notifier.update("webhook", { url: "https://hooks.example.com/all", enabled: true, sendResolved: true });
     await s.run();

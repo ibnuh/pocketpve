@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { ACK_WINDOW, SKIP_TAIL, createOutput, type OutputSource } from "./term-output.ts";
+import { ACK_WINDOW, MAX_MODES, SKIP_TAIL, createOutput, type OutputSource } from "./term-output.ts";
 
 /** A browser that keeps what it is sent, and a source that knows whether it is held back. */
 function setup() {
@@ -128,6 +128,17 @@ describe("skipping after Ctrl+C", () => {
     const [, modes] = /skipped ---\x1b\[0m\r\n((?:\x1b\[\?[\d;]+[hl])*)/.exec(t.text())!;
     expect(modes).toBe("\x1b[?2004l\x1b[?25h\x1b[?1049l");
     expect(t.text().endsWith("# ")).toBe(true);
+  });
+
+  it("remembers a limited number of mode switches, the latest ones", () => {
+    const t = interrupted();
+    t.output.send(Buffer.from(Array.from({ length: 5000 }, (_, i) => `\x1b[?${10_000 + i}h`).join("")), t.source);
+    t.output.send(Buffer.from("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?25l"), t.source);
+    t.output.send(block(40 * KB), t.source);
+    vi.advanceTimersByTime(60);
+    const [, modes] = /skipped ---\x1b\[0m\r\n((?:\x1b\[\?[\d;]+[hl])*)/.exec(t.text())!;
+    expect(modes!.match(/\x1b/g)).toHaveLength(MAX_MODES);
+    expect(modes!.endsWith("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?25l")).toBe(true);
   });
 
   it("stops skipping when the program goes on printing", () => {

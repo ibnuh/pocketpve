@@ -1,5 +1,5 @@
 /** Settings > Notifications: Web Push on this device, a test push, other channels, and the alert rules. */
-import { BellOff, BellRing, Send, Share, SquarePlus } from "lucide-react";
+import { BellOff, BellRing, Send, Share, Smartphone, SquarePlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage } from "../../lib/api.ts";
@@ -7,6 +7,8 @@ import {
   alertKeys,
   disablePush,
   enablePush,
+  removeAllPushDevices,
+  removePushDevice,
   sendTestPush,
   useAlertSettings,
   useAlerts,
@@ -15,6 +17,7 @@ import {
   useUpdateAlertSettings,
   type AlertSettings,
   type Mute,
+  type PushDevice,
   type RuleId,
   type SettingsPatch,
 } from "../../lib/alerts.ts";
@@ -23,11 +26,69 @@ import { toast } from "../../lib/toast.ts";
 import { ChannelSettings } from "./Channels.tsx";
 import { PingSettings } from "./Ping.tsx";
 import { QuietHours } from "./QuietHours.tsx";
-import { After, Button, Card, EmptyState, ErrorState, ListRow, Meta, Section, Select, Skeleton, Switch } from "../ui/index.ts";
+import { After, Button, Card, ConfirmSheet, EmptyState, ErrorState, ListRow, Meta, Section, Select, Skeleton, Switch } from "../ui/index.ts";
 
 const Note = ({ tone = "warn", children }: { tone?: "warn" | "plain"; children: React.ReactNode }) => (
   <p className={tone === "warn" ? "rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed" : "text-sm leading-relaxed text-fg-2"}>{children}</p>
 );
+
+const addedFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+/** Every device the server pushes to, so one that is lost or unknown can be removed. */
+function Devices() {
+  const qc = useQueryClient();
+  const list = useDevicePush().data?.list;
+  const [busy, setBusy] = useState(false);
+  // What is being confirmed; kept while the sheet closes, so it can animate out.
+  const [ask, setAsk] = useState<{ device: PushDevice | null; open: boolean }>({ device: null, open: false });
+  if (!list?.length) return null;
+
+  const remove = () => {
+    const d = ask.device;
+    setBusy(true);
+    (d ? removePushDevice(d) : removeAllPushDevices())
+      .then(() => toast(d ? `${d.device} removed` : "All devices removed", { tone: "ok" }))
+      .catch((e: unknown) => toast("Could not remove", { tone: "error", detail: errorMessage(e) }))
+      .finally(() => {
+        setBusy(false);
+        void qc.invalidateQueries({ queryKey: alertKeys.device });
+      });
+  };
+  const one = ask.device;
+
+  return (
+    <div className="mt-3 space-y-2">
+      <p className="px-1 text-13 font-medium text-fg-2">Devices that get notifications</p>
+      <Card pad="none">
+        {list.map((d) => (
+          <ListRow
+            key={d.id}
+            leading={<Smartphone size={18} className={d.current ? "text-accent" : "text-fg-3"} aria-hidden />}
+            title={d.device}
+            subtitle={<Meta items={[d.current && "This device", d.createdAt > 0 && `Added ${addedFormat.format(d.createdAt)}`]} />}
+            action={
+              <Button variant="secondary" className="mr-3" disabled={busy} onClick={() => setAsk({ device: d, open: true })}>
+                Remove
+              </Button>
+            }
+          />
+        ))}
+      </Card>
+      <Button variant="danger-soft" full disabled={busy} onClick={() => setAsk({ device: null, open: true })}>
+        Remove all
+      </Button>
+      <ConfirmSheet
+        open={ask.open}
+        onClose={() => setAsk({ ...ask, open: false })}
+        onConfirm={remove}
+        title={one ? `Remove ${one.device}?` : "Remove all devices?"}
+        subject={one ? one.device : list.length === 1 ? "1 device" : `${list.length} devices`}
+        message={one ? "It gets no more notifications until they are enabled on it again." : "They get no more notifications until they are enabled on each again."}
+        confirmLabel={one ? "Remove device" : "Remove all"}
+      />
+    </div>
+  );
+}
 
 function ThisDevice() {
   const qc = useQueryClient();
@@ -78,10 +139,6 @@ function ThisDevice() {
   if (!d && device.isError) return <ErrorState error={device.error} onRetry={() => void device.refetch()} retrying={device.isFetching} />;
   if (!d) return <Skeleton className="h-10 w-full" />;
 
-  const others = d.devices - (d.subscribed ? 1 : 0);
-  const devicesLine =
-    others > 0 ? <Note tone="plain">{`${others} other device${others === 1 ? " gets" : "s get"} notifications too.`}</Note> : null;
-
   if (d.support === "ios-install" || (install === "ios" && d.support !== "ok"))
     return (
       <div className="space-y-3">
@@ -97,7 +154,6 @@ function ThisDevice() {
           </li>
           <li>Open PocketPVE from the Home Screen and come back to this screen.</li>
         </ol>
-        {devicesLine}
       </div>
     );
   if (d.support === "insecure")
@@ -113,10 +169,7 @@ function ThisDevice() {
 
   if (d.permission === "denied")
     return (
-      <div className="space-y-3">
-        <Note>Notifications are blocked for PocketPVE. Allow them in the browser's site settings (or the system settings), then reload.</Note>
-        {devicesLine}
-      </div>
+      <Note>Notifications are blocked for PocketPVE. Allow them in the browser's site settings (or the system settings), then reload.</Note>
     );
 
   return (
@@ -154,7 +207,6 @@ function ThisDevice() {
           Enable notifications
         </Button>
       )}
-      {devicesLine}
     </div>
   );
 }
@@ -438,6 +490,7 @@ export function NotificationSettings() {
             <ThisDevice />
           )}
         </Card>
+        {!import.meta.env.VITE_DEMO && <Devices />}
       </Section>
       <Section title="Channels">
         {import.meta.env.VITE_DEMO ? (

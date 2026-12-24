@@ -37,7 +37,7 @@ export interface ActivityEvent {
   session?: string;
   /** Done by an agent token: its name. */
   agent?: string;
-  /** Client address (sign-in events), from clientIp() with TRUSTED_PROXIES. */
+  /** Client address, from clientIp() with TRUSTED_PROXIES. */
   ip?: string;
   /** Proxmox passthrough: method and API path (no query string). */
   method?: string;

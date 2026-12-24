@@ -2,7 +2,7 @@
  *  the guest's `blocked` IP set (created with its DROP rule when missing). */
 import { Ban } from "lucide-react";
 import { useState } from "react";
-import { BLOCK_SET, blockComment, blockTargetError } from "../../lib/firewall-edit.ts";
+import { BLOCK_SET, blockComment, blockMessage, blockTargetError } from "../../lib/firewall-edit.ts";
 import { blockIp } from "../../lib/firewall-queries.ts";
 import type { BlockMethod } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
@@ -55,11 +55,8 @@ export function BlockIpSheet({
     setBusy(true);
     try {
       const res = await blockIp(target.g, `Block ${cidr} on ${target.name}`, cidr, method, blockComment(new Date()));
-      if (res?.already)
-        toast(method === "rule" ? `${cidr} already has a DROP rule` : `${cidr} is already in ${BLOCK_SET}`, {
-          tone: "info",
-          ...(res.createdRule || res.enabledRule ? { detail: "Its DROP rule was added or switched on." } : {}),
-        });
+      const note = res && blockMessage(res, cidr, method);
+      if (note) toast(note.title, { tone: "info", ...(note.detail ? { detail: note.detail } : {}) });
       if (res) onClose();
     } finally {
       setBusy(false);
@@ -113,7 +110,7 @@ export function BlockIpSheet({
           />
           <p className="text-13 text-fg-2">
             {method === "rule" ? (
-              <>Adds an enabled rule at the top: incoming, DROP, from this address. One rule per blocked address.</>
+              <>Adds an enabled rule at the top: incoming, DROP, from this address. An existing rule that blocks it is kept.</>
             ) : (
               <>
                 Adds the address to this guest&apos;s IP set <span className="font-mono">{BLOCK_SET}</span>. The set, and one DROP rule at the top for{" "}

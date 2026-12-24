@@ -29,7 +29,7 @@ const disk = fc.oneof(
 const KEYS = [
   "net0", "net3", "scsi0", "scsi1", "ide2", "sata0", "virtio0", "efidisk0", "tpmstate0", "unused0", "rootfs", "mp0", "mp1", "dev0", "hostpci0", "usb0",
   "serial0", "parallel0", "virtiofs0", "args", "hookscript", "lxc", "lock", "template", "protection", "vmstate", "onboot", "cores", "sockets", "numa", "numa0",
-  "name", "hostname", "memory", "description", "agent", "features", "rng0", "ivshmem", "audio0", "cicustom", "cpu", "cdrom",
+  "name", "hostname", "memory", "description", "agent", "features", "rng0", "ivshmem", "audio0", "cicustom", "cpu", "cdrom", "tags",
 ];
 const key = fc.oneof({ weight: 8, arbitrary: fc.constantFrom(...KEYS) }, { weight: 1, arbitrary: fc.string({ minLength: 1, maxLength: 12 }) });
 const value = fc.oneof(disk, fc.integer({ min: 0, max: 64 }), fc.constantFrom("socket", "/dev/ttyS0", "host=1-1", "1", "0", "serial0"));
@@ -37,7 +37,7 @@ const config = fc.dictionary(key, value, { maxKeys: 10 }) as fc.Arbitrary<GuestC
 const type = fc.constantFrom<TestGuestType>("qemu", "lxc");
 
 /** Written out again on purpose: what must never be in a started guest, whatever the code says. */
-const REACHES_HOST = /^(net\d+|hostpci\d+|usb\d+|parallel\d+|virtiofs\d+|args|hookscript|lxc|dev\d+|lock|vmstate|rng0|ivshmem)$/;
+const REACHES_HOST = /^(net\d+|hostpci\d+|usb\d+|parallel\d+|virtiofs\d+|args|hookscript|lxc|dev\d+|lock|vmstate|rng0|ivshmem|tags)$/;
 const DISK = /^(ide|sata|scsi|virtio|efidisk|tpmstate|rootfs|mp)\d*$|^cdrom$/;
 const apply = (c: GuestConfig, plan: { remove: string[]; set: Record<string, number> }) => {
   const out: GuestConfig = { ...c, ...plan.set };

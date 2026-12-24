@@ -56,6 +56,13 @@ const memory = new Map<string, Map<string, Answer>>();
 let generation = 0;
 export const memoryGeneration = (): number => generation;
 
+/** Taken before a request: says afterwards whether its answer may still go in the cache, which
+ *  it may not once the app was locked or signed out meanwhile. */
+export function sameSession(): () => boolean {
+  const started = generation;
+  return () => started === generation;
+}
+
 /** Keeps one answer of a host, unless a newer one is there. */
 export function keepAnswer(host: string, queryKey: QueryKey, data: unknown, at: number): void {
   const answers = memory.get(host) ?? new Map<string, Answer>();

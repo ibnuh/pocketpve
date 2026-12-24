@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app, request } from "./api.ts";
+import { sameSession } from "./host-memory.ts";
 import type { Severity } from "./alerts.ts";
 
 export type ChannelKind = "ntfy" | "telegram" | "gotify" | "email" | "webhook";
@@ -21,6 +22,11 @@ export interface Channel {
   enabled: boolean;
   minSeverity: Severity;
   sendResolved: boolean;
+  /** Webhook: the URL is never sent back, only whether it is set, and its origin. */
+  urlSet?: boolean;
+  target?: string | null;
+  /** ntfy: the topic is never sent back either. */
+  topicSet?: boolean;
   secrets: Record<string, boolean>;
   /** Fields still needed (`topic`, `secrets.botToken`). */
   missing: string[];
@@ -54,7 +60,8 @@ export function useUpdateChannel() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ kind, patch }: { kind: ChannelKind; patch: Record<string, unknown> }) => request<Channels>("PUT", `/api/alerts/channels/${kind}`, { body: patch }),
-    onSuccess: (d) => qc.setQueryData(channelKeys.all, d),
+    onMutate: sameSession,
+    onSuccess: (d, _v, current) => current() && qc.setQueryData(channelKeys.all, d),
   });
 }
 
@@ -62,7 +69,8 @@ export function useRemoveChannel() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (kind: ChannelKind) => request<Channels>("DELETE", `/api/alerts/channels/${kind}`),
-    onSuccess: (d) => qc.setQueryData(channelKeys.all, d),
+    onMutate: sameSession,
+    onSuccess: (d, _v, current) => current() && qc.setQueryData(channelKeys.all, d),
   });
 }
 
@@ -71,7 +79,8 @@ export function useUpdateNotifySettings() {
   return useMutation({
     mutationFn: (patch: { appUrl?: string; summary?: Partial<Pick<Channels["summary"], "enabled" | "time" | "channels">> }) =>
       request<Channels>("PUT", "/api/alerts/channels", { body: patch }),
-    onSuccess: (d) => qc.setQueryData(channelKeys.all, d),
+    onMutate: sameSession,
+    onSuccess: (d, _v, current) => current() && qc.setQueryData(channelKeys.all, d),
   });
 }
 
@@ -80,7 +89,8 @@ export function useTestChannel() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (kind: ChannelKind) => request<{ ok: true; view: Channels }>("POST", `/api/alerts/channels/${kind}/test`),
-    onSuccess: (r) => qc.setQueryData(channelKeys.all, r.view),
+    onMutate: sameSession,
+    onSuccess: (r, _v, current) => current() && qc.setQueryData(channelKeys.all, r.view),
     onError: () => void qc.invalidateQueries({ queryKey: channelKeys.all }),
   });
 }
@@ -89,7 +99,8 @@ export function useTestSummary() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => request<{ sent: ChannelKind[]; failed: { kind: ChannelKind; detail: string }[]; view: Channels }>("POST", "/api/alerts/summary/test"),
-    onSuccess: (r) => qc.setQueryData(channelKeys.all, r.view),
+    onMutate: sameSession,
+    onSuccess: (r, _v, current) => current() && qc.setQueryData(channelKeys.all, r.view),
     onError: () => void qc.invalidateQueries({ queryKey: channelKeys.all }),
   });
 }
@@ -98,7 +109,8 @@ export function useUpdatePing() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (patch: { enabled?: boolean; lan?: boolean; url?: string | null }) => request<Channels>("PUT", "/api/alerts/ping", { body: patch }),
-    onSuccess: (d) => qc.setQueryData(channelKeys.all, d),
+    onMutate: sameSession,
+    onSuccess: (d, _v, current) => current() && qc.setQueryData(channelKeys.all, d),
   });
 }
 
@@ -106,7 +118,8 @@ export function useTestPing() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => request<{ ok: true; view: Channels }>("POST", "/api/alerts/ping/test"),
-    onSuccess: (r) => qc.setQueryData(channelKeys.all, r.view),
+    onMutate: sameSession,
+    onSuccess: (r, _v, current) => current() && qc.setQueryData(channelKeys.all, r.view),
     onError: () => void qc.invalidateQueries({ queryKey: channelKeys.all }),
   });
 }

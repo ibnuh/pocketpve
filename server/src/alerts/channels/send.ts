@@ -241,13 +241,19 @@ export function mailError(e: unknown): DeliveryError {
   return new DeliveryError(code ?? "email error", true);
 }
 
+/** One mail, from connect to the last reply. */
+export const MAIL_DEADLINE_MS = 60_000;
+
 /**
  * nodemailer, loaded when first used (most installs never send email). The TCP connection is
  * opened by `guardedConnect` (egress policy, DNS checked inside the connection) and handed to
  * nodemailer through `getSocket`; nodemailer then speaks SMTP over it and, for `secure`, runs
  * the TLS handshake on it itself (servername = the configured host). `allowed` is for tests.
  */
-export function createNodemailerSend({ allowed = SMTP_ALLOWED }: { allowed?: ReadonlySet<AddressClass> } = {}): SendMail {
+export function createNodemailerSend({
+  allowed = SMTP_ALLOWED,
+  deadlineMs = MAIL_DEADLINE_MS,
+}: { allowed?: ReadonlySet<AddressClass>; deadlineMs?: number } = {}): SendMail {
   return async (req) => {
     let host: string;
     try {
@@ -256,18 +262,34 @@ export function createNodemailerSend({ allowed = SMTP_ALLOWED }: { allowed?: Rea
       throw mailError(e);
     }
     const { createTransport } = await import("nodemailer");
+    let socket: import("node:net").Socket | undefined;
+    let late = false;
     const getSocket = (_opts: unknown, cb: (err: Error | null, socketOptions?: { connection: import("node:net").Socket }) => void) => {
       guardedConnect(host, req.transport.port, { allowed, timeoutMs: req.transport.connectionTimeout }).then(
-        (connection) => cb(null, { connection }),
+        (connection) => {
+          socket = connection;
+          if (late) connection.destroy();
+          else cb(null, { connection });
+        },
         (e: Error) => cb(e),
       );
     };
     const transport = createTransport({ ...req.transport, host, getSocket } as Parameters<typeof createTransport>[0]);
+    // nodemailer's own timeouts limit silence only: a server that trickles replies resets them.
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        late = true;
+        socket?.destroy();
+        reject(Object.assign(new Error("mail deadline"), { code: "ETIMEDOUT" }));
+      }, deadlineMs);
+    });
     try {
-      await transport.sendMail(req.mail);
+      await Promise.race([transport.sendMail(req.mail), deadline]);
     } catch (e) {
       throw mailError(e);
     } finally {
+      clearTimeout(timer);
       transport.close();
     }
   };

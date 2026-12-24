@@ -13,6 +13,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "../alerts/store.ts";
+import { parseIdentity, type OidcIdentity } from "../session.ts";
 import { APPROVAL_KEYS, DEFAULT_APPROVAL, SCOPES, type ApprovalKey, type Scope } from "./policy.ts";
 
 export const AGENTS_FILE = "agents.json";
@@ -32,6 +33,8 @@ export interface GuestLimit {
 }
 
 export interface AgentToken {
+  /** The OIDC user who made it, when one did: it works only while the access rules allow them. */
+  owner?: OidcIdentity;
   /** Public id, 12 base64url characters; names the token in URLs and the activity log. */
   id: string;
   name: string;
@@ -55,8 +58,10 @@ export interface AgentToken {
   lastIp: string | null;
 }
 
-/** What the owner's screens see: everything but the hash. */
-export type PublicToken = Omit<AgentToken, "hash"> & { status: "active" | "expired" | "revoked" };
+/** `blocked`: the OIDC user who made it may no longer sign in. */
+export type TokenStatus = "active" | "expired" | "revoked" | "blocked";
+/** What the owner's screens see: everything but the hash and who made it. */
+export type PublicToken = Omit<AgentToken, "hash" | "owner"> & { status: TokenStatus };
 
 export interface AgentsData {
   version: 1;
@@ -88,6 +93,8 @@ function normalizeToken(t: unknown, i: number, bad: (what: string) => Error): Ag
     return k === "hosts" ? !Array.isArray(v) : k === "guests" ? !isRecord(v) : !num(v);
   });
   if (wrong) throw bad(`token ${i + 1} has a damaged "${wrong}"`);
+  const owner = t.owner === undefined ? undefined : parseIdentity(t.owner);
+  if (owner === null) throw bad(`token ${i + 1} has a damaged "owner"`);
   const hosts = Array.isArray(t.hosts) ? t.hosts.filter((h): h is string => typeof h === "string") : null;
   let guests: GuestLimit | null = null;
   if (isRecord(t.guests)) {
@@ -98,6 +105,7 @@ function normalizeToken(t: unknown, i: number, bad: (what: string) => Error): Ag
     };
   }
   return {
+    ...(owner ? { owner } : {}),
     id: t.id,
     name: t.name,
     hash: t.hash,
@@ -139,15 +147,11 @@ export function normalizeAgentsData(raw: unknown, file: string): AgentsData {
   return { version: 1, pepper: raw.pepper, tokens };
 }
 
-export function tokenStatus(t: AgentToken, now = Date.now()): PublicToken["status"] {
+/** What the token itself says; `AgentStore.status` also applies the access rules. */
+export function tokenStatus(t: AgentToken, now = Date.now()): Exclude<TokenStatus, "blocked"> {
   if (t.revokedAt !== null) return "revoked";
   if (t.expiresAt !== null && t.expiresAt <= now) return "expired";
   return "active";
-}
-
-export function publicToken(t: AgentToken, now = Date.now()): PublicToken {
-  const { hash: _hash, ...rest } = t;
-  return { ...rest, status: tokenStatus(t, now) };
 }
 
 /** Everything about a token the owner can set (create and update take the same shape). */
@@ -264,6 +268,8 @@ export class AgentStore {
   private chain: Promise<void> = Promise.resolve();
   private byHash = new Map<string, AgentToken>();
   private touchTimer: NodeJS.Timeout | null = null;
+  /** Whether the user who made a token may still sign in (set by createAgents from the OIDC rules). */
+  ownerAllowed: (owner: OidcIdentity) => boolean = () => true;
 
   private constructor(file: string | null, data: AgentsData) {
     this.file = file;
@@ -322,11 +328,22 @@ export class AgentStore {
     return this.data.tokens.find((t) => t.id === id);
   }
 
+  status(t: AgentToken, now = Date.now()): TokenStatus {
+    const status = tokenStatus(t, now);
+    return status === "active" && t.owner && !this.ownerAllowed(t.owner) ? "blocked" : status;
+  }
+
+  public(t: AgentToken, now = Date.now()): PublicToken {
+    const { hash: _hash, owner: _owner, ...rest } = t;
+    return { ...rest, status: this.status(t, now) };
+  }
+
   /** Makes a token; the secret is in the answer and nowhere else. */
-  async create(settings: TokenSettings, now = Date.now()): Promise<{ token: AgentToken; secret: string } | { error: string }> {
+  async create(settings: TokenSettings, now = Date.now(), owner?: OidcIdentity): Promise<{ token: AgentToken; secret: string } | { error: string }> {
     if (this.data.tokens.length >= MAX_TOKENS) return { error: `At most ${MAX_TOKENS} tokens; delete a revoked one first` };
     const secret = `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
     const token: AgentToken = {
+      ...(owner ? { owner } : {}),
       id: randomBytes(9).toString("base64url"),
       hash: this.hashOf(secret),
       prefix: secret.slice(0, 8),
@@ -367,7 +384,7 @@ export class AgentStore {
     return true;
   }
 
-  /** The live token a presented secret belongs to; null when unknown, revoked or expired. */
+  /** The live token a presented secret belongs to; null when unknown, revoked, expired or blocked. */
   verify(secret: string, now = Date.now()): AgentToken | null {
     if (!TOKEN_RE.test(secret)) return null;
     const hash = this.hashOf(secret);
@@ -376,13 +393,13 @@ export class AgentStore {
     const a = Buffer.from(t.hash);
     const b = Buffer.from(hash);
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-    return tokenStatus(t, now) === "active" ? t : null;
+    return this.status(t, now) === "active" ? t : null;
   }
 
   /** A live token by id (approved requests run as the token that asked, if it is still live). */
   live(id: string, now = Date.now()): AgentToken | null {
     const t = this.get(id);
-    return t && tokenStatus(t, now) === "active" ? t : null;
+    return t && this.status(t, now) === "active" ? t : null;
   }
 
   /** Notes a use; written to disk at most once a minute. */

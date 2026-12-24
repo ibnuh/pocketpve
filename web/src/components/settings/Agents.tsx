@@ -59,12 +59,15 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 /** An end date is worth a place on the row only when it is near. */
 const EXPIRES_SOON = 14 * DAY;
 
+const ENDED_TEXT = { revoked: "Revoked", expired: "Expired", blocked: "Blocked: its maker may no longer sign in" };
+
 /** The row says how it stands and when it was last used; the rest is in the edit sheet. */
 function tokenSubtitle(t: AgentToken): ReactNode {
-  const state = t.status === "active" ? SCOPE_TEXT[t.scope].label : t.status === "revoked" ? "Revoked" : "Expired";
+  const state = t.status === "active" ? SCOPE_TEXT[t.scope].label : ENDED_TEXT[t.status];
   const used = t.lastUsedAt ? `used ${formatRelative(t.lastUsedAt)}` : "never used";
   const exp = t.status === "active" && t.expiresAt && t.expiresAt - Date.now() < EXPIRES_SOON ? `expires ${dateFormat.format(t.expiresAt)}` : null;
-  return <Meta items={[state, used, exp]} />;
+  // Why it is blocked needs the whole line.
+  return <Meta items={t.status === "blocked" ? [state] : [state, used, exp]} />;
 }
 
 /** The create / edit form. */

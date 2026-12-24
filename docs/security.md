@@ -13,19 +13,36 @@ This page describes how PocketPVE protects that access and what it expects from 
 - **Sign-in.** A password of at least 12 characters, rate limited, with an `HttpOnly`,
   `SameSite=Strict` session cookie. Optional passkeys, authenticator codes
   (with `AUTH_REQUIRE_2FA=1`, the password alone stops working once one of those is set up) and OpenID Connect with an
-  allow-list (`OIDC_ONLY=1` turns the password off). An optional app lock, enforced by the
-  server, locks idle sessions.
+  allow-list (`OIDC_ONLY=1` turns the password off). Failed attempts are limited per client
+  address; wrong authenticator codes also across all addresses, which recovery codes and
+  passkeys are not held back by. Where the password alone no longer signs in, it does not add or
+  remove passkeys or codes alone either: a fresh passkey, code or provider check is needed. An
+  optional app lock, enforced by the server, locks idle sessions.
+- **Ending sessions.** Signing out ends that session on the server, so a copy of its cookie
+  stops working too. **Sign out other devices** (Settings > Security) ends every other one,
+  for a lost phone or a removed passkey.
+- **Removing someone.** After taking someone off the OIDC rules, restart PocketPVE: that ends
+  their session, their passkeys, their notifications and the agent tokens they made (shown as
+  blocked). Tokens made before that was kept, or in a password session, stay: revoke them in
+  Settings, and look at the notification channels there too. Someone removed only at the provider (from a group there) keeps their session until
+  you use **Sign out other devices** or change `SESSION_SECRET`.
+- **Push notifications.** Settings lists the subscribed devices so you can remove them, and
+  changing `APP_PASSWORD`, `SESSION_SECRET` or a sign-in setting drops them all at the next start.
 - **Request hygiene.** A CSRF header on every write, same-origin websockets, a strict
   Content-Security-Policy, a Permissions-Policy, HSTS over HTTPS, and `APP_ALLOWED_HOSTS`
   against DNS rebinding. A Proxmox parameter may be sent only once, so the guards check the
   value Proxmox uses. `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` are
   believed only from loopback and `TRUSTED_PROXIES`.
+- **Its own host name.** Browsers send a cookie to every port of a host name, so another service
+  on the same name (or IP address) receives PocketPVE's session cookie when you open it. Give
+  PocketPVE a name of its own.
 - **Guard rails.** `PROTECTED_VMIDS` and `READ_ONLY` are enforced by the server, whatever
   the app asks: protected guests also cannot be put into HA rules, replication or a
-  pruning backup, their disks are not deleted through another guest they are attached to,
+  pruning backup, their disks are not moved, copied or deleted through another guest they are attached to,
   and read-only mode also refuses reads that make the node connect to an
   address from the request. Network changes that would cut a host off its management
-  address are refused.
+  address are refused. An edit that enables or reschedules a stored backup job is judged by
+  that job, so it cannot start one that stops or prunes a protected guest.
 - **Updates inside containers** (`SSH_TARGET`). Fixed `pct exec` commands as root on the
   host; the only variable is a container id taken from the host's own list of running
   containers, never text from the request. What a container prints is treated as untrusted:
@@ -38,8 +55,8 @@ This page describes how PocketPVE protects that access and what it expects from 
 - **Restore tests** start a copy of a real machine and delete it again, so they fail closed.
   After the restore (never with `start` or `force`) the config is cut down by an allowlist
   before the start: only disks of the new id on the chosen storage stay; network devices, PCI,
-  USB and serial passthrough, bind and device mounts, ISOs, `args`, hook scripts and unknown
-  keys do not. What cannot be removed stops the test. The job stops and deletes only the guest
+  USB and serial passthrough, bind and device mounts, ISOs, `args`, hook scripts, tags and
+  unknown keys do not. What cannot be removed stops the test. The job stops and deletes only the guest
   carrying its random marker, re-read just before, with `destroy-unreferenced-disks=0` and
   `purge=0`; when in doubt it leaves the guest and says so. It goes through the same
   `PROTECTED_VMIDS` and `READ_ONLY` guards as everything else, never changes the backup, and
@@ -52,15 +69,17 @@ This page describes how PocketPVE protects that access and what it expects from 
   notified when one is made, raised or revoked ([details](agents.md#security-model)).
 - **Outbound connections.** Notification channels (including SMTP email) and the outage ping
   keep their tokens and URL on the server, speak `https` (plain `http` only to a private address you allow), never
-  connect to loopback or link-local addresses and never follow redirects. Downloads onto a
+  connect to loopback, link-local or cloud metadata addresses and never follow redirects. Downloads onto a
   storage are fetched by the Proxmox node itself, from its own network.
 - **TLS pinning.** The Proxmox certificate is checked against `PVE_FINGERPRINT` or
   `PVE_CA_FILE`.
 - **Least privilege.** The default token from `pve-setup.sh` cannot touch the host's power,
-  users or guest hardware; add privileges only for the features you use. `SSH_TARGET`
+  users or guest hardware; add privileges only for the features you use. On PVE 8 the default
+  role includes `VM.Monitor`, which also allows guest agent commands; `--strict` leaves it out. `SSH_TARGET`
   gives anyone with the sign-in a shell as that user, whatever the token allows.
 - **Accountability.** The activity log records every action, sign-in and console with the
-  device and address, never request bodies or secrets.
+  device and address, never request bodies or secrets. Refused sign-ins are capped per hour, so
+  a flood cannot push the history out.
 
 The details are in [install.md](install.md#passkeys-and-two-factor-sign-in) and
 [app-api.md](app-api.md). To report a vulnerability, see [SECURITY.md](../SECURITY.md).

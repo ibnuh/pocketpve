@@ -93,6 +93,18 @@ function lastLine(stderr: string): string {
   return (lines.at(-1) ?? "").slice(0, 300);
 }
 
+/**
+ * A terminal's or console's input. Frames that arrive once the server has started closing the
+ * socket (app lock, sign-out) are dropped: `ws` still emits them until the browser answers.
+ */
+export function onBrowserMessage(browser: WebSocket, handle: (data: RawData, isBinary: boolean) => void) {
+  const listener = (data: RawData, isBinary: boolean) => {
+    if (browser.readyState === WebSocket.OPEN) handle(data, isBinary);
+  };
+  browser.on("message", listener);
+  return listener;
+}
+
 /** What one session runs, for a terminal whose command is chosen when it opens. */
 export interface ShellRun {
   /** The command to run on the terminal, as an argv (no shell involved). */
@@ -192,7 +204,7 @@ export function createShells(options: ShellOptions): Shells {
     };
 
     function start(): void {
-      if (closed || child) return;
+      if (closed || child || browser.readyState !== WebSocket.OPEN) return;
       clearTimeout(sizeTimer);
       const { cols, rows } = size ?? DEFAULT_SIZE;
       // An argv array and no shell: nothing in `argv` is ever interpreted here.
@@ -214,7 +226,8 @@ export function createShells(options: ShellOptions): Shells {
           ready = true;
           stderr = "";
           send({ type: "ready" });
-          for (const data of queued.splice(0)) stdin!.write(data);
+          // What was typed early stays unwritten if the socket has been closed meanwhile.
+          if (browser.readyState === WebSocket.OPEN) for (const data of queued.splice(0)) stdin!.write(data);
         }
         output.send(chunk, proc.stdout!);
       });
@@ -247,7 +260,7 @@ export function createShells(options: ShellOptions): Shells {
       });
     }
 
-    browser.on("message", (data, isBinary) => {
+    onBrowserMessage(browser, (data, isBinary) => {
       if (isBinary || closed) return;
       const frame = parseTermFrame(toBuffer(data));
       if (!frame) return;

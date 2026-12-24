@@ -117,18 +117,19 @@ const QEMU_KEEP = new Set(
   (
     "acpi agent allow-ksm arch balloon bios boot bootdisk cipassword citype ciupgrade ciuser cores cpu cpulimit cpuunits " +
     "description digest hotplug keyboard kvm localtime machine memory meta migrate_downtime migrate_speed name nameserver numa " +
-    "onboot ostype parent reboot scsihw searchdomain shares smbios1 smp sockets sshkeys startdate startup tablet tags tdf " +
+    "onboot ostype parent reboot scsihw searchdomain shares smbios1 smp sockets sshkeys startdate startup tablet tdf " +
     "template protection vga vmgenid"
   ).split(" "),
 );
 const LXC_KEEP = new Set(
   (
     "arch cmode console cores cpulimit cpuunits debug description digest entrypoint env features hostname memory nameserver " +
-    "onboot ostype parent searchdomain startup swap tags template protection timezone tty unprivileged"
+    "onboot ostype parent searchdomain startup swap template protection timezone tty unprivileged"
   ).split(" "),
 );
-const QEMU_REMOVE = /^(net\d+|hostpci\d+|usb\d+|parallel\d+|virtiofs\d+|numa\d+|args|hookscript|rng0|audio0|ivshmem|hugepages|keephugepages|affinity|freeze|cicustom|watchdog|spice_enhancements|vcpus)$/;
-const LXC_REMOVE = /^(net\d+|dev\d+|hookscript)$/;
+// `tags`: a tag can put a guest inside an agent token's limit, which the temporary copy must not be.
+const QEMU_REMOVE = /^(tags|net\d+|hostpci\d+|usb\d+|parallel\d+|virtiofs\d+|numa\d+|args|hookscript|rng0|audio0|ivshmem|hugepages|keephugepages|affinity|freeze|cicustom|watchdog|spice_enhancements|vcpus)$/;
+const LXC_REMOVE = /^(tags|net\d+|dev\d+|hookscript)$/;
 const QEMU_DISK = /^(ide|sata|scsi|virtio|efidisk|tpmstate)\d+$|^cdrom$/;
 const LXC_DISK = /^(rootfs|mp\d+)$/;
 
@@ -307,9 +308,10 @@ export function parseArchive(type: TestGuestType, text: string): ArchiveInfo {
   for (const raw of text.split("\n")) {
     const line = raw.trim();
     if (line.startsWith("[")) break;
-    const m = /^([a-z][\w-]*):\s*(.*)$/.exec(line);
+    const m = /^([a-z][\w-]*):(.*)$/.exec(line);
     if (!m) continue;
-    const [, key, value] = m as unknown as [string, string, string];
+    const key = m[1]!;
+    const value = m[2]!.trimStart();
     if (key === "template") info.template = on(value);
     else if (key === "memory") info.memoryBytes = (Number(/^(?:current=)?(\d+)/.exec(value)?.[1]) || 512) * MiB;
     else if (key === "agent") info.agent = type === "qemu" && agentEnabled(value);

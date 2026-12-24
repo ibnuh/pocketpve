@@ -8,14 +8,17 @@
  * in the background, and every error is swallowed.
  */
 import type { MiddlewareHandler } from "hono";
+import type { AppLock } from "../auth/applock.ts";
 import type { Config } from "../config.ts";
 import type { Hosts } from "../hosts.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { clientIp } from "../http.ts";
-import { COOKIE_NAME, readCookie, verifySession } from "../session.ts";
+import type { Sessions } from "../auth/sessions.ts";
+import { COOKIE_NAME, readCookie } from "../session.ts";
 import { whoFromHeaders, whoFromSetCookie } from "./device.ts";
 import type { Activity } from "./log.ts";
-import { capError, capValue, changedKeys, pickFields } from "./redact.ts";
+import { capError, capValue, changedKeys, logSafe, pickFields } from "./redact.ts";
+import { RefusalBudget } from "./refusals.ts";
 import type { ActivityInput, FieldValue } from "./types.ts";
 import type { AgentPrincipal } from "../agents/service.ts";
 
@@ -42,13 +45,28 @@ async function jsonBody(c: Ctx): Promise<Record<string, unknown> | null> {
 export interface ActivityDeps {
   config: Config;
   hosts: Hosts;
+  lock: AppLock;
+  sessions: Sessions;
+  refusals: RefusalBudget;
 }
 
-export function activityMiddleware(activity: Activity, { config, hosts }: ActivityDeps): MiddlewareHandler<AppEnv> {
+export function activityMiddleware(activity: Activity, { config, hosts, lock, sessions, refusals }: ActivityDeps): MiddlewareHandler<AppEnv> {
   const ipOf = (c: Ctx) => clientIp(c.env?.incoming?.socket.remoteAddress, c.env?.incoming?.headers["x-forwarded-for"], config.trustedProxies);
 
+  /** One budget for the refused requests of each agent token: a read-only one must not be able
+   *  to fill the log with writes it may not do. */
+  const agentRefusals = new Map<string, RefusalBudget>();
+  const refusedAgent = ({ token }: AgentPrincipal): RefusalBudget => {
+    let budget = agentRefusals.get(token.id);
+    if (!budget) {
+      budget = new RefusalBudget(activity, { kind: "agent", action: "agent.refused", ok: false, device: "Agent", session: token.id.slice(0, 6), agent: token.name });
+      agentRefusals.set(token.id, budget);
+    }
+    return budget;
+  };
+
   /** The event for a finished request, or null when it is not one we keep. */
-  async function build(c: Ctx, res: Response, copy: Response | null): Promise<ActivityInput | null> {
+  async function build(c: Ctx, res: Response, copy: Response | null, signedIn: boolean): Promise<ActivityInput | null> {
     const path = c.req.path;
     const status = res.status;
     const ua = c.req.header("user-agent");
@@ -58,13 +76,13 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
     const error = failed ? capError(answer?.message) : undefined;
     const base = { ok: !failed, status, ...(error ? { error } : {}) };
 
-    // Sign-in: success is a new session cookie; failures are the refusals (not 429, which
-    // would let anyone fill the log, and not "a code is needed").
+    // Sign-in: success is a new session cookie; failures are the refusals (not 429, and not
+    // "a code is needed"), which share a budget.
     if (path === "/api/auth/login" || path === "/api/auth/passkey/login") {
       const passkey = path.endsWith("/passkey/login");
       const setCookie = res.headers.get("set-cookie");
       const token = setCookie ? readCookie(setCookie.split(";")[0], COOKIE_NAME) : undefined;
-      const session = verifySession(config.sessionKey, token);
+      const session = sessions.verify(token);
       if (session) {
         return { kind: "auth", action: "signin", ...base, ip: ipOf(c), ...whoFromSetCookie(config.sessionKey, setCookie, ua), fields: { method: session.method } };
       }
@@ -80,10 +98,14 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
     const agent = c.get("agent") as AgentPrincipal | undefined;
     const cookie = c.req.header("cookie");
     if (agent && status === 202) return null;
-    if (!agent && !verifySession(config.sessionKey, readCookie(cookie, COOKIE_NAME))) return null;
+    if (!agent && !signedIn) return null;
+    // Refused by the session or lock gate (401, 423): nothing was done. Past the gate, and on
+    // the lock routes, the session is set; sign-out has no gate.
+    if (!agent && !c.get("session") && path !== "/api/auth/logout") return null;
+    if (!agent && status === 423) return null;
     const who = agent
       ? { device: "Agent", session: agent.token.id.slice(0, 6), agent: agent.token.name, ...(agent.approvalId ? {} : { ip: agent.ip }) }
-      : whoFromHeaders(config.sessionKey, cookie, ua);
+      : { ...whoFromHeaders(config.sessionKey, cookie, ua), ip: ipOf(c) };
     const note = c.get("audit") as AuditNote | undefined;
     const host = c.get("host") as AppEnv["Variables"]["host"] | undefined;
     const at = host ? { host: host.id, hostName: host.name } : {};
@@ -103,8 +125,17 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
       return { kind: "auth", action, ...base, ...who, ...(note?.fields ? { fields: note.fields } : {}) };
     }
 
+    // The first step of adding a factor asks for the password: a wrong one is recorded.
+    const enrol = /^\/api\/security\/(passkeys\/options|totp\/setup)$/.exec(path);
+    if (enrol) {
+      if (status !== 403 || answer?.need) return null;
+      return { kind: "auth", action: enrol[1] === "totp/setup" ? "totp.enable" : "passkey.add", ...base, ...who };
+    }
+
     const security = /^\/api\/security\/(passkeys(?:\/[^/]+\/(rename|delete))?|totp\/(enable|disable|recovery-codes))$/.exec(path);
     if (security) {
+      // "Verify it is you first" is a step on the way, not an answer yet.
+      if (answer?.need) return null;
       const action = security[3]
         ? security[3] === "recovery-codes"
           ? "totp.recovery"
@@ -115,6 +146,8 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
       const fields = action === "passkey.add" || action === "passkey.rename" ? pickFields(await jsonBody(c), ["name"]) : note?.fields;
       return { kind: "auth", action, ...base, ...who, ...(fields ? { fields } : {}) };
     }
+
+    if (path === "/api/security/sign-out-others") return answer?.need ? null : { kind: "auth", action: "signout.others", ...base, ...who };
 
     // Notification channels: the channel and the names of the fields that changed (set by the
     // route), never a value; secrets are only ever named ("token").
@@ -136,6 +169,11 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
     }
     if (path === "/api/alerts/ping/test") return { kind: "settings", action: "ping.test", ...base, ...who };
     if (path === "/api/alerts/summary/test") return { kind: "settings", action: "summary.test", ...base, ...who };
+
+    // A device added to or removed from push: the route says which, by family, never its
+    // endpoint. Nothing added or removed, nothing to record.
+    if (path.startsWith("/api/alerts/push/"))
+      return note?.action ? { kind: "settings", action: note.action, ...base, ...who, ...(note.fields ? { fields: note.fields } : {}) } : null;
 
     const alert = /^\/api\/alerts\/([a-z]+)$/.exec(path);
     if (alert && ALERT_ACTIONS.has(alert[1]!)) {
@@ -182,22 +220,35 @@ export function activityMiddleware(activity: Activity, { config, hosts }: Activi
   }
 
   return async (c, next) => {
-    await next();
     const method = c.req.method;
-    if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+    const reads = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    // Asked before the route runs: an unlock or a sign-out changes the answer.
+    const session = reads ? null : sessions.fromCookies(c.req.header("cookie"));
+    const locked = !!session && lock.state(session).locked;
+    await next();
+    if (reads) return;
     try {
       const res = c.res;
       // Cloned now, before the body is streamed out. Only errors (for `message`), alert
       // actions (for the alert's title) and unlocks (for "a code is needed") are looked at.
       const copy = res.status >= 400 || c.req.path.startsWith("/api/alerts/") || c.req.path === "/api/lock/unlock" ? res.clone() : null;
-      void build(c, res, copy)
+      void build(c, res, copy, session !== null)
         .then((input) => {
           // An approved request names its approval.
-          const approval = (c.get("agent") as AgentPrincipal | undefined)?.approvalId;
+          const agent = c.get("agent") as AgentPrincipal | undefined;
+          const approval = agent?.approvalId;
           if (input && approval) input.fields = { ...input.fields, approval };
-          if (input) activity.record(input);
+          if (!input) return;
+          // A locked device can only repeat these, or be refused: locking again changes
+          // nothing, and the rest must not be able to fill the log.
+          const refusable = locked && !agent;
+          if (refusable && (input.action === "lock" || input.action === "lock.settings")) return;
+          const limited = input.action === "signin" ? !input.ok : refusable && !(input.action === "unlock" && input.ok);
+          if (agent && !approval && res.status >= 400 && res.status < 500) refusedAgent(agent).record(input);
+          else if (limited) refusals.record(input);
+          else activity.record(input);
         })
-        .catch((e: unknown) => console.warn(`activity: cannot describe ${method} ${c.req.path}: ${(e as Error).message}`));
+        .catch((e: unknown) => console.warn(`activity: cannot describe ${method} ${logSafe(c.req.path)}: ${logSafe((e as Error).message)}`));
     } catch {
       /* never let the log break an answer */
     }

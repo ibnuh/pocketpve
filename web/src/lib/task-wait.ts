@@ -1,7 +1,9 @@
 /** Run something after a PVE task has finished well: "start after clone" (PVE's clone has
  *  no `start` parameter). The task itself is tracked by runTask's pill; this only waits. */
 import { pve, pvePath } from "./api.ts";
+import { lockPreference } from "./applock.ts";
 import { getHostId } from "./host.ts";
+import { pageVisible } from "./page-visible.ts";
 import type { TaskStatus } from "./pve-types.ts";
 import { parseUpid } from "./tasks.ts";
 
@@ -19,6 +21,8 @@ export async function waitForTask(upid: string, sleep = (ms: number) => new Prom
   let failures = 0;
   while (Date.now() < until) {
     await sleep(POLL_MS);
+    // Each request restarts the app lock's timer. Without a lock the wait goes on in the background.
+    if (lockPreference() !== null) await pageVisible();
     if (getHostId() !== host) return false;
     try {
       const s = await pve.get<TaskStatus>(pvePath("nodes", parsed.node, "tasks", upid, "status"));

@@ -7,22 +7,12 @@ import { ArrowLeft, KeyRound, Lock, LockKeyhole, LogIn, LogOut } from "lucide-re
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { forgetPush } from "../lib/alerts.ts";
-import { ApiError, app } from "../lib/api.ts";
+import { ApiError, errorMessage } from "../lib/api.ts";
 import { canUsePasskey, unlockWithPasskey, unlockWithPassword } from "../lib/applock.ts";
-import { loadWebAuthn, passkeyError, startOidc, takeOidcError } from "../lib/auth.ts";
+import { loadWebAuthn, logout, passkeyError, startOidc, takeOidcError, unlockError } from "../lib/auth.ts";
 import type { LockedMe } from "../lib/pve-types.ts";
 import { clearSession } from "../lib/queries.ts";
 import { Button, TextField } from "./ui/index.ts";
-
-function unlockError(e: unknown, step: "password" | "code"): string {
-  if (e instanceof ApiError) {
-    if (e.status === 403 && /^Wrong (password|code)$/.test(e.message)) return step === "code" ? "That code is not right." : "Wrong password.";
-    if (e.status === 429) return "Too many failed attempts. Wait a few minutes and try again.";
-    if (e.unreachable) return "Cannot reach the PocketPVE server. Check your connection.";
-    return e.message;
-  }
-  return "Unlock failed.";
-}
 
 export function LockScreen({ me }: { me: LockedMe }) {
   const [password, setPassword] = useState("");
@@ -30,6 +20,7 @@ export function LockScreen({ me }: { me: LockedMe }) {
   const [step, setStep] = useState<"password" | "code">("password");
   const [busy, setBusy] = useState<"password" | "passkey" | "oidc" | "out" | null>(null);
   const [error, setError] = useState<string | undefined>();
+  const [outError, setOutError] = useState<string>();
   const mounted = useRef(true);
   const passkey = canUsePasskey(me);
   const { password: canPassword, oidc } = me.unlock;
@@ -78,7 +69,16 @@ export function LockScreen({ me }: { me: LockedMe }) {
 
   const signOut = async () => {
     setBusy("out");
-    await app.post("auth/logout").catch(() => {});
+    setOutError(undefined);
+    try {
+      await logout();
+    } catch (e) {
+      if (mounted.current) {
+        setOutError(`Could not sign out. ${errorMessage(e)}`);
+        setBusy(null);
+      }
+      return;
+    }
     void forgetPush().catch(() => {});
     clearSession();
   };
@@ -204,6 +204,11 @@ export function LockScreen({ me }: { me: LockedMe }) {
       <Button variant="ghost" full className="mt-6" loading={busy === "out"} onClick={() => void signOut()} icon={<LogOut size={18} aria-hidden />}>
         Sign out
       </Button>
+      {outError && (
+        <p role="alert" tabIndex={-1} className="mt-2 select-text text-center text-sm text-err">
+          {outError}
+        </p>
+      )}
     </main>
   );
 }

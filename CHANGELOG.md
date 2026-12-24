@@ -11,6 +11,63 @@ All notable changes to PocketPVE are listed here. The format follows
 - A shorter README and installation guide. The separate guide for installing with an AI agent is
   gone: the [website's guide](https://ibnuh.github.io/pocketpve/install/#agent) has a prompt that
   follows the normal one.
+- **First upgrade of a container made by the Proxmox host script**: it asks you to confirm that
+  the container is PocketPVE's, or needs `--adopt` when it cannot ask. The script then records an
+  install id in the container's notes and in its API token, and later upgrades do not ask.
+- With OpenID Connect or `AUTH_REQUIRE_2FA=1`, this update signs every device out once and drops
+  its push subscription: sign in and turn notifications on again.
+- Agent tokens: a backup with `protected=1` always waits for approval, one with `stop` needs the
+  `admin` scope, and a request with more than 200 parameters is refused. A write that a token is
+  limited out of is answered the same whether or not the host exists.
+- A webhook address and an ntfy topic can hold a secret, so Settings no longer shows the saved one.
+- `pve-setup.sh` keeps a role made with `--strict` strict when it runs again; `--no-strict` widens
+  it. On Proxmox VE 8, `--strict` also leaves out `VM.Monitor`, which allows commands inside VMs.
+- While any device has the app lock on, every OpenID Connect sign-in asks the provider for a
+  fresh login.
+
+### Added
+
+- Settings > Security: **Sign out other devices**, for a lost phone or a removed passkey.
+- Settings > Notifications lists the devices that get push notifications, and removes them.
+
+### Security
+
+From an audit of the whole app with Cloudflare's `security-audit` skill, run twice.
+
+- Signing out ends the session on the server: a copy of its cookie no longer works. Taking
+  someone off the OpenID Connect rules (and restarting) now ends their sessions, the passkeys
+  they added, their push subscriptions and the agent tokens they make from now on. Before, a
+  session renewed itself for as long as it was used.
+- Where the password alone does not sign in, it no longer adds or removes passkeys and codes
+  alone either. A sign-in that the provider answers from its own open session no longer counts
+  as a fresh check.
+- Wrong authenticator codes are limited across all addresses, not only per address.
+- App lock: tasks, logs and consoles left open in the background no longer keep it from locking,
+  input that arrives after the timeout is dropped, and coming back to the app does not start the
+  time again. Locking and signing out also clear what the app still held in memory.
+- `PROTECTED_VMIDS` now also covers pool changes, HA groups, bulk actions without a readable guest
+  list, resizing or copying a protected guest's disk through another guest, and switching on or
+  rescheduling a stored backup job that would stop a protected guest or prune its backups.
+- The network guard follows Open vSwitch ports and a host name in `PVE_URL`.
+- Agent tokens limited to some guests or hosts can no longer wake a whole host, reach another
+  guest's attached disk, read other guests' task logs, or learn counts, ids and host names
+  outside their limit. A token revoked while its request is under way is refused.
+- Approvals show paths as they read and values in full, spell out invisible characters, and
+  ignore a tap on Approve right after the list moved.
+- A guest can no longer stall the server or the app: with crafted backup log lines, endless or
+  odd guest agent answers, or deeply nested notes. Text a guest reports as its IP address is
+  checked before you can copy it, and a note cannot draw a window over the app.
+- "Block this IP" no longer counts a rule that is off, narrower or below an accepting one as
+  already blocking the address.
+- Nobody can push the history out of the activity log with refused requests, or forge lines in
+  the server log. Every action records the client address, and push devices are logged.
+- Webhooks and other notifications cannot be sent to cloud metadata addresses, and a mail server
+  that never finishes cannot hold up the daily summary.
+- Installers: the build runs without the settings and `GITHUB_TOKEN` in its environment, root
+  loads nothing from files the build could change, an uninstall needs the same proof as an
+  upgrade, text from the container cannot control the host's terminal, the one-line install never
+  runs a script from the current folder, and a setting with spaces in it is no longer dropped
+  without a word.
 
 ## [0.1.1] - 2026-12-24
 

@@ -18,20 +18,22 @@ import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@si
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
+import { ownerRefusal } from "../auth/oidc.ts";
 import { relyingParty } from "../auth/policy.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
-import { LOCK_MINUTES, claimsOf, newSid, sessionCookie, signClaims, type Session } from "../session.ts";
+import { LOCK_MINUTES, claimsOf, newSid, sessionCookie, type Session } from "../session.ts";
 import { addAudit } from "../activity/middleware.ts";
+import { logSafe } from "../activity/redact.ts";
 import { currentSession, keepLock } from "./auth.ts";
 
 export function lockRoutes(kit: AuthKit) {
   const { config, lock, limiter, store, challenges } = kit;
   const app = new Hono<AppEnv>();
 
-  const tooMany = (c: Ctx, wait: number) => {
+  const tooMany = (c: Ctx, wait: number, message = "Too many failed attempts, try again later") => {
     c.header("Retry-After", String(wait));
-    return fail(c, 429, "Too many failed attempts, try again later");
+    return fail(c, 429, message);
   };
 
   app.use(async (c, next) => {
@@ -57,7 +59,7 @@ export function lockRoutes(kit: AuthKit) {
       timeout: CHALLENGE_TTL_MS,
       allowCredentials: store.data.passkeys.filter((p) => p.rpId === rp.rpId).map((p) => ({ id: p.id, transports: p.transports as never })),
     });
-    challenges.add(options.challenge, "unlock", rp.rpId, rp.origin);
+    challenges.add(options.challenge, "unlock", rp.rpId, rp.origin, Date.now(), c.var.session.sid ?? "");
     return c.json(options);
   });
 
@@ -82,10 +84,12 @@ export function lockRoutes(kit: AuthKit) {
         requireUserVerification: true,
       });
     } catch (e) {
-      console.warn(`passkey unlock refused: ${(e as Error).message}`);
+      console.warn(`passkey unlock refused: ${logSafe((e as Error).message)}`);
       return fail(c, 403, "The passkey could not be verified");
     }
     if (!verified.verified) return fail(c, 403, "The passkey could not be verified");
+    const refusal = ownerRefusal(config.oidc, passkey.owner);
+    if (refusal) return fail(c, 403, refusal);
     limiter.forgive(ip, counted);
     passkey.counter = verified.authenticationInfo.newCounter;
     passkey.lastUsedAt = Date.now();
@@ -108,7 +112,7 @@ export function lockRoutes(kit: AuthKit) {
       addAudit(c, { fields: { method: body.code ? "password+2fa" : "password" } });
       const result = await checkPassword(kit, ip, body, 403);
       if ("need" in result) return c.json({ ok: false, need: "totp" });
-      if (!result.ok) return result.status === 429 ? tooMany(c, result.retryAfter ?? 60) : fail(c, result.status, result.message);
+      if (!result.ok) return result.status === 429 ? tooMany(c, result.retryAfter ?? 60, result.message) : fail(c, result.status, result.message);
     }
     lock.verify(session.sid);
     return c.json({ ok: true, ...lock.state(session) });
@@ -121,7 +125,12 @@ export function lockRoutes(kit: AuthKit) {
     if (minutes < 0) return fail(c, 400, `minutes must be 0 (off) or one of ${LOCK_MINUTES.join(", ")}`, { minutes: "Not a lock time" });
     addAudit(c, { fields: { minutes } });
     if (lock.state(session).locked) return fail(c, 423, "This device is locked");
-    const current = session.lock ?? 0;
+    // Asked again: it may have been signed out while the body was on its way, and the new
+    // cookie below would bring it back.
+    if (!kit.sessions.current(session)) return fail(c, 401, "unauthenticated");
+    // Read now, not from the session as it was before the body arrived: a request held open
+    // could otherwise undo a lock set meanwhile. No await from here to `lock.start`.
+    const current = lock.chosen(session.sid) ?? session.lock ?? 0;
     // Weaker (off, or longer) needs a recent verification; stronger does not.
     const weaker = current > 0 && (minutes === 0 || minutes > current);
     if (weaker && !lock.recentlyVerified(session.sid)) return c.json({ message: "Verify it is you first", need: "verify" }, 403);
@@ -130,8 +139,9 @@ export function lockRoutes(kit: AuthKit) {
     if (minutes) next.lock = minutes;
     else delete next.lock;
     lock.start(next.sid!, minutes);
+    kit.sessions.noteLock(next.sid!, minutes > 0);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
-    c.header("Set-Cookie", sessionCookie(signClaims(config.sessionKey, claimsOf(next)), secure), { append: true });
+    c.header("Set-Cookie", sessionCookie(kit.sessions.sign(claimsOf(next)), secure), { append: true });
     keepLock(c, config.sessionKey, next.lock, secure);
     return c.json(lock.state(next));
   });

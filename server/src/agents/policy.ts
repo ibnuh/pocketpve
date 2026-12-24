@@ -115,15 +115,48 @@ const ACTIONS: Record<string, ActionPolicy> = {
 const CLEAN_SHUTDOWN_S = 60;
 
 /**
+ * `vzdump` parameters that reach no further than the guests it names and the backup it makes.
+ * Anything else (stop, script, dumpdir, tmpdir, mailto, maxfiles, pool, exclude...) makes the
+ * backup more than a plain one.
+ */
+const PLAIN_VZDUMP = new Set([
+  "vmid",
+  "storage",
+  "mode",
+  "remove",
+  "compress",
+  "notes-template",
+  "protected",
+  "zstd",
+  "pigz",
+  "bwlimit",
+  "ionice",
+  "performance",
+  "fleecing",
+  "lockwait",
+  "stopwait",
+  "quiet",
+  "node",
+  "notification-mode",
+  "mailnotification",
+  "stdexcludes",
+]);
+/** Switches that change nothing when they are off. */
+const PLAIN_WHEN_OFF = new Set(["all", "stop", "stdout"]);
+
+const plainParam = ([k, v]: [string, string]) => PLAIN_VZDUMP.has(k) || (PLAIN_WHEN_OFF.has(k) && !truthy(v)) || (k === "prune-backups" && !v);
+
+/**
  * What an action really is for a token, by its parameters. A backup that is not a plain one
- * (snapshot mode, old backups kept) can stop the guest or remove its older backups. A shutdown
+ * (snapshot mode, old backups kept, nothing beyond the named guests) can stop the guest, remove
+ * its older backups or reach the rest of the node. A shutdown
  * or reboot whose parameters end in a kill is the hard action (admin, and its approval). `forceStop` kills when the time is up; so
  * does the reboot of a container and the shutdown of an HA guest, whatever `forceStop` says, so
  * a `timeout` shorter than Proxmox's own is a kill too.
  */
 export function agentAction(action: string, params: Record<string, string>): string {
   if (action === "backup.create") {
-    const plain = params.mode === "snapshot" && params.remove !== undefined && NO.test(params.remove) && !params["prune-backups"];
+    const plain = params.mode === "snapshot" && params.remove !== undefined && NO.test(params.remove) && Object.entries(params).every(plainParam);
     return plain ? action : "backup.risky";
   }
   const hard = action === "guest.shutdown" ? "guest.stop" : action === "guest.reboot" ? "guest.reset" : null;
@@ -136,10 +169,19 @@ export function agentAction(action: string, params: Record<string, string>): str
 /** The scope and approval kind of an action; anything unlisted is an admin "config" change. */
 export const actionPolicy = (action: string): ActionPolicy => (Object.hasOwn(ACTIONS, action) ? ACTIONS[action]! : admin("config"));
 
-/** Whether a token's policy makes this action wait for the owner. */
-export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: string): boolean => {
+/**
+ * Whether a token's policy makes this action wait for the owner. A protected backup always
+ * does: retention never removes it. `stop` on a backup aborts the backups running on the node,
+ * so it also waits like stopping a task.
+ */
+export const needsApproval = (policy: Record<ApprovalKey, boolean>, action: string, params: Record<string, string> = {}): boolean => {
   const { key, also = [] } = actionPolicy(action);
-  return [key, ...also].some((k) => policy[k] !== false);
+  const keys = [key, ...also];
+  if (action.startsWith("backup.")) {
+    if (truthy(params.protected)) return true;
+    if (truthy(params.stop)) keys.push("config");
+  }
+  return keys.some((k) => policy[k] !== false);
 };
 
 /* ---------------------------------------------------------------- Proxmox paths */
@@ -286,6 +328,19 @@ export interface GuestLimitLike {
 export type Targets = { kind: "none" } | { kind: "guests"; vmids: number[] } | { kind: "unknown" };
 
 const ID = /^\d+$/;
+
+/**
+ * The guest a Proxmox task id names, or null. Most guest tasks carry the bare vmid; removing or
+ * pruning a guest's backups carries `<vmid>@<storage>`; `vm/102@x`, `ct:102` and a job `102-1`
+ * are read the same way. Anything else is about the node: a storage, a disk, a service, nothing.
+ */
+export function taskGuest(id: unknown): number | null {
+  const m = typeof id === "string" ? /^(?:(?:vm|ct|qemu|lxc)[/:])?(\d+)(?:$|[@-])/i.exec(id) : null;
+  return m && Number(m[1]) >= 100 ? Number(m[1]) : null;
+}
+
+/** The guest of a task by its UPID (`UPID:node:pid:pstart:start:type:id:user:`). */
+const upidGuest = (upid: string): number | null => taskGuest(upid.split(":")[6]);
 const unique = (ids: number[]) => [...new Set(ids)];
 const idList = (v: string) => v.split(/[,;\s]+/).filter(Boolean).map((x) => (ID.test(x) ? Number(x) : Number.NaN));
 
@@ -297,11 +352,18 @@ const haGuest = (sid: unknown): number | null => {
 
 /**
  * The guests a Proxmox request touches. A GET on the read list, outside a guest path, touches
- * none (its listing is filtered instead); any other GET is `unknown` (the configuration inside
+ * none (its listing is filtered instead) unless its query names a `vmid`; any other GET is `unknown` (the configuration inside
  * a backup, the volumes of a job), and so is a write that names no guest, or names them in a
  * way that cannot be listed (`all`, `pool`, `exclude`).
  */
 export function guestTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
+  const targets = pathTargets(method, segments, params);
+  // A read can name a guest in its query too: `cluster/nextid?vmid=N` answers whether N is taken.
+  if (method.toUpperCase() !== "GET" || params.vmid === undefined || targets.kind === "unknown") return targets;
+  return { kind: "guests", vmids: unique([...(targets.kind === "guests" ? targets.vmids : []), ...idList(params.vmid)]) };
+}
+
+function pathTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
   const s = segments.map((x) => x.toLowerCase());
   const isGet = method.toUpperCase() === "GET";
   if (s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && segments[3] !== undefined) {
@@ -312,10 +374,10 @@ export function guestTargets(method: string, segments: readonly string[], params
     return { kind: "guests", vmids: isGet ? [id] : unique([id, ...paramGuests(params)]) };
   }
   if (isGet) {
-    // A task's log or status names its guest in the UPID (`UPID:node:pid:pstart:start:type:id:user:`).
+    // A task's log or status names its guest in the UPID.
     if (s[0] === "nodes" && s[2] === "tasks" && segments[3]) {
-      const id = segments[3].split(":")[6];
-      return id && ID.test(id) && Number(id) >= 100 ? { kind: "guests", vmids: [Number(id)] } : { kind: "none" };
+      const id = upidGuest(segments[3]);
+      return id === null ? { kind: "none" } : { kind: "guests", vmids: [id] };
     }
     // A volume of a guest (disk, backup).
     if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && segments[5]) {
@@ -334,7 +396,9 @@ export function guestTargets(method: string, segments: readonly string[], params
     // Creating or restoring a guest: its own id, plus any guest whose disk or backup it uses.
     return params.vmid ? { kind: "guests", vmids: unique(paramGuests(params)) } : { kind: "unknown" };
   if (s[0] === "nodes" && s[2] === "vzdump") {
-    if (truthy(params.all) || params.pool || params.exclude || !params.vmid) return { kind: "unknown" };
+    // `stop` aborts every backup job on the node; `dumpdir` and `tmpdir` write to host paths.
+    if (truthy(params.all) || truthy(params.stop) || params.dumpdir || params.tmpdir || params.pool || params.exclude || !params.vmid)
+      return { kind: "unknown" };
     return { kind: "guests", vmids: idList(params.vmid) };
   }
   if (s[0] === "nodes" && s[2] === "storage" && s[4] === "content" && segments[5]) {
@@ -357,12 +421,19 @@ export function rowAllowed(limit: GuestLimitLike, vmid: number, tags: string | u
 
 /**
  * The guest an alert is about, from the key in its id (`<host>/guest:qemu/106@...`,
- * `backupage:lxc/112@...`, `task:vzdump:106@...`), or null: a storage, a disk, the node, a job.
+ * `backupage:lxc/112@...`, `task:vzdump:106@...`, `task:UPID:...@...`), or null: a storage, a
+ * disk, the node, a job. The engine adds `.1`, `.2`... to an id that is already taken.
  */
 export function alertGuest(id: unknown): number | null {
-  const m = typeof id === "string" ? /\/(?:(?:guest|backupage):(?:qemu|lxc)\/|task:[A-Za-z0-9_-]+:)(\d+)@[0-9a-z]+$/.exec(id) : null;
-  return m && Number(m[1]) >= 100 ? Number(m[1]) : null;
+  if (typeof id !== "string") return null;
+  const m = /^[^/]*\/(?:(?:guest|backupage):(?:qemu|lxc)\/(\d+)|task:(?:(UPID:.*)|[A-Za-z0-9_-]+:(.*)))@[0-9a-z]+(?:\.\d+)?$/.exec(id);
+  if (!m) return null;
+  const [, vmid, upid, task] = m;
+  return upid !== undefined ? upidGuest(upid) : taskGuest(vmid ?? task);
 }
+
+/** Whether an alert's key says it is about a guest or a task, whether or not the guest can be told. */
+export const guestOrTaskAlert = (id: unknown): boolean => typeof id === "string" && /^[^/]*\/(?:guest|backupage|task):/.test(id);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -399,8 +470,8 @@ export function filterListing(segments: readonly string[], data: unknown, allowe
   if (p === "cluster/tasks" || /^nodes\/[^/]+\/tasks$/.test(p))
     return data.filter((r) => {
       if (!isRecord(r)) return false;
-      const id = typeof r.id === "string" && ID.test(r.id) ? Number(r.id) : null;
-      return id === null || id < 100 || allowed(id);
+      const id = taskGuest(r.id);
+      return id === null || allowed(id);
     });
   return data;
 }

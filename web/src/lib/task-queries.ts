@@ -5,6 +5,7 @@ import type { QueryClient, QueryFunctionContext, UseQueryResult } from "@tanstac
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
+import { pageVisible } from "./page-visible.ts";
 import type { PveTask, TaskLogLine, TaskStatus } from "./pve-types.ts";
 import { POLL_MS, isRunningTask, queryClient } from "./queries.ts";
 import { parseUpid } from "./tasks.ts";
@@ -282,6 +283,8 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
       let finalPass = false;
       let failures = 0;
       while (!abort.signal.aborted) {
+        await pageVisible();
+        if (abort.signal.aborted) return;
         const isRunning = runningRef.current;
         if (isRunning) sawRunning = true;
         const limit = isRunning ? LOG_TAIL_LIMIT : LOG_BULK_LIMIT;

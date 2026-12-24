@@ -38,6 +38,11 @@ describe("open sheets", () => {
     expect(sheetOpen()).toBe(false);
   });
 
+  it("ignores a CloseWatcher that is not a constructor (markup named like the global)", () => {
+    vi.stubGlobal("CloseWatcher", {});
+    joinSheets({ close: () => {} })();
+  });
+
   it("keeps one CloseWatcher while any sheet is open, a new one after it fired", () => {
     vi.stubGlobal("CloseWatcher", FakeWatcher);
     const close = vi.fn(); // a sheet that stays open

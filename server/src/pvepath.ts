@@ -1,4 +1,6 @@
 // Pure helpers for the PVE passthrough: path validation, body encoding and the write guard.
+// (backupJobRefusal, at the end, is the one that reads from Proxmox.)
+import type { Pve } from "./pve.ts";
 
 /** Characters PVE uses in path segments: ids, UPIDs (`:`, `@`, `!`), storage and volume names. */
 const SEGMENT = /^[A-Za-z0-9._:@!+=,~-]+$/;
@@ -262,8 +264,9 @@ export function guardDecision(input: GuardInput): string | null {
     (s[0] === "nodes" && s.length === 3 && BULK_DOWN.has(s[2]!)) ||
     (s[0] === "cluster" && s[1] === "bulk-action" && s[2] === "guest" && s.length === 4 && BULK_DOWN.has(s[3]!));
   if (bulk) {
+    // A list that names no guest (`,`) is refused too: it must not reach Proxmox as "all".
     const targets = bulkTargets(input.body);
-    if (targets === null || targets.some(bad)) return "This bulk action would include a protected guest (PROTECTED_VMIDS)";
+    if (targets === null || targets.length === 0 || targets.some(bad)) return "This bulk action would include a protected guest (PROTECTED_VMIDS)";
     return null;
   }
 
@@ -336,7 +339,40 @@ export function guardDecision(input: GuardInput): string | null {
     return null;
   }
 
-  for (const key of GUEST_PARAMS)
+  // A pool's `vms` decides which guests the pool's backup jobs and permissions reach.
+  for (const key of s[0] === "pools" ? [...GUEST_PARAMS, "vms"] : GUEST_PARAMS)
     if (present(p[key]) && idList(p[key]).some(bad)) return "That would change a protected guest (PROTECTED_VMIDS)";
   return null;
+}
+
+/**
+ * A backup job edit that leaves the guests, mode and retention alone (enabled, schedule...)
+ * says nothing about what the stored job does, and may run one that stops or prunes a protected
+ * guest. So the job is read, and the result of the edit judged.
+ */
+export async function backupJobRefusal(
+  pve: Pick<Pve, "request">,
+  protectedVmids: readonly number[],
+  method: string,
+  segments: readonly string[],
+  changes: Readonly<Record<string, string>>,
+): Promise<string | null> {
+  const s = segments.map((x) => x.toLowerCase());
+  if (!protectedVmids.length || method.toUpperCase() !== "PUT" || s.length !== 3 || s[0] !== "cluster" || s[1] !== "backup") return null;
+  // An edit that names guests, mode or retention is judged by guardDecision.
+  if (backupSelectsProtected(changes, protectedVmids, false) !== null) return null;
+  if (present(changes.mode) || present(changes["prune-backups"]) || present(changes.remove)) return null;
+  let job: unknown;
+  try {
+    job = (await pve.request("GET", `cluster/backup/${encodeURIComponent(segments[2]!)}`)).data;
+  } catch {
+    job = undefined;
+  }
+  if (!job || typeof job !== "object" || Array.isArray(job)) return "PocketPVE could not read that backup job, so it does not change it (PROTECTED_VMIDS)";
+  const after: Record<string, unknown> = { ...job, ...changes };
+  // A job that ends up disabled does not run.
+  if (present(after.enabled) && !truthy(after.enabled)) return null;
+  if (!backupSelectsProtected(after, protectedVmids, true)) return null;
+  if (after.mode === "snapshot" && present(after.remove) && !truthy(after.remove)) return null;
+  return "That backup job may stop a protected guest or prune its backups: it needs mode=snapshot and remove=0 (PROTECTED_VMIDS)";
 }

@@ -11,8 +11,11 @@ import { signSession, verifySession } from "../session.ts";
 import { describePve, formatDuration, summarise } from "./describe.ts";
 import { sessionTag, uaFamily } from "./device.ts";
 import { ACTIVITY_FILE, ActivityLog } from "./log.ts";
+import type { AlertsDep } from "../routes/alerts.ts";
+import { AgentStore, approvalPolicy } from "../agents/tokens.ts";
+import { REFUSALS_MAX, REFUSALS_WINDOW_MS, RefusalBudget } from "./refusals.ts";
 import { MAX_VALUE, asUpid, capValue, changedKeys, pickFields, PVE_FIELDS } from "./redact.ts";
-import type { ActivityEvent } from "./types.ts";
+import type { ActivityEvent, ActivityInput } from "./types.ts";
 
 const UPID = "UPID:proxmox:000A1B2C:0123ABCD:6566A1B2:vzstop:112:root@pam!pocketpve:";
 
@@ -314,6 +317,33 @@ describe("ActivityLog", () => {
   });
 });
 
+describe("RefusalBudget", () => {
+  afterEach(() => void vi.useRealTimers());
+  const refused: ActivityInput = { kind: "auth", action: "signin", ok: false };
+
+  it("writes so many per window, then counts, and says how many when the window ends", () => {
+    vi.useFakeTimers();
+    const events: ActivityInput[] = [];
+    const budget = new RefusalBudget({ record: (e) => void events.push(e) });
+    for (let i = 0; i < REFUSALS_MAX + 500; i++) budget.record(refused);
+    expect(events).toHaveLength(REFUSALS_MAX);
+    vi.advanceTimersByTime(REFUSALS_WINDOW_MS);
+    expect(events).toHaveLength(REFUSALS_MAX + 1);
+    expect(events.at(-1)).toMatchObject({ action: "signin.refused", ok: false, fields: { count: 500 } });
+    expect(summarise(event(events.at(-1)!))).toBe("500 more refused sign-in attempts");
+    budget.record(refused);
+    expect(events).toHaveLength(REFUSALS_MAX + 2);
+  });
+
+  it("writes the count with the next event when the timer has not run", () => {
+    const events: ActivityInput[] = [];
+    const budget = new RefusalBudget({ record: (e) => void events.push(e) });
+    for (let i = 0; i <= REFUSALS_MAX; i++) budget.record(refused, 1000);
+    budget.record(refused, 1000 + REFUSALS_WINDOW_MS);
+    expect(events.slice(REFUSALS_MAX).map((e) => e.action)).toEqual(["signin.refused", "signin"]);
+  });
+});
+
 /* ---------------------------------------------------------------- through the app */
 
 const SECRETS = ["S3cret-password-xyz", "S3cret-code-123456", "S3cret-token-abc", "S3cret-response-def", "S3cret-cipass", "S3cret-ssh", "S3cret-query", "S3cret-ticket"];
@@ -327,8 +357,9 @@ describe("activity through the app", () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   });
 
-  async function setup() {
+  async function setup(extra: Record<string, string> = {}, alerts?: AlertsDep, agentStore?: AgentStore) {
     const config = loadConfig({
+      ...extra,
       PVE_URL: "https://pve.test:8006",
       PVE_TOKEN_ID: "root@pam!test",
       PVE_TOKEN_SECRET: "S3cret-token-abc",
@@ -354,6 +385,8 @@ describe("activity through the app", () => {
       vnc: async () => ({ id: "0".repeat(32), password: "pw" }),
       distDir: "/nonexistent",
       activity,
+      ...(alerts ? { alerts } : {}),
+      ...(agentStore ? { agentStore } : {}),
     });
     const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "dev1")}`;
     const ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
@@ -376,7 +409,7 @@ describe("activity through the app", () => {
       await vi.waitFor(async () => expect((await activity.query({ limit: 200 })).events.length).toBeGreaterThanOrEqual(count));
       await activity.flush();
     };
-    return { send, activity, settle, setAnswer: (v: unknown) => (answer = v) };
+    return { app, config, send, activity, settle, setAnswer: (v: unknown) => (answer = v) };
   }
 
   it("records a guest action with guest name, UPID, device and session", async () => {
@@ -440,6 +473,56 @@ describe("activity through the app", () => {
     ]);
   });
 
+  it("records push devices added and removed with the owner's address, and never an endpoint", async () => {
+    const endpoint = "https://fcm.googleapis.com/fcm/send/S3cret-endpoint";
+    let devices = [{ id: "d1", device: "iPhone Safari", createdAt: 0 }];
+    const alerts = {
+      subscribe: async () => ({ ok: true }),
+      unsubscribe: async (e: string) => e === endpoint,
+      deviceList: (e?: string) => devices.map((d) => ({ ...d, current: e === endpoint })),
+      removeDevice: async (id: string) => devices.some((d) => d.id === id),
+      removeAllDevices: async () => devices.splice(0).length,
+    } as unknown as AlertsDep;
+    const { send, activity, settle } = await setup({}, alerts);
+    await send("POST", "/api/alerts/push/subscription", { endpoint });
+    await send("DELETE", "/api/alerts/push/subscription", { endpoint });
+    await send("DELETE", "/api/alerts/push/subscription", { endpoint: "https://fcm.googleapis.com/fcm/send/other" });
+    await send("DELETE", "/api/alerts/push/devices/d1");
+    await send("DELETE", "/api/alerts/push/devices/nope");
+    await send("DELETE", "/api/alerts/push/devices");
+    await send("DELETE", "/api/alerts/push/devices"); // nothing left to remove
+    await settle(4);
+    const events = (await activity.query({})).events.reverse();
+    expect(events.map((e) => [e.action, e.summary, e.ip])).toEqual([
+      ["push.subscribe", "Turned on push notifications for Android Chrome", "203.0.113.7"],
+      ["push.remove", "Turned off push notifications for iPhone Safari", "203.0.113.7"],
+      ["push.remove", "Turned off push notifications for iPhone Safari", "203.0.113.7"],
+      ["push.remove-all", "Removed all push devices (1)", "203.0.113.7"],
+    ]);
+    expect(await readFile(join(dir, ACTIVITY_FILE), "utf8")).not.toContain("S3cret");
+  });
+
+  it("records the address of what a session does", async () => {
+    const { send, activity, settle } = await setup();
+    await send("POST", "/api/pve/nodes/pve/lxc/112/status/start", {});
+    await send("POST", "/api/auth/logout", {});
+    await settle(2);
+    expect((await activity.query({})).events.map((e) => e.ip)).toEqual(["203.0.113.7", "203.0.113.7"]);
+  });
+
+  it("records a wrong password at the first step of adding a passkey or codes", async () => {
+    const { send, activity, settle } = await setup();
+    expect((await send("POST", "/api/security/passkeys/options", { password: "nope" })).status).toBe(403);
+    expect((await send("POST", "/api/security/totp/setup", { password: "nope" })).status).toBe(403);
+    expect((await send("POST", "/api/security/totp/setup", { password: "correct horse battery" })).status).toBe(200);
+    await settle(2);
+    const { events } = await activity.query({});
+    expect(events.map((e) => [e.action, e.ok, e.error])).toEqual([
+      ["totp.enable", false, "Wrong password"],
+      ["passkey.add", false, "Wrong password"],
+    ]);
+  });
+
   it("records sign-in with the new session, and sign-out", async () => {
     const { send, activity, settle } = await setup();
     const res = await send("POST", "/api/auth/login", { password: "correct horse battery" }, false);
@@ -461,6 +544,87 @@ describe("activity through the app", () => {
     const events = (await activity.query({ limit: 200 })).events;
     expect(events.every((e) => e.action === "signin")).toBe(true);
     expect(events).toHaveLength(5); // the 6th and 7th were answered 429
+  });
+
+  it("cannot be flooded with refused sign-ins, and still records what the owner does", async () => {
+    const { send, activity, settle } = await setup({ OIDC_ONLY: "1", OIDC_ISSUER: "https://id.example.com", OIDC_CLIENT_ID: "pp", OIDC_ALLOWED_EMAILS: "a@example.com", OIDC_REDIRECT_URI: "https://pocket.example.com/api/auth/oidc/callback" });
+    // This refusal counts against no limiter.
+    for (let i = 0; i < REFUSALS_MAX * 3; i++) expect((await send("POST", "/api/auth/login", {}, false)).status).toBe(403);
+    await send("POST", "/api/pve/nodes/pve/lxc/112/status/start", {});
+    await settle(REFUSALS_MAX + 1);
+    const events = (await activity.query({ limit: 200 })).events;
+    expect(events.filter((e) => e.action === "signin")).toHaveLength(REFUSALS_MAX);
+    expect(events.filter((e) => e.action === "guest.start")).toHaveLength(1);
+  });
+
+  it("cannot be flooded with an agent token's refused writes", async () => {
+    const agentStore = AgentStore.memory();
+    const made = await agentStore.create({ name: "reader", scope: "read", hosts: null, guests: null, ratePerMin: 600, approval: approvalPolicy({}), approvalTimeoutMin: 15, expiresAt: null });
+    if ("error" in made) throw new Error(made.error);
+    const { app, send, activity, settle } = await setup({}, undefined, agentStore);
+    const agent = () =>
+      app.request(
+        "/api/pve/nodes/pve/lxc/112/status/stop",
+        { method: "POST", headers: { authorization: `Bearer ${made.secret}` } },
+        { incoming: { url: "/api/pve/nodes/pve/lxc/112/status/stop", headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+      );
+    for (let i = 0; i < REFUSALS_MAX * 2; i++) expect((await agent()).status).toBe(403);
+    await send("POST", "/api/pve/nodes/pve/lxc/112/status/start", {});
+    await settle(REFUSALS_MAX + 1);
+    const events = (await activity.query({ limit: 200 })).events;
+    expect(events.filter((e) => e.agent === "reader")).toHaveLength(REFUSALS_MAX);
+    expect(events.filter((e) => e.action === "guest.start")).toHaveLength(1);
+    expect(summarise(event({ kind: "agent", action: "agent.refused", ok: false, agent: "reader", fields: { count: 30 } }))).toBe("30 more refused requests from agent “reader”");
+  });
+
+  it("records nothing the session or lock gate refused, and little from a locked device", async () => {
+    const { app, config, activity } = await setup();
+    // A lock in the cookie and no entry on the server: locked.
+    const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "dev2", { lock: 5 })}`;
+    const post = (path: string, body: unknown = {}) =>
+      app.request(path, { method: "POST", headers: { cookie, "x-requested-with": "pocketpve", "content-type": "application/json" }, body: JSON.stringify(body) });
+    for (const path of ["/api/security/totp/disable", "/api/alerts/settings", "/api/hosts/default/wake", "/api/pve/nodes/pve/lxc/112/status/stop"])
+      expect((await post(path)).status).toBe(423);
+    for (let i = 0; i < 5; i++) {
+      expect((await post("/api/lock/lock")).status).toBe(200);
+      expect((await post("/api/lock/settings", { minutes: 0 })).status).toBe(423);
+      expect((await post("/api/lock/settings", { minutes: -3 })).status).toBe(400);
+    }
+    // A sign-out ends its session, so each needs one of its own to be recorded at all.
+    for (let i = 0; i < REFUSALS_MAX * 2; i++) {
+      const headers = { cookie: `pp_session=${signSession(config.sessionKey, undefined, "password", `dev${i + 3}`, { lock: 5 })}`, "x-requested-with": "pocketpve" };
+      expect((await app.request("/api/auth/logout", { method: "POST", headers })).status).toBe(200);
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    await activity.flush();
+    const events = (await activity.query({ limit: 200 })).events;
+    expect(events.map((e) => e.action)).toEqual(Array(REFUSALS_MAX).fill("signout"));
+  });
+
+  it("records signing out the other devices", async () => {
+    const { send, activity, settle } = await setup();
+    expect((await send("POST", "/api/security/sign-out-others", { password: "wrong" })).status).toBe(403);
+    expect((await send("POST", "/api/security/sign-out-others", { password: "correct horse battery" })).status).toBe(200);
+    await settle(2);
+    const events = (await activity.query({ limit: 10 })).events.filter((e) => e.action === "signout.others");
+    expect(events.map((e) => [e.kind, e.ok, e.summary]).sort()).toEqual([
+      ["auth", false, "Could not sign out other devices"],
+      ["auth", true, "Signed out all other devices"],
+    ]);
+  });
+
+  it("writes a request path on one console line", async () => {
+    const { send } = await setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await send("POST", "/api/%0Aforged%1B%5B2J%E2%80%AE", {}, false)).status).toBe(401);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]![0]);
+      expect(line).toContain("forged");
+      expect(line).not.toMatch(/[\x00-\x1f\u202e]/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("records Wake-on-LAN, the sensors install and passkey changes", async () => {

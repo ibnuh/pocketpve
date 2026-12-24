@@ -69,6 +69,17 @@ describe("address classes", () => {
     ["2001:0:4136:e378::1", "blocked"], // Teredo
     ["2001:4860:4860::8888", "public"], // outside Teredo's /32
     ["2003::1", "public"],
+    // Metadata services inside the private ranges; their neighbours stay usable.
+    ["100.100.100.200", "blocked"],
+    ["::ffff:100.100.100.200", "blocked"],
+    ["::ffff:6464:64c8", "blocked"],
+    ["64:ff9b::6464:64c8", "blocked"],
+    ["fd00:ec2::254", "blocked"],
+    ["FD00:0EC2:0:0:0:0:0:0254", "blocked"],
+    ["fd20:ce::254", "blocked"],
+    ["100.100.100.201", "private"],
+    ["fd00:ec2::253", "private"],
+    ["fd20:ce::255", "private"],
   ])("%s is %s", (ip, cls) => expect(classifyAddress(ip)).toBe(cls));
 });
 

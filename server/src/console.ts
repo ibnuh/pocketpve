@@ -10,8 +10,9 @@ import { whoFromHeaders } from "./activity/device.ts";
 import type { Activity } from "./activity/log.ts";
 import type { ActivityGuest } from "./activity/types.ts";
 import { PveError } from "./pve.ts";
-import { COOKIE_NAME, readCookie, verifySession, type Session } from "./session.ts";
-import { parseTermFrame, sshShellCommand } from "./shell.ts";
+import { Sessions } from "./auth/sessions.ts";
+import type { Session } from "./session.ts";
+import { onBrowserMessage, parseTermFrame, sshShellCommand } from "./shell.ts";
 import { createOutput } from "./term-output.ts";
 import type { AppLock } from "./auth/applock.ts";
 
@@ -29,6 +30,8 @@ export const MAX_PENDING_VNC = 8;
 const HEARTBEAT_MS = 30_000;
 /** Heartbeats a socket paused for backpressure may miss before it is dropped anyway. */
 const MAX_PAUSED_BEATS = 4;
+/** A console closed for lock or sign-out is cut off when the browser has not answered by then. */
+const CLOSE_GRACE_MS = 3000;
 
 export type TermKind = "node" | "upgrade" | "ct-upgrade" | "lxc" | "qemu";
 export interface TermTarget {
@@ -75,8 +78,73 @@ export function sameOrigin(headers: IncomingMessage["headers"], req?: IncomingMe
 const toBuffer = (data: RawData): Buffer =>
   Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
 
-/** `2:<total>:` and `4:`, what a terminal page reports about itself: not something the user did. */
-const isReport = (frame: Buffer): boolean => (frame[0] === 0x32 || frame[0] === 0x34) && frame[1] === 0x3a;
+/**
+ * What a terminal answers by itself when the program on the other end asks, one or more of them:
+ * cursor position, device attributes, status, mode and window size, focus in and out, and the
+ * OSC (colours) and DCS (settings) answers.
+ */
+const TERMINAL_REPLIES =
+  /^(?:\x1b\[(?:\??\d+;\d+R|[?>][\d;]*c|0n|\??\d+;\d+\$y|[468];\d+;\d+t|[IO])|\x1b\]\d[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+
+/**
+ * Whether a terminal frame is the person at the device: input that is not the terminal's own
+ * answer. Sizes, acks and the like are the page's doing, and a guest that writes queries must
+ * not keep an unattended session unlocked.
+ */
+function typedByPerson(frame: Buffer): boolean {
+  const parsed = parseTermFrame(frame);
+  return parsed?.type === "input" && !TERMINAL_REPLIES.test(parsed.data.toString("utf8"));
+}
+
+/** Length of the RFB client message at `at`; undefined for an unknown or cut off header. */
+function rfbLength(frame: Buffer, at: number): number | undefined {
+  const has = (bytes: number) => at + bytes <= frame.length;
+  switch (frame[at]) {
+    case 0: // SetPixelFormat
+      return 20;
+    case 2: // SetEncodings
+      return has(4) ? 4 + 4 * frame.readUInt16BE(at + 2) : undefined;
+    case 3: // FramebufferUpdateRequest
+    case 150: // EnableContinuousUpdates
+      return 10;
+    case 4: // KeyEvent
+      return 8;
+    case 5: // PointerEvent, one byte longer in its extended form
+      return has(2) ? (frame[at + 1]! & 0x80 ? 7 : 6) : undefined;
+    case 6: // ClientCutText, a negative length in its extended form
+      return has(8) ? 8 + Math.abs(frame.readInt32BE(at + 4)) : undefined;
+    case 248: // ClientFence
+      return has(9) ? 9 + frame[at + 8]! : undefined;
+    case 250: // xvp
+      return 4;
+    case 251: // SetDesktopSize
+      return has(7) ? 8 + 16 * frame[at + 6]! : undefined;
+    case 255: // QEMU, of which only the extended key event is used
+      return has(2) && frame[at + 1] === 0 ? 12 : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Whether a VNC frame (one or more RFB messages) holds a key, pointer or paste. The viewer asks
+ * for screen updates by itself for as long as the screen changes, which must not keep an
+ * unattended session unlocked. Of the extended clipboard messages only "notify" is a paste:
+ * the viewer sends the others in answer to the guest.
+ */
+function vncByPerson(frame: Buffer): boolean {
+  for (let at = 0; at < frame.length; ) {
+    const type = frame[at];
+    const length = rfbLength(frame, at);
+    if (length === undefined) return false;
+    // A long paste goes out in several frames: its header is enough.
+    if (type === 6 && (frame.readInt32BE(at + 4) >= 0 || frame[at + 8] === 0x08)) return true;
+    if (at + length > frame.length) return false;
+    if (type === 4 || type === 5 || type === 255) return true;
+    at += length;
+  }
+  return false;
+}
 
 /** Forwards binary data and pauses the source while the sink is backed up (slow phone link). */
 function forward(from: WebSocket, to: WebSocket, data: Buffer): void {
@@ -110,6 +178,7 @@ export interface ConsoleLimits {
   maxConsoles?: number;
   maxPendingVnc?: number;
   heartbeatMs?: number;
+  closeGraceMs?: number;
 }
 
 /**
@@ -121,8 +190,15 @@ export interface ConsoleLimits {
  * there is no fallback. A host's `ctUpgrades` serve `kind=ct-upgrade` (the same inside a container,
  * over `pct exec`), also without one. The websocket names its host in the `host` query parameter.
  */
-export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimits = {}, activity: Activity | null = null, lock: AppLock | null = null) {
-  const { maxConsoles = MAX_CONSOLES, maxPendingVnc = MAX_PENDING_VNC, heartbeatMs = HEARTBEAT_MS } = limits;
+export function createConsoles(
+  config: Config,
+  hosts: Hosts,
+  limits: ConsoleLimits = {},
+  activity: Activity | null = null,
+  lock: AppLock | null = null,
+  signedIn: Sessions = Sessions.memory(config.sessionKey),
+) {
+  const { maxConsoles = MAX_CONSOLES, maxPendingVnc = MAX_PENDING_VNC, heartbeatMs = HEARTBEAT_MS, closeGraceMs = CLOSE_GRACE_MS } = limits;
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_BROWSER_FRAME });
   // A phone that drops off the network never sends a close; without this its console (and
   // one of the few SSH shells) would stay open until TCP gives up, which can take hours.
@@ -130,11 +206,20 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
   // The session behind each open console: the heartbeat closes the ones whose app lock ran out.
   const sessions = new WeakMap<WebSocket, Session>();
   const pausedBeats = new WeakMap<WebSocket, number>();
+  /** Closes a console of a session that locked or signed out, soon also when the browser does not answer. */
+  const shut = (ws: WebSocket) => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    ws.close(1008, "Locked");
+    if (ws.isPaused) ws.resume(); // paused for backpressure: let the close handshake through
+    const timer = setTimeout(() => ws.terminate(), closeGraceMs);
+    ws.once("close", () => clearTimeout(timer));
+  };
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
       const session = sessions.get(ws);
-      if (lock && session?.lock && lock.state(session).locked) {
-        ws.close(1008, "Locked");
+      // Asked of every session: the lock may have been turned on after the console opened.
+      if (lock && session && lock.state(session).locked) {
+        shut(ws);
         continue;
       }
       // A socket paused for backpressure does not read its pongs: it is busy, not gone. But
@@ -155,9 +240,14 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
   // The consoles of each session, closed the moment it locks or signs out.
   const bySid = new Map<string, Set<WebSocket>>();
   lock?.onLock((sid) => {
-    for (const ws of bySid.get(sid) ?? []) ws.close(1008, "Locked");
+    for (const ws of bySid.get(sid) ?? []) shut(ws);
   });
-  const accept = (ws: WebSocket, session: Session) => {
+  // "Sign out other devices": every console opened with an older cookie closes. That includes
+  // this device's own, which a copy of its cookie could have opened.
+  signedIn.onEndOthers((before) => {
+    for (const ws of wss.clients) if ((sessions.get(ws)?.iat ?? 0) <= before) shut(ws);
+  });
+  const accept = (ws: WebSocket, session: Session, byPerson: (frame: Buffer) => boolean) => {
     ws.on("error", () => {}); // until a bridge attaches its own; an unhandled one would crash the server
     alive.add(ws);
     ws.on("pong", () => alive.add(ws));
@@ -171,12 +261,12 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       set.delete(ws);
       if (!set.size && bySid.get(sid) === set) bySid.delete(sid);
     });
-    if (!session.lock) return;
-    // Typing in a console is activity; once the time is up the console closes instead. The page
-    // reporting what it has drawn is not: a running log must not keep the session unlocked.
-    ws.on("message", (data, isBinary) => {
-      if (lock.state(session).locked) ws.close(1008, "Locked");
-      else if (isBinary || !isReport(toBuffer(data))) lock.touch(session);
+    // What a person does in a console is activity; once the time is up the console closes
+    // instead. What the page or the viewer sends by itself is not.
+    // Registered before any bridge, so a frame that finds the session locked reaches none of them.
+    onBrowserMessage(ws, (data) => {
+      if (lock.state(session).locked) shut(ws);
+      else if (byPerson(toBuffer(data))) lock.touch(session);
     });
   };
   const pendingVnc = new Map<string, PendingVnc>();
@@ -218,8 +308,8 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       earlyBytes += toBuffer(data).length;
       if (earlyBytes <= MAX_QUEUED_BYTES) early.push([data, isBinary]);
     };
-    browser.on("message", hold);
-    return { stop: () => void browser.off("message", hold), replay: () => early.forEach(([data, isBinary]) => browser.emit("message", data, isBinary)) };
+    const listener = onBrowserMessage(browser, hold);
+    return { stop: () => void browser.off("message", listener), replay: () => early.forEach(([data, isBinary]) => browser.emit("message", data, isBinary)) };
   }
 
   async function openTerm(browser: WebSocket, host: Host, target: TermTarget): Promise<void> {
@@ -303,7 +393,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       close(message);
     };
 
-    browser.on("message", (data, isBinary) => {
+    onBrowserMessage(browser, (data, isBinary) => {
       if (isBinary) return;
       const raw = toBuffer(data);
       const frame = parseTermFrame(raw);
@@ -352,7 +442,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       if (head.subarray(0, 2).toString("latin1") !== "OK") return failWith("Proxmox refused the terminal ticket");
       ready = true;
       browser.send(JSON.stringify({ type: "ready" }));
-      for (const text of queued.splice(0)) up.send(text);
+      if (browser.readyState === WebSocket.OPEN) for (const text of queued.splice(0)) up.send(text);
       keepalive = setInterval(() => up.readyState === WebSocket.OPEN && up.send("2"), KEEPALIVE_MS);
       if (head.length > 2) output.send(head.subarray(2), up);
     });
@@ -441,7 +531,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     upstream.removeAllListeners("message");
     for (const chunk of entry.buffered.splice(0)) forward(upstream, browser, chunk);
     upstream.on("message", (d) => forward(upstream, browser, toBuffer(d)));
-    browser.on("message", (d) => forward(browser, upstream, toBuffer(d)));
+    onBrowserMessage(browser, (d) => forward(browser, upstream, toBuffer(d)));
     upstream.on("close", () => close());
     upstream.on("error", (e) => close(e.message));
     browser.on("close", () => close());
@@ -469,6 +559,9 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
   }
 
   function reject(socket: Duplex, status: number, reason: string): void {
+    // `end` closes our half only, and no timeout of the server covers an upgraded socket: a
+    // client that never closes its half would keep it, without having signed in.
+    socket.once("finish", () => socket.destroy());
     socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   }
 
@@ -496,8 +589,8 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     };
 
     if (!hostAllowed(config.allowedHosts, req.headers.host, req.headers["x-forwarded-host"])) return refuse(421, "Misdirected Request");
-    const session = verifySession(config.sessionKey, readCookie(req.headers.cookie, COOKIE_NAME));
-    if (!session) return refuse(401, "Unauthorized");
+    const session = signedIn.fromCookies(req.headers.cookie);
+    if (!session || session.ending) return refuse(401, "Unauthorized");
     if (lock?.state(session).locked) return refuse(423, "Locked");
     if (!sameOrigin(req.headers, req, config.trustedProxies)) return refuse(403, "Forbidden");
     if (config.readOnly) return refuse(403, "Forbidden");
@@ -509,7 +602,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
       const host = hosts.pick(url.searchParams.get("host"));
       if (!target || !host) return refuse(400, "Bad Request");
       return wss.handleUpgrade(req, socket, head, (ws) => {
-        accept(ws, session);
+        accept(ws, session, typedByPerson);
         const guest: ActivityGuest | null = target.vmid === null ? null : { type: target.kind === "qemu" ? "qemu" : "lxc", vmid: target.vmid };
         const log = (name?: string) => logSession(ws, req, host, target.kind, target.node, guest && name ? { ...guest, name } : guest);
         // A container upgrade is recorded once the container is known, with its name.
@@ -531,7 +624,7 @@ export function createConsoles(config: Config, hosts: Hosts, limits: ConsoleLimi
     pendingVnc.delete(vncId); // single use
     clearTimeout(entry.timer);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      accept(ws, session);
+      accept(ws, session, vncByPerson);
       logSession(ws, req, entry.host, "vnc", entry.node, { type: "qemu", vmid: entry.vmid });
       bridgeVnc(ws, entry);
     });

@@ -47,6 +47,33 @@ describe("reachableAddresses", () => {
   });
 });
 
+describe("an odd guest agent reply", () => {
+  it("keeps only real addresses, whatever the types", () => {
+    const reply = [
+      { name: { toString: 1, valueOf: 1 }, "ip-addresses": [{ "ip-address": "10.0.0.9" }, { "ip-address": "not an address" }, { "ip-address": `10.0.0.1${"0".repeat(1000)}` }, { "ip-address": 5 }] },
+      { name: "eth1", inet: "999.1.1.1/24", inet6: "fd00::9/64" },
+      null,
+    ];
+    expect(reachableAddresses(reply)).toEqual(["10.0.0.9", "fd00::9"]);
+  });
+
+  it("caps what one guest reports", () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({ "ip-address": `10.1.${i >> 8}.${i & 255}` }));
+    expect(reachableAddresses([{ name: "eth0", "ip-addresses": many }])).toHaveLength(256);
+    const ifaces = Array.from({ length: 100 }, (_, i) => ({ name: `eth${i}`, inet: `10.2.0.${i}/24` }));
+    expect(reachableAddresses(ifaces)).toHaveLength(64);
+  });
+
+  it("does not fail the search for the other guests", async () => {
+    // A reply that throws while it is read.
+    const bad = [{ name: "eth0", get inet(): string { throw new TypeError("odd"); } }];
+    const a = host("a", (path) => (path.endsWith("/101/interfaces") ? bad : healthy(path)));
+    const { guests } = await createGuestFind({ hosts: [a] }).read(true);
+    expect(guests.find((g) => g.vmid === 100)?.addresses).toEqual(["10.0.0.4", "fd00::2"]);
+    expect(guests.find((g) => g.vmid === 101)?.addresses).toBeUndefined();
+  });
+});
+
 describe("createGuestFind", () => {
   it("lists the guests of every host without asking for addresses", async () => {
     const a = host("a", healthy);

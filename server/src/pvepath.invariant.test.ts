@@ -185,6 +185,22 @@ describe("guardDecision", () => {
   });
 });
 
+describe("guardDecision id lists", () => {
+  const paths = ["nodes/pve/stopall", "nodes/pve/suspendall", "nodes/pve/migrateall", "cluster/bulk-action/guest/shutdown", "cluster/bulk-action/guest/migrate"];
+  const list = fc.array(fc.constantFrom("104", "105", "103", "0103", ",", ";", " ", "x", "-"), { maxLength: 8 }).map((xs) => xs.join(""));
+  it("P12: a bulk action passes only with at least one guest id, all plain digits and none protected", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...paths), list, (path, vms) => {
+        if (guardDecision({ method: "POST", segments: path.split("/"), body: { vms }, readOnly: false, protectedVmids: [103] }) !== null) return;
+        const ids = vms.split(/[,; ]+/).filter(Boolean);
+        expect(ids.length).toBeGreaterThan(0);
+        for (const id of ids) expect(/^\d+$/.test(id) && Number(id) !== 103).toBe(true);
+      }),
+      { numRuns: Math.max(numRuns, 500), examples: [["nodes/pve/stopall", ","]] },
+    );
+  });
+});
+
 describe("volumeOwners", () => {
   it("P8: every canonical PVE volume id of guest N names N as an owner", () => {
     const store = fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/);

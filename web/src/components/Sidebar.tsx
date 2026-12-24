@@ -310,7 +310,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
             <ul className="space-y-0.5" aria-label="Favourites">
               {hostFavs.map((fav) => {
                 const live = guestByKey.get(`${fav.type}/${fav.vmid}`);
-                const label = live ? guestName(live) : (fav.name ?? `${GUEST_KIND[fav.type].short} ${fav.vmid}`);
+                const label = guestName(live ?? { type: fav.type, vmid: fav.vmid });
                 const status = live?.status ?? "unknown";
                 return (
                   <li key={favouriteKey(fav)}>
