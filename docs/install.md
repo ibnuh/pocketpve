@@ -146,6 +146,11 @@ tests a login. That gives temperatures and a root node shell, and also gives **a
 the PocketPVE password a root shell on the host**; see [SSH features](#ssh-features-root-shell-and-temperatures).
 Re-running with `--ssh` turns it on for an existing install.
 
+A tagged container is upgraded only when this host also has its `pocketpve-<ctid>` API token:
+tags and notes can be edited by users who may configure a container, tokens of
+`pocketpve@pve` and `root@pam` only by an administrator. If you removed or renamed that
+token, upgrade from inside the container with `install.sh`.
+
 **Running it again** finds the container by its `pocketpve` tag (or `--ctid`), asks
 whether to upgrade it, and runs `install.sh` there again: `.env`, the password and the
 token stay as they are. With more than one tagged container, pass `--ctid`. To create a
