@@ -19,6 +19,8 @@ import { diskSizeError, fitsGiB } from "./create.ts";
 import { formatMiB, memoryPresets, memoryUnit, stepMemory } from "./resources.ts";
 import { vmidError } from "./restore.ts";
 import { Notice } from "./shared.tsx";
+import { readDraft, useDraftField } from "../../lib/drafts.ts";
+import type { DraftForm } from "../../lib/drafts.ts";
 import { Stepper } from "./Stepper.tsx";
 
 /** A titled card of form fields. Optional `id` enables smooth quick-jump scrolling. */
@@ -351,12 +353,13 @@ export function FormJumpStrip({ sections }: { sections: readonly JumpSection[] }
 }
 
 /** The new VMID: prefilled from `cluster/nextid` until edited, checked against the cluster. */
-export function useNewVmid() {
+export function useNewVmid(form: DraftForm) {
   const guests = useGuests();
   const used = useMemo(() => (guests.data ?? []).map((g) => g.vmid), [guests.data]);
   const next = useNextVmid(true);
-  const [text, setText] = useState("");
-  const [touched, setTouched] = useState(false);
+  // Only an id the user typed is kept; the suggestion is asked for again.
+  const [text, keepText, setText] = useDraftField(form, "vmid", "");
+  const [touched, setTouched] = useState(() => readDraft(form, "vmid") !== undefined);
   useEffect(() => {
     if (!touched && next.data !== undefined) setText(String(next.data));
   }, [touched, next.data]);
@@ -365,7 +368,7 @@ export function useNewVmid() {
     text,
     set: (v: string) => {
       setTouched(true);
-      setText(v);
+      keepText(v);
     },
     error,
     vmid: error ? undefined : Number(text.trim()),
@@ -385,6 +388,18 @@ export function VmidField({ v, show }: { v: ReturnType<typeof useNewVmid>; show:
       mono
       autoComplete="off"
     />
+  );
+}
+
+/** Above a form that was brought back as it was left. */
+export function DraftNote({ onStartOver }: { onStartOver: () => void }) {
+  return (
+    <p className="mb-3 px-1 text-13 text-fg-3">
+      Filled in as you left it ·{" "}
+      <button type="button" className="tap-area font-medium text-accent" onClick={onStartOver}>
+        Start over
+      </button>
+    </p>
   );
 }
 

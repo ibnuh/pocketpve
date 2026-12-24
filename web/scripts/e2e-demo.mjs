@@ -338,6 +338,45 @@ for (const watcher of [true, false]) {
   });
 }
 
+await step("e4 the new guest forms keep what was set while you fetch a template or ISO", async () => {
+  const p = await context.newPage(); // drafts are in memory: its own page
+  const nav = p.getByRole("navigation", { name: "Main" });
+  const open = async (kind) => {
+    await nav.getByRole("link", { name: "Guests" }).tap();
+    await p.getByRole("button", { name: "New guest" }).tap();
+    await p.getByRole("dialog").getByRole("button", { name: kind }).tap();
+  };
+  await p.goto(BASE);
+  await open(/New container/);
+  const vmid = await p.getByLabel("VMID").inputValue();
+  await p.getByLabel("Hostname").fill("kept");
+  await p.getByLabel("Root password").fill("secret123");
+  const disk = p.getByRole("group", { name: "Disk size" }).getByRole("textbox");
+  await disk.fill("100");
+  await disk.press("Enter");
+  await p.getByRole("link", { name: "More templates" }).tap();
+  await p.getByRole("heading", { level: 1, name: /templates/i }).waitFor();
+  await p.getByRole("button", { name: "Back", exact: true }).tap();
+  await p.getByRole("button", { name: "Start over" }).waitFor();
+  const seen = [await p.getByLabel("Hostname").inputValue(), await p.getByLabel("Root password").inputValue(), await disk.inputValue(), await p.getByLabel("VMID").inputValue()];
+  if (seen.join() !== ["kept", "secret123", "100 GiB", vmid].join()) throw new Error(`came back with ${seen.join()}`);
+  const stored = await p.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+  if (stored.includes("secret123")) throw new Error("the password reached storage");
+  // The other form has its own draft, and the tab bar is a way out too.
+  await open(/New virtual machine/);
+  if (await p.getByRole("button", { name: "Start over" }).count()) throw new Error("an untouched form offers Start over");
+  await p.getByLabel("Name (optional)").fill("kept-vm");
+  await p.getByRole("link", { name: "ISO images" }).tap();
+  await p.getByRole("heading", { level: 1, name: /ISO/ }).waitFor();
+  await p.goBack();
+  if ((await p.getByLabel("Name (optional)").inputValue()) !== "kept-vm") throw new Error("the VM name was lost");
+  await open(/New container/);
+  await p.getByRole("button", { name: "Start over" }).tap();
+  if ((await p.getByLabel("Hostname").inputValue()) !== "") throw new Error("Start over kept the hostname");
+  if ((await disk.inputValue()) !== "8 GiB") throw new Error(`Start over left ${await disk.inputValue()}`);
+  await p.close();
+});
+
 // A deep link opened fresh, at the other mount point.
 await step("deep link under another sub-path", async () => {
   const p2 = await context.newPage();

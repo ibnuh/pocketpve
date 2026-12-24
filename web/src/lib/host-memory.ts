@@ -8,6 +8,7 @@
  *
  *  In memory only, and dropped with the rest of the cache on sign-out and app lock. */
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { forgetDrafts } from "./drafts.ts";
 
 /** As long as React Query keeps an unused answer of the selected host (`gcTime`). */
 export const MEMORY_MS = 10 * 60_000;
@@ -89,4 +90,5 @@ export const forgetHost = (host: string): void => void memory.delete(host);
 export function forgetHosts(): void {
   generation++;
   memory.clear();
+  forgetDrafts();
 }

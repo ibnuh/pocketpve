@@ -4,6 +4,7 @@ import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
   CreateBar,
+  DraftNote,
   DiskFields,
   FormJumpStrip,
   FormSection,
@@ -26,6 +27,7 @@ import type { PageReads } from "../lib/ahead.ts";
 import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { formatBytes } from "../lib/format.ts";
 import { networkQuery, useNetwork } from "../lib/node-queries.ts";
+import { dropDraft, hasDraft, useDraftField } from "../lib/drafts.ts";
 import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
 import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import { ErrorState, Meta, Page, Segmented, Select, Switch, TextField } from "../components/ui/index.ts";
@@ -58,12 +60,28 @@ export const reads: PageReads = () => {
  * sheet, then `POST nodes/<node>/qemu` through runTask.
  */
 export default function NewVm() {
+  // "Start over" drops the draft and mounts the form anew.
+  const [round, setRound] = useState(0);
+  return (
+    <NewVmForm
+      key={round}
+      onStartOver={() => {
+        dropDraft("vm");
+        setRound((n) => n + 1);
+        window.scrollTo(0, 0);
+      }}
+    />
+  );
+}
+
+function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
+  const [restored] = useState(() => hasDraft("vm"));
   const me = useSession();
   const node = useNodeName();
   const storagesQ = useNodeStorages(node);
   const net = useNetwork(node);
   const limits = useNodeLimits(node);
-  const vmid = useNewVmid();
+  const vmid = useNewVmid("vm");
 
   const isoStores = useMemo(() => storagesFor(storagesQ.data, "iso").map((s) => s.storage), [storagesQ.data]);
   const isoQs = useContentOnStorages(node, isoStores, "iso");
@@ -78,27 +96,27 @@ export default function NewVm() {
   const diskStores = useMemo(() => storagesFor(storagesQ.data, "images"), [storagesQ.data]);
   const bridges = useMemo(() => bridgesOf(net.data), [net.data]);
 
-  const [name, setName] = useState("");
-  const [iso, setIso] = useState(NO_ISO);
-  const [ostype, setOstype] = useState<OsType>("l26");
-  const [bios, setBios] = useState<Bios>("seabios");
-  const [cores, setCores] = useState(2);
-  const [memory, setMemory] = useState(2048);
-  const [storage, setStorage] = useState("");
-  const [diskGiB, setDiskGiB] = useState(32);
-  const [bridge, setBridge] = useState("vmbr0");
-  const [firewall, setFirewall] = useState(true);
-  const [agent, setAgent] = useState(true);
-  const [start, setStart] = useState(false);
+  const [name, setName] = useDraftField("vm", "name", "");
+  const [iso, setIso] = useDraftField("vm", "iso", NO_ISO);
+  const [ostype, setOstype] = useDraftField<OsType>("vm", "ostype", "l26");
+  const [bios, setBios] = useDraftField<Bios>("vm", "bios", "seabios");
+  const [cores, setCores] = useDraftField("vm", "cores", 2);
+  const [memory, setMemory] = useDraftField("vm", "memory", 2048);
+  const [storage, setStorage, fillStorage] = useDraftField("vm", "storage", "");
+  const [diskGiB, setDiskGiB] = useDraftField("vm", "diskGiB", 32);
+  const [bridge, setBridge, fillBridge] = useDraftField("vm", "bridge", "vmbr0");
+  const [firewall, setFirewall] = useDraftField("vm", "firewall", true);
+  const [agent, setAgent] = useDraftField("vm", "agent", true);
+  const [start, setStart] = useDraftField("vm", "start", false);
   const [attempted, setAttempted] = useState(false);
   const [review, setReview] = useState(false);
 
   useEffect(() => {
-    if (!storage && diskStores.length) setStorage(roomiestStorage(diskStores));
-  }, [storage, diskStores]);
+    if (diskStores.length && !diskStores.some((d) => d.storage === storage)) fillStorage(roomiestStorage(diskStores));
+  }, [storage, diskStores, fillStorage]);
   useEffect(() => {
-    if (bridges.length && !bridges.includes(bridge)) setBridge(bridges[0]!);
-  }, [bridges, bridge]);
+    if (bridges.length && !bridges.includes(bridge)) fillBridge(bridges[0]!);
+  }, [bridges, bridge, fillBridge]);
 
   const pickOs = (v: OsType) => {
     setOstype(v);
@@ -186,6 +204,7 @@ export default function NewVm() {
         </Notice>
       )}
 
+      {restored && <DraftNote onStartOver={onStartOver} />}
       <PresetStrip presets={VM_PRESETS} activeId={activePreset} onSelect={applyPreset} />
       <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} extraGiB={bios === "ovmf" ? 1 : 0} />
 
@@ -289,7 +308,12 @@ export default function NewVm() {
         node={node ?? ""}
         createLabel={`Create VM ${vmid.vmid ?? ""}`}
         taskLabel={`Create VM ${vmid.vmid ?? ""}${name.trim() ? ` (${name.trim()})` : ""}`}
-        send={() => pve.post<string>(pvePath("nodes", node ?? "", "qemu"), vmBody(form))}
+        send={() =>
+          pve.post<string>(pvePath("nodes", node ?? "", "qemu"), vmBody(form)).then((upid) => {
+            dropDraft("vm");
+            return upid;
+          })
+        }
         items={[
           { label: "VMID", value: <span className="num">{vmid.vmid}</span> },
           { label: "Name", value: name.trim() || "None", mono: !!name.trim() },

@@ -5,6 +5,7 @@ import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
   CreateBar,
+  DraftNote,
   DiskFields,
   FormJumpStrip,
   FormSection,
@@ -41,6 +42,7 @@ import type { PageReads } from "../lib/ahead.ts";
 import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { formatBytes } from "../lib/format.ts";
 import { networkQuery, useNetwork } from "../lib/node-queries.ts";
+import { dropDraft, hasDraft, keepDraft, useDraftField } from "../lib/drafts.ts";
 import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
 import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
 import { Button, EmptyState, ErrorState, IconButton, Meta, Page, Segmented, Select, Skeleton, Switch, TextField, Textarea } from "../components/ui/index.ts";
@@ -69,12 +71,28 @@ export const reads: PageReads = () => {
  * `POST nodes/<node>/lxc` through runTask. Defaults follow PVE's own wizard.
  */
 export default function NewContainer() {
+  // "Start over" drops the draft and mounts the form anew.
+  const [round, setRound] = useState(0);
+  return (
+    <NewContainerForm
+      key={round}
+      onStartOver={() => {
+        dropDraft("ct");
+        setRound((n) => n + 1);
+        window.scrollTo(0, 0);
+      }}
+    />
+  );
+}
+
+function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
+  const [restored] = useState(() => hasDraft("ct"));
   const me = useSession();
   const node = useNodeName();
   const storagesQ = useNodeStorages(node);
   const net = useNetwork(node);
   const limits = useNodeLimits(node);
-  const vmid = useNewVmid();
+  const vmid = useNewVmid("ct");
 
   const tmplStores = useMemo(() => storagesFor(storagesQ.data, "vztmpl").map((s) => s.storage), [storagesQ.data]);
   const tmplQs = useContentOnStorages(node, tmplStores, "vztmpl");
@@ -93,34 +111,39 @@ export default function NewContainer() {
 
   const [params] = useSearchParams();
   // `?template=<volid>` from the CT templates page preselects it.
-  const [ostemplate, setOstemplate] = useState(() => params.get("template") ?? "");
-  const [hostname, setHostname] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
+  // Before the draft is read: what the address asks for wins over it.
+  useState(() => {
+    const asked = params.get("template");
+    if (asked) keepDraft("ct", "ostemplate", asked);
+  });
+  const [ostemplate, setOstemplate, fillOstemplate] = useDraftField("ct", "ostemplate", "");
+  const [hostname, setHostname] = useDraftField("ct", "hostname", "");
+  const [password, setPassword] = useDraftField("ct", "password", "");
+  const [confirm, setConfirm] = useDraftField("ct", "confirm", "");
   const [showPw, setShowPw] = useState(false);
-  const [sshKeys, setSshKeys] = useState("");
-  const [unprivileged, setUnprivileged] = useState(true);
-  const [nesting, setNesting] = useState(true);
-  const [cores, setCores] = useState(1);
-  const [memory, setMemory] = useState(512);
-  const [swap, setSwap] = useState(512);
-  const [storage, setStorage] = useState("");
-  const [diskGiB, setDiskGiB] = useState(8);
-  const [netForm, setNet] = useState<NetForm>(DEFAULT_NET);
-  const [start, setStart] = useState(true);
+  const [sshKeys, setSshKeys] = useDraftField("ct", "sshKeys", "");
+  const [unprivileged, setUnprivileged] = useDraftField("ct", "unprivileged", true);
+  const [nesting, setNesting] = useDraftField("ct", "nesting", true);
+  const [cores, setCores] = useDraftField("ct", "cores", 1);
+  const [memory, setMemory] = useDraftField("ct", "memory", 512);
+  const [swap, setSwap] = useDraftField("ct", "swap", 512);
+  const [storage, setStorage, fillStorage] = useDraftField("ct", "storage", "");
+  const [diskGiB, setDiskGiB] = useDraftField("ct", "diskGiB", 8);
+  const [netForm, setNet, fillNet] = useDraftField<NetForm>("ct", "netForm", DEFAULT_NET);
+  const [start, setStart] = useDraftField("ct", "start", true);
   const [attempted, setAttempted] = useState(false);
   const [review, setReview] = useState(false);
 
   // Defaults that arrive with the data, until the user picks something.
   useEffect(() => {
-    if (!templatesLoading && templates[0] && !templates.includes(ostemplate)) setOstemplate(templates[0]);
-  }, [ostemplate, templates, templatesLoading]);
+    if (!templatesLoading && templates[0] && !templates.includes(ostemplate)) fillOstemplate(templates[0]);
+  }, [ostemplate, templates, templatesLoading, fillOstemplate]);
   useEffect(() => {
-    if (!storage && diskStores.length) setStorage(roomiestStorage(diskStores));
-  }, [storage, diskStores]);
+    if (diskStores.length && !diskStores.some((d) => d.storage === storage)) fillStorage(roomiestStorage(diskStores));
+  }, [storage, diskStores, fillStorage]);
   useEffect(() => {
-    if (bridges.length && !bridges.includes(netForm.bridge)) setNet((n) => ({ ...n, bridge: bridges[0]! }));
-  }, [bridges, netForm.bridge]);
+    if (bridges.length && !bridges.includes(netForm.bridge)) fillNet((n) => ({ ...n, bridge: bridges[0]! }));
+  }, [bridges, netForm.bridge, fillNet]);
 
   const setN = (patch: Partial<NetForm>) => setNet((n) => ({ ...n, ...patch }));
   const block = mutationBlock(me, vmid.vmid);
@@ -221,6 +244,7 @@ export default function NewContainer() {
         </Notice>
       )}
 
+      {restored && <DraftNote onStartOver={onStartOver} />}
       <PresetStrip presets={CT_PRESETS} activeId={activePreset} onSelect={applyPreset} />
       <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} />
 
@@ -403,10 +427,15 @@ export default function NewContainer() {
         createLabel={`Create CT ${vmid.vmid ?? ""}`}
         taskLabel={`Create CT ${vmid.vmid ?? ""} (${hostname.trim()})`}
         send={() =>
-          pve.post<string>(
+          pve
+            .post<string>(
             pvePath("nodes", node ?? "", "lxc"),
             ctBody({ vmid: vmid.vmid ?? 0, ostemplate, hostname, password, sshKeys, unprivileged, nesting, cores, memory, swap, storage, diskGiB, net: netForm, start }),
           )
+            .then((upid) => {
+              dropDraft("ct");
+              return upid;
+            })
         }
         items={[
           { label: "VMID", value: <span className="num">{vmid.vmid}</span> },
