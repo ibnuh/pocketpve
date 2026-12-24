@@ -43,6 +43,7 @@ LOG=""
 NODE_BIN=""
 SYSTEMD=0
 FRESH=1
+SVC_STOPPED=0                   # 1 while an upgrade has the running service stopped
 
 # --- output -------------------------------------------------------------------
 
@@ -78,7 +79,8 @@ Connection (asked interactively when not given; environment variable in brackets
   --fingerprint FP       SHA-256 fingerprint of the Proxmox certificate          [PVE_FINGERPRINT]
   --ca-file PATH         Proxmox CA certificate (/etc/pve/pve-root-ca.pem),
                          instead of a fingerprint                                [PVE_CA_FILE]
-  --password PASSWORD    Password for the PocketPVE login; generated when empty  [APP_PASSWORD]
+  --password PASSWORD    Password for the PocketPVE login; generated when empty.
+                         Prefer APP_PASSWORD=... in the environment.             [APP_PASSWORD]
 
 Install
   --port N               Port to listen on (default 8600)                        [PORT]
@@ -106,6 +108,10 @@ USAGE
 # --- small helpers ------------------------------------------------------------
 
 cleanup() {
+  # Stopped for an upgrade that did not get as far as replacing it: the old version runs on.
+  if [ "$SVC_STOPPED" -eq 1 ]; then
+    systemctl start "$SERVICE" >/dev/null 2>&1 || true
+  fi
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
     rm -rf "$WORK"
   fi
@@ -173,19 +179,65 @@ env_get() {
   sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 
+# What a command run as the service user gets from this shell's environment. Everything else
+# is dropped: it can hold the GitHub token, the Proxmox token secret and the login password,
+# and dependency install and build scripts run this way.
+SVC_ENV="LANG HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy no_proxy all_proxy NODE_EXTRA_CA_CERTS"
+
 as_svc() {
+  local name keep="" cmd
+  for name in $SVC_ENV; do
+    [ -z "${!name+set}" ] || keep+="export $name=$(printf '%q' "${!name}")"$'\n'
+  done
   if have runuser; then
-    runuser -u "$SVC_USER" -- "$@"
+    cmd=(runuser -u "$SVC_USER" -- "$@")
   else
     # shellcheck disable=SC2016
-    su -s /bin/sh "$SVC_USER" -c 'exec "$0" "$@"' -- "$@"
+    cmd=(su -s /bin/sh "$SVC_USER" -c 'exec "$0" "$@"' -- "$@")
   fi
+  # The kept values come in on fd 3: a proxy address may carry a password, and every user
+  # of this machine can read a command line.
+  # shellcheck disable=SC2016
+  env -i "PATH=$PATH" "$BASH" -c '. /dev/fd/3; exec 3<&-; exec "$@"' _ "${cmd[@]}" 3<<<"$keep"
+}
+
+# Does process directory $2 (under $1) belong to this system? Docker on this machine may run a
+# database under the same number: its processes are in a PID namespace of their own. One in our
+# own cgroup came from this very run, in whatever namespace it put itself.
+is_local_process() {
+  local own
+  own="$(cat "$1/self/cgroup" 2>/dev/null || true)"
+  if [ -n "$own" ] && [ "$own" = "$(cat "$2/cgroup" 2>/dev/null || true)" ]; then
+    return 0
+  fi
+  [ "$(readlink "$1/self/ns/pid" 2>/dev/null)" = "$(readlink "$2/ns/pid" 2>/dev/null)" ]
+}
+
+# Ends every process of the service user: a running service, or one a build script left
+# behind. While one lives it can change files under root's hands.
+stop_svc_processes() {
+  local proc="${1:-/proc}" uid dir left _
+  uid="$(id -u "$SVC_USER")"
+  [ "$uid" != "0" ] || die "The user $SVC_USER must not be root."
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    left=0
+    for dir in "$proc"/[0-9]*; do
+      awk -v u="$uid" '/^State:/ && $2 == "Z" {exit} /^Uid:/ {for (i = 2; i <= 5; i++) if ($i == u) f = 1; exit} END {exit !f}' \
+        "$dir/status" 2>/dev/null || continue
+      is_local_process "$proc" "$dir" || continue
+      left=1
+      kill -KILL "${dir##*/}" 2>/dev/null || true
+    done
+    [ "$left" -eq 1 ] || return 0
+    sleep 1
+  done
+  die "Processes of the user $SVC_USER keep running. Stop them, then run the installer again."
 }
 
 # --- argument parsing ---------------------------------------------------------
 
 parse_args() {
-  local opt val
+  local opt val password_flag=0
   while [ $# -gt 0 ]; do
     opt="$1"
     val=""
@@ -200,7 +252,7 @@ parse_args() {
           --pve-url) CFG_PVE_URL="$val" ;;
           --token-id) CFG_TOKEN_ID="$val" ;;
           --token-secret) CFG_TOKEN_SECRET="$val" ;;
-          --password) CFG_PASSWORD="$val" ;;
+          --password) CFG_PASSWORD="$val"; password_flag=1 ;;
           --fingerprint) CFG_FINGERPRINT="$val" ;;
           --ca-file) CFG_CA_FILE="$val" ;;
           --port) CFG_PORT="$val" ;;
@@ -219,6 +271,9 @@ parse_args() {
       *) usage >&2; die "unknown option: $opt" ;;
     esac
   done
+
+  [ "$password_flag" -eq 0 ] \
+    || warn "--password is visible in the process list. Prefer APP_PASSWORD=... in the environment."
 
   case "$DIR" in
     /*) ;;
@@ -421,8 +476,29 @@ setup_trust() {
   TRUST_NOTE="pinned fingerprint (trusted on first use)"
 }
 
+# Settings taken from the environment as they are. One that cannot be written to .env stops the
+# install: left out, it would run without the protection that was asked for.
+OPTIONAL_ENV="PROTECTED_VMIDS READ_ONLY SSH_TARGET SSH_PORT APP_ALLOWED_HOSTS"
+
+check_optional_env() {
+  local name value
+  for name in $OPTIONAL_ENV; do
+    value="${!name:-}"
+    case "$name" in
+      # Lists: "100, 101" and "100 101" are "100,101".
+      PROTECTED_VMIDS|APP_ALLOWED_HOSTS) value="$(tr -s '[:space:],' ',' <<<"$value")" ;;
+      *) value="$(tr -d '[:space:]' <<<"$value")" ;;
+    esac
+    value="${value#,}"
+    value="${value%,}"
+    printf -v "$name" '%s' "$value"
+    [ -z "$value" ] || env_safe "$value" || die "$name contains quotes, '#', '\$' or a backslash. Correct it, then run the installer again."
+  done
+}
+
 collect_config() {
   step "Configuration"
+  check_optional_env
 
   if [ -z "$CFG_PVE_URL" ]; then
     can_prompt || die "Missing --pve-url (or PVE_URL)."
@@ -487,11 +563,9 @@ check_existing_env() {
 # Optional settings taken from the environment on a first install.
 optional_env_lines() {
   local name value
-  for name in PROTECTED_VMIDS READ_ONLY SSH_TARGET SSH_PORT APP_ALLOWED_HOSTS; do
+  for name in $OPTIONAL_ENV; do
     value="${!name:-}"
-    if [ -n "$value" ] && env_safe "$value"; then
-      printf '%s=%s\n' "$name" "$value"
-    fi
+    [ -z "$value" ] || printf '%s=%s\n' "$name" "$value"
   done
 }
 
@@ -656,19 +730,21 @@ ensure_user() {
 }
 
 build_app() {
-  local stage="$DIR/app.new" build="$DIR/.build" nodedir pnpm_version
+  local stage="$DIR/app.new" build="$DIR/.build" nodedir pnpm_version version
   nodedir="$(dirname "$NODE_BIN")"
   rm -rf "$stage" "$build"
   fetch_source "$stage"
-  mkdir -p "$build/home" "$build/tools"
-  chown -R "$SVC_USER:$SVC_USER" "$stage" "$build"
-
+  # Both are read now: once the tree belongs to the service user, root loads nothing from it.
   pnpm_version="$("$NODE_BIN" -e '
     const pm = require(process.argv[1]).packageManager || "";
     const m = /^pnpm@([0-9][0-9A-Za-z.-]*)/.exec(pm);
     process.stdout.write(m ? m[1] : "");
   ' "$stage/package.json" 2>/dev/null || true)"
   [ -n "$pnpm_version" ] || pnpm_version="$PNPM_FALLBACK"
+  version="$("$NODE_BIN" -p 'require(process.argv[1]).version' "$stage/package.json" 2>/dev/null || echo '?')"
+
+  mkdir -p "$build/home" "$build/tools"
+  chown -R "$SVC_USER:$SVC_USER" "$stage" "$build"
 
   # Dependencies are installed and built as the unprivileged service user, then handed to root.
   local env=(env "HOME=$build/home" "PATH=$build/tools/bin:$nodedir:/usr/local/bin:/usr/bin:/bin" CI=1
@@ -683,12 +759,26 @@ build_app() {
   info "Removing build-only dependencies"
   quiet "pnpm prune" as_svc "${env[@]}" pnpm --dir "$stage" prune --prod
 
+  # The service is replaced right after this anyway. With it and every build process gone,
+  # nothing can swap a file for a link while root takes the tree back.
+  if [ "$SYSTEMD" -eq 1 ]; then
+    [ "$FRESH" -eq 1 ] || SVC_STOPPED=1
+    systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+  fi
+  stop_svc_processes
+
   rm -rf "$build"
+  # Neither follows the links a build may have left in the tree.
   chown -R root:root "$stage"
   chmod -R u+rwX,go+rX,go-w "$stage"
-  printf 'ref=%s\nsource=%s\ninstalled=%s\n' "${REF:-main}" "${LOCAL_SRC:-github.com/$REPO}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    >"$stage/.pocketpve-ref"
-  ok "Built PocketPVE $("$NODE_BIN" -p 'require(process.argv[1]).version' "$stage/package.json" 2>/dev/null || echo '?')"
+  # The build may have put a link here: remove it, and only ever create a new file.
+  rm -f "$stage/.pocketpve-ref"
+  (
+    set -C
+    printf 'ref=%s\nsource=%s\ninstalled=%s\n' "${REF:-main}" "${LOCAL_SRC:-github.com/$REPO}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      >"$stage/.pocketpve-ref"
+  )
+  ok "Built PocketPVE $version"
 }
 
 swap_app() {
@@ -869,6 +959,8 @@ install_native() {
   fi
 
   mkdir -p "$DIR"
+  # Root's alone: the service user must not be able to rename or replace what is in it.
+  chown root:root "$DIR"
   chmod 755 "$DIR"
   printf 'mode=native\n' >"$DIR/.pocketpve-install"
 
@@ -886,7 +978,8 @@ install_native() {
   if [ "$FRESH" -eq 1 ]; then
     local ca_path=""
     if [ -n "$CFG_CA_FILE" ]; then
-      install -m 644 "$CFG_CA_FILE" "$DIR/data/pve-root-ca.pem"
+      # data/ may be left from an earlier install: -T never writes into what a link there names.
+      install -T -m 644 "$CFG_CA_FILE" "$DIR/data/pve-root-ca.pem"
       ca_path="$DIR/data/pve-root-ca.pem"
     fi
     write_env "$ca_path" "PORT=$CFG_PORT" "HOST=$CFG_LISTEN"
@@ -918,6 +1011,7 @@ install_native() {
     write_unit
     systemctl daemon-reload
     quiet "Enabling the service" systemctl enable "$SERVICE"
+    SVC_STOPPED=0
     systemctl restart "$SERVICE" || true
     if wait_healthy "$base"; then
       ok "Service $SERVICE is running and healthy"
@@ -952,6 +1046,9 @@ services:
       HOST: 0.0.0.0
       PORT: "8600"
       DATA_DIR: /data
+    # Behind an HTTPS proxy on this machine the container sees the Docker gateway as the
+    # client: set TRUSTED_PROXIES in .env to its address, shown by
+    # docker inspect pocketpve -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}'
     ports:
       - "\${POCKETPVE_BIND:-127.0.0.1}:\${POCKETPVE_PORT:-8600}:8600"
     volumes:
@@ -1029,6 +1126,8 @@ install_docker() {
   if [ "$FRESH" -eq 1 ]; then
     local ca_path=""
     if [ -n "$CFG_CA_FILE" ]; then
+      # data/ belongs to the container's user: replace the file, never write through a link.
+      rm -f "$DIR/data/pve-root-ca.pem"
       install -m 644 "$CFG_CA_FILE" "$DIR/data/pve-root-ca.pem"
       ca_path="/data/pve-root-ca.pem"
     fi
@@ -1144,7 +1243,7 @@ EOF
   target="root@$PVE_HOST"
   # The service user can rewrite this file and the line below is pasted into a root shell
   # on the Proxmox host: print nothing but a key.
-  pub="$(head -n 1 "$DIR/data/.ssh/id_ed25519.pub" 2>/dev/null | grep -oE '^ssh-ed25519 [A-Za-z0-9+/=]+' || true)"
+  pub="$(as_svc head -n 1 "$DIR/data/.ssh/id_ed25519.pub" 2>/dev/null | grep -oE '^ssh-ed25519 [A-Za-z0-9+/=]+' || true)"
   cat <<EOF
 
 ${C_BOLD}Optional: SSH features${C_OFF} (root shell on the node, host temperatures).
@@ -1153,7 +1252,7 @@ A dedicated key was created for the service. To enable them:
   1. On the Proxmox host, allow the key (one line):
        echo '${pub:-<contents of $DIR/data/.ssh/id_ed25519.pub>}${pub:+ pocketpve}' >> /root/.ssh/authorized_keys
   2. Here, record the host key and set the target:
-       ssh-keyscan $PVE_HOST >> $DIR/data/.ssh/known_hosts
+       ssh-keyscan $PVE_HOST | runuser -u $SVC_USER -- tee -a $DIR/data/.ssh/known_hosts >/dev/null
        echo 'SSH_TARGET=$target' >> $DIR/.env
        systemctl restart $SERVICE
   Temperatures also need lm-sensors on the Proxmox host (apt install lm-sensors).
@@ -1177,14 +1276,16 @@ EOF
   cat <<EOF
 
 ${C_BOLD}Optional: SSH features${C_OFF} (root shell on the node, host temperatures).
-The container looks for a key and known_hosts in $DIR/data/ssh:
+The container looks for a key and known_hosts in $DIR/data/ssh. Make them from inside
+the container, so that nothing on this machine writes into its data directory:
 
-  ssh-keygen -t ed25519 -N '' -C pocketpve -f $DIR/data/ssh/id_ed25519
-  ssh-keyscan $PVE_HOST > $DIR/data/ssh/known_hosts
-  chown -R 1000:1000 $DIR/data/ssh        # the container runs as uid 1000
-  # add $DIR/data/ssh/id_ed25519.pub to /root/.ssh/authorized_keys on the Proxmox host
-  echo 'SSH_TARGET=root@$PVE_HOST' >> $DIR/.env
-  cd $DIR && docker compose up -d
+  cd $DIR
+  docker compose exec -T pocketpve ssh-keygen -q -t ed25519 -N '' -C pocketpve -f /data/ssh/id_ed25519 </dev/null
+  docker compose exec -T pocketpve sh -c 'ssh-keyscan $PVE_HOST > /data/ssh/known_hosts' </dev/null
+  docker compose exec -T pocketpve cat /data/ssh/id_ed25519.pub </dev/null
+  # add that line to /root/.ssh/authorized_keys on the Proxmox host
+  echo 'SSH_TARGET=root@$PVE_HOST' >> .env
+  docker compose up -d
 EOF
 }
 

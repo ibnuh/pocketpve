@@ -27,6 +27,10 @@ services:
       # running on the same host. To reach it from the network directly, set
       # POCKETPVE_BIND=0.0.0.0 (shell or .env) or write "8600:8600" here. PocketPVE
       # speaks plain HTTP, so only do that on a network you trust.
+      #
+      # Behind an HTTPS proxy on this machine the container sees the Docker gateway as the
+      # client: set TRUSTED_PROXIES in .env to its address, shown by
+      # docker inspect pocketpve -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}'
       - "${POCKETPVE_BIND:-127.0.0.1}:${POCKETPVE_PORT:-8600}:8600"
     volumes:
       # Writable by uid 1000 (the user the container runs as): the server keeps

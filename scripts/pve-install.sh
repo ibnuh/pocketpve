@@ -15,6 +15,7 @@ set -euo pipefail
 REPO="${POCKETPVE_REPO:-ibnuh/pocketpve}"
 REF="${POCKETPVE_REF:-main}"
 TAG="pocketpve"                 # Proxmox tag that marks containers made by this script
+ID_LABEL="pocketpve-install-id" # line in the container's notes and the API token's comment
 APP_DIR="/opt/pocketpve"        # install.sh's default --dir
 
 # Settings (flags; empty = choose automatically)
@@ -39,11 +40,14 @@ ASSUME_YES=0
 ACTION="install"                # install | uninstall
 CTID_GIVEN=0
 PVE_URL_GIVEN=0
+ADOPT=0                         # --adopt: take --ctid as the install, whatever the ids say
 
 # State
 WORK=""
 LOG=""
 SCRIPT_DIR=""
+# Empty at the top level unless bash reads this script from a file (not with -c or a pipe).
+SELF="${BASH_SOURCE[0]:-}"
 SETUP_SH=""
 INSTALL_SH=""
 SOURCE_TGZ=""
@@ -56,6 +60,10 @@ FINGERPRINT=""
 PASSWORD_GENERATED=0
 UPGRADE=0
 SSH_DONE=0
+INSTALL_ID=""                   # random, made at install
+INSTALL_TOKEN=""                # an existing install's API token (find_install)
+INSTALL_STATE=""                # match | none | differ | notoken
+ID_RECORDED=0                   # the container and its token carry the same id
 # What this run created, for the message on failure.
 CREATED_CT=0
 CREATED_TOKEN=""
@@ -113,9 +121,10 @@ PocketPVE
                        (default: https://<this host's IP on the bridge>:8006)
   --root               Use a root@pam token: every feature works, but whoever gets
                        it (or the PocketPVE password) controls the host
-  --strict             Least-privilege token without Sys.Modify. The role PocketPVE
-                       is shared, so this (and the default) applies to every
-                       pocketpve@pve token on the host
+  --strict             Least-privilege token without Sys.Modify (and on PVE 8
+                       without VM.Monitor). The role PocketPVE is shared, so this
+                       applies to every pocketpve@pve token on the host; without
+                       --strict a strict role stays strict
   --ssh                Also let PocketPVE SSH into this host as root (host shell,
                        temperatures). Asked on a fresh install; default no
   --no-ssh             Do not ask about SSH
@@ -129,6 +138,9 @@ Other
   --yes, -y            Do not ask: accept the defaults and the given flags
   --uninstall          Destroy the container this script made (with --ctid, or the
                        one tagged "pocketpve"), delete its API token and its SSH key
+  --adopt              With --ctid: you vouch that this container is the install, when
+                       the script cannot tell (made by an earlier version, or its id and
+                       the API token's differ). Check the container first
   --help, -h           Show this help
 
 The API token is <user>!pocketpve-<ctid>: one per install, so an existing token is
@@ -139,6 +151,15 @@ USAGE
 # --- small helpers ------------------------------------------------------------
 
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# Text from the container, without what could drive the host's terminal: only printable
+# ASCII, tab and newline pass.
+clean() {
+  local line LC_ALL=C
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "${line//[^[:print:]$'\t']/}"
+  done
+}
 
 can_prompt() {
   [ "$ASSUME_YES" -eq 0 ] && { : </dev/tty; } 2>/dev/null
@@ -204,7 +225,8 @@ ct_exists() { [ -f "/etc/pve/lxc/$1.conf" ]; }
 ct_running() { pct status "$1" 2>/dev/null | grep -q 'status: running'; }
 
 # Runs a command in the container with stdin detached (so a piped script is not eaten).
-ct() { pct exec "$CTID" -- "$@" </dev/null; }
+# Its error output is cleaned; stdout is for the caller to check or clean.
+ct() { { pct exec "$CTID" -- "$@" </dev/null 2>&1 1>&3 3>&- | clean >&2; } 3>&1; }
 
 user_exists() {
   pveum user list --output-format json 2>/dev/null | perl -MJSON::PP -e '
@@ -218,10 +240,124 @@ token_exists() {
     exit((grep { $_->{tokenid} eq $ARGV[0] } @$l) ? 0 : 1)' "$name"
 }
 
-# Tags and notes can be set by whoever may edit a container's options. Only an admin of this
-# host can create the token made for an install, so that is what proves the CT is ours.
-has_install_token() {
-  token_exists "pocketpve@pve!pocketpve-$1" || token_exists "root@pam!pocketpve-$1"
+# --- which container is ours --------------------------------------------------
+#
+# Tags and notes can be set by whoever may edit a container's options, and a CT ID can be
+# used again after its container is gone. So the install writes one random id into both the
+# container's notes and the comment of its API token, which only an admin of this host can
+# write. Upgrade and uninstall go ahead when the two agree.
+
+new_install_id() {
+  local id
+  id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  [[ "$id" =~ ^[0-9a-f]{32}$ ]] || die "could not make an install id"
+  printf '%s' "$id"
+}
+
+# The id in a text: exactly one line "pocketpve-install-id=<32 hex>", else nothing.
+install_id_in() {
+  local found
+  found="$(sed -n "s/^$ID_LABEL=\([0-9a-f]\{32\}\)\r\{0,1\}\$/\1/p" <<<"$1")"
+  if [[ "$found" =~ ^[0-9a-f]{32}$ ]]; then
+    printf '%s' "$found"
+  fi
+}
+
+# TEXT with its id line replaced by one for ID. The owner's own lines stay.
+with_install_id() {
+  local rest
+  rest="$(sed "/^$ID_LABEL=/d" <<<"$1")"
+  if [ -n "$rest" ]; then
+    printf '%s\n' "$rest"
+  fi
+  printf '%s=%s' "$ID_LABEL" "$2"
+}
+
+# A container's notes, decoded. Fails rather than answer "empty" when they cannot be read.
+ct_description() {
+  local node json
+  node="$(readlink /etc/pve/local 2>/dev/null || true)"
+  node="${node##*/}"
+  json="$(pvesh get "/nodes/${node:-localhost}/lxc/$1/config" --output-format json </dev/null)" || return 1
+  perl -MJSON::PP -e '
+    local $/; my $c = decode_json(<STDIN>); binmode STDOUT, ":utf8";
+    print $c->{description} // ""' <<<"$json"
+}
+
+token_comment() {
+  local user="${1%%!*}" name="${1#*!}"
+  pveum user token list "$user" --output-format json 2>/dev/null | perl -MJSON::PP -e '
+    local $/; my $t = <STDIN>; exit 1 unless $t; binmode STDOUT, ":utf8";
+    for (@{ decode_json($t) }) { print $_->{comment} // "" if $_->{tokenid} eq $ARGV[0] }' "$name"
+}
+
+set_token_id() {
+  pveum user token modify "${1%%!*}" "${1#*!}" --comment "$ID_LABEL=$2" </dev/null >/dev/null \
+    || die "could not write the install id to the API token $1"
+}
+
+# Sets INSTALL_TOKEN and INSTALL_STATE for CT $CTID.
+find_install() {
+  local desc desc_id user full token_id recorded
+  INSTALL_TOKEN=""
+  INSTALL_STATE="notoken"
+  desc="$(ct_description "$CTID")" || die "could not read the notes of CT $CTID"
+  desc_id="$(install_id_in "$desc")"
+  recorded="$(ct_token)"
+  for user in pocketpve@pve root@pam; do
+    full="$user!pocketpve-$CTID"
+    token_exists "$full" || continue
+    token_id="$(install_id_in "$(token_comment "$full")")"
+    if [ -n "$token_id" ] && [ "$token_id" = "$desc_id" ]; then
+      INSTALL_TOKEN="$full"
+      INSTALL_STATE="match"
+      return 0
+    fi
+    if [ -z "$INSTALL_TOKEN" ] || [ "$full" = "$recorded" ]; then
+      INSTALL_TOKEN="$full"
+    fi
+    if [ -n "$token_id$desc_id" ]; then
+      INSTALL_STATE="differ"
+    elif [ "$INSTALL_STATE" != "differ" ]; then
+      INSTALL_STATE="none"
+    fi
+  done
+}
+
+ct_hostname() { pct config "$CTID" </dev/null | sed -n 's/^hostname: //p'; }
+
+# Before an upgrade touches CT $CTID: it is the install, or the admin says it is.
+claim_install() {
+  local why desc id
+  find_install
+  case "$INSTALL_STATE" in
+    match) ID_RECORDED=1; return 0 ;;
+    notoken)
+      die "CT $CTID has the \"$TAG\" tag, but this host has no API token pocketpve-$CTID for it, so
+       it is not treated as an install of this script. Nothing was changed. Upgrade from inside
+       the container with install.sh, or pass another --ctid." ;;
+    none)
+      why="CT $CTID (host name $(ct_hostname)) was installed by an earlier version of this script, which
+did not record which container it made. This host has the API token $INSTALL_TOKEN." ;;
+    *)
+      why="CT $CTID (host name $(ct_hostname)): the install id in its notes does not match the one of the
+API token $INSTALL_TOKEN. It may not be the container this script made: another one can
+take over a CT ID, and copying, restoring or editing can lose the id." ;;
+  esac
+  if [ "$ADOPT" -eq 0 ]; then
+    can_prompt || die "$why
+Nothing was changed. If CT $CTID is your PocketPVE container, run this again with
+--adopt --ctid $CTID."
+    printf '\n%s\n' "$why" >/dev/tty
+    yes_no "Is CT $CTID your PocketPVE container?" n || die "Nothing was changed."
+  fi
+  id="$(new_install_id)"
+  desc="$(ct_description "$CTID")" || die "could not read the notes of CT $CTID"
+  pct set "$CTID" --description "$(with_install_id "$desc" "$id")" </dev/null >/dev/null \
+    || die "could not write the install id to the notes of CT $CTID"
+  set_token_id "$INSTALL_TOKEN" "$id"
+  ID_RECORDED=1
+  ok "Recorded CT $CTID as this install"
 }
 
 token_user() {
@@ -247,7 +383,9 @@ on_exit() {
         fi
         [ "$ADDED_KEY" -eq 0 ] || printf '  * a line ending in "pocketpve-%s" in /root/.ssh/authorized_keys\n' "$CTID"
         printf 'Nothing was removed automatically. To start over, remove them (for the\n'
-        printf 'container and token: bash pve-install.sh --uninstall --ctid %s), fix the\n' "$CTID"
+        local adopt=""
+        [ "$ID_RECORDED" -eq 1 ] || adopt=" --adopt"
+        printf 'container and token: bash pve-install.sh --uninstall --ctid %s%s), fix the\n' "$CTID" "$adopt"
         printf 'problem and run the install again.\n' 
       } >&2
     fi
@@ -295,10 +433,12 @@ parse_args() {
       --no-ssh) SSH_MODE="no"; shift ;;
       --yes|-y) ASSUME_YES=1; shift ;;
       --uninstall) ACTION="uninstall"; shift ;;
+      --adopt) ADOPT=1; shift ;;
       --help|-h) usage; exit 0 ;;
       *) usage >&2; die "unknown option: $opt" ;;
     esac
   done
+  [ "$ADOPT" -eq 0 ] || [ "$CTID_GIVEN" -eq 1 ] || die "--adopt needs --ctid: say which container you mean"
 }
 
 validate_settings() {
@@ -574,7 +714,8 @@ create_ct() {
   [ "$IP_CFG" = "dhcp" ] || [ -z "$GATEWAY" ] || net="$net,gw=$GATEWAY"
   desc="PocketPVE, installed by scripts/pve-install.sh.
 API token: $(token_user)!pocketpve-$CTID
-Upgrade: run pve-install.sh again. Remove: pve-install.sh --uninstall --ctid $CTID"
+Upgrade: run pve-install.sh again. Remove: pve-install.sh --uninstall --ctid $CTID
+$ID_LABEL=$INSTALL_ID"
   # Nesting only where Proxmox asks for it: systemd 257 (Debian 13) warns without it.
   # Debian 12 runs without it, and PocketPVE itself does not need it.
   case "$TEMPLATE" in
@@ -698,9 +839,9 @@ run_install() {
         bash /root/pocketpve-install.sh "$@"
         rc=$?
         rm -f /root/pocketpve-install.sh /root/pocketpve-source.tar.gz
-        exit $rc' _ "${args[@]}" </dev/null 2>&1 | tee "$LOG" | show_progress; then
+        exit $rc' _ "${args[@]}" </dev/null 2>&1 | tee "$LOG" | clean | show_progress; then
     printf '\n%sinstall.sh failed in CT %s. Its last lines:%s\n' "$C_RED" "$CTID" "$C_OFF" >&2
-    tail -n 30 "$LOG" >&2
+    tail -n 30 "$LOG" | clean >&2
     die "the install inside CT $CTID failed. Log in with: pct enter $CTID"
   fi
   ok "PocketPVE installed in CT $CTID"
@@ -769,7 +910,7 @@ setup_ssh() {
     *) ok "SSH_TARGET already set" ;;
   esac
   ok "Host keys of $PVE_IP recorded in $APP_DIR/data/.ssh/known_hosts"
-  ct systemctl restart pocketpve
+  ct systemctl restart pocketpve | clean
   if ct runuser -u pocketpve -- env HOME="$APP_DIR/data" ssh -o BatchMode=yes -o ConnectTimeout=10 \
       "root@$PVE_IP" true >/dev/null 2>&1; then
     ok "The service user can log in to this host over SSH"
@@ -797,7 +938,7 @@ wait_app() {
 summary() {
   local url="http://$CT_IP:$PORT" line="=============================================================================="
   local token_line ssh_line
-  token_line="${TOKEN_ID:-$(ct_token)}"
+  token_line="${TOKEN_ID:-${INSTALL_TOKEN:-$(ct_token)}}"
   if [ "$SSH_DONE" -eq 1 ]; then
     ssh_line="on: root@$PVE_IP (anyone with the password has root on this host)"
   elif ct grep -q '^SSH_TARGET=' "$APP_DIR/.env" 2>/dev/null; then
@@ -861,7 +1002,14 @@ ct_token() {
 uninstall() {
   local token ak="/root/.ssh/authorized_keys" real tmp
   [ "$UPGRADE" -eq 1 ] || die "CT $CTID does not exist"
-  token="$(ct_token)"
+  find_install
+  if [ "$INSTALL_STATE" != "match" ] && [ "$ADOPT" -eq 0 ]; then
+    die "CT $CTID (host name $(ct_hostname)) has the \"$TAG\" tag, but it cannot be shown to be the
+       container this script made: that takes the API token pocketpve-$CTID and the same
+       install id in the token and in the container's notes. Nothing was removed. If it is
+       your PocketPVE container, run this again with --uninstall --adopt --ctid $CTID."
+  fi
+  token="${INSTALL_TOKEN:-$(ct_token)}"
   # Only a token this script names: <user>!pocketpve-<ctid>.
   [[ "$token" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+!pocketpve-$CTID$ ]] || token=""
   cat <<EOF
@@ -898,11 +1046,17 @@ EOF
 
 # --- main -------------------------------------------------------------------------------------
 
-main() {
-  local src="${BASH_SOURCE[0]:-}"
-  if [ -n "$src" ] && [ -f "$src" ]; then
-    SCRIPT_DIR="$(cd "$(dirname "$src")" && pwd)"
+# The directory of this script's sibling files, only when it runs from its own file.
+# Under `bash -c "$(curl ...)"` or a pipe nothing from the current directory is used.
+find_script_dir() {
+  if [ -n "$SELF" ] && [ "$SELF" = "$0" ] && [ -f "$SELF" ] \
+      && grep -qxF '# PocketPVE: one-command install from the Proxmox VE host shell.' "$SELF"; then
+    SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd)"
   fi
+}
+
+main() {
+  find_script_dir
   parse_args "$@"
   umask 022
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/pocketpve-pve-install.XXXXXX")"
@@ -921,9 +1075,7 @@ main() {
   fi
 
   if [ "$UPGRADE" -eq 1 ]; then
-    has_install_token "$CTID" || die "CT $CTID has the \"$TAG\" tag, but this host has no API token pocketpve-$CTID for it, so
-       it is not treated as an install of this script. Nothing was changed. Upgrade from inside
-       the container with install.sh, or pass another --ctid."
+    claim_install
     step "Upgrading PocketPVE in CT $CTID"
     # A --pve-url given on the command line is checked now; otherwise the address comes
     # from the install's .env below, and the bridge default only if --ssh needs one.
@@ -963,10 +1115,13 @@ main() {
        if it is left over from an old install, or pick another --ctid."
     fi
     find_template
+    INSTALL_ID="$(new_install_id)"
     create_ct
     wait_for_network
     step "API token"
     create_token
+    set_token_id "$TOKEN_ID" "$INSTALL_ID"
+    ID_RECORDED=1
     step "Installing PocketPVE"
     run_install
   fi
