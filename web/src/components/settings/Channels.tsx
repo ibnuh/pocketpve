@@ -131,8 +131,13 @@ type Draft = Record<string, unknown>;
 
 /** The public fields of a channel, as the form edits them. */
 function draftOf(c: Channel): Draft {
-  const { kind: _k, name: _n, secrets: _s, missing: _m, last: _l, ...rest } = c;
-  return { ...rest, ...(Array.isArray(rest.tags) ? { tags: (rest.tags as string[]).join(", ") } : {}) };
+  const { kind: _k, name: _n, secrets: _s, missing: _m, last: _l, urlSet: _u, target: _t, topicSet: _p, ...rest } = c;
+  return {
+    ...rest,
+    ...(Array.isArray(rest.tags) ? { tags: (rest.tags as string[]).join(", ") } : {}),
+    // Never sent back by the server: an empty field keeps the saved one.
+    ...(c.kind === "ntfy" ? { topic: "" } : c.kind === "webhook" ? { url: "" } : {}),
+  };
 }
 
 function ChannelSheet({ channel, open, onClose }: { channel: Channel; open: boolean; onClose: () => void }) {
@@ -209,6 +214,7 @@ function ChannelSheet({ channel, open, onClose }: { channel: Channel; open: bool
     if (!Object.keys(patch).length) return true;
     try {
       await update.mutateAsync({ kind: channel.kind, patch });
+      setDraft((d) => ({ ...d, ...(channel.kind === "ntfy" ? { topic: "" } : channel.kind === "webhook" ? { url: "" } : {}) }));
       setSecrets({});
       setErrors({});
       return true;
@@ -264,7 +270,10 @@ function ChannelSheet({ channel, open, onClose }: { channel: Channel; open: bool
         <>
           {field("server", "Server", { hint: "https://ntfy.sh, or your own ntfy server.", mono: true, inputMode: "url" })}
           {lanSwitch}
-          {field("topic", "Topic", { hint: "On ntfy.sh anyone who knows the topic can read it: pick a long random one.", mono: true })}
+          {field("topic", "Topic", {
+            hint: channel.topicSet ? "A topic is saved and not shown. Leave empty to keep it." : "On ntfy.sh anyone who knows the topic can read it: pick a long random one.",
+            mono: true,
+          })}
           <Select
             label="Access"
             value={str("auth")}
@@ -333,7 +342,12 @@ function ChannelSheet({ channel, open, onClose }: { channel: Channel; open: bool
     case "webhook":
       fields = (
         <>
-          {field("url", "URL", { placeholder: "https://example.com/hooks/pve", mono: true, inputMode: "url", hint: "POST with a JSON body (see the docs). Redirects are not followed." })}
+          {field("url", "URL", {
+            placeholder: "https://example.com/hooks/pve",
+            mono: true,
+            inputMode: "url",
+            hint: channel.target ? `Saved for ${String(channel.target)}. Leave empty to keep it.` : "POST with a JSON body (see the docs). Redirects are not followed.",
+          })}
           {lanSwitch}
           {field("headerName", "Secret header", { placeholder: "X-Api-Key", hint: "Optional: a header sent with a secret value.", mono: true })}
           {!!str("headerName") && secret("headerValue", "Header value")}

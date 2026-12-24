@@ -12,9 +12,13 @@ export const HOST_HEADER = "X-PocketPVE-Host";
 // Through `window`: Node (tests) has a global localStorage of its own that warns when touched.
 const storage = (): Storage | undefined => (typeof window === "undefined" ? undefined : window.localStorage);
 
+/** What the server accepts as a host id (server/src/config.ts). */
+const HOST_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
 function load(): string | null {
   try {
-    return storage()?.getItem(KEY) || null;
+    const id = storage()?.getItem(KEY);
+    return id && HOST_ID.test(id) ? id : null;
   } catch {
     return null;
   }
@@ -29,7 +33,9 @@ function save(id: string | null): void {
   }
 }
 
-/** `?host=` of a deep link. It is taken out of the address so it does not stick to it. */
+/** `?host=` of a deep link. It is taken out of the address so it does not stick to it. Anything
+ *  but an id is ignored: it goes into a header, and one the browser refuses to send there
+ *  would be kept and stop every request. */
 export function takeHostParam(loc: { href: string } | undefined, replace?: (url: string) => void): string | null {
   if (!loc) return null;
   try {
@@ -38,7 +44,7 @@ export function takeHostParam(loc: { href: string } | undefined, replace?: (url:
     if (id === null) return null;
     url.searchParams.delete("host");
     replace?.(url.pathname + url.search + url.hash);
-    return id || null;
+    return HOST_ID.test(id) ? id : null;
   } catch {
     return null;
   }

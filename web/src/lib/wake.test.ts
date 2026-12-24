@@ -80,6 +80,22 @@ describe("wake tracker", () => {
     expect(probes.length).toBe(before + 1);
   });
 
+  it("asks nothing while the page is hidden, and goes on when it shows again", async () => {
+    let show = () => {};
+    let shown: Promise<void> = new Promise((r) => (show = r));
+    let probes = 0;
+    const t = createWakeTracker({ send: async () => {}, online: async () => (probes++, false), visible: () => shown });
+    await t.wake("b");
+    await vi.advanceTimersByTimeAsync(WAKE_TIMEOUT_MS * 2);
+    expect(probes).toBe(0);
+    shown = Promise.resolve();
+    show();
+    await vi.advanceTimersByTimeAsync(0);
+    // The time limit ran on while hidden: one last look, then done.
+    expect(probes).toBe(1);
+    expect(t.store.get().b?.phase).toBe("timeout");
+  });
+
   it("tracks hosts separately", async () => {
     const { t, phase } = setup([]);
     await t.wake("a");

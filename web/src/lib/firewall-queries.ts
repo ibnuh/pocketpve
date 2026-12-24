@@ -7,7 +7,19 @@ import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
 import type { Params } from "./api.ts";
-import { BLOCK_SET, blockRuleBody, findBlockRule, findBlockSetRule, sameCidr } from "./firewall-edit.ts";
+import {
+  BLOCK_SET,
+  NO_BLOCK,
+  blockRuleBody,
+  cidrContains,
+  findBlockRule,
+  findBlockSetRule,
+  findDisabledBlockRule,
+  findDisabledBlockSetRule,
+  hasDropFor,
+  sameCidr,
+} from "./firewall-edit.ts";
+import type { BlockResult } from "./firewall-edit.ts";
 import type { FirewallAlias, FirewallIpset, FirewallIpsetEntry, FirewallOptions, FirewallRule, SecurityGroup } from "./firewall.ts";
 import { guestApi, guestKeys } from "./guest-queries.ts";
 import type { GuestRef } from "./guest-queries.ts";
@@ -161,26 +173,30 @@ export const deleteGuestAlias = (g: GuestRef, alias: FirewallAlias) =>
 
 export type BlockMethod = "rule" | "ipset";
 
-/** What `blockIp` did, for the confirmation text. */
-export interface BlockResult {
-  already: boolean;
-  createdSet: boolean;
-  createdRule: boolean;
-  enabledRule: boolean;
-}
-
 /** Block incoming traffic from `cidr` on a guest: a DROP rule at the top, or an entry in
  *  the guest's `blocked` IP set (creating the set, and the top DROP rule for it, when
  *  missing). Every step re-reads what it changes, so each write carries a fresh digest. */
 export async function blockIp(g: GuestRef, label: string, cidr: string, method: BlockMethod, comment: string): Promise<BlockResult | undefined> {
   return guestWrite(g, label, async () => {
-    const res: BlockResult = { already: false, createdSet: false, createdRule: false, enabledRule: false };
+    const res: BlockResult = { ...NO_BLOCK, excluded: [] };
     const readRules = () => pve.get<FirewallRule[]>(fw(g, "rules"));
+    const switchOn = async (rule: FirewallRule) => {
+      await pve.put(fw(g, "rules", rule.pos), { enable: 1, digest: rule.digest });
+      res.enabledRule = true;
+    };
+    const addAtTop = async (rules: FirewallRule[], source: string, text: string) => {
+      res.passedOver = hasDropFor(rules, source);
+      await pve.post<null>(fw(g, "rules"), blockRuleBody(source, text, rules[0]?.digest));
+      res.createdRule = true;
+    };
     if (method === "rule") {
       const rules = await readRules();
-      if (findBlockRule(rules, cidr)) return { ...res, already: true };
-      await pve.post<null>(fw(g, "rules"), blockRuleBody(cidr, comment, rules[0]?.digest));
-      return { ...res, createdRule: true };
+      const blocking = findBlockRule(rules, cidr);
+      if (blocking) return { ...res, already: true, by: blocking.source!.trim() };
+      const off = findDisabledBlockRule(rules, cidr);
+      if (off) await switchOn(off);
+      else await addAtTop(rules, cidr, comment);
+      return res;
     }
     const sets = await pve.get<FirewallIpset[]>(fw(g, "ipset"));
     if (!sets.some((s) => s.name === BLOCK_SET)) {
@@ -188,16 +204,23 @@ export async function blockIp(g: GuestRef, label: string, cidr: string, method: 
       res.createdSet = true;
     }
     const entries = res.createdSet ? [] : await pve.get<FirewallIpsetEntry[]>(fw(g, "ipset", BLOCK_SET));
-    if (entries.some((e) => sameCidr(e.cidr, cidr))) res.already = true;
-    else await pve.post<null>(fw(g, "ipset", BLOCK_SET), { cidr: cidr.trim(), comment });
+    const excludes = (e: FirewallIpsetEntry) => e.nomatch === 1 || e.nomatch === true || e.nomatch === "1";
+    const same = entries.find((e) => sameCidr(e.cidr, cidr));
+    res.excluded = entries.filter((e) => excludes(e) && !sameCidr(e.cidr, cidr) && cidrContains(cidr, e.cidr)).map((e) => e.cidr);
+    if (same && !excludes(same)) res.already = true;
+    else {
+      // An excluded (nomatch) entry lets the address through: take it out first.
+      if (same) {
+        await pve.del<null>(ipsetEntryPath(g, BLOCK_SET, same.cidr));
+        res.replaced = true;
+      }
+      await pve.post<null>(fw(g, "ipset", BLOCK_SET), { cidr: cidr.trim(), comment });
+    }
     const rules = await readRules();
-    const setRule = findBlockSetRule(rules);
-    if (!setRule) {
-      await pve.post<null>(fw(g, "rules"), blockRuleBody(`+${BLOCK_SET}`, `Drop IP set ${BLOCK_SET} (PocketPVE)`, rules[0]?.digest));
-      res.createdRule = true;
-    } else if (!(setRule.enable === 1 || setRule.enable === "1")) {
-      await pve.put(fw(g, "rules", setRule.pos), { enable: 1, digest: setRule.digest });
-      res.enabledRule = true;
+    if (!findBlockSetRule(rules, cidr)) {
+      const off = findDisabledBlockSetRule(rules, cidr);
+      if (off) await switchOn(off);
+      else await addAtTop(rules, `+${BLOCK_SET}`, `Drop IP set ${BLOCK_SET} (PocketPVE)`);
     }
     return res;
   });

@@ -4,8 +4,8 @@
  * 423 once the device is locked. This module is the face of it:
  * - idle while visible: no touch or key for N minutes locks (the polls would keep the
  *   server's timer going, so the server cannot see this kind of idle);
- * - hidden: the screen is covered at once (so the app switcher's snapshot shows nothing),
- *   and coming back after N minutes locks;
+ * - hidden: the screen is covered at once (so the app switcher's snapshot shows nothing).
+ *   The idle time runs on, so coming back N minutes after the last touch or key locks;
  * - a 423 from any call shows the lock screen.
  * The chosen timeout is also kept in localStorage, so a new sign-in on this device turns
  * the lock back on.
@@ -16,9 +16,7 @@ import { app, setLockedHandler } from "./api.ts";
 import { loadWebAuthn, passkeysSupported } from "./auth.ts";
 import { sendLock } from "./lock-pending.ts";
 import type { LockState, LockedMe, Me } from "./pve-types.ts";
-import { qk, queryClient } from "./queries.ts";
-import { forgetHosts } from "./host-memory.ts";
-import { clearTrackedTasks } from "./tasks.ts";
+import { dropSessionData, qk, queryClient } from "./queries.ts";
 
 export const LOCK_CHOICES = [1, 5, 15, 60] as const;
 const PREF_KEY = "pocketpve.lockMinutes";
@@ -56,11 +54,7 @@ export function showLocked(opts?: { refetch?: boolean }): void {
     };
     queryClient.setQueryData<Me>(qk.me, placeholder);
   }
-  const notMe = (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "me";
-  void queryClient.cancelQueries({ predicate: notMe });
-  queryClient.removeQueries({ predicate: notMe });
-  forgetHosts();
-  clearTrackedTasks();
+  dropSessionData();
   if (opts?.refetch !== false) void queryClient.invalidateQueries({ queryKey: qk.me });
 }
 
@@ -141,44 +135,74 @@ export function useAppLockWatcher(minutes: number | null): void {
   useEffect(() => {
     cover(false);
     if (!minutes) return;
-    const limit = minutes * 60_000;
-    let lastInput = Date.now();
-    let hiddenAt: number | null = document.visibilityState === "hidden" ? Date.now() : null;
-    const input = () => {
-      lastInput = Date.now();
-    };
-    const check = () => {
-      if (document.visibilityState === "visible" && Date.now() - lastInput >= limit) void lockNow();
-    };
-    const visibility = () => {
-      if (document.visibilityState === "hidden") {
-        hiddenAt = Date.now();
-        cover(true);
-        return;
-      }
-      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
-      hiddenAt = null;
-      // Timers are throttled in the background, so the time away is measured, not counted.
-      if (away >= limit) void lockNow();
-      else {
-        lastInput = Date.now();
-        cover(false);
-        // The server may have locked it meanwhile (it measures from the last request).
-        void queryClient.invalidateQueries({ queryKey: qk.me });
-      }
-    };
-    const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
-    for (const e of events) window.addEventListener(e, input, { passive: true, capture: true });
-    document.addEventListener("visibilitychange", visibility);
-    const hide = () => cover(true);
-    window.addEventListener("pagehide", hide);
-    const timer = setInterval(check, 10_000);
-    return () => {
-      for (const e of events) window.removeEventListener(e, input, { capture: true });
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pagehide", hide);
-      clearInterval(timer);
-      cover(false);
-    };
+    return watchIdle(minutes);
   }, [minutes]);
+}
+
+/**
+ * A touch that came too late still ends in a `click`, which can reach the screen beneath before
+ * the lock screen is up. Swallows that one, also when the watcher is gone by then; the next
+ * touch or key ends the wait.
+ */
+function swallowClick(): void {
+  const ends = ["pointerdown", "pointercancel", "keydown"] as const;
+  const done = () => {
+    window.removeEventListener("click", swallow, { capture: true });
+    for (const e of ends) window.removeEventListener(e, done, { capture: true });
+  };
+  const swallow = (e: Event) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    done();
+  };
+  window.addEventListener("click", swallow, { capture: true });
+  for (const e of ends) window.addEventListener(e, done, { capture: true });
+}
+
+/** Locks after `minutes` without a touch or key, in view or not. Returns how to stop watching. */
+export function watchIdle(minutes: number): () => void {
+  const limit = minutes * 60_000;
+  let lastInput = Date.now();
+  // A touch or key after the limit locks (the device may have slept past the next check),
+  // and does not reach the screen underneath.
+  const input = (e: Event) => {
+    if (Date.now() - lastInput < limit) {
+      lastInput = Date.now();
+      return;
+    }
+    e.stopPropagation();
+    if (e.type === "pointerdown" || e.type === "keydown") e.preventDefault();
+    if (e.type === "pointerdown") swallowClick();
+    void lockNow();
+  };
+  const check = () => {
+    if (document.visibilityState === "visible" && Date.now() - lastInput >= limit) void lockNow();
+  };
+  const visibility = () => {
+    if (document.visibilityState === "hidden") {
+      cover(true);
+      return;
+    }
+    // Timers are throttled in the background, so the time is measured, not counted. Coming back
+    // is not input: it must not give whoever holds the device another full timeout.
+    if (Date.now() - lastInput >= limit) void lockNow();
+    else {
+      cover(false);
+      // The server may have locked it meanwhile (it measures from the last request).
+      void queryClient.invalidateQueries({ queryKey: qk.me });
+    }
+  };
+  const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+  for (const e of events) window.addEventListener(e, input, { passive: e === "wheel" || e === "touchstart", capture: true });
+  document.addEventListener("visibilitychange", visibility);
+  const hide = () => cover(true);
+  window.addEventListener("pagehide", hide);
+  const timer = setInterval(check, 10_000);
+  return () => {
+    for (const e of events) window.removeEventListener(e, input, { capture: true });
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("pagehide", hide);
+    clearInterval(timer);
+    cover(false);
+  };
 }

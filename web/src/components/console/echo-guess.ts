@@ -5,8 +5,9 @@ import type { TermColors } from "./term-schemes.ts";
  *  mosh does. Nothing is written into the terminal. The guess is a layer over the cells next to
  *  the cursor, and goes away as the real echo arrives under it.
  *
- *  It never shows what the host would not: after every Enter, arrow, Tab or other control key it
- *  waits until the host has echoed a character of the new input in place. A password prompt
+ *  It never shows what the host would not: after every Enter, arrow, Tab or other control key, and
+ *  whenever output moves the cursor or changes what is in front of it, it waits until the host has
+ *  echoed a character of the new input in place. A password prompt
  *  echoes nothing (or stars), so nothing typed there is ever shown. The same rule keeps it quiet
  *  in programs where a letter is a command, like less, htop or vim's normal mode. */
 
@@ -34,8 +35,9 @@ export class EchoGuess {
   private pending = "";
   private sentAt: number[] = [];
   private base = { x: 0, y: 0 };
-  /** The host echoes what is typed right now. */
-  private echoes = false;
+  /** The input line the host was last seen to echo on: the cursor, and what was in front of it.
+   *  Unset while it is not known to echo. */
+  private echoes: { x: number; y: number; before: string } | undefined;
   /** What is pending may be shown (it was typed while the host echoed). */
   private visible = false;
   /** A control key went out: what follows is a new input, once this one is settled. */
@@ -59,17 +61,20 @@ export class EchoGuess {
       if (this.pending) return; // where this lands is unknown until the rest is settled
       this.sealed = false;
     }
-    if (!this.pending) this.base = { x: view.x, y: view.y };
+    if (!this.pending) {
+      this.forgetIfElsewhere(view);
+      this.base = { x: view.x, y: view.y };
+    }
     // The last column is where shells and terminals differ about wrapping.
     if (this.base.x + this.pending.length + data.length >= view.cols - 1) return this.seal();
     this.pending += data;
     for (let i = 0; i < data.length; i++) this.sentAt.push(now);
-    this.visible = this.echoes;
+    this.visible = !!this.echoes;
   }
 
   /** The terminal has taken in some output. */
   output(view: CursorView, now: number): void {
-    if (!this.pending) return;
+    if (!this.pending) return this.forgetIfElsewhere(view);
     if (view.y !== this.base.y) return this.drop();
     const n = view.x - this.base.x;
     if (n === 0) return; // no echo yet
@@ -79,7 +84,9 @@ export class EchoGuess {
     this.pending = this.pending.slice(n);
     this.sentAt.splice(0, n);
     this.base = { x: view.x, y: view.y };
-    if (!this.sealed) this.echoes = this.visible = true;
+    if (this.sealed) return;
+    this.echoes = { x: view.x, y: view.y, before: view.text(0, view.x) };
+    this.visible = true;
   }
 
   /** When to give up on the oldest guess. */
@@ -99,12 +106,20 @@ export class EchoGuess {
   drop(): void {
     this.pending = "";
     this.sentAt = [];
-    this.echoes = this.visible = this.sealed = false;
+    this.echoes = undefined;
+    this.visible = this.sealed = false;
   }
 
   private seal(): void {
     this.sealed = true;
-    this.echoes = false;
+    this.echoes = undefined;
+  }
+
+  /** An echo seen on one input line says nothing about the next, which may ask for a password.
+   *  The text too: with a full scrollback a new line has the old one's row number. */
+  private forgetIfElsewhere(view: CursorView): void {
+    const at = this.echoes;
+    if (at && (view.x !== at.x || view.y !== at.y || view.text(0, view.x) !== at.before)) this.echoes = undefined;
   }
 }
 
@@ -181,9 +196,9 @@ export function attachEchoGuess(term: Terminal, el: HTMLElement, colors: () => T
   };
 
   const parsed = term.onWriteParsed(() => {
-    if (!guess.waiting) return;
+    const waiting = guess.waiting;
     guess.output(view(), performance.now());
-    update();
+    if (waiting) update();
   });
   // Per frame, not per scrolled line: a flood of output scrolls thousands of lines a second.
   const moved = [term.onRender(() => guess.waiting && draw()), term.onResize(() => (guess.drop(), update()))];

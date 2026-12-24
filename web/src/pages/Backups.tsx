@@ -31,6 +31,7 @@ import type { PageReads } from "../lib/ahead.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
 import { volumePath } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
+import { sameSession } from "../lib/host-memory.ts";
 import {
   BottomSheet,
   Button,
@@ -569,7 +570,9 @@ export default function Backups() {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      client.setQueryData(coverageKey(Number(days)), await app.get<Coverage>(`backups?days=${days}&fresh=1`));
+      const current = sameSession();
+      const fresh = await app.get<Coverage>(`backups?days=${days}&fresh=1`);
+      if (current()) client.setQueryData(coverageKey(Number(days)), fresh);
     } catch {
       void q.refetch();
     } finally {

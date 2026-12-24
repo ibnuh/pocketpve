@@ -27,6 +27,12 @@ function typing(lag = 120) {
       y++;
       guess.output(view(), now);
     },
+    /** A new line when the scrollback is full: the row number stays. */
+    scrolled(prompt: string) {
+      row = prompt;
+      x = prompt.length;
+      guess.output(view(), now);
+    },
     /** Moves the cursor without printing. */
     move(to: number) {
       x = to;
@@ -103,6 +109,32 @@ describe("EchoGuess", () => {
     t.line("Password: ");
     t.key("x");
     expect(t.guess.shown).toBe("");
+  });
+
+  it("does not carry an echo over to a line that output brought, with no control key between", () => {
+    const next: ((t: ReturnType<typeof typing>) => void)[] = [
+      (t) => t.line("Password: "), // after a one-key answer, or typed-ahead text
+      (t) => t.scrolled("Password: "),
+      (t) => t.move(0),
+      (t) => (t.line("working"), t.line("# l")), // same column and text, another row
+    ];
+    for (const happen of next) {
+      const t = typing();
+      t.warm();
+      happen(t);
+      for (const ch of "hunter2") {
+        t.key(ch);
+        expect(t.guess.shown).toBe("");
+      }
+    }
+  });
+
+  it("keeps trusting the line while output leaves the input where it was", () => {
+    const t = typing();
+    t.warm();
+    t.guess.output({ x: 3, y: 0, cols: COLS, text: (from, n) => "# l   12:00".slice(from, from + n) }, 200);
+    t.key("s");
+    expect(t.guess.shown).toBe("s");
   });
 
   it("starts over after every control key, and keeps what was typed before it until it arrives", () => {

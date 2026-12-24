@@ -117,4 +117,6 @@ export const FIELD_LABEL: Record<string, string> = {
   volume: "Volume",
   mode: "Mode",
   command: "Command",
+  pushDevice: "Notified device",
+  count: "Count",
 };

@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { app, request } from "./api.ts";
+import { sameSession } from "./host-memory.ts";
 import { takeHostParam } from "./host.ts";
 import { useSession } from "./queries.ts";
 import { setHomeView } from "./overview.ts";
@@ -137,8 +138,9 @@ export function useUpdateAlertSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (patch: SettingsPatch) => request<AlertSettings>("PUT", "/api/alerts/settings", { body: patch }),
-    onSuccess: (s) => {
-      qc.setQueryData(alertKeys.settings, s);
+    onMutate: sameSession,
+    onSuccess: (s, _v, current) => {
+      if (current()) qc.setQueryData(alertKeys.settings, s);
       void qc.invalidateQueries({ queryKey: alertKeys.list });
     },
   });
@@ -214,6 +216,15 @@ async function registration(): Promise<ServiceWorkerRegistration | undefined> {
   return navigator.serviceWorker.getRegistration("/").catch(() => undefined);
 }
 
+/** A device the server pushes to. */
+export interface PushDevice {
+  id: string;
+  device: string;
+  /** Epoch ms; 0 when unknown. */
+  createdAt: number;
+  current: boolean;
+}
+
 export interface DeviceState {
   support: PushSupport;
   permission: NotificationPermission | "unsupported";
@@ -221,6 +232,7 @@ export interface DeviceState {
   subscribed: boolean;
   /** How many devices the server pushes to. */
   devices: number;
+  list: PushDevice[];
 }
 
 /** Push state of this device (browser subscription checked against the server). */
@@ -231,10 +243,10 @@ export const devicePushQuery = {
     const support = pushSupport(!!reg);
     const permission = "Notification" in window ? Notification.permission : "unsupported";
     const sub = support === "ok" && reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
-    const status = await request<{ subscribed: boolean; devices: number }>("POST", "/api/alerts/push/status", {
+    const status = await request<{ subscribed: boolean; devices: number; list: PushDevice[] }>("POST", "/api/alerts/push/status", {
       body: sub ? { endpoint: sub.endpoint } : {},
     });
-    return { support, permission, subscribed: !!sub && status.subscribed, devices: status.devices };
+    return { support, permission, subscribed: !!sub && status.subscribed, devices: status.devices, list: status.list };
   },
 };
 
@@ -277,6 +289,17 @@ export async function disablePush(): Promise<void> {
   if (!sub) return;
   await request("DELETE", "/api/alerts/push/subscription", { body: { endpoint: sub.endpoint } }).catch(() => {});
   await sub.unsubscribe();
+}
+
+/** Ends another device's notifications, or this one's (then the browser forgets its subscription too). */
+export async function removePushDevice(d: PushDevice): Promise<void> {
+  await request("DELETE", `/api/alerts/push/devices/${encodeURIComponent(d.id)}`);
+  if (d.current) await forgetPush().catch(() => {});
+}
+
+export async function removeAllPushDevices(): Promise<void> {
+  await request("DELETE", "/api/alerts/push/devices");
+  await forgetPush().catch(() => {});
 }
 
 /** After signing out: no more notifications on this device. The push service then tells the

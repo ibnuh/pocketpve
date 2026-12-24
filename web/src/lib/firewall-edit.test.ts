@@ -2,15 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   addressError,
   blockComment,
+  blockMessage,
   blockRuleBody,
   blockTargetError,
   EMPTY_RULE_FORM,
   findBlockRule,
   findBlockSetRule,
+  findDisabledBlockRule,
+  findDisabledBlockSetRule,
   isFirewallName,
   isIpOrCidr,
   isIpv6,
   moveBody,
+  NO_BLOCK,
   portsError,
   ruleCreateBody,
   ruleToForm,
@@ -173,17 +177,46 @@ describe("block this IP", () => {
     expect(comment).toBe("Blocked from PocketPVE 2026-11-05");
     expect(blockRuleBody(" 203.0.113.7 ", comment, D)).toEqual({ pos: 0, type: "in", action: "DROP", source: "203.0.113.7", enable: 1, comment, digest: D });
   });
-  it("finds existing block rules", () => {
-    const rules: FirewallRule[] = [
-      { pos: 0, type: "in", action: "DROP", source: "203.0.113.7", enable: 1 },
-      { pos: 1, type: "in", action: "DROP", source: "+guest/blocked", enable: 1 },
-      { pos: 2, type: "out", action: "DROP", source: "+blocked", enable: 1 },
-    ];
-    expect(findBlockRule(rules, "203.0.113.7")?.pos).toBe(0);
-    expect(findBlockRule(rules, "203.0.113.8")).toBeUndefined();
-    expect(findBlockSetRule(rules)?.pos).toBe(1);
-    expect(findBlockSetRule([{ pos: 0, type: "in", action: "DROP", source: "+blocked" }])?.pos).toBe(0);
-    expect(findBlockSetRule([rules[2]!])).toBeUndefined();
+  const drop = (over: Partial<FirewallRule> = {}): FirewallRule => ({ pos: 0, type: "in", action: "DROP", source: "203.0.113.7", enable: 1, ...over });
+  const accept = (over: Partial<FirewallRule> = {}): FirewallRule => ({ pos: 0, type: "in", action: "ACCEPT", enable: 1, ...over });
+  const IP = "203.0.113.7";
+
+  it("finds a rule that already blocks the address", () => {
+    for (const r of [drop(), drop({ action: "REJECT" }), drop({ source: "203.0.113.0/24" }), drop({ source: "192.0.2.1,203.0.113.7/32" }), drop({ source: "203.0.113.1-203.0.113.9" })])
+      expect(findBlockRule([r], IP), r.source).toBe(r);
+    expect(findBlockRule([drop({ source: "2001:db8::/32" })], "2001:db8:1::5")).toBeDefined();
+    expect(findBlockRule([drop()], "203.0.113.8")).toBeUndefined();
+    expect(findBlockRule([drop()], "203.0.113.0/24")).toBeUndefined();
+  });
+  it("does not count a rule that is off or narrowed", () => {
+    const narrowed: Partial<FirewallRule>[] = [{ enable: 0 }, { type: "out" }, { dest: "192.0.2.1" }, { iface: "net0" }, { dport: "22" }, { sport: "22" }, { proto: "tcp" }, { macro: "SSH" }, { source: "nas" }];
+    for (const over of narrowed) expect(findBlockRule([drop(over)], IP), JSON.stringify(over)).toBeUndefined();
+  });
+  it("does not count a rule behind one that could let the address in", () => {
+    for (const before of [accept(), accept({ source: "203.0.113.0/24", proto: "tcp", dport: "22" }), accept({ source: "nas" }), accept({ source: "+lan" }), { pos: 0, type: "group", action: "web", enable: 1 }])
+      expect(findBlockRule([drop({ pos: 1 }), before], IP), JSON.stringify(before)).toBeUndefined();
+    for (const before of [accept({ source: "192.0.2.0/24" }), accept({ source: "2001:db8::1" }), accept({ enable: 0 })])
+      expect(findBlockRule([before, drop({ pos: 1 })], IP), JSON.stringify(before)).toBeDefined();
+  });
+  it("offers to switch on only an exact rule that would then work", () => {
+    expect(findDisabledBlockRule([drop({ enable: 0 })], IP)).toBeDefined();
+    expect(findDisabledBlockRule([drop({ enable: 0, source: "203.0.113.0/24" })], IP)).toBeUndefined();
+    expect(findDisabledBlockRule([drop({ enable: 0, dport: "22" })], IP)).toBeUndefined();
+    expect(findDisabledBlockRule([accept(), drop({ pos: 1, enable: 0 })], IP)).toBeUndefined();
+  });
+  it("holds the set's rule to the same conditions", () => {
+    expect(findBlockSetRule([drop({ source: "+guest/blocked" })], IP)).toBeDefined();
+    expect(findBlockSetRule([drop({ source: "+blocked" })], IP)).toBeDefined();
+    for (const over of [{ enable: 0 }, { type: "out" }, { dport: "22" }, { source: "+dc/blocked" }]) expect(findBlockSetRule([drop({ source: "+blocked", ...over })], IP)).toBeUndefined();
+    expect(findBlockSetRule([accept(), drop({ pos: 1, source: "+blocked" })], IP)).toBeUndefined();
+    expect(findDisabledBlockSetRule([drop({ source: "+blocked", enable: 0 })], IP)).toBeDefined();
+  });
+  it("says what happened", () => {
+    expect(blockMessage({ ...NO_BLOCK, createdRule: true }, IP, "rule")).toBeUndefined();
+    expect(blockMessage({ ...NO_BLOCK, already: true, by: "203.0.113.0/24" }, IP, "rule")?.title).toBe(`${IP} is already blocked by a rule for 203.0.113.0/24`);
+    expect(blockMessage({ ...NO_BLOCK, createdRule: true, passedOver: true }, IP, "rule")?.detail).toMatch(/did not block/);
+    expect(blockMessage({ ...NO_BLOCK, already: true, createdRule: true }, IP, "ipset")?.detail).toMatch(/added at the top/);
+    expect(blockMessage({ ...NO_BLOCK, excluded: ["203.0.113.7"] }, "203.0.113.0/24", "ipset")?.detail).toMatch(/Still allowed/);
   });
   it("compares host CIDRs with plain addresses", () => {
     expect(sameCidr("203.0.113.7", "203.0.113.7/32")).toBe(true);

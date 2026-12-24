@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { app, errorMessage } from "./api.ts";
 import { getHostId } from "./host.ts";
+import { sameSession } from "./host-memory.ts";
 import { queryClient } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
 import { toast } from "./toast.ts";
@@ -117,8 +118,9 @@ export async function checkCt(vmid: number): Promise<void> {
       // Queued behind others while the device moved to another host: not this one's to run.
       if (getHostId() !== host) return;
       await queryClient.cancelQueries({ queryKey: oneKey(vmid), exact: true });
+      const current = sameSession();
       const answer = await app.post<CtOne>(`host/updates/${vmid}/check`);
-      if (getHostId() === host) queryClient.setQueryData(oneKey(vmid), answer);
+      if (current() && getHostId() === host) queryClient.setQueryData(oneKey(vmid), answer);
     });
   } catch (e) {
     toast(`Checking CT ${vmid} failed`, { tone: "error", detail: errorMessage(e) });

@@ -47,6 +47,11 @@ describe("host selection", () => {
     expect(replace).toHaveBeenCalledWith("/guests/qemu/100?x=1#top");
     expect(takeHostParam({ href: "https://app.test/" }, replace)).toBeNull();
     expect(takeHostParam(undefined)).toBeNull();
+    // Taken off the address, but not used: the browser would refuse to send it in a header.
+    for (const bad of ["%E2%82%AC", "a%0Ab", "A", "", "x".repeat(33)]) {
+      expect(takeHostParam({ href: `https://app.test/?host=${bad}` }, replace)).toBeNull();
+      expect(replace).toHaveBeenLastCalledWith("/");
+    }
   });
   it("forgets an id the server does not list", () => {
     setHostId("b");

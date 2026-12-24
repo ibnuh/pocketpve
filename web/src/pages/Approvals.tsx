@@ -3,10 +3,10 @@
  * request, once, on the server; deny drops it. Pending ones first, then the recent decisions.
  */
 import { Check, ChevronRight, Hand, X } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { errorMessage } from "../lib/api.ts";
-import { RISKY_ACTIONS, approvalTimeLeft, sortApprovals, spellOut, useApprovals, useDecideApproval, type Approval, type ApprovalStatus } from "../lib/agents.ts";
+import { RISKY_ACTIONS, SHOWN_AT_FIRST, VAGUE_ACTIONS, approvalTimeLeft, cardSettler, hasUnseen, approvalTitle, shortened, sortApprovals, spellOut, useApprovals, useDecideApproval, type Approval, type ApprovalStatus } from "../lib/agents.ts";
 import { formatRelative } from "../lib/format.ts";
 import type { Tone } from "../lib/guests.ts";
 import { useNow } from "../lib/hooks.ts";
@@ -23,8 +23,6 @@ const STATUS: Record<ApprovalStatus, { tone: Tone; label: string }> = {
   expired: { tone: "off", label: "timed out" },
   cancelled: { tone: "off", label: "cancelled" },
 };
-
-const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function taskLink(a: Approval): string | null {
   const upid = a.result?.upid;
@@ -46,28 +44,41 @@ function Result({ a }: { a: Approval }) {
 }
 
 /** Everything the request sends: the sentence above it cannot name it all. */
-function Params({ a }: { a: Approval }) {
+function Params({ a, shown, onShow }: { a: Approval; shown: ReadonlySet<string>; onShow: (name: string) => void }) {
   if (!a.params?.length) return null;
   return (
     <dl tabIndex={-1} className="select-text space-y-1 rounded-lg bg-surface-2 px-3 py-2 font-mono text-xs [overflow-wrap:anywhere]">
-      {a.params.map((p) => (
-        <div key={p.name}>
-          <dt className="inline text-fg-3">{spellOut(p.name)}: </dt>
-          <dd className={cx("inline whitespace-pre-wrap", p.value === null && "text-fg-2")}>
-            {p.value === null ? "(a secret, not shown)" : spellOut(p.value)}
-            {p.more ? <span className="text-warn"> … and {p.more} more characters</span> : null}
-          </dd>
-        </div>
-      ))}
+      {a.params.map((p) => {
+        const cut = p.value !== null && p.value.length > SHOWN_AT_FIRST && !shown.has(p.name);
+        return (
+          <div key={p.name}>
+            <dt className="inline text-fg-3">{spellOut(p.name)}: </dt>
+            <dd className={cx("inline whitespace-pre-wrap", p.value === null && "text-fg-2")}>
+              {p.value === null ? "(a secret, not shown)" : spellOut(cut ? shortened(p.value) : p.value)}
+              {cut && (
+                <>
+                  <span className="text-warn"> … shortened · {p.value!.length.toLocaleString("en-US")} characters in all</span>
+                  <button type="button" className="flex min-h-touch items-center font-sans text-sm font-medium text-accent" onClick={() => onShow(p.name)}>
+                    Show all
+                  </button>
+                </>
+              )}
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }
 
-function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlight: boolean }) {
+function ApprovalCard({ a, now, highlight, settling }: { a: Approval; now: number; highlight: boolean; settling?: () => boolean }) {
   const decide = useDecideApproval();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
+  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
+  const show = (name: string) => setShown((s) => new Set(s).add(name));
   const pending = a.status === "pending";
+  const unseen = pending && hasUnseen(a.params, shown);
   const risky = RISKY_ACTIONS.test(a.action);
 
   const run = async (decision: "approve" | "deny") => {
@@ -87,7 +98,7 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
   const st = STATUS[a.status];
   // The host has its own line, so a summary that ends with it is cut there.
   const suffix = ` on ${a.hostName}`;
-  const what = sentence(a.summary.endsWith(suffix) ? a.summary.slice(0, -suffix.length) : a.summary);
+  const what = approvalTitle(a.summary, suffix);
   return (
     <Card className={cx(highlight && "ring-2 ring-accent")}>
       <div className="space-y-2">
@@ -105,19 +116,20 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
             Asked by agent “{a.tokenName}”, {formatRelative(a.createdAt, now)}
           </p>
         </div>
-        {pending && <Params a={a} />}
-        <details className="group text-xs text-fg-3">
+        {pending && <Params a={a} shown={shown} onShow={show} />}
+        <details className="group text-xs text-fg-3" open={pending && VAGUE_ACTIONS.test(a.action)}>
           <summary className="-my-2 flex min-h-touch cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
             <ChevronRight size={14} className="shrink-0 group-open:rotate-90" aria-hidden />
             Request details
           </summary>
           <p tabIndex={-1} className="select-text pt-1 font-mono break-all">
-            {a.method} {a.path}
+            {a.method} {spellOut(a.path)}
             {!a.params && a.paramKeys.length > 0 && ` (${a.paramKeys.join(", ")})`}
           </p>
-          {!pending && <Params a={a} />}
+          {!pending && <Params a={a} shown={shown} onShow={show} />}
         </details>
         <Result a={a} />
+        {unseen && <p className="text-13 text-fg-2">Show every shortened value before you approve.</p>}
         {pending && (
           <div className="grid grid-cols-2 gap-2 pt-1">
             <Button variant="danger-soft" icon={<X size={18} aria-hidden />} loading={busy === "deny"} disabled={busy !== null} onClick={() => void run("deny")}>
@@ -127,8 +139,13 @@ function ApprovalCard({ a, now, highlight }: { a: Approval; now: number; highlig
               variant="primary"
               icon={<Check size={18} aria-hidden />}
               loading={busy === "approve"}
-              disabled={busy !== null}
-              onClick={() => (risky ? setConfirming(true) : void run("approve"))}
+              disabled={busy !== null || unseen}
+              onClick={() => {
+                // A press meant for the card that was here a moment ago does nothing.
+                if (settling?.()) return;
+                if (risky) setConfirming(true);
+                else void run("approve");
+              }}
             >
               Approve
             </Button>
@@ -156,6 +173,10 @@ export default function Approvals() {
   const focus = params.get("id");
   const list = q.data?.approvals ?? [];
   const { waiting, done } = sortApprovals(list);
+  const [settler] = useState(() => cardSettler());
+  const places = waiting.map((a) => `${a.id}:${a.status}`);
+  // Before the paint, so no press reaches a moved card first.
+  useLayoutEffect(() => settler.show(places), [settler, places.join()]);
 
   return (
     <Page title="Approvals" back="/settings" inSidebar>
@@ -171,7 +192,7 @@ export default function Approvals() {
             {waiting.length ? (
               <div className="space-y-3">
                 {waiting.map((a) => (
-                  <ApprovalCard key={a.id} a={a} now={now} highlight={a.id === focus} />
+                  <ApprovalCard key={a.id} a={a} now={now} highlight={a.id === focus} settling={settler.settling} />
                 ))}
               </div>
             ) : done.length > 0 ? (

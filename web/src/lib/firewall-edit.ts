@@ -319,18 +319,6 @@ export function blockRuleBody(cidr: string, comment: string, digest: string | un
   return body;
 }
 
-/** The rule that drops the `blocked` set, if the guest has one ("+blocked" or "+guest/blocked"). */
-export function findBlockSetRule(rules: readonly FirewallRule[], set = BLOCK_SET): FirewallRule | undefined {
-  const refs = [`+${set}`, `+guest/${set}`];
-  return rules.find((r) => r.type?.toLowerCase() === "in" && r.action?.toUpperCase() === "DROP" && !!r.source && refs.includes(r.source.trim()));
-}
-
-/** Rules that already drop exactly this address on the way in. */
-export function findBlockRule(rules: readonly FirewallRule[], cidr: string): FirewallRule | undefined {
-  const v = cidr.trim();
-  return rules.find((r) => r.type?.toLowerCase() === "in" && r.action?.toUpperCase() === "DROP" && r.source?.trim() === v && !r.macro && !r.proto);
-}
-
 /** "203.0.113.7" and "203.0.113.7/32" are the same entry. */
 export function sameCidr(a: string, b: string): boolean {
   const norm = (s: string) => {
@@ -340,4 +328,144 @@ export function sameCidr(a: string, b: string): boolean {
     return t;
   };
   return norm(a) === norm(b);
+}
+
+/** A network as its first and last address. */
+interface Net {
+  family: 4 | 6;
+  first: bigint;
+  last: bigint;
+}
+
+const v4Value = (s: string): bigint => s.split(".").reduce((n, o) => n * 256n + BigInt(o), 0n);
+
+function v6Value(s: string): bigint {
+  // An embedded IPv4 tail is two groups.
+  const tail = s.slice(s.lastIndexOf(":") + 1);
+  let text = s;
+  if (tail.includes(".")) {
+    const v = v4Value(tail);
+    text = `${s.slice(0, -tail.length)}${(v >> 16n).toString(16)}:${(v & 0xffffn).toString(16)}`;
+  }
+  const [head = "", rest] = text.split("::");
+  const left = head ? head.split(":") : [];
+  const right = rest ? rest.split(":") : [];
+  const gap = rest === undefined ? [] : new Array<string>(8 - left.length - right.length).fill("0");
+  return [...left, ...gap, ...right].reduce((n, g) => (n << 16n) + BigInt(`0x${g}`), 0n);
+}
+
+/** An address, CIDR or "first-last" range; undefined for a name (alias, IP set). */
+function netOf(value: string): Net | undefined {
+  const v = value.trim();
+  const range = v.split("-");
+  if (range.length === 2) {
+    const [a, b] = [netOf(range[0]!), netOf(range[1]!)];
+    return a && b && a.family === b.family ? { family: a.family, first: a.first, last: b.last } : undefined;
+  }
+  if (!isIpOrCidr(v)) return undefined;
+  const [ip = "", prefix] = v.split("/");
+  const family = isIpv4(ip) ? 4 : 6;
+  const bits = family === 4 ? 32 : 128;
+  const host = (1n << BigInt(bits - Number(prefix ?? bits))) - 1n;
+  const at = family === 4 ? v4Value(ip) : v6Value(ip);
+  return { family, first: at - (at & host), last: at | host };
+}
+
+/** Is every address of `inner` in `outer`? False when either is not an address. */
+export function cidrContains(outer: string, inner: string): boolean {
+  const [o, i] = [netOf(outer), netOf(inner)];
+  return !!o && !!i && o.family === i.family && o.first <= i.first && i.last <= o.last;
+}
+
+const enabled = (r: FirewallRule): boolean => r.enable === 1 || r.enable === "1";
+const incoming = (r: FirewallRule): boolean => r.type?.toLowerCase() === "in";
+const drops = (r: FirewallRule): boolean => incoming(r) && ["DROP", "REJECT"].includes(r.action?.toUpperCase());
+/** Drops whatever the source sends: no destination, interface, port, protocol or macro. */
+const dropsAll = (r: FirewallRule): boolean => drops(r) && !r.dest && !r.iface && !r.dport && !r.sport && !r.proto && !r.macro && !r["icmp-type"];
+
+/** Could this enabled rule let something from `cidr` in? A security group or a name we cannot
+ *  see into counts as yes. */
+function mayAccept(r: FirewallRule, cidr: string): boolean {
+  if (r.type?.toLowerCase() === "group") return true;
+  if (!incoming(r) || r.action?.toUpperCase() !== "ACCEPT") return false;
+  const target = netOf(cidr);
+  if (!r.source?.trim() || !target) return true;
+  return r.source.split(",").some((part) => {
+    const n = netOf(part);
+    return !n || (n.family === target.family && n.first <= target.last && target.first <= n.last);
+  });
+}
+
+/** The first rule that `counts`, unless a rule before it could accept the address. */
+function firstInTime(rules: readonly FirewallRule[], cidr: string, counts: (r: FirewallRule) => boolean): FirewallRule | undefined {
+  for (const r of [...rules].sort((a, b) => Number(a.pos) - Number(b.pos))) {
+    if (counts(r)) return r;
+    if (enabled(r) && mayAccept(r, cidr)) return undefined;
+  }
+  return undefined;
+}
+
+const dropsSet = (r: FirewallRule): boolean => dropsAll(r) && [`+${BLOCK_SET}`, `+guest/${BLOCK_SET}`].includes(r.source?.trim() ?? "");
+const sourceCovers = (r: FirewallRule, cidr: string): boolean => !!r.source?.split(",").some((part) => cidrContains(part, cidr));
+
+/** The rule that blocks all incoming traffic from `cidr` as the rules stand. */
+export const findBlockRule = (rules: readonly FirewallRule[], cidr: string): FirewallRule | undefined =>
+  firstInTime(rules, cidr, (r) => enabled(r) && dropsAll(r) && sourceCovers(r, cidr));
+
+/** A rule for exactly `cidr` that would block it once switched on. */
+export const findDisabledBlockRule = (rules: readonly FirewallRule[], cidr: string): FirewallRule | undefined =>
+  firstInTime(rules, cidr, (r) => !enabled(r) && dropsAll(r) && sameCidr(r.source ?? "", cidr));
+
+/** The rule that drops the `blocked` set ("+blocked" or "+guest/blocked") for `cidr`. */
+export const findBlockSetRule = (rules: readonly FirewallRule[], cidr: string): FirewallRule | undefined =>
+  firstInTime(rules, cidr, (r) => enabled(r) && dropsSet(r));
+
+export const findDisabledBlockSetRule = (rules: readonly FirewallRule[], cidr: string): FirewallRule | undefined =>
+  firstInTime(rules, cidr, (r) => !enabled(r) && dropsSet(r));
+
+/** Is there an incoming DROP or REJECT naming exactly this source, working or not? */
+export const hasDropFor = (rules: readonly FirewallRule[], source: string): boolean =>
+  rules.some((r) => drops(r) && sameCidr(r.source ?? "", source));
+
+/** What `blockIp` did. */
+export interface BlockResult {
+  /** It was already there: the rule or the set entry. Nothing about it was written. */
+  already: boolean;
+  createdSet: boolean;
+  createdRule: boolean;
+  enabledRule: boolean;
+  /** A rule was added although one for this source exists, because that one did not block it. */
+  passedOver: boolean;
+  /** The source of the rule that already blocks the address. */
+  by?: string;
+  /** The set entry excluded the address (nomatch) and was replaced. */
+  replaced: boolean;
+  /** Excluded entries inside the blocked network: these still get through. */
+  excluded: string[];
+}
+
+export const NO_BLOCK: BlockResult = { already: false, createdSet: false, createdRule: false, enabledRule: false, passedOver: false, replaced: false, excluded: [] };
+
+/** What to tell the owner beyond "done"; undefined when a plain block was made. */
+export function blockMessage(res: BlockResult, cidr: string, method: "rule" | "ipset"): { title: string; detail?: string } | undefined {
+  const notes: string[] = [];
+  let title: string | undefined;
+  if (method === "rule") {
+    if (res.already) title = res.by && !sameCidr(res.by, cidr) ? `${cidr} is already blocked by a rule for ${res.by}` : `${cidr} is already blocked by a rule`;
+    else if (res.enabledRule) title = `Switched on the existing rule for ${cidr}`;
+    else if (res.passedOver) {
+      title = `Added a new rule for ${cidr}`;
+      notes.push("The rule already there did not block it.");
+    }
+  } else {
+    if (res.already) title = `${cidr} was already in ${BLOCK_SET}`;
+    else if (res.replaced) title = `${cidr} is no longer excluded from ${BLOCK_SET}`;
+    if (res.already && res.createdRule) notes.push(`Nothing blocked the set, so a DROP rule for it was added at the top.`);
+    if (res.already && res.enabledRule) notes.push("The set's DROP rule was off and is now on.");
+    if (res.excluded.length) {
+      title ??= `Added ${cidr} to ${BLOCK_SET}`;
+      notes.push(`Still allowed, excluded in the set: ${res.excluded.join(", ")}.`);
+    }
+  }
+  return title ? { title, ...(notes.length ? { detail: notes.join(" ") } : {}) } : undefined;
 }

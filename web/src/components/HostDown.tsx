@@ -69,9 +69,18 @@ export function HostDown({ host, compact }: { host: HostInfo; compact?: boolean 
   );
 }
 
+/** A name out of the address bar, as it stands when its percent escapes are broken. */
+function decodeName(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 /** The header of a screen of one host, by path; undefined for every other screen. Home draws
  *  its own header and uses HostDown itself. */
-function screenAt(path: string): { title: string; back?: string } | undefined {
+export function screenAt(path: string): { title: string; back?: string } | undefined {
   const [section, a, b] = path.split("/").filter(Boolean);
   if (section === "guests") {
     if (!a) return { title: "Guests" };
@@ -80,7 +89,7 @@ function screenAt(path: string): { title: string; back?: string } | undefined {
   }
   if (section === "storage") {
     if (!a) return { title: "Storage" };
-    return { title: a !== "library" ? decodeURIComponent(a) : b === "iso" ? "ISO images" : "CT templates", back: "/storage" };
+    return { title: a !== "library" ? decodeName(a) : b === "iso" ? "ISO images" : "CT templates", back: "/storage" };
   }
   if (section === "tasks") return a ? { title: "Task", back: "/tasks" } : { title: "Tasks" };
   if (section === "backups") return { title: "Backups", back: "/storage" };

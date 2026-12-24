@@ -30,6 +30,12 @@ export function lineLevel(text: string): LineLevel {
   return undefined;
 }
 
+/** The log as copied text. Without control characters (but newline and tab): a guest or a
+ *  script can put them in a line, and pasted into a terminal they act as keys. */
+export function copyableText(lines: readonly string[]): string {
+  return lines.join("\n").replace(/(?![\n\t])\p{Cc}/gu, "");
+}
+
 function renderHighlighted(text: string, needle: string): ReactNode {
   if (!text) return " ";
   if (!needle) return text;
@@ -381,7 +387,7 @@ export function LogViewer({ log, running, filename = "task-log.txt" }: LogViewer
   };
 
   const copyAll = async () => {
-    const ok = await copyText(lines.join("\n"));
+    const ok = await copyText(copyableText(lines));
     if (ok) toast(`Copied ${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`, { tone: "ok" });
     else toast("Copy is not available", { tone: "error", detail: "This browser blocks clipboard access on this page. Select the text instead." });
   };

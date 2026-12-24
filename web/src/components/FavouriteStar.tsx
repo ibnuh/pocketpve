@@ -15,7 +15,7 @@ function useStar(g: GuestRef): { on: boolean; flip: (announce?: boolean) => void
   const on = !!host && isFavourite(list, { host, type: g.type, vmid: g.vmid });
   const flip = (announce = false) => {
     if (!host) return;
-    const fav = { host, type: g.type, vmid: g.vmid, ...(g.name ? { name: g.name } : {}) };
+    const fav = { host, type: g.type, vmid: g.vmid };
     toggle(fav);
     if (announce) toast(on ? `${guestName(g)} removed from favourites` : `${guestName(g)} added to favourites`, { tone: "ok" });
   };

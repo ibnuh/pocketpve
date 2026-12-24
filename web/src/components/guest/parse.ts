@@ -2,6 +2,7 @@
  *  property strings, the snapshot tree, RRD downsampling, guest interfaces. Tested in
  *  parse.test.ts. */
 import { isMinorAddress } from "../../../../server/src/addresses.ts";
+import { isIpv4, isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType, PveTask } from "../../lib/pve-types.ts";
 
 // --- property strings -----------------------------------------------------------------
@@ -630,6 +631,19 @@ export interface GuestInterface {
 
 export { isMinorAddress };
 
+/** A guest answers for itself through its agent, as much and whatever it likes. */
+const MAX_INTERFACES = 64;
+const MAX_ADDRESSES = 256;
+const MAX_NAME = 64;
+
+/** An IPv4 or IPv6 address and nothing else (IPv6 may name a zone, "fe80::1%eth0"). What
+ *  passes here is offered for copying, so it cannot carry spaces or line breaks. */
+function isAddress(s: string): boolean {
+  const zone = s.indexOf("%");
+  if (zone < 0) return isIpv4(s) || isIpv6(s);
+  return isIpv6(s.slice(0, zone)) && /^[A-Za-z0-9._-]{1,64}$/.test(s.slice(zone + 1));
+}
+
 /** Normalise `lxc/{id}/interfaces` (array; types inet/inet6, string prefix) and
  *  `qemu/{id}/agent/network-get-interfaces` ({result: [...]}; types ipv4/ipv6). */
 export function normaliseInterfaces(raw: unknown): GuestInterface[] {
@@ -637,19 +651,22 @@ export function normaliseInterfaces(raw: unknown): GuestInterface[] {
   if (!Array.isArray(list)) return [];
   const out: GuestInterface[] = [];
   for (const item of list) {
+    if (out.length >= MAX_INTERFACES) break;
     if (!item || typeof item !== "object") continue;
     const it = item as Record<string, unknown>;
-    const name = typeof it.name === "string" ? it.name : "?";
+    const name = typeof it.name === "string" ? it.name.slice(0, MAX_NAME) : "?";
     const iface: GuestInterface = { name, addresses: [] };
     const mac = it["hardware-address"] ?? it.hwaddr;
-    if (typeof mac === "string" && mac && mac !== "00:00:00:00:00:00") iface.mac = mac.toUpperCase();
+    if (typeof mac === "string" && mac && mac !== "00:00:00:00:00:00") iface.mac = mac.slice(0, MAX_NAME).toUpperCase();
+    const seen = new Set<string>();
     const add = (address: unknown, prefix: unknown, family?: unknown) => {
-      if (typeof address !== "string" || !address) return;
-      if (iface.addresses.some((a) => a.address === address)) return;
+      if (iface.addresses.length >= MAX_ADDRESSES) return;
+      if (typeof address !== "string" || !isAddress(address) || seen.has(address)) return;
+      seen.add(address);
       const fam: 4 | 6 = family === "ipv6" || family === "inet6" || address.includes(":") ? 6 : 4;
       const addr: GuestAddress = { address, family: fam, minor: isMinorAddress(address) };
       const p = Number(prefix);
-      if (prefix !== undefined && prefix !== null && prefix !== "" && Number.isFinite(p)) addr.prefix = p;
+      if (prefix !== undefined && prefix !== null && prefix !== "" && Number.isInteger(p) && p >= 0 && p <= (fam === 4 ? 32 : 128)) addr.prefix = p;
       iface.addresses.push(addr);
     };
     if (Array.isArray(it["ip-addresses"])) {

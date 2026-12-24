@@ -1,9 +1,11 @@
 /**
  * Settings > Security: passkeys (add, rename, remove) and the optional authenticator-app
  * codes (TOTP) with their recovery codes. Adding or removing a factor, or turning codes off,
- * asks for the password again (OIDC_ONLY: a fresh passkey or OIDC check instead). A passkey works only on the address (host name) it was made on.
+ * asks for the password again (OIDC_ONLY: a fresh passkey or OIDC check instead). Where the
+ * password alone no longer signs in, the server can also ask for the verify step first.
+ * A passkey works only on the address (host name) it was made on.
  */
-import { Copy, KeyRound, LogIn, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2 } from "lucide-react";
+import { Copy, KeyRound, LogIn, LogOut, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -21,6 +23,7 @@ import {
   removePasskey,
   renamePasskey,
   securityKey,
+  signOutOthers,
   startTotp,
   useSecurity,
   type Passkey,
@@ -77,6 +80,31 @@ function PasswordField({ value, onChange, error }: { value: string; onChange: (v
   );
 }
 
+/** The verify step for a change to how one signs in: `ask` opens it when the server wants
+ *  it, and `retry` runs once it passed. */
+function useVerifyStep(state: SecurityState, retry: () => void) {
+  const [open, setOpen] = useState(false);
+  return {
+    ask: (e: unknown) => {
+      const wanted = needsVerify(e);
+      if (wanted) setOpen(true);
+      return wanted;
+    },
+    sheet: (
+      <VerifySheet
+        open={open}
+        state={state}
+        reason="Changing how you sign in needs a fresh check, so a borrowed or stolen phone cannot do it."
+        onClose={() => setOpen(false)}
+        onVerified={() => {
+          setOpen(false);
+          retry();
+        }}
+      />
+    ),
+  };
+}
+
 /** Asks for the password, then runs `action` with it; keeps the sheet open on a wrong one. */
 function PasswordSheet({
   open,
@@ -86,7 +114,9 @@ function PasswordSheet({
   confirmLabel,
   danger,
   action,
+  state,
 }: {
+  state: SecurityState;
   open: boolean;
   onClose: () => void;
   title: string;
@@ -98,6 +128,8 @@ function PasswordSheet({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** OIDC_ONLY: there is no password; the server asks for the verify step instead. */
+  const noPassword = !!state.oidc?.only;
   useEffect(() => {
     if (open) {
       setPassword("");
@@ -106,34 +138,38 @@ function PasswordSheet({
   }, [open]);
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!password || busy) return;
+    if ((!password && !noPassword) || busy) return;
     setBusy(true);
     setError(undefined);
     try {
       await action(password);
     } catch (err) {
-      setError(passwordError(err));
+      if (!verify.ask(err)) setError(passwordError(err));
     } finally {
       setBusy(false);
     }
   };
+  const verify = useVerifyStep(state, () => void submit());
   return (
-    <BottomSheet
-      open={open}
-      onClose={onClose}
-      locked={busy}
-      title={title}
-      footer={
-        <Button variant={danger ? "danger" : "primary"} full loading={busy} disabled={!password} onClick={() => void submit()}>
-          {confirmLabel}
-        </Button>
-      }
-    >
-      <form className="space-y-4" onSubmit={(e) => void submit(e)}>
-        <Note>{message}</Note>
-        <PasswordField value={password} onChange={setPassword} error={error} />
-      </form>
-    </BottomSheet>
+    <>
+      <BottomSheet
+        open={open}
+        onClose={onClose}
+        locked={busy}
+        title={title}
+        footer={
+          <Button variant={danger ? "danger" : "primary"} full loading={busy} disabled={!password && !noPassword} onClick={() => void submit()}>
+            {confirmLabel}
+          </Button>
+        }
+      >
+        <form className="space-y-4" onSubmit={(e) => void submit(e)}>
+          <Note>{message}</Note>
+          {noPassword ? error && <p tabIndex={-1} className="select-text text-sm text-err">{error}</p> : <PasswordField value={password} onChange={setPassword} error={error} />}
+        </form>
+      </BottomSheet>
+      {verify.sheet}
+    </>
   );
 }
 
@@ -175,9 +211,10 @@ function RecoveryCodesSheet({ codes, onClose }: { codes: string[] | null; onClos
 // ---- Passkeys ----------------------------------------------------------------------------
 
 const REMOVE_MESSAGE =
-  "It stops working for sign-in here. Sessions already signed in stay signed in. Also delete it from your phone or password manager.";
+  "It stops working for sign-in here. Sessions already signed in stay signed in: use Sign out other devices to end them. Also delete it from your phone or password manager.";
 
-function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
+function AddPasskeySheet({ open, onClose, onAdded, state }: { open: boolean; onClose: () => void; onAdded: () => void; state: SecurityState }) {
+  const noPassword = !!state.oidc?.only;
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<{ password?: string; other?: string }>({});
@@ -192,7 +229,7 @@ function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: (
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!password || busy) return;
+    if ((!password && !noPassword) || busy) return;
     setBusy(true);
     setError({});
     try {
@@ -201,6 +238,7 @@ function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: (
       onAdded();
       onClose();
     } catch (err) {
+      if (verify.ask(err)) return;
       if (err instanceof ApiError && ((err.status === 403 && err.message === "Wrong password") || err.status === 429)) setError({ password: passwordError(err) });
       else {
         const text = passkeyError(err);
@@ -211,29 +249,34 @@ function AddPasskeySheet({ open, onClose, onAdded }: { open: boolean; onClose: (
     }
   };
 
+  const verify = useVerifyStep(state, () => void submit());
+
   return (
-    <BottomSheet
-      open={open}
-      onClose={onClose}
-      locked={busy}
-      title="Add a passkey"
-      subtitle={`For ${window.location.host}`}
-      footer={
-        <Button variant="primary" full loading={busy} disabled={!password} onClick={() => void submit()} icon={<KeyRound size={18} aria-hidden />}>
-          Create passkey
-        </Button>
-      }
-    >
-      <form className="space-y-4" onSubmit={(e) => void submit(e)}>
-        <Note>
-          Your phone or password manager keeps the passkey and unlocks it with your face, fingerprint or screen lock. It
-          works only on this address ({window.location.host}); add one on each address you use.
-        </Note>
-        <TextField label="Name" id="passkey-name" value={name} onChange={setName} maxLength={64} />
-        <PasswordField value={password} onChange={setPassword} error={error.password} />
-        {error.other && <p tabIndex={-1} className="select-text rounded-control bg-err-soft px-3 py-2.5 text-sm leading-relaxed">{error.other}</p>}
-      </form>
-    </BottomSheet>
+    <>
+      <BottomSheet
+        open={open}
+        onClose={onClose}
+        locked={busy}
+        title="Add a passkey"
+        subtitle={`For ${window.location.host}`}
+        footer={
+          <Button variant="primary" full loading={busy} disabled={!password && !noPassword} onClick={() => void submit()} icon={<KeyRound size={18} aria-hidden />}>
+            Create passkey
+          </Button>
+        }
+      >
+        <form className="space-y-4" onSubmit={(e) => void submit(e)}>
+          <Note>
+            Your phone or password manager keeps the passkey and unlocks it with your face, fingerprint or screen lock. It
+            works only on this address ({window.location.host}); add one on each address you use.
+          </Note>
+          <TextField label="Name" id="passkey-name" value={name} onChange={setName} maxLength={64} />
+          {!noPassword && <PasswordField value={password} onChange={setPassword} error={error.password} />}
+          {error.other && <p tabIndex={-1} className="select-text rounded-control bg-err-soft px-3 py-2.5 text-sm leading-relaxed">{error.other}</p>}
+        </form>
+      </BottomSheet>
+      {verify.sheet}
+    </>
   );
 }
 
@@ -284,91 +327,92 @@ function PasskeySheet({
 
   return (
     <>
-      <BottomSheet
-        open={passkey !== null}
-        onClose={onClose}
-        title="Passkey"
-        subtitle={passkey?.origin}
-        footer={
-          <div className="flex gap-2">
-            <Button
-              variant="danger-soft"
-              full
-              icon={<Trash2 size={16} aria-hidden />}
-              onClick={() => {
-                setConfirm(passkey);
-                onClose();
+        <BottomSheet
+          open={passkey !== null}
+          onClose={onClose}
+          title="Passkey"
+          subtitle={passkey?.origin}
+          footer={
+            <div className="flex gap-2">
+              <Button
+                variant="danger-soft"
+                full
+                icon={<Trash2 size={16} aria-hidden />}
+                onClick={() => {
+                  setConfirm(passkey);
+                  onClose();
+                }}
+              >
+                Remove
+              </Button>
+              <Button variant="primary" full loading={busy} disabled={!name.trim() || name.trim() === passkey?.name} onClick={() => void save()}>
+                Save name
+              </Button>
+            </div>
+          }
+        >
+          <form onSubmit={(e) => void save(e)}>
+            <TextField label="Name" id="passkey-rename" value={name} onChange={setName} maxLength={64} />
+          </form>
+        </BottomSheet>
+        {oidcOnly ? (
+          <>
+            <ConfirmSheet
+              open={confirm !== null}
+              onClose={() => setConfirm(null)}
+              title="Remove this passkey?"
+              subject={shown?.name}
+              subjectDetail={shown?.origin}
+              message={REMOVE_MESSAGE}
+              confirmLabel="Remove passkey"
+              onConfirm={async () => {
+                if (!confirm) return;
+                try {
+                  await removePasskey(confirm.id);
+                  removed();
+                } catch (err) {
+                  // Without a password the server wants a recent passkey or OIDC check.
+                  if (needsVerify(err)) setVerify(confirm);
+                  else toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) });
+                }
               }}
-            >
-              Remove
-            </Button>
-            <Button variant="primary" full loading={busy} disabled={!name.trim() || name.trim() === passkey?.name} onClick={() => void save()}>
-              Save name
-            </Button>
-          </div>
-        }
-      >
-        <form onSubmit={(e) => void save(e)}>
-          <TextField label="Name" id="passkey-rename" value={name} onChange={setName} maxLength={64} />
-        </form>
-      </BottomSheet>
-      {oidcOnly ? (
-        <>
-          <ConfirmSheet
+            />
+            <VerifySheet
+              open={verify !== null}
+              onClose={() => setVerify(null)}
+              state={state}
+              reason="Removing a passkey needs a fresh check that it is you, so a borrowed or stolen phone cannot take away your way in."
+              onVerified={() => {
+                const p = verify;
+                setVerify(null);
+                if (!p) return;
+                removePasskey(p.id).then(removed, (err: unknown) =>
+                  toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) }),
+                );
+              }}
+            />
+          </>
+        ) : (
+          <PasswordSheet
+            state={state}
             open={confirm !== null}
             onClose={() => setConfirm(null)}
             title="Remove this passkey?"
-            subject={shown?.name}
-            subjectDetail={shown?.origin}
-            message={REMOVE_MESSAGE}
+            message={
+              <>
+                <span className="font-medium text-fg">{shown?.name}</span> ({shown?.origin}). {REMOVE_MESSAGE}
+              </>
+            }
             confirmLabel="Remove passkey"
-            onConfirm={async () => {
+            danger
+            action={async (password) => {
               if (!confirm) return;
-              try {
-                await removePasskey(confirm.id);
-                removed();
-              } catch (err) {
-                // Without a password the server wants a recent passkey or OIDC check.
-                if (needsVerify(err)) setVerify(confirm);
-                else toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) });
-              }
+              await removePasskey(confirm.id, password);
+              setConfirm(null);
+              removed();
             }}
           />
-          <VerifySheet
-            open={verify !== null}
-            onClose={() => setVerify(null)}
-            state={state}
-            reason="Removing a passkey needs a fresh check that it is you, so a borrowed or stolen phone cannot take away your way in."
-            onVerified={() => {
-              const p = verify;
-              setVerify(null);
-              if (!p) return;
-              removePasskey(p.id).then(removed, (err: unknown) =>
-                toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) }),
-              );
-            }}
-          />
-        </>
-      ) : (
-        <PasswordSheet
-          open={confirm !== null}
-          onClose={() => setConfirm(null)}
-          title="Remove this passkey?"
-          message={
-            <>
-              <span className="font-medium text-fg">{shown?.name}</span> ({shown?.origin}). {REMOVE_MESSAGE}
-            </>
-          }
-          confirmLabel="Remove passkey"
-          danger
-          action={async (password) => {
-            if (!confirm) return;
-            await removePasskey(confirm.id, password);
-            setConfirm(null);
-            removed();
-          }}
-        />
-      )}
+        )}
     </>
   );
 }
@@ -427,7 +471,7 @@ function Passkeys({ state, refresh }: { state: SecurityState; refresh: () => voi
           )}
         </div>
       </Card>
-      <AddPasskeySheet open={adding} onClose={() => setAdding(false)} onAdded={refresh} />
+      <AddPasskeySheet open={adding} onClose={() => setAdding(false)} onAdded={refresh} state={state} />
       <PasskeySheet passkey={editing} onClose={() => setEditing(null)} onChanged={refresh} state={state} />
     </Section>
   );
@@ -440,7 +484,8 @@ function qrDataUrl(text: string): string {
 }
 
 /** Enrolment: password, then scan and confirm a code, then the recovery codes. */
-function TotpSetupSheet({ open, onClose, onEnabled }: { open: boolean; onClose: () => void; onEnabled: (codes: string[]) => void }) {
+function TotpSetupSheet({ open, onClose, onEnabled, state }: { open: boolean; onClose: () => void; onEnabled: (codes: string[]) => void; state: SecurityState }) {
+  const noPassword = !!state.oidc?.only;
   const [stage, setStage] = useState<"password" | "scan">("password");
   const [password, setPassword] = useState("");
   const [secret, setSecret] = useState<{ secret: string; uri: string } | null>(null);
@@ -459,7 +504,7 @@ function TotpSetupSheet({ open, onClose, onEnabled }: { open: boolean; onClose: 
 
   const begin = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!password || busy) return;
+    if ((!password && !noPassword) || busy) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -467,7 +512,7 @@ function TotpSetupSheet({ open, onClose, onEnabled }: { open: boolean; onClose: 
       setPassword("");
       setStage("scan");
     } catch (err) {
-      setError(passwordError(err));
+      if (!verify.ask(err)) setError(passwordError(err));
     } finally {
       setBusy(false);
     }
@@ -489,66 +534,70 @@ function TotpSetupSheet({ open, onClose, onEnabled }: { open: boolean; onClose: 
   };
 
   const grouped = secret?.secret.replace(/(.{4})/g, "$1 ").trim();
+  const verify = useVerifyStep(state, () => void begin());
 
   return (
-    <BottomSheet
-      open={open}
-      onClose={onClose}
-      locked={busy}
-      title="Set up an authenticator app"
-      subtitle={stage === "password" ? "Step 1 of 2" : "Step 2 of 2"}
-      footer={
-        stage === "password" ? (
-          <Button variant="primary" full loading={busy} disabled={!password} onClick={() => void begin()}>
-            Continue
-          </Button>
+    <>
+      <BottomSheet
+        open={open}
+        onClose={onClose}
+        locked={busy}
+        title="Set up an authenticator app"
+        subtitle={stage === "password" ? "Step 1 of 2" : "Step 2 of 2"}
+        footer={
+          stage === "password" ? (
+            <Button variant="primary" full loading={busy} disabled={!password && !noPassword} onClick={() => void begin()}>
+              Continue
+            </Button>
+          ) : (
+            <Button variant="primary" full loading={busy} disabled={!code.trim()} onClick={() => void finish()}>
+              Turn on
+            </Button>
+          )
+        }
+      >
+        {stage === "password" ? (
+          <form className="space-y-4" onSubmit={(e) => void begin(e)}>
+            <Note>
+              After this, signing in with the password also needs a 6-digit code from an app such as 1Password, Bitwarden,
+              Google Authenticator or Aegis. Passkey sign-in does not need the code.
+            </Note>
+            {noPassword ? error && <p tabIndex={-1} className="select-text text-sm text-err">{error}</p> : <PasswordField value={password} onChange={setPassword} error={error} />}
+          </form>
         ) : (
-          <Button variant="primary" full loading={busy} disabled={!code.trim()} onClick={() => void finish()}>
-            Turn on
-          </Button>
-        )
-      }
-    >
-      {stage === "password" ? (
-        <form className="space-y-4" onSubmit={(e) => void begin(e)}>
-          <Note>
-            After this, signing in with the password also needs a 6-digit code from an app such as 1Password, Bitwarden,
-            Google Authenticator or Aegis. Passkey sign-in does not need the code.
-          </Note>
-          <PasswordField value={password} onChange={setPassword} error={error} />
-        </form>
-      ) : (
-        <form className="space-y-4" onSubmit={(e) => void finish(e)}>
-          <Note>Scan the code with your authenticator app, or enter the key by hand. Then type the code it shows.</Note>
-          {secret && (
-            <div className="flex flex-col items-center gap-3">
-              {/* White behind the code in every theme: scanners need the contrast. */}
-              <img src={qrDataUrl(secret.uri)} alt="QR code for the authenticator app" width={200} height={200} className="rounded-control bg-white p-1" />
-              <button
-                type="button"
-                className="pressable min-h-touch rounded-control bg-surface-2 px-3 py-2 font-mono text-13 break-all"
-                onClick={() => void copyText(secret.secret, "Key")}
-                aria-label="Copy the key"
-                data-testid="totp-secret"
-              >
-                {grouped}
-              </button>
-            </div>
-          )}
-          <TextField
-            label="Code from the app"
-            id="totp-code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            mono
-            maxLength={8}
-            value={code}
-            onChange={setCode}
-            error={error}
-          />
-        </form>
-      )}
-    </BottomSheet>
+          <form className="space-y-4" onSubmit={(e) => void finish(e)}>
+            <Note>Scan the code with your authenticator app, or enter the key by hand. Then type the code it shows.</Note>
+            {secret && (
+              <div className="flex flex-col items-center gap-3">
+                {/* White behind the code in every theme: scanners need the contrast. */}
+                <img src={qrDataUrl(secret.uri)} alt="QR code for the authenticator app" width={200} height={200} className="rounded-control bg-white p-1" />
+                <button
+                  type="button"
+                  className="pressable min-h-touch rounded-control bg-surface-2 px-3 py-2 font-mono text-13 break-all"
+                  onClick={() => void copyText(secret.secret, "Key")}
+                  aria-label="Copy the key"
+                  data-testid="totp-secret"
+                >
+                  {grouped}
+                </button>
+              </div>
+            )}
+            <TextField
+              label="Code from the app"
+              id="totp-code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              mono
+              maxLength={8}
+              value={code}
+              onChange={setCode}
+              error={error}
+            />
+          </form>
+        )}
+      </BottomSheet>
+      {verify.sheet}
+    </>
   );
 }
 
@@ -601,6 +650,7 @@ function Totp({ state, refresh }: { state: SecurityState; refresh: () => void })
       </Card>
 
       <TotpSetupSheet
+        state={state}
         open={sheet === "setup"}
         onClose={() => setSheet(null)}
         onEnabled={(c) => {
@@ -610,6 +660,7 @@ function Totp({ state, refresh }: { state: SecurityState; refresh: () => void })
         }}
       />
       <PasswordSheet
+        state={state}
         open={sheet === "disable"}
         onClose={() => setSheet(null)}
         title="Turn off codes?"
@@ -624,6 +675,7 @@ function Totp({ state, refresh }: { state: SecurityState; refresh: () => void })
         }}
       />
       <PasswordSheet
+        state={state}
         open={sheet === "codes"}
         onClose={() => setSheet(null)}
         title="New recovery codes"
@@ -717,6 +769,33 @@ function Policy({ state }: { state: SecurityState }) {
   );
 }
 
+// ---- Other devices -----------------------------------------------------------------------
+
+function OtherDevices({ state }: { state: SecurityState }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button full variant="danger-soft" onClick={() => setOpen(true)} icon={<LogOut size={16} aria-hidden />}>
+        Sign out other devices
+      </Button>
+      <PasswordSheet
+        state={state}
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Sign out other devices?"
+        message="Every other phone and browser has to sign in again. Agent tokens and notifications are not affected."
+        confirmLabel="Sign out other devices"
+        danger
+        action={async (password) => {
+          await signOutOthers(password);
+          setOpen(false);
+          toast("Other devices signed out", { tone: "ok" });
+        }}
+      />
+    </>
+  );
+}
+
 export function SecuritySettings() {
   const q = useSecurity();
   const qc = useQueryClient();
@@ -724,18 +803,21 @@ export function SecuritySettings() {
 
   return (
     <>
-      <Section title="Security">
-        {!q.data && q.isError ? (
-          <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
-        ) : !q.data ? (
-          <Skeleton className="h-24 w-full" />
-        ) : (
-          <Policy state={q.data} />
-        )}
-      </Section>
-      {q.data && <Passkeys state={q.data} refresh={refresh} />}
-      {q.data && <Totp state={q.data} refresh={refresh} />}
-      {q.data && <AppLockSettings state={q.data} />}
+        <Section title="Security">
+          {!q.data && q.isError ? (
+            <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+          ) : !q.data ? (
+            <Skeleton className="h-24 w-full" />
+          ) : (
+            <div className="space-y-3">
+              <Policy state={q.data} />
+              <OtherDevices state={q.data} />
+            </div>
+          )}
+        </Section>
+        {q.data && <Passkeys state={q.data} refresh={refresh} />}
+        {q.data && <Totp state={q.data} refresh={refresh} />}
+        {q.data && <AppLockSettings state={q.data} />}
     </>
   );
 }
