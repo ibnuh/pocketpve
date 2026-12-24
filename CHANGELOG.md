@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- The server needs much less CPU for each request: answers under 1 KB are no longer compressed,
+  and the temperature history is built once a minute instead of on every request.
 - A shorter README and installation guide. The separate guide for installing with an AI agent is
   gone: the [website's guide](https://ibnuh.github.io/pocketpve/install/#agent) has a prompt that
   follows the normal one.

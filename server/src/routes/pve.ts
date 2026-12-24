@@ -12,6 +12,7 @@ import { createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, type NetGuard } from
 import type { Agents } from "../agents/service.ts";
 import { diskRefusal, haGroupRefusal } from "../diskguard.ts";
 import { affinityRefusal } from "../haguard.ts";
+import { sharedJson } from "../answer.ts";
 
 const PREFIX = "/api/pve/";
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
@@ -37,21 +38,14 @@ export function changesHeaders(changes: string): Record<string, string> {
   return { [CHANGES_HEADER]: bytes.toString("base64"), [CHANGES_TRUNCATED_HEADER]: "1" };
 }
 
-/** The JSON text of a result, made once: a shared (cached) answer is sent to many clients. */
-const bodies = new WeakMap<PveResult, string>();
-function bodyOf(result: PveResult): string {
-  let text = bodies.get(result);
-  if (text === undefined) bodies.set(result, (text = JSON.stringify(result.data)));
-  return text;
-}
-
 function reply(c: Ctx, result: PveResult) {
   // A write that started a task: the activity log links to it. Only a UPID-shaped string is
   // ever taken from a response (others carry tickets and secrets).
   const upid = c.req.method !== "GET" ? asUpid(result.data) : undefined;
   if (upid) addAudit(c, { upid });
   if (result.changes !== undefined) for (const [k, v] of Object.entries(changesHeaders(result.changes))) c.header(k, v);
-  return c.body(bodyOf(result), result.status as ContentfulStatusCode, { "Content-Type": "application/json" });
+  // Serialised and compressed once: a shared (cached) answer is sent to many clients.
+  return sharedJson(c, result, result.data, result.status);
 }
 
 /** `agents`: the checks for agent tokens (scope, limits, approval); absent in tests without them. */

@@ -1,8 +1,8 @@
 import { inspect } from "node:util";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { compress } from "hono/compress";
 import type { AppEnv, Deps } from "./http.ts";
+import { compressAnswers } from "./answer.ts";
 import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost } from "./http.ts";
 import { HOST_HEADER } from "./hosts.ts";
 import { activityMiddleware } from "./activity/middleware.ts";
@@ -107,7 +107,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     // Path only: query strings and bodies never reach the log. It arrives percent-decoded.
     if (c.res.status >= 400) console.warn(`${c.req.method} ${logSafe(c.req.path)} ${c.res.status} ${Date.now() - started}ms`);
   });
-  app.use(compress());
+  app.use(compressAnswers());
 
   // Before everything else, the SPA included: a page reached through a rebound DNS name gets nothing.
   app.use(async (c, next) => {
