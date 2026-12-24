@@ -244,6 +244,26 @@ describe("the idle time across a reload", () => {
     stop();
   });
 
+  it("counts a check with the provider that took longer than the limit, and nothing older", () => {
+    const verified = (verifiedAgo: number) =>
+      queryClient.setQueryData(qk.me, { ...unlockedMe, lock: { minutes: 1, locked: false, unlockedUntil: null, verifiedAgo } } as unknown as Me);
+    store.set(KEY, String(Date.now() - 90_000));
+    verified(2_000);
+    watchIdle(1)();
+    expect(locked()).toBe(false);
+    expect(stored()).toBe(Date.now() - 2_000);
+    // The lock turned on long after the sign-in starts from now.
+    store.delete(KEY);
+    verified(3_600_000);
+    watchIdle(1)();
+    expect(locked()).toBe(false);
+    // And going away and back without a check still locks.
+    store.set(KEY, String(Date.now() - 90_000));
+    verified(80_000);
+    watchIdle(1)();
+    expect(locked()).toBe(true);
+  });
+
   it("takes a future or nonsense time as now", () => {
     for (const bad of [String(Date.now() + 3_600_000), "soon", "-5"]) {
       store.set(KEY, bad);

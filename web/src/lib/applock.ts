@@ -168,10 +168,20 @@ function swallowClick(): void {
 
 const SAVE_TOUCH_MS = 5_000;
 
+/** When this session last verified a factor, by this device's clock; 0 when that is not known. */
+function verifiedAt(): number {
+  const state = queryClient.getQueryState<Me>(qk.me);
+  const me = state?.data;
+  const ago = me?.authenticated ? me.lock?.verifiedAgo : undefined;
+  return state && ago !== undefined ? Math.min(state.dataUpdatedAt, Date.now()) - ago : 0;
+}
+
 /** Locks after `minutes` without a touch or key, in view or not. Returns how to stop watching. */
 export function watchIdle(minutes: number): () => void {
   const limit = minutes * 60_000;
-  let lastInput = lastTouch() ?? Date.now();
+  // A check with the provider reloads the page, and may have taken longer than the limit: it
+  // counts as input. Only the server says when one was made.
+  let lastInput = Math.max(lastTouch() ?? Date.now(), verifiedAt());
   let savedAt = 0;
   const save = () => {
     saveTouch(lastInput);
