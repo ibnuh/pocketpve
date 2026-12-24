@@ -218,6 +218,12 @@ token_exists() {
     exit((grep { $_->{tokenid} eq $ARGV[0] } @$l) ? 0 : 1)' "$name"
 }
 
+# Tags and notes can be set by whoever may edit a container's options. Only an admin of this
+# host can create the token made for an install, so that is what proves the CT is ours.
+has_install_token() {
+  token_exists "pocketpve@pve!pocketpve-$1" || token_exists "root@pam!pocketpve-$1"
+}
+
 token_user() {
   case "$TOKEN_MODE" in
     root) printf 'root@pam' ;;
@@ -658,19 +664,20 @@ run_install() {
     : >"$env_file"
     if [ "$UPGRADE" -eq 0 ]; then
       {
-        printf 'PVE_URL=%s\n' "$PVE_URL"
-        printf 'PVE_TOKEN_ID=%s\n' "$TOKEN_ID"
-        printf 'PVE_TOKEN_SECRET=%s\n' "$TOKEN_SECRET"
-        printf 'PVE_FINGERPRINT=%s\n' "$FINGERPRINT"
-        printf 'APP_PASSWORD=%s\n' "$PASSWORD"
-        printf 'PORT=%s\n' "$PORT"
+        # %q: the file is sourced by bash, and a password may hold ; & | ( ) < >.
+        printf 'PVE_URL=%q\n' "$PVE_URL"
+        printf 'PVE_TOKEN_ID=%q\n' "$TOKEN_ID"
+        printf 'PVE_TOKEN_SECRET=%q\n' "$TOKEN_SECRET"
+        printf 'PVE_FINGERPRINT=%q\n' "$FINGERPRINT"
+        printf 'APP_PASSWORD=%q\n' "$PASSWORD"
+        printf 'PORT=%q\n' "$PORT"
         printf 'POCKETPVE_LISTEN=0.0.0.0\n'
         # PocketPVE must never stop or delete the container it runs in.
         printf 'PROTECTED_VMIDS=%s\n' "$CTID"
       } >"$env_file"
     fi
     if [ -n "${GITHUB_TOKEN:-}" ]; then
-      printf 'GITHUB_TOKEN=%s\n' "$GITHUB_TOKEN" >>"$env_file"
+      printf 'GITHUB_TOKEN=%q\n' "$GITHUB_TOKEN" >>"$env_file"
     fi
   )
   # Secrets travel in a mode-600 file, never on a command line.
@@ -709,7 +716,8 @@ show_progress() {
 setup_ssh() {
   local pub key_line ak="/root/.ssh/authorized_keys" kh="$WORK/known_hosts" f
   step "SSH from PocketPVE to this host"
-  pub="$(ct cat "$APP_DIR/data/.ssh/id_ed25519.pub" 2>/dev/null || true)"
+  # One line only: whatever follows would land in authorized_keys as further keys.
+  pub="$(ct head -n 1 "$APP_DIR/data/.ssh/id_ed25519.pub" 2>/dev/null || true)"
   [[ "$pub" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+ ]] || die "no SSH key found in CT $CTID ($APP_DIR/data/.ssh/id_ed25519.pub)"
   key_line="$(awk '{print $1, $2}' <<<"$pub") pocketpve-$CTID (PocketPVE in CT $CTID: root SSH for the host shell and temperatures)"
   mkdir -p /root/.ssh
@@ -734,10 +742,15 @@ setup_ssh() {
   pct push "$CTID" "$kh" /root/.pocketpve-known_hosts </dev/null
   # shellcheck disable=SC2016
   ct bash -c '
-    d="$1/data/.ssh"; f="$d/known_hosts"; touch "$f"
-    while IFS= read -r l; do grep -qxF "$l" "$f" || printf "%s\n" "$l" >>"$f"; done </root/.pocketpve-known_hosts
+    # As the service user: it owns that directory, so root must not follow links in it.
+    f="$1/data/.ssh/known_hosts"
+    as_svc() { runuser -u pocketpve -- "$@"; }
+    as_svc touch "$f"
+    while IFS= read -r l; do
+      as_svc grep -qxF "$l" "$f" || printf "%s\n" "$l" | as_svc tee -a "$f" >/dev/null
+    done </root/.pocketpve-known_hosts
     rm -f /root/.pocketpve-known_hosts
-    chown pocketpve:pocketpve "$f"; chmod 600 "$f"
+    as_svc chmod 600 "$f"
     if grep -q "^SSH_TARGET=" "$1/.env"; then
       [ "$(sed -n "s/^SSH_TARGET=//p" "$1/.env" | head -n 1)" = "$2" ] || echo "other"
     else
@@ -833,7 +846,8 @@ EOF
 # The token recorded in the container's description by this script, if any.
 ct_token() {
   pct config "$CTID" </dev/null 2>/dev/null | sed -n 's/^description: //p' | sed 's/%0A/\n/g; s/%3A/:/g' \
-    | sed -n 's/^API token: *\([^[:space:]]*\).*/\1/p' | head -n 1
+    | sed -n 's/^API token: *\([^[:space:]]*\).*/\1/p' | head -n 1 \
+    | grep -E "^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+!pocketpve-$CTID\$" || true
 }
 
 # --- uninstall ------------------------------------------------------------------------------
@@ -901,6 +915,9 @@ main() {
   fi
 
   if [ "$UPGRADE" -eq 1 ]; then
+    has_install_token "$CTID" || die "CT $CTID has the \"$TAG\" tag, but this host has no API token pocketpve-$CTID for it, so
+       it is not treated as an install of this script. Nothing was changed. Upgrade from inside
+       the container with install.sh, or pass another --ctid."
     step "Upgrading PocketPVE in CT $CTID"
     # A --pve-url given on the command line is checked now; otherwise the address comes
     # from the install's .env below, and the bridge default only if --ssh needs one.

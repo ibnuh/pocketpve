@@ -879,11 +879,7 @@ install_native() {
 
   # Runtime data: optional CA file, the SSH key for the SSH features, and alerts.json
   # (push subscriptions, VAPID keys, alert settings), which the service writes.
-  mkdir -p "$DIR/data/.ssh"
-  if [ ! -f "$DIR/data/.ssh/id_ed25519" ] && have ssh-keygen; then
-    ssh-keygen -q -t ed25519 -N '' -C "pocketpve" -f "$DIR/data/.ssh/id_ed25519" </dev/null
-  fi
-  touch "$DIR/data/.ssh/known_hosts"
+  mkdir -p "$DIR/data"
 
   if [ "$FRESH" -eq 1 ]; then
     local ca_path=""
@@ -894,8 +890,15 @@ install_native() {
     write_env "$ca_path" "PORT=$CFG_PORT" "HOST=$CFG_LISTEN"
     ok "Wrote $DIR/.env (readable only by root and the service)"
   fi
+  # The service user owns data/ and can plant links in it, so root only hands it over
+  # (chown -R does not follow links) and everything inside is done as that user.
   chown -R "$SVC_USER:$SVC_USER" "$DIR/data"
-  chmod 700 "$DIR/data" "$DIR/data/.ssh"
+  as_svc mkdir -p "$DIR/data/.ssh"
+  if [ ! -f "$DIR/data/.ssh/id_ed25519" ] && have ssh-keygen; then
+    as_svc ssh-keygen -q -t ed25519 -N '' -C "pocketpve" -f "$DIR/data/.ssh/id_ed25519" </dev/null
+  fi
+  as_svc touch "$DIR/data/.ssh/known_hosts"
+  as_svc chmod 700 "$DIR/data" "$DIR/data/.ssh"
   # The service reads .env through its group but cannot rewrite its own configuration.
   chown "root:$SVC_USER" "$DIR/.env"
   chmod 640 "$DIR/.env"
@@ -1113,7 +1116,7 @@ EOF
 }
 
 summary_native() {
-  local listen="$1" port="$2" health_ok="$3" target
+  local listen="$1" port="$2" health_ok="$3" target pub
   hint_host
   print_access "$listen" "$port"
   if [ "$SYSTEMD" -eq 1 ]; then
@@ -1137,13 +1140,16 @@ EOF
   fi
   print_https_steps "$port"
   target="root@$PVE_HOST"
+  # The service user can rewrite this file and the line below is pasted into a root shell
+  # on the Proxmox host: print nothing but a key.
+  pub="$(head -n 1 "$DIR/data/.ssh/id_ed25519.pub" 2>/dev/null | grep -oE '^ssh-ed25519 [A-Za-z0-9+/=]+' || true)"
   cat <<EOF
 
 ${C_BOLD}Optional: SSH features${C_OFF} (root shell on the node, host temperatures).
 A dedicated key was created for the service. To enable them:
 
   1. On the Proxmox host, allow the key (one line):
-       echo '$(cat "$DIR/data/.ssh/id_ed25519.pub" 2>/dev/null || echo "<contents of $DIR/data/.ssh/id_ed25519.pub>")' >> /root/.ssh/authorized_keys
+       echo '${pub:-<contents of $DIR/data/.ssh/id_ed25519.pub>}${pub:+ pocketpve}' >> /root/.ssh/authorized_keys
   2. Here, record the host key and set the target:
        ssh-keyscan $PVE_HOST >> $DIR/data/.ssh/known_hosts
        echo 'SSH_TARGET=$target' >> $DIR/.env
