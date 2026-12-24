@@ -58,6 +58,10 @@ export interface ActionPolicy {
   also?: ApprovalKey[];
 }
 
+/** How Proxmox spells a false parameter. */
+const NO = /^(0|false|no|off)$/i;
+const truthy = (v: unknown) => v !== undefined && v !== "" && !NO.test(String(v).trim());
+
 const op = (key: ApprovalKey): ActionPolicy => ({ scope: "operate", key });
 const admin = (key: ApprovalKey, ...also: ApprovalKey[]): ActionPolicy => ({ scope: "admin", key, ...(also.length ? { also } : {}) });
 
@@ -102,6 +106,23 @@ const ACTIONS: Record<string, ActionPolicy> = {
   "node.wake": admin("nodePower"),
   "wol.send": admin("nodePower"),
 };
+
+/** Proxmox's own wait before it gives up on a clean shutdown (or, for a container's reboot, kills it). */
+const CLEAN_SHUTDOWN_S = 60;
+
+/**
+ * What a power action really is for a token: a shutdown or reboot whose parameters end in a
+ * kill is the hard action (admin, and its approval). `forceStop` kills when the time is up; so
+ * does the reboot of a container and the shutdown of an HA guest, whatever `forceStop` says, so
+ * a `timeout` shorter than Proxmox's own is a kill too.
+ */
+export function agentAction(action: string, params: Record<string, string>): string {
+  const hard = action === "guest.shutdown" ? "guest.stop" : action === "guest.reboot" ? "guest.reset" : null;
+  if (!hard) return action;
+  const { timeout } = params;
+  const hurried = timeout !== undefined && !(/^\d{1,9}$/.test(timeout) && Number(timeout) >= CLEAN_SHUTDOWN_S);
+  return truthy(params.forceStop) || hurried ? hard : action;
+}
 
 /** The scope and approval kind of an action; anything unlisted is an admin "config" change. */
 export const actionPolicy = (action: string): ActionPolicy => (Object.hasOwn(ACTIONS, action) ? ACTIONS[action]! : admin("config"));
@@ -227,12 +248,12 @@ export function isReadPath(segments: readonly string[]): boolean {
 
 /** Parameters an operate token may send with `POST nodes/<node>/vzdump`. */
 const OPERATE_VZDUMP = new Set(["vmid", "storage", "mode", "compress", "notes-template", "protected", "remove"]);
-const truthy = (v: unknown) => v !== undefined && v !== "" && !/^(0|false|no|off)$/i.test(String(v).trim());
 
 /**
  * Extra rules for "back up now". Nobody may name a hook `script` (it runs on the host). An
  * operate token backs up named guests in snapshot mode only, never removing or pruning old
- * backups.
+ * backups. It has to say so: Proxmox prunes by the storage's retention when `remove` is left
+ * out, and takes a missing `mode` from the node's vzdump.conf.
  */
 export function vzdumpRefusal(params: Record<string, string>, scope: Scope): string | null {
   if (params.script !== undefined) return "Backup hook scripts are not available to agent tokens";
@@ -240,8 +261,8 @@ export function vzdumpRefusal(params: Record<string, string>, scope: Scope): str
   const extra = Object.keys(params).filter((k) => !OPERATE_VZDUMP.has(k));
   if (extra.length) return `An operate token cannot set ${extra.join(", ")} on a backup (admin can)`;
   if (!params.vmid) return "An operate token backs up named guests only (vmid)";
-  if (params.mode !== undefined && params.mode !== "snapshot") return "An operate token backs up in snapshot mode only";
-  if (truthy(params.remove)) return "An operate token cannot remove old backups";
+  if (params.mode !== "snapshot") return "An operate token backs up in snapshot mode only (send mode=snapshot)";
+  if (params.remove === undefined || !NO.test(params.remove)) return "An operate token cannot remove old backups (send remove=0)";
   return null;
 }
 
@@ -259,10 +280,17 @@ const ID = /^\d+$/;
 const unique = (ids: number[]) => [...new Set(ids)];
 const idList = (v: string) => v.split(/[,;\s]+/).filter(Boolean).map((x) => (ID.test(x) ? Number(x) : Number.NaN));
 
+/** The guest of an HA service id (`vm:101`, `ct:101`, or the bare id), or null. */
+const haGuest = (sid: unknown): number | null => {
+  const m = typeof sid === "string" ? /^(?:vm:|ct:)?(\d+)$/i.exec(sid) : null;
+  return m ? Number(m[1]) : null;
+};
+
 /**
- * The guests a Proxmox request touches. A GET outside a guest path touches none (its listing
- * is filtered instead); a write that names no guest, or names them in a way that cannot be
- * listed (`all`, `pool`, `exclude`), is `unknown`.
+ * The guests a Proxmox request touches. A GET on the read list, outside a guest path, touches
+ * none (its listing is filtered instead); any other GET is `unknown` (the configuration inside
+ * a backup, the volumes of a job), and so is a write that names no guest, or names them in a
+ * way that cannot be listed (`all`, `pool`, `exclude`).
  */
 export function guestTargets(method: string, segments: readonly string[], params: Record<string, string>): Targets {
   const s = segments.map((x) => x.toLowerCase());
@@ -285,7 +313,11 @@ export function guestTargets(method: string, segments: readonly string[], params
       const owners = volumeOwners(segments.slice(5).join("/"));
       return owners.length ? { kind: "guests", vmids: owners } : { kind: "none" };
     }
-    return { kind: "none" };
+    if (s[0] === "cluster" && s[1] === "ha" && s[2] === "resources" && segments[3]) {
+      const id = haGuest(segments[3]);
+      return id === null ? { kind: "unknown" } : { kind: "guests", vmids: [id] };
+    }
+    return isReadPath(segments) ? { kind: "none" } : { kind: "unknown" };
   }
   if (s[0] === "nodes" && (s[2] === "qemu" || s[2] === "lxc") && segments.length === 3)
     // Creating or restoring a guest: its own id, plus any guest whose disk or backup it uses.
@@ -318,18 +350,29 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export type GuestCheck = (vmid: number, tags?: string) => boolean;
 
 /**
- * Drops guests outside the limit from listings: `cluster/resources`, `nodes/<n>/(qemu|lxc)`
- * and task lists (a task of another guest). Other answers are returned as they are.
+ * Drops guests outside the limit from listings: `cluster/resources`, `nodes/<n>/(qemu|lxc)`,
+ * pool members, guests without a backup, HA resources, storage contents and task lists (a task
+ * of another guest). Other answers are returned as they are.
  */
 export function filterListing(segments: readonly string[], data: unknown, allowed: GuestCheck): unknown {
-  if (!Array.isArray(data)) return data;
   const p = segments.map((x) => x.toLowerCase()).join("/");
   const guestRow = (r: Record<string, unknown>) => {
     const id = typeof r.vmid === "number" ? r.vmid : Number(r.vmid);
     return Number.isFinite(id) && allowed(id, typeof r.tags === "string" ? r.tags : undefined);
   };
-  if (p === "cluster/resources") return data.filter((r) => isRecord(r) && (r.type === "qemu" || r.type === "lxc" ? guestRow(r) : true));
-  if (/^nodes\/[^/]+\/(qemu|lxc)$/.test(p)) return data.filter((r) => isRecord(r) && guestRow(r));
+  const resourceRow = (r: unknown) => isRecord(r) && (r.type === "qemu" || r.type === "lxc" ? guestRow(r) : true);
+  if (/^pools(\/[^/]+)?$/.test(p)) {
+    const pool = (r: unknown) => (isRecord(r) && Array.isArray(r.members) ? { ...r, members: r.members.filter(resourceRow) } : r);
+    return Array.isArray(data) ? data.map(pool) : pool(data);
+  }
+  if (!Array.isArray(data)) return data;
+  if (p === "cluster/resources") return data.filter(resourceRow);
+  if (/^nodes\/[^/]+\/(qemu|lxc)$/.test(p) || p === "cluster/backup-info/not-backed-up") return data.filter((r) => isRecord(r) && guestRow(r));
+  if (p === "cluster/ha/resources" || p === "cluster/ha/status/current")
+    return data.filter((r) => {
+      const id = isRecord(r) ? haGuest(r.sid) : null;
+      return id === null || allowed(id);
+    });
   // Volumes of a storage: a guest's disks and backups carry its vmid.
   if (/^nodes\/[^/]+\/storage\/[^/]+\/content$/.test(p))
     return data.filter((r) => isRecord(r) && (r.vmid === undefined || r.vmid === null || r.vmid === "" ? true : guestRow(r)));

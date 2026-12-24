@@ -133,6 +133,10 @@ describe("parseCtReport", () => {
     expect(r.listsAt).toBe(NOW);
   });
   it("caps the number of packages", () => {
+    const hostile = Array(500).fill(`Inst a [1] (${"1".repeat(1980)}`).join("\n");
+    const started = performance.now();
+    expect(parseCtReport(report(`${hostile}\n`), NOW).packages).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(300); // 1300 ms with a backtracking pattern
     const many = Array.from({ length: 5000 }, (_, i) => `Inst p${i} [1] (2 Debian:12 [all])`).join("\n");
     expect(parseCtReport(report(`${many}\n`), NOW).packages).toHaveLength(2000);
   });

@@ -23,7 +23,7 @@ import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
 import { LOCK_MINUTES, claimsOf, newSid, sessionCookie, signClaims, type Session } from "../session.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { currentSession } from "./auth.ts";
+import { currentSession, keepLock } from "./auth.ts";
 
 export function lockRoutes(kit: AuthKit) {
   const { config, lock, limiter, store, challenges } = kit;
@@ -130,7 +130,9 @@ export function lockRoutes(kit: AuthKit) {
     if (minutes) next.lock = minutes;
     else delete next.lock;
     if (minutes) lock.start(next.sid!);
-    c.header("Set-Cookie", sessionCookie(signClaims(config.sessionKey, claimsOf(next)), isHttps(c.env?.incoming, config.trustedProxies)), { append: true });
+    const secure = isHttps(c.env?.incoming, config.trustedProxies);
+    c.header("Set-Cookie", sessionCookie(signClaims(config.sessionKey, claimsOf(next)), secure), { append: true });
+    keepLock(c, config.sessionKey, next.lock, secure);
     return c.json(lock.state(next));
   });
 

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
-import { fail, failFrom } from "../http.ts";
+import { CSRF_HEADER, CSRF_VALUE, fail, failFrom } from "../http.ts";
 import type { Host } from "../hosts.ts";
 import type { PveResult } from "../pve.ts";
 import { encodePvePath, guardDecision, isOutboundRead, mergeParams, parsePvePath, toForm } from "../pvepath.ts";
@@ -105,7 +105,12 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
     const agent = agents?.agentOf(c);
     try {
       if (method === "GET") {
-        if (config.readOnly && isOutboundRead(segments)) return fail(c, 403, "PocketPVE is in read-only mode");
+        if (isOutboundRead(segments)) {
+          if (config.readOnly) return fail(c, 403, "PocketPVE is in read-only mode");
+          // Not a harmless read: an image or link on a page of the same site (another service on
+          // the same domain) carries the session cookie, and would aim the node at an address.
+          if (!agent && c.req.header(CSRF_HEADER) !== CSRF_VALUE) return fail(c, 403, "Missing X-Requested-With header");
+        }
         if (agent && agents) {
           const refusal = await agents.checkPve(c, agent, method, segments, {}, null);
           if (refusal) return fail(c, 403, refusal);

@@ -21,6 +21,7 @@ import { clientIp, fail } from "../http.ts";
 import { Approvals, publicApproval, type Approval, type StoredRequest } from "./approvals.ts";
 import {
   actionPolicy,
+  agentAction,
   filterListing,
   guestTargets,
   hostScriptRefusal,
@@ -376,8 +377,13 @@ export function createAgents(deps: AgentsDeps) {
     if (method === "GET") {
       if (t.scope !== "admin" && !isReadPath(segments)) return "Reading this Proxmox path needs a token with the admin scope";
     } else {
-      const { scope } = actionPolicy(action ?? "pve.write");
-      if (!scopeAllows(t.scope, scope)) return `This needs a token with the ${scope} scope`;
+      const asked = action ?? "pve.write";
+      const real = agentAction(asked, params);
+      const { scope } = actionPolicy(real);
+      if (!scopeAllows(t.scope, scope))
+        return real === asked
+          ? `This needs a token with the ${scope} scope`
+          : `Stopping a guest by force (forceStop, or a timeout under 60 seconds) needs a token with the ${scope} scope`;
       if (segments[0]?.toLowerCase() === "nodes" && segments[2]?.toLowerCase() === "vzdump") {
         const refusal = vzdumpRefusal(params, t.scope);
         if (refusal) return refusal;
@@ -413,8 +419,10 @@ export function createAgents(deps: AgentsDeps) {
     const request: StoredRequest = { method: info.method, target: info.target, body: info.body, hostId: c.var.host.id };
     const refused = consumeOrRefuse(c, p, request);
     if (refused) return refused;
-    if (p.approvalId || !needsApproval(p.token.approval, info.described.action)) return null;
-    const described = await named(c.var.host, info.described);
+    // Judged, and shown to the owner, as what it does: a shutdown by force is a stop.
+    const action = agentAction(info.described.action, info.params);
+    if (p.approvalId || !needsApproval(p.token.approval, action)) return null;
+    const described = await named(c.var.host, { ...info.described, action });
     return hold(c, p, { action: described.action, host: c.var.host, request, described, paramKeys: Object.keys(info.params) });
   }
 

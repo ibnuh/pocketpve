@@ -158,7 +158,9 @@ export function parseCtReport(out: string, now: number): CtResult {
     kept = false;
     const removed = /^(?:Remv|Purg) (\S+)/.exec(line)?.[1];
     if (removed && NAME.test(removed) && r.removed.length < MAX_PACKAGES) r.removed.push(removed);
-    const m = /^Inst (\S+)(?: \[([^\]]*)\])? \((\S+)([^()]*)\)/.exec(line);
+    // A space has to end the version: with two groups that can both take the same characters, a
+    // container's crafted output (a megabyte of long lines) held the server up for seconds.
+    const m = /^Inst (\S+)(?: \[([^\]]*)\])? \(([^\s()]+)((?:\s[^()]*)?)\)/.exec(line);
     if (!m) continue;
     const [, name = "", from, to = "", origin = ""] = m;
     if (!NAME.test(name) || !VERSION.test(to) || (from !== undefined && !VERSION.test(from)) || seen.has(name)) continue;

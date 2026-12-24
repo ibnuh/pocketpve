@@ -136,14 +136,16 @@ export function sessionCookie(value: string, secure: boolean, maxAge = SESSION_T
 // ---- App lock cookie (pp_lock) -------------------------------------------------------------
 
 /**
- * Set on sign-out by a device that had the app lock on, so that signing out cannot be a way
- * around it: the next sign-in on this browser keeps the lock, and an OIDC sign-in asks the
- * provider for a fresh login (its SSO session alone would otherwise let anyone back in). Lax
- * and on /api/auth so it reaches the OIDC callback, the provider's redirect back.
+ * Kept by a device while its app lock is on, next to the session cookie and after signing out,
+ * so that neither signing out nor a sign-in started from another site (the browser then leaves
+ * the SameSite=Strict session cookie out) is a way around the lock: the next sign-in on this
+ * browser keeps it, and an OIDC sign-in asks the provider for a fresh login (its SSO session
+ * alone would otherwise let anyone back in). Lax and on /api/auth, so it comes along on a
+ * navigation from another site and on the provider's redirect back.
  */
 export const LOCK_COOKIE = "pp_lock";
 export const LOCK_COOKIE_TTL_S = 30 * 24 * 3600;
-const LOCK_COOKIE_PATH = "/api/auth";
+export const LOCK_COOKIE_PATH = "/api/auth";
 
 export interface LockCookie {
   /** The app lock of the device (minutes). */

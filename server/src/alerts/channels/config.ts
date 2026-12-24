@@ -197,10 +197,28 @@ export const emailList = (v: string) =>
 
 type Errors = Record<string, string>;
 
+/** The secrets that are sent to the channel's server (a signing key never is). */
+const SENT_SECRETS: Record<ChannelKind, readonly string[]> = {
+  ntfy: ["token", "password"],
+  telegram: [],
+  gotify: ["appToken"],
+  email: ["password"],
+  webhook: ["headerValue"],
+};
+
+/** The server a channel talks to; empty when it has none yet, or always the same one. */
+function destination(kind: ChannelKind, c: Record<string, unknown>): string {
+  if (kind === "email") return String(c.host).toLowerCase();
+  const url = kind === "ntfy" ? c.server : kind === "telegram" ? "" : c.url;
+  return typeof url === "string" && URL.canParse(url) ? new URL(url).origin : "";
+}
+
 /**
  * Merges a partial channel into `current`. Secrets go in `secrets`: a string replaces one,
- * `null` clears it, a missing key keeps it. Returns the changed field names (never values),
- * for the activity log.
+ * `null` clears it, a missing key keeps it, unless the channel now points to another server:
+ * a secret is sent only where it was entered for, so it has to be entered again. (Pointing a
+ * channel at a server of one's own would otherwise read it out.) Returns the changed field
+ * names (never values), for the activity log.
  */
 export function applyChannelPatch<K extends ChannelKind>(
   kind: K,
@@ -306,6 +324,17 @@ export function applyChannelPatch<K extends ChannelKind>(
       break;
   }
 
+  const before = destination(kind, current as unknown as Record<string, unknown>);
+  const moved = before !== "" && destination(kind, next) !== before;
+  const forgotten = new Set<string>();
+  if (moved)
+    for (const name of SENT_SECRETS[kind]) {
+      if (next.secrets[name] === undefined) continue;
+      delete next.secrets[name];
+      forgotten.add(name);
+      changed.add(name);
+    }
+
   if (patch.secrets !== undefined) {
     if (!isRecord(patch.secrets)) errors.secrets = "must be an object";
     else {
@@ -337,7 +366,8 @@ export function applyChannelPatch<K extends ChannelKind>(
   const channel = next as unknown as StoredChannel<K>;
   if (channel.enabled) {
     const missing = missingFields(kind, channel);
-    if (missing.length) return { errors: Object.fromEntries(missing.map((m) => [m, "is needed to turn the channel on"])) };
+    const why = (m: string) => (forgotten.has(m.replace(/^secrets\./, "")) ? "enter it again: the stored one was for another server" : "is needed to turn the channel on");
+    if (missing.length) return { errors: Object.fromEntries(missing.map((m) => [m, why(m)])) };
   }
   return { channel, changed: [...changed] };
 }

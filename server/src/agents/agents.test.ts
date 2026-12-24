@@ -16,7 +16,7 @@ import type { ActivityInput } from "../activity/types.ts";
 import type { ActivityLog } from "../activity/log.ts";
 import { AgentStore, parseSettings, type TokenSettings } from "./tokens.ts";
 import { Approvals } from "./approvals.ts";
-import { DEFAULT_APPROVAL, actionPolicy, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
+import { DEFAULT_APPROVAL, actionPolicy, agentAction, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
 
 const env = {
@@ -266,6 +266,21 @@ describe("policy", () => {
     expect(vzdumpRefusal({ vmid: "112", mode: "stop" }, "operate")).not.toBeNull();
     expect(vzdumpRefusal({ all: "1" }, "operate")).not.toBeNull();
     expect(vzdumpRefusal({ vmid: "112", script: "/x" }, "admin")).not.toBeNull();
+    // Proxmox prunes by the storage's retention unless told not to, and takes a missing mode from vzdump.conf.
+    expect(vzdumpRefusal({ vmid: "112", mode: "snapshot" }, "operate")).toMatch(/remove=0/);
+    for (const remove of ["1", "true", "", "x"]) expect(vzdumpRefusal({ vmid: "112", mode: "snapshot", remove }, "operate"), remove).toMatch(/remove=0/);
+    expect(vzdumpRefusal({ vmid: "112", remove: "0" }, "operate")).toMatch(/mode=snapshot/);
+    expect(vzdumpRefusal({ vmid: "112" }, "admin")).toBeNull();
+  });
+
+  it("files a shutdown or reboot that ends in a kill under the hard action", () => {
+    expect(agentAction("guest.shutdown", {})).toBe("guest.shutdown");
+    expect(agentAction("guest.shutdown", { forceStop: "0", timeout: "60" })).toBe("guest.shutdown");
+    expect(agentAction("guest.reboot", { timeout: "180" })).toBe("guest.reboot");
+    for (const p of [{ forceStop: "1" }, { forceStop: "yes", timeout: "600" }, { timeout: "0" }, { timeout: "59" }, { timeout: "-1" }, { timeout: "1e9" }] as Record<string, string>[])
+      expect(agentAction("guest.shutdown", p), JSON.stringify(p)).toBe("guest.stop");
+    expect(agentAction("guest.reboot", { timeout: "1" })).toBe("guest.reset");
+    expect(agentAction("guest.start", { timeout: "1" })).toBe("guest.start");
   });
 
   it("filters listings to the allowed guests", () => {
@@ -273,6 +288,25 @@ describe("policy", () => {
     expect((filterListing(["cluster", "resources"], RESOURCES, allowed) as unknown[]).length).toBe(2); // 112 and the storage
     const tasks = [{ id: "112" }, { id: "113" }, { id: "" }];
     expect(filterListing(["cluster", "tasks"], tasks, allowed)).toEqual([{ id: "112" }, { id: "" }]);
+    // The other reads that list guests: pools, guests without a backup, HA.
+    const members = [{ type: "lxc", vmid: 112 }, { type: "qemu", vmid: 113, name: "nas" }, { type: "storage", storage: "local" }];
+    const mine = [members[0], members[2]];
+    expect(filterListing(["pools", "home"], { comment: "x", members }, allowed)).toEqual({ comment: "x", members: mine });
+    expect(filterListing(["pools"], [{ poolid: "home", members }, { poolid: "empty" }], allowed)).toEqual([{ poolid: "home", members: mine }, { poolid: "empty" }]);
+    expect(filterListing(["cluster", "backup-info", "not-backed-up"], members.slice(0, 2), allowed)).toEqual([members[0]]);
+    const ha = [{ sid: "ct:112" }, { sid: "vm:113", state: "started" }, { id: "quorum", type: "quorum" }];
+    expect(filterListing(["cluster", "ha", "resources"], ha, allowed)).toEqual([ha[0], ha[2]]);
+    expect(filterListing(["cluster", "ha", "status", "current"], ha, allowed)).toEqual([ha[0], ha[2]]);
+  });
+
+  it("holds a guest limit on reads outside the guest paths", () => {
+    const get = (path: string) => guestTargets("GET", path.split("/"), {});
+    expect(get("cluster/ha/resources/vm:113")).toEqual({ kind: "guests", vmids: [113] });
+    expect(get("cluster/ha/resources/113")).toEqual({ kind: "guests", vmids: [113] });
+    // Only an admin token gets here at all; what such an answer holds is not known.
+    for (const p of ["nodes/pve/vzdump/extractconfig", "nodes/pve/storage/local/import-metadata", "cluster/backup/job1/included_volumes", "cluster/replication", "nodes/pve/report"])
+      expect(get(p), p).toEqual({ kind: "unknown" });
+    for (const p of ["cluster/resources", "nodes", "nodes/pve/status", "pools/home", "version"]) expect(get(p), p).toEqual({ kind: "none" });
   });
 });
 
@@ -379,6 +413,46 @@ describe("scopes and guards", () => {
     expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/start"]);
   });
 
+  it("an operate token cannot kill a guest through a shutdown or a reboot; an admin one asks for a stop", async () => {
+    const t = setup();
+    const operate = await t.token({ scope: "operate", approval: { ...DEFAULT_APPROVAL, shutdown: false, reboot: false } });
+    const base = "/api/pve/nodes/pve/lxc/112/status";
+    for (const [path, body] of [
+      [`${base}/shutdown`, { forceStop: 1, timeout: 0 }],
+      [`${base}/shutdown?forceStop=1`, undefined],
+      [`${base}/shutdown`, { timeout: 0 }],
+      [`${base}/reboot`, { timeout: 1 }],
+    ] as [string, unknown][]) {
+      const res = await operate.call("POST", path, body);
+      expect([path, res.status, ((await res.json()) as { message: string }).message]).toEqual([path, 403, expect.stringContaining("by force")]);
+    }
+    expect(t.writes()).toEqual([]);
+    expect((await operate.call("POST", `${base}/shutdown`, { timeout: 120 })).status).toBe(200);
+    // "stop" waits although "shutdown" does not, and the owner reads what it is.
+    const admin = await t.token({ name: "root", scope: "admin", approval: { ...DEFAULT_APPROVAL, shutdown: false } });
+    expect((await admin.call("POST", `${base}/shutdown`, { forceStop: true })).status).toBe(202);
+    expect(t.pushes.at(-1)?.body).toBe("Agent 'root' wants to stop CT 112 jellyfin on pve.test");
+    expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/shutdown [timeout=120]"]);
+  });
+
+  it("an operate token's backup must keep the older ones", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "operate" });
+    for (const body of [{ vmid: 112 }, { vmid: 112, mode: "snapshot" }, { vmid: 112, mode: "snapshot", remove: 1 }, { vmid: 112, remove: 0 }])
+      expect((await call("POST", "/api/pve/nodes/pve/vzdump", body)).status, JSON.stringify(body)).toBe(403);
+    expect(t.writes()).toEqual([]);
+    expect((await call("POST", "/api/pve/nodes/pve/vzdump", { vmid: 112, mode: "snapshot", remove: 0 })).status).toBe(200);
+  });
+
+  it("a guest-limited admin token cannot read another guest's configuration out of its backup", async () => {
+    const t = setup();
+    const limited = await t.token({ scope: "admin", guests: { vmids: [112], tags: [] } });
+    const path = "/api/pve/nodes/pve/vzdump/extractconfig?volume=local:backup/vzdump-qemu-113-2026_01_01-00_00_00.vma.zst";
+    expect((await limited.call("GET", path)).status).toBe(403);
+    const all = await t.token({ name: "all", scope: "admin" });
+    expect((await all.call("GET", path)).status).toBe(200);
+  });
+
   it("the server guards still apply under an admin token", async () => {
     const t = setup();
     const { call } = await t.token({ scope: "admin", approval: Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"] });
@@ -469,7 +543,7 @@ describe("scopes and guards", () => {
 
 describe("approvals", () => {
   async function held(t: ReturnType<typeof setup>, call: ReturnType<ReturnType<typeof setup>["as"]>) {
-    const res = await call("POST", "/api/pve/nodes/pve/lxc/112/status/reboot", { timeout: 30 });
+    const res = await call("POST", "/api/pve/nodes/pve/lxc/112/status/reboot", { timeout: 90 });
     expect(res.status).toBe(202);
     const body = (await res.json()) as { approvalId: string; status: string };
     expect(body.status).toBe("pending");
@@ -491,7 +565,7 @@ describe("approvals", () => {
     const approved = await t.owner("POST", `/api/approvals/${id}/approve`);
     expect(approved.status).toBe(200);
     expect(await approved.json()).toMatchObject({ status: "executed", result: { status: 200, upid: UPID } });
-    expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/reboot [timeout=30]"]);
+    expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/reboot [timeout=90]"]);
     // Once only.
     expect((await t.owner("POST", `/api/approvals/${id}/approve`)).status).toBe(409);
     expect(t.writes()).toHaveLength(1);
@@ -508,7 +582,7 @@ describe("approvals", () => {
     await t.owner("POST", `/api/approvals/${id}/approve`);
     // Even an internal request carrying the approval cannot run it again, nor a different one.
     const again = await t.app.agents.dispatch(
-      new Request("http://pocketpve.internal/api/pve/nodes/pve/lxc/112/status/reboot", { method: "POST", body: JSON.stringify({ timeout: 30 }), headers: { "content-type": "application/json" } }),
+      new Request("http://pocketpve.internal/api/pve/nodes/pve/lxc/112/status/reboot", { method: "POST", body: JSON.stringify({ timeout: 90 }), headers: { "content-type": "application/json" } }),
       { tokenId: token.id, ip: "x", approvalId: id },
     );
     expect(again.status).toBe(409);
