@@ -6,6 +6,29 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- App lock: an OpenID Connect sign-in started from a link on another site no longer gives a
+  locked device a new, unlocked session from the provider's open one. The device's lock is now
+  known there too, so the provider is asked for a fresh login and the lock stays on.
+- Agent tokens with the `operate` scope can no longer prune old backups or kill a guest. A
+  backup has to say `mode=snapshot` and `remove=0` (Proxmox prunes when `remove` is left out),
+  and a shutdown with `forceStop`, or a shutdown or reboot with a `timeout` under 60 seconds,
+  counts as a hard stop: `admin` scope and its approval. The MCP tools are unchanged.
+- Agent tokens limited to some guests no longer see other guests in pools, HA resources and the
+  list of guests without a backup, nor read the configuration inside another guest's backup.
+- Notification channels: a stored token or password is forgotten when the channel is pointed at
+  another server, so it cannot be read out that way.
+- Reads that make a Proxmox node connect to an address from the request need the app's own
+  header, so an image or link elsewhere on the same domain cannot trigger them.
+- Guest and node notes no longer load anything from, or link into, PocketPVE itself: a note
+  could make the reader's browser call the API.
+- A container's crafted answer to an update check could hold the server up for a second or more.
+- Installer: upgrading from the Proxmox host needs the API token made for that container, not
+  only its tag, before it gets an SSH key onto the host or is sent `GITHUB_TOKEN`. Root no
+  longer follows links in the service's data directory, and passwords and keys can no longer
+  run as shell code.
+
 ## [0.1.0] - 2026-12-24
 
 The first release. PocketPVE is a phone-first web app for Proxmox VE: a small Node server
