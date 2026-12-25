@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { packDist } from "./server/src/pack.ts";
 import pkg from "./package.json" with { type: "json" };
 
 const api = `http://127.0.0.1:${process.env.PORT ?? 8600}`;
@@ -37,6 +38,16 @@ function demoPublicFiles(): Plugin {
   };
 }
 
+/** Brotli and gzip copies next to the files of dist/, so the server has nothing to compress. Not
+ *  for the demo: the site's host compresses by itself. */
+function packedCopies(): Plugin {
+  return {
+    name: "pocketpve:packed-copies",
+    apply: "build",
+    writeBundle: { order: "post", sequential: true, handler: (out) => packDist(out.dir ?? "dist") },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const demo = mode === "demo";
   const base = demo ? "./" : "/";
@@ -44,7 +55,7 @@ export default defineConfig(({ mode }) => {
   root: "web",
   base,
   define: { __APP_VERSION__: JSON.stringify(pkg.version), "import.meta.env.VITE_DEMO": JSON.stringify(demo) },
-  plugins: [react(), tailwindcss(), ...(demo ? [demoPublicFiles()] : [])],
+  plugins: [react(), tailwindcss(), ...(demo ? [demoPublicFiles()] : [packedCopies()])],
   build: {
     outDir: demo ? "../site/demo" : "../dist",
     emptyOutDir: true,

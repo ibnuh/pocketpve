@@ -9,6 +9,9 @@ All notable changes to PocketPVE are listed here. The format follows
 ### Changed
 
 - A reboot check that keeps failing is logged once, with the host, not every minute.
+- The first visit after the server starts no longer keeps a small server busy for seconds: the
+  build compresses the app's files, instead of the server on that visit. Building takes a few
+  seconds longer.
 - A failing SMART or backup read is retried every 5 minutes instead of every minute, and logged
   once until the error changes or it works again.
 - Screens hardly move while they load: placeholders are as tall as what replaces them, and late
