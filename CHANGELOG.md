@@ -115,6 +115,7 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- All hosts: pointing at a host fills its whole card, also when a card beside it is taller.
 - Node charts say so when the temperature history cannot be read, with a Retry button, instead of
   showing a loading placeholder for ever, which also kept the phone busy.
 - Backups: a guest on an offline node is no longer reported as having no backup, a pool that cannot
