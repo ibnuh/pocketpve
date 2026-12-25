@@ -13,6 +13,8 @@ All notable changes to PocketPVE are listed here. The format follows
   "No match" appears only once every guest has answered, or after a minute.
 - A host with SSH but without `lm-sensors` sees about one login every ten minutes from PocketPVE
   instead of one almost every minute.
+- Agents: `task_log` gives the end of a long task log instead of its start, with the errors and
+  warnings before it, so an agent sees why a backup of many guests failed.
 - A reboot check that keeps failing is logged once, with the host, not every minute.
 - Saving the temperature history writes far less to the disk: about 2 MB a day for one host instead
   of 130 MB. New samples go to `temps.log` in the data directory, and `temps.json` is rewritten about
