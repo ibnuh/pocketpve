@@ -15,17 +15,6 @@ const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2
 const dayFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 const fullFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-const syncPool = new Map<string, uPlot.SyncPubSub>();
-
-function getSync(key: string): uPlot.SyncPubSub {
-  let pubSub = syncPool.get(key);
-  if (!pubSub) {
-    pubSub = uPlot.sync(key);
-    syncPool.set(key, pubSub);
-  }
-  return pubSub;
-}
-
 export default function TimeChartImpl({
   x,
   y,
@@ -78,8 +67,6 @@ export default function TimeChartImpl({
     const tickLabel = yUnit
       ? (v: number) => `${formatBytesTick(v)}${yUnit === "bytes/s" ? "/s" : ""}`
       : (v: number) => formatRef.current(v);
-
-    const sync = syncKey ? getSync(syncKey) : undefined;
 
     // Time labels are drawn by hand (see the draw hook): uPlot centres them on their tick, so
     // the last one needs a wide empty margin or it is cut off.
@@ -222,10 +209,6 @@ export default function TimeChartImpl({
       over.removeEventListener("touchcancel", end);
       ro.disconnect();
       u.destroy();
-      if (sync && syncKey) {
-        sync.unsub(u);
-        if (sync.plots.length === 0) syncPool.delete(syncKey);
-      }
       plot.current = undefined;
       setIdx(null);
     };
