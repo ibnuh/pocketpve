@@ -663,6 +663,7 @@ export function parseFilesystems(raw: unknown): GuestFilesystem[] {
   const list: unknown = Array.isArray(raw) ? raw : (raw as { result?: unknown } | null | undefined)?.result;
   if (!Array.isArray(list)) return [];
   const found = new Map<string, GuestFilesystem>();
+  const datasets = new Map<string, Map<string, { used: number; free: number }>>();
   for (const item of list.slice(0, MAX_FILESYSTEMS)) {
     if (!item || typeof item !== "object") continue;
     const it = item as Record<string, unknown>;
@@ -674,11 +675,29 @@ export function parseFilesystems(raw: unknown): GuestFilesystem[] {
     if (total === undefined || total <= 0 || used === undefined || used < 0) continue;
     const name = typeof it.name === "string" ? it.name.slice(0, MAX_MOUNTPOINT) : "";
     // Bind mounts and btrfs subvolumes repeat the device and its size. ZFS datasets have
-    // names and sizes of their own, but share the pool that is named first.
+    // names of their own, but share the pool that is named first.
     const key = type === "zfs" && name ? `zfs ${name.split("/")[0]}` : `${type} ${name || mountpoint} ${total}`;
+    if (type === "zfs" && name) {
+      const pool = datasets.get(key) ?? new Map<string, { used: number; free: number }>();
+      datasets.set(key, pool.set(name, { used, free: Math.max(0, total - used) }));
+    }
     const had = found.get(key);
     if (had && had.mountpoint.length <= mountpoint.length) continue;
     found.set(key, { name, mountpoint, used, total, fraction: Math.min(1, used / total) });
+  }
+  // A dataset counts as its total what it holds plus what the pool has free: an almost empty one
+  // looks roomy on a full pool. All of them together against that free space tell the truth.
+  for (const [key, pool] of datasets) {
+    const row = found.get(key);
+    if (!row) continue;
+    row.used = 0;
+    let free = 0;
+    for (const d of pool.values()) {
+      row.used += d.used;
+      free = Math.max(free, d.free);
+    }
+    row.total = row.used + free;
+    row.fraction = row.used / row.total;
   }
   return [...found.values()].sort((a, b) => b.fraction - a.fraction || a.mountpoint.localeCompare(b.mountpoint));
 }

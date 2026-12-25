@@ -412,6 +412,12 @@ describe("parseFilesystems", () => {
     ).toEqual(["/", "/home", "/tank"]);
   });
 
+  it("counts the datasets of a ZFS pool together, each once", () => {
+    // 100 free in the pool: the root dataset alone would read 9 %.
+    const list = [fs("tank", "/tank", "zfs", 110, 10), fs("tank/media", "/tank/media", "zfs", 900, 800), fs("tank/media", "/srv/media", "zfs", 900, 800)];
+    expect(parseFilesystems({ result: list })).toEqual([{ name: "tank", mountpoint: "/tank", used: 810, total: 910, fraction: 810 / 910 }]);
+  });
+
   it("keeps two disks of one size, and drives that only differ in name", () => {
     expect(mounts([fs("sda1", "/a", "ext4", GB, 5), fs("sdb1", "/b", "ext4", GB, 5)])).toEqual(["/a", "/b"]);
   });
