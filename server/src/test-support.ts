@@ -33,7 +33,7 @@ export function softwarePasskey(store: AuthStore, extra: Partial<AuthStore["data
   // COSE: kty EC2, alg ES256, crv P-256, x, y.
   const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
   const id = randomBytes(16).toString("base64url");
-  store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId, origin: PASSKEY_ORIGIN, name: "key", createdAt: Date.now(), lastUsedAt: null, backedUp: false, ...extra });
+  store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId, origin: PASSKEY_ORIGIN, name: "key", createdAt: Date.now(), lastUsedAt: null, backedUp: false, ...(extra.owner ? { ownerConfirmedAt: Math.floor(Date.now() / 1000) } : {}), ...extra });
   return (challenge: string, at = PASSKEY_ORIGIN, flags = 0x05) => {
     const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin: at }));
     // rpIdHash, flags (present and verified by default), counter 0.
