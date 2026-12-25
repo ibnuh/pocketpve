@@ -8,6 +8,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Home keeps updating, and a Start tap goes through at once, while silent guest agents or a storage
+  that is not answering hold up other reads of the same host. Both used to wait until one of those
+  gave up, often 3 seconds or more. Such reads now run two at a time, guest agents one by one, so many at
+  once take longer: the first address search after a start, past several silent agents, for one.
 - Fresh data about 2 seconds after coming back to the app, instead of 20, when its connections
   died unnoticed (the phone slept, or went from Wi-Fi to mobile data). Only reads that never
   reached the server are sent again, so a slow Proxmox host gets no extra work. Behind a reverse
