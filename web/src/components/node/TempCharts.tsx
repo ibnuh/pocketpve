@@ -4,7 +4,7 @@ import { column, downsample } from "../../lib/node-queries.ts";
 import type { TempSeries } from "../../lib/pve-types.ts";
 import type { RrdTimeframe } from "../../lib/queries.ts";
 import { useSession, useTempHistory } from "../../lib/queries.ts";
-import { Card, Section, Skeleton, TimeChart } from "../ui/index.ts";
+import { Card, ErrorState, Section, Skeleton, TimeChart } from "../ui/index.ts";
 import type { TimeChartSeries } from "../ui/index.ts";
 
 const GROUPS: { group: TempSeries["group"]; title: string }[] = [
@@ -58,6 +58,15 @@ export function TempCharts({ node, tf, long }: { node: string; tf: RrdTimeframe;
   }, [q.data]);
 
   if (!enabled || q.data?.available === false) return null;
+  if (!q.data && q.isError) {
+    return (
+      <Section title="Temperatures">
+        <Card>
+          <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} title="Could not load temperatures" />
+        </Card>
+      </Section>
+    );
+  }
   if (!q.data) {
     return (
       <Section title="Temperatures">

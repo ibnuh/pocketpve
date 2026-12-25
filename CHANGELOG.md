@@ -12,6 +12,8 @@ All notable changes to PocketPVE are listed here. The format follows
   died unnoticed (the phone slept, or went from Wi-Fi to mobile data). Only reads that never
   reached the server are sent again, so a slow Proxmox host gets no extra work. Behind a reverse
   proxy with HTTP/2 it still takes 10 seconds or more, until the browser notices.
+- A long guest list opens sooner, and so does the full list after a search: the first screen of
+  guests is drawn at once and the rest right after it.
 - The quick switcher (Ctrl+K) keeps up with typing on hosts with hundreds of guests or more: each
   key and arrow takes a small part of the time it did.
 - Searching for an IP address answers at once with the addresses read in the last hour, instead of
@@ -101,6 +103,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- Node charts say so when the temperature history cannot be read, with a Retry button, instead of
+  showing a loading placeholder for ever, which also kept the phone busy.
 - Backups: a guest on an offline node is no longer reported as having no backup, a pool that cannot
   be read no longer shows its guests as in no backup job, and a running job no longer shows the
   current guest as failed. Your changes show at once, and "Read again" says when it fails.
