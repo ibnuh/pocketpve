@@ -320,7 +320,7 @@ function syslog(c: Ctx) {
     rows.push({ n: k + 1, t: line });
   }
   const page = rows.slice(startN, startN + limit);
-  return page.length ? page : [{ n: startN + 1, t: "-- No entries --" }];
+  return new Reply(page.length ? page : [{ n: startN + 1, t: "-- No entries --" }], 200, { "X-PVE-Total": String(count) });
 }
 
 // --- register -------------------------------------------------------------------------------
