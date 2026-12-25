@@ -116,7 +116,7 @@ to the `bash` at the end of the one-liner, or download the script and run it):
 
 | Option | Effect |
 |---|---|
-| (none) | Least-privilege user, role and token. Running it again changes nothing and keeps the token. |
+| (none) | Least-privilege user, role and token. Running it again keeps the token and any privileges you added to the role. |
 | `--strict` | The same without `Sys.Modify` (see [the table](#what-each-kind-of-token-can-do)). A strict role stays strict when you run the script again. |
 | `--no-strict` | Add `Sys.Modify` to a strict role. |
 | `--vm-monitor` | PVE 8 only: add `VM.Monitor`, to show VM addresses from the guest agent. It allows [much more](#what-each-kind-of-token-can-do). Give it on every run: without it the script takes `VM.Monitor` away. Not with `--strict` or `--root`. |
@@ -493,6 +493,8 @@ Add the privileges for the features you use to the role:
 ```sh
 pveum role modify PocketPVE --append --privs VM.Config.Options,VM.Config.CPU,VM.Config.Memory
 ```
+
+Running `pve-setup.sh` again keeps them; `--remove` and a new run start over.
 
 If one is missing, the action fails with Proxmox's own message, which names it: `Permission
 check failed (/nodes/<node>, Sys.Modify)`. [features.md](features.md) lists what each screen

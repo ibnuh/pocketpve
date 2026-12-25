@@ -462,4 +462,15 @@ esac
   it("leaves VM.Monitor out with --strict", () => {
     expect(setup(["--strict"], null).privs).toBe("Sys.Audit,VM.Audit");
   });
+
+  it("keeps privileges added to the role, but not the ones it takes away", () => {
+    const known = `${PVE8},VM.Config.CPU,VM.Config.Memory`;
+    const added = `${PVE8},VM.Config.CPU,VM.Config.Memory`;
+    const again = setup(["--rotate"], added, known);
+    expect(again.privs).toBe(`${DEFAULT},VM.Config.CPU,VM.Config.Memory`);
+    expect(again.err).toContain("==> Keeping privileges added to role PocketPVE: VM.Config.CPU VM.Config.Memory");
+    expect(setup(["--vm-monitor"], added, known).privs).toBe(`${DEFAULT},VM.Monitor,VM.Config.CPU,VM.Config.Memory`);
+    expect(setup(["--strict"], added, known).privs).toBe("Sys.Audit,VM.Audit,VM.Config.CPU,VM.Config.Memory");
+    expect(setup([], DEFAULT).err).not.toContain("Keeping privileges");
+  });
 });

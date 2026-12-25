@@ -118,7 +118,7 @@ bash pve-setup.sh</code></pre></div>
           </tbody>
         </table>
       </div>
-      <p>Running the script again is safe and keeps the existing token. Use <code>--rotate</code> for a new secret and <code>--remove</code> to delete what it created. If an action later answers "Permission check failed", the message names the privilege the token lacks.</p>
+      <p>Running the script again is safe: it keeps the existing token and any privileges you added to the role. Use <code>--rotate</code> for a new secret and <code>--remove</code> to delete what it created. If an action later answers "Permission check failed", the message names the privilege the token lacks.</p>
       <p>The least-privilege token is enough to watch, power, snapshot, back up and open consoles. Creating, cloning, restoring or resizing guests, editing a guest&#39;s firewall, downloads onto a storage and migration need more. Add the privileges for the features you use to the role, for example <code>pveum role modify PocketPVE --append --privs VM.Config.CPU,VM.Config.Memory</code>, or use <code>--root</code>. <a href="https://github.com/ibnuh/pocketpve/blob/main/docs/features.md">docs/features.md</a> lists what each feature needs.</p>
     </section>
 
