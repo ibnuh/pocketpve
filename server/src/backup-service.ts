@@ -5,7 +5,7 @@
  * Requests to one host are sequential (pveproxy has three workers). `GET /api/backups` and the
  * alert checker both read from here.
  */
-import { smartCounters } from "./alerts/service.ts";
+import { get, smartCounters, str } from "./alerts/service.ts";
 import {
   computeCoverage,
   disksFor,
@@ -26,7 +26,7 @@ import {
   type StorageDevice,
 } from "./backups.ts";
 import type { Host } from "./hosts.ts";
-import type { Pve } from "./pve.ts";
+import { isRecord, type Pve } from "./pve.ts";
 import { runSsh } from "./sensors.ts";
 
 export const COVERAGE_TTL_MS = 60_000;
@@ -53,15 +53,9 @@ export function backupHost(host: Pick<Host, "id" | "pve"> & { config: Pick<Host[
   };
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number.isFinite(Number(v)) && v !== "" && v !== null && v !== undefined ? Number(v) : undefined);
 const list = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
 const enc = encodeURIComponent;
-
-async function get(pve: Pve, path: string, maxAgeMs?: number): Promise<unknown> {
-  return (await pve.request("GET", path, maxAgeMs === undefined ? {} : { maxAgeMs })).data;
-}
 
 export function mapStorages(data: unknown): CovStorage[] {
   return list(data).map((s) => ({

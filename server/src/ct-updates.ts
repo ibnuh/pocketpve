@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { Pve } from "./pve.ts";
+import { isRecord, type Pve } from "./pve.ts";
 import { sshEnv } from "./sensors.ts";
 import { sshArgs } from "./ssh.ts";
 
@@ -273,8 +273,6 @@ export function createLimit(max: number) {
     }
   };
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export function createCtUpdates(options: {
   target: string | null;

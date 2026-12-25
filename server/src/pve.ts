@@ -64,7 +64,7 @@ export interface Pve {
   close(): Promise<void>;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Turns a PVE error response into `{ message, errors }`, using the status line when the body says nothing. */
 export function pveErrorFrom(status: number, statusText: string, body: unknown): PveError {

@@ -7,14 +7,13 @@ import { sendNotification as webPushSend, WebPushError } from "web-push";
 import type { PushSubscription, RequestOptions, SendResult } from "web-push";
 import { newSubscriptionId, UNKNOWN_DEVICE, type AlertStore, type StoredSubscription } from "./store.ts";
 import type { PushPayload } from "./types.ts";
+import { isRecord } from "../pve.ts";
 
 /** Push services of Chrome/Edge/Opera/Samsung (FCM), Firefox (Autopush), Safari (APNs) and Windows (WNS). */
 export const PUSH_HOST_SUFFIXES = ["fcm.googleapis.com", "jmt17.google.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com"];
 export const MAX_SUBSCRIPTIONS = 20;
 const TTL_SECONDS = 24 * 3600;
 const SEND_TIMEOUT_MS = 10_000;
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function base64urlBytes(v: unknown): Buffer | null {
   if (typeof v !== "string" || v.length > 200 || !/^[A-Za-z0-9_-]+={0,2}$/.test(v)) return null;

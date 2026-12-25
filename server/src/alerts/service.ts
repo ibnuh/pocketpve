@@ -6,7 +6,7 @@
  * requests to one host are sequential (pveproxy has three workers). A check never overlaps
  * the previous one: the next is scheduled only once it has finished.
  */
-import type { Pve } from "../pve.ts";
+import { isRecord, type Pve } from "../pve.ts";
 import type { StorageForecasts } from "../forecast-service.ts";
 import { backupHost, type BackupCoverage } from "../backup-service.ts";
 import { backupsAlertInfo } from "../backups.ts";
@@ -38,11 +38,10 @@ export const MAX_PUSHES_PER_CHECK = 3;
  */
 export const SHARED_MAX_AGE_MS = 5000;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
+export const str = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-async function get(pve: Pve, path: string, maxAgeMs?: number): Promise<unknown> {
+export async function get(pve: Pve, path: string, maxAgeMs?: number): Promise<unknown> {
   return (await pve.request("GET", path, maxAgeMs === undefined ? {} : { maxAgeMs })).data;
 }
 

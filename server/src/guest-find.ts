@@ -8,7 +8,7 @@
  * ADDRESS_WAIT_MS goes out with what there is (the rest keeps arriving for the next one).
  */
 import { reachableAddresses } from "./addresses.ts";
-import { PveError, type Pve } from "./pve.ts";
+import { isRecord, PveError, type Pve } from "./pve.ts";
 
 export const HOST_WAIT_MS = 1500;
 export const ADDRESS_WAIT_MS = 4000;
@@ -53,8 +53,6 @@ export interface GuestFindDeps {
   hostWaitMs?: number;
   addressWaitMs?: number;
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 /** Resolves with `p`, or with `fallback` after `ms`. `p` keeps running. */
 async function atMost<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T | F> {
