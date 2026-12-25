@@ -1000,7 +1000,10 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
 
 `{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
 
-- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, unread, unknown, noJob, jobUnknown, singleCopy, onDegradedOnly, ageDays }`.
+- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, unread, unknown, noJob, jobUnknown, singleCopy, onDegradedOnly, ageDays, skipped }`.
+  `skipped`: marked "no backup needed" (below); its backups are listed, but none of `stale`,
+  `unknown`, `noJob`, `jobUnknown`, `singleCopy` and `onDegradedOnly` is set. `summary.skipped`
+  counts them.
   `unread`: its node is offline and has backup storage of its own (not shared), which was not
   read. `unknown`: `unread` and no backup newer than `days` elsewhere; such a guest is neither
   `stale` nor backed up, and an `unread` one is never `singleCopy`. `jobUnknown`: no job selects
@@ -1025,6 +1028,15 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   has no members and is not listed).
 - `failStreak`: job runs in a row, newest first, that ended with an error.
 - `complete`: false when a backup storage on an online node could not be read (then ages and copies may be understated).
+
+`GET /api/backups/skipped` answers the guests of the selected host that need no backup:
+`{ guests: { type, vmid, name? }[] }`. `POST /api/backups/skipped` with
+`{ guests: { type, vmid }[], skip }` marks them (`skip: true`) or takes the mark off, and answers
+the new list. It also closes their open `backupAge` alerts, and none opens while the mark is there.
+Nothing in Proxmox changes, so it works with `READ_ONLY`. 404 when a guest to mark does not exist,
+503 without a writable `DATA_DIR`. The mark goes with the guest's name: it is dropped when the
+guest is deleted or renamed, so that a new guest with the same id is not left without warnings.
+Agent tokens cannot use either.
 
 ## Backup tests
 

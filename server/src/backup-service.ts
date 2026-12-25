@@ -25,6 +25,8 @@ import {
   type RunResult,
   type StorageDevice,
 } from "./backups.ts";
+import { applySkips } from "./backup-skips.ts";
+import type { BackupSkipStore } from "./backup-skip-store.ts";
 import type { Host } from "./hosts.ts";
 import { createLimit } from "./limit.ts";
 import { isRecord, type Pve } from "./pve.ts";
@@ -152,7 +154,8 @@ interface Devices {
   note: string | null;
 }
 
-export function createBackupCoverage({ now = Date.now }: { now?: () => number } = {}) {
+/** `skips`: the guests that need no backup; null when they cannot be kept. */
+export function createBackupCoverage({ now = Date.now, skips = null }: { now?: () => number; skips?: BackupSkipStore | null } = {}) {
   const cache = new Map<string, { at: number; coverage: Coverage }>();
   const devicesCache = new Map<string, Devices>();
   const logs = new Map<string, RunResult[]>();
@@ -251,12 +254,13 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     const inTurn = turns.get(host.id) ?? createTurns();
     turns.set(host.id, inTurn);
     let localNode: string | null = null;
-    const read: Read = (node, path, maxAgeMs) => inTurn(node === localNode ? null : node, () => get(pve, path, maxAgeMs));
-    const first = [read(null, "cluster/resources", 5000), read(null, "storage"), read(null, "cluster/backup")] as const;
+    const ask: Read = (node, path, maxAgeMs) => inTurn(node === localNode ? null : node, () => get(pve, path, maxAgeMs));
+    const first = [ask(null, "cluster/resources", 5000), ask(null, "storage"), ask(null, "cluster/backup")] as const;
     const local = inTurn(null, () => pve.localNode()).catch(() => null);
     // The first one to fail, in this order, is the answer; the others may fail unheard.
     for (const p of first) p.catch(() => {});
     const { guests, nodes, offlineNodes } = mapGuests(await first[0]);
+    await skips?.prune(host.id, guests).catch((e: Error) => console.warn(`Cannot save the guests that need no backup: ${e.message}`));
     const storages = mapStorages(await first[1]);
     const jobs = mapJobs(await first[2]);
     localNode = await local;
@@ -272,7 +276,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
       });
       const lists = await Promise.all(places.map(async ({ node, storage }) => {
         try {
-          return mapVolumes(node, storage, await read(node, `nodes/${enc(node)}/storage/${enc(storage)}/content?content=backup`));
+          return mapVolumes(node, storage, await ask(node, `nodes/${enc(node)}/storage/${enc(storage)}/content?content=backup`));
         } catch {
           unread.push(`${node}/${storage}`);
           return [];
@@ -284,7 +288,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     const pools: Record<string, number[]> = {};
     const readPools = () => Promise.all([...new Set(jobs.map((j) => j.pool).filter((p): p is string => !!p))].map(async (pool) => {
       try {
-        const data = await read(null, `pools/${enc(pool)}`);
+        const data = await ask(null, `pools/${enc(pool)}`);
         pools[pool] = (isRecord(data) ? list(data.members) : []).map((m) => num(m.vmid)).filter((v): v is number => v !== undefined);
       } catch (e) {
         // A pool that is gone has no members; one that could not be read stays unknown.
@@ -294,7 +298,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
 
     const readExcluded = () => Promise.all(jobs.map(async (j) => {
       try {
-        return mapIncluded(await read(null, `cluster/backup/${enc(j.id)}/included_volumes`));
+        return mapIncluded(await ask(null, `cluster/backup/${enc(j.id)}/included_volumes`));
       } catch {
         // Older PVE or no permission: mount point exclusions are just not shown.
         return [];
@@ -305,7 +309,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     const readTasks = async (node: string): Promise<CovTask[]> => {
       let tasks: CovTask[];
       try {
-        const data = await read(node, `nodes/${enc(node)}/tasks?typefilter=vzdump&limit=${TASK_LIMIT}&source=all`);
+        const data = await ask(node, `nodes/${enc(node)}/tasks?typefilter=vzdump&limit=${TASK_LIMIT}&source=all`);
         tasks = list(data)
           .filter((t) => typeof t.upid === "string")
           .map((t) => ({
@@ -323,7 +327,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
       }
       const jobRuns = tasks.filter((t) => t.id === "").sort((a, b) => b.starttime - a.starttime).slice(0, LOGS_PER_NODE);
       await Promise.all(jobRuns.map(async (t) => {
-        const r = await readLog(read, t);
+        const r = await readLog(ask, t);
         if (r) runLogs[t.upid] = r;
       }));
       return tasks;
@@ -332,7 +336,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     const devicesNow = async (): Promise<Devices> => {
       const known = devicesCache.get(host.id);
       if (known && now() - known.at < DEVICES_TTL_MS) return known;
-      const devices = await readDevices(host, read, storages, localNode);
+      const devices = await readDevices(host, ask, storages, localNode);
       if (generation === generationOf(host.id)) devicesCache.set(host.id, devices);
       return devices;
     };
@@ -363,31 +367,38 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     });
   }
 
+  async function read(host: BackupHost, staleDays: number, maxAgeMs: number, fresh: boolean): Promise<Coverage> {
+    const key = `${host.id}\n${staleDays}`;
+    if (fresh) {
+      generations.set(host.id, generationOf(host.id) + 1);
+      devicesCache.delete(host.id);
+      for (const k of cache.keys()) if (k.startsWith(`${host.id}\n`)) cache.delete(k);
+    }
+    const generation = generationOf(host.id);
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < maxAgeMs) return hit.coverage;
+    const running = pending.get(key);
+    if (running?.generation === generation) return running.job;
+    const job: Promise<Coverage> = collect(host, staleDays, generation)
+      .then((coverage) => {
+        if (generation === generationOf(host.id)) cache.set(key, { at: now(), coverage });
+        return coverage;
+      })
+      .finally(() => {
+        if (pending.get(key)?.job === job) pending.delete(key);
+      });
+    pending.set(key, { generation, job });
+    return job;
+  }
+
   return {
+    skips,
     /** Coverage of one host, at most `maxAgeMs` old; concurrent callers share one read.
-     *  `fresh` reads anew and forgets everything read before, for every `staleDays`. */
+     *  `fresh` reads anew and forgets everything read before, for every `staleDays`.
+     *  The skipped guests are always those of now. */
     async get(host: BackupHost, { staleDays = DEFAULT_STALE_DAYS, maxAgeMs = COVERAGE_TTL_MS, fresh = false } = {}): Promise<Coverage> {
-      const key = `${host.id}\n${staleDays}`;
-      if (fresh) {
-        generations.set(host.id, generationOf(host.id) + 1);
-        devicesCache.delete(host.id);
-        for (const k of cache.keys()) if (k.startsWith(`${host.id}\n`)) cache.delete(k);
-      }
-      const generation = generationOf(host.id);
-      const hit = cache.get(key);
-      if (hit && now() - hit.at < maxAgeMs) return hit.coverage;
-      const running = pending.get(key);
-      if (running?.generation === generation) return running.job;
-      const job: Promise<Coverage> = collect(host, staleDays, generation)
-        .then((coverage) => {
-          if (generation === generationOf(host.id)) cache.set(key, { at: now(), coverage });
-          return coverage;
-        })
-        .finally(() => {
-          if (pending.get(key)?.job === job) pending.delete(key);
-        });
-      pending.set(key, { generation, job });
-      return job;
+      const coverage = await read(host, staleDays, maxAgeMs, fresh);
+      return applySkips(coverage, skips?.list(host.id) ?? []);
     },
   };
 }

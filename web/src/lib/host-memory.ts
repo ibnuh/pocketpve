@@ -34,6 +34,7 @@ const SCREENS: readonly (readonly string[])[] = [
   ["host", "reboot-required"],
   ["host", "forecast", "storage"],
   ["host", "backups", "*"],
+  ["host", "backup-skips"],
   ["host", "backup-tests"],
 ];
 
