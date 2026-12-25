@@ -159,7 +159,7 @@ function ChannelSheet({ channel, open, onClose }: { channel: Channel; open: bool
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only on open, not on each refetch
 
   const base = useMemo(() => draftOf(channel), [channel]);
-  const changed = Object.keys(draft).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(base[k]));
+  const changed = Object.keys(draft).filter((k) => String(draft[k]) !== String(base[k]));
   const secretChanges = Object.entries(secrets).filter(([, v]) => v !== undefined && v !== "");
   const dirty = changed.length > 0 || secretChanges.length > 0;
   const busy = update.isPending || test.isPending || remove.isPending;
