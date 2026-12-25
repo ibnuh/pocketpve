@@ -14,7 +14,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "../alerts/store.ts";
 import { parseIdentity, type OidcIdentity } from "../session.ts";
-import { APPROVAL_KEYS, DEFAULT_APPROVAL, SCOPES, type ApprovalKey, type Scope } from "./policy.ts";
+import { APPROVAL_KEYS, DEFAULT_APPROVAL, SCOPES, scopeAllows, type ApprovalKey, type Scope } from "./policy.ts";
 
 export const AGENTS_FILE = "agents.json";
 export const TOKEN_PREFIX = "ppa_";
@@ -240,8 +240,6 @@ export function parseSettings(
   return { settings: { name, scope, hosts, guests, ratePerMin, approval, approvalTimeoutMin, expiresAt } };
 }
 
-const RANK = { read: 0, operate: 1, admin: 2 } as const;
-
 /**
  * Whether `next` gives a token more than `prev` did: a wider scope, more hosts or guests, a
  * higher rate limit, a later (or no) expiry, or an action that no longer waits for approval.
@@ -249,7 +247,7 @@ const RANK = { read: 0, operate: 1, admin: 2 } as const;
  */
 export function widens(prev: TokenSettings, next: TokenSettings): string[] {
   const out: string[] = [];
-  if (RANK[next.scope] > RANK[prev.scope]) out.push("scope");
+  if (!scopeAllows(prev.scope, next.scope)) out.push("scope");
   if (prev.hosts !== null && (next.hosts === null || next.hosts.some((h) => !prev.hosts!.includes(h)))) out.push("hosts");
   if (
     prev.guests !== null &&
