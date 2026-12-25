@@ -12,13 +12,18 @@ describe("session tokens", () => {
     expect(verifySession(secret, signSession(secret, now, "passkey", "abc"), now)?.sid).toBe("abc");
   });
 
-  it("carries the sign-in method, and reads cookies from before it existed as password", () => {
+  it("carries the sign-in method", () => {
     expect(verifySession(secret, signSession(secret, now, "passkey"), now)?.method).toBe("passkey");
-    const legacy = Buffer.from(JSON.stringify({ iat: now, exp: now + SESSION_TTL_S })).toString("base64url");
-    const mac = createHmac("sha256", secret).update(legacy).digest("base64url");
-    expect(verifySession(secret, `${legacy}.${mac}`, now)?.method).toBe("password");
-    const odd = Buffer.from(JSON.stringify({ iat: now, exp: now + SESSION_TTL_S, m: "magic" })).toString("base64url");
-    expect(verifySession(secret, `${odd}.${createHmac("sha256", secret).update(odd).digest("base64url")}`, now)).toBeNull();
+  });
+
+  it("refuses a rightly signed cookie without a method and a session id as signSession writes them", () => {
+    const signed = (claims: object) => {
+      const payload = Buffer.from(JSON.stringify({ iat: now, exp: now + SESSION_TTL_S, ...claims })).toString("base64url");
+      return `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;
+    };
+    expect(verifySession(secret, signed({ m: "password", sid: "abc" }), now)).not.toBeNull();
+    const odd = [{}, { sid: "abc" }, { m: null, sid: "abc" }, { m: "magic", sid: "abc" }, { m: ["password"], sid: "abc" }, { m: "password" }, ...[null, "", 7, ["abc"], "a b", "a".repeat(33)].map((sid) => ({ m: "password", sid }))];
+    for (const claims of odd) expect(verifySession(secret, signed(claims), now), JSON.stringify(claims)).toBeNull();
   });
 
   it("rejects a tampered payload or signature", () => {

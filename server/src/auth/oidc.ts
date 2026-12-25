@@ -146,9 +146,6 @@ export function ownerRefusal(cfg: OidcConfig | null, owner: OidcIdentity | undef
   return "This passkey was added by an account that is no longer allowed to sign in";
 }
 
-/** When the provider last vouched for this passkey's owner (epoch s). */
-export const ownerConfirmedAt = (p: Pick<StoredPasskey, "ownerConfirmedAt" | "createdAt">): number => p.ownerConfirmedAt ?? Math.floor(p.createdAt / 1000);
-
 /**
  * Why a passkey may not sign in or unlock for its owner, or null. The rules are applied to what
  * was stored about them, which says nothing about someone removed at the provider only: the
@@ -157,14 +154,14 @@ export const ownerConfirmedAt = (p: Pick<StoredPasskey, "ownerConfirmedAt" | "cr
  */
 export function passkeyOwnerRefusal(
   cfg: OidcConfig | null,
-  passkey: Pick<StoredPasskey, "owner" | "ownerConfirmedAt" | "createdAt">,
+  passkey: Pick<StoredPasskey, "owner" | "ownerConfirmedAt">,
   signedOutAt: number,
   now = Math.floor(Date.now() / 1000),
 ): string | null {
   if (!cfg || !passkey.owner) return null;
   const refusal = ownerRefusal(cfg, passkey.owner);
   if (refusal) return refusal;
-  const at = ownerConfirmedAt(passkey);
+  const at = passkey.ownerConfirmedAt ?? 0;
   // A time from the future is from a clock that was set back since: it proves nothing.
   return at > signedOutAt && at + OIDC_VOUCH_TTL_S > now && at <= now + 60 ? null : `Sign in with ${cfg.name} once to use this passkey again`;
 }

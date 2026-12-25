@@ -9,12 +9,12 @@
  * A damaged file stops the server, like auth.json: starting without it could not lose a
  * credential, but it would silently forget revocations. Missing means "no tokens".
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "../alerts/store.ts";
 import { parseIdentity, type OidcIdentity } from "../session.ts";
-import { APPROVAL_KEYS, DEFAULT_APPROVAL, SCOPES, type ApprovalKey, type Scope } from "./policy.ts";
+import { APPROVAL_KEYS, DEFAULT_APPROVAL, SCOPES, scopeAllows, type ApprovalKey, type Scope } from "./policy.ts";
 
 export const AGENTS_FILE = "agents.json";
 export const TOKEN_PREFIX = "ppa_";
@@ -240,8 +240,6 @@ export function parseSettings(
   return { settings: { name, scope, hosts, guests, ratePerMin, approval, approvalTimeoutMin, expiresAt } };
 }
 
-const RANK = { read: 0, operate: 1, admin: 2 } as const;
-
 /**
  * Whether `next` gives a token more than `prev` did: a wider scope, more hosts or guests, a
  * higher rate limit, a later (or no) expiry, or an action that no longer waits for approval.
@@ -249,7 +247,7 @@ const RANK = { read: 0, operate: 1, admin: 2 } as const;
  */
 export function widens(prev: TokenSettings, next: TokenSettings): string[] {
   const out: string[] = [];
-  if (RANK[next.scope] > RANK[prev.scope]) out.push("scope");
+  if (!scopeAllows(prev.scope, next.scope)) out.push("scope");
   if (prev.hosts !== null && (next.hosts === null || next.hosts.some((h) => !prev.hosts!.includes(h)))) out.push("hosts");
   if (
     prev.guests !== null &&
@@ -387,13 +385,9 @@ export class AgentStore {
   /** The live token a presented secret belongs to; null when unknown, revoked, expired or blocked. */
   verify(secret: string, now = Date.now()): AgentToken | null {
     if (!TOKEN_RE.test(secret)) return null;
-    const hash = this.hashOf(secret);
-    const t = this.byHash.get(hash);
-    if (!t) return null;
-    const a = Buffer.from(t.hash);
-    const b = Buffer.from(hash);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-    return this.status(t, now) === "active" ? t : null;
+    // Looked up by the HMAC: without the pepper a caller cannot steer it, so timing tells nothing.
+    const t = this.byHash.get(this.hashOf(secret));
+    return t && this.status(t, now) === "active" ? t : null;
   }
 
   /** A live token by id (approved requests run as the token that asked, if it is still live). */

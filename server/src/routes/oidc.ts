@@ -75,7 +75,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
       return c.redirect(`${cfg.redirectUri!.origin}/api/auth/oidc/start`, 302);
     }
     const session = currentSession(c, kit);
-    if (purpose === "unlock" && !session?.sid) return back(c, "expired");
+    if (purpose === "unlock" && !session) return back(c, "expired");
     // A device with the app lock on asks for a fresh login for a sign-in too: otherwise a
     // locked phone would get a new, unlocked session from the provider's live SSO session.
     // Signing out first, or coming here from another site (which leaves the Strict session
@@ -93,7 +93,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
       iat: Math.floor(Date.now() / 1000),
       ...(fresh ? { fresh: true } : {}),
       ...(lock ? { lock } : {}),
-      ...(purpose === "unlock" ? { sid: session!.sid! } : {}),
+      ...(purpose === "unlock" ? { sid: session!.sid } : {}),
       ...(purpose === "unlock" && session?.method === "oidc" && session.sub ? { sub: session.sub } : {}),
     };
     let url: URL;

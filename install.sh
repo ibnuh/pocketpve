@@ -561,6 +561,17 @@ check_existing_env() {
   fi
 }
 
+# A first install asks for its settings; an upgrade keeps the .env it has.
+configure() {
+  if [ "$FRESH" -eq 1 ]; then
+    collect_config
+  else
+    step "Upgrading the existing install in $DIR"
+    check_existing_env
+    info "Keeping $DIR/.env as it is."
+  fi
+}
+
 # Optional settings taken from the environment on a first install.
 optional_env_lines() {
   local name value
@@ -995,13 +1006,7 @@ install_native() {
     warn "service is created: the command to start PocketPVE is printed at the end."
   fi
 
-  if [ "$FRESH" -eq 1 ]; then
-    collect_config
-  else
-    step "Upgrading the existing install in $DIR"
-    check_existing_env
-    info "Keeping $DIR/.env as it is."
-  fi
+  configure
 
   mkdir -p "$DIR"
   # Root's alone: the service user must not be able to rename or replace what is in it.
@@ -1138,13 +1143,7 @@ install_docker() {
     image="$DEFAULT_IMAGE:$tag"
   fi
 
-  if [ "$FRESH" -eq 1 ]; then
-    collect_config
-  else
-    step "Upgrading the existing install in $DIR"
-    check_existing_env
-    info "Keeping $DIR/.env as it is."
-  fi
+  configure
 
   mkdir -p "$DIR/data/ssh" 2>/dev/null || die "Cannot create $DIR. Run as root or choose a --dir you can write to."
   printf 'mode=docker\n' >"$DIR/.pocketpve-install"
@@ -1255,7 +1254,10 @@ print_access() {
 }
 
 print_https_steps() {
-  local port="$1"
+  local port="$1" health_ok="$2"
+  if [ "$health_ok" -eq 0 ]; then
+    printf '\n%sThe Proxmox connection test failed: see the warning above.%s\n' "$C_YELLOW" "$C_OFF"
+  fi
   cat <<EOF
 
 ${C_BOLD}Next: HTTPS${C_OFF} (needed to install it as an app on your phone, and to keep the
@@ -1303,10 +1305,7 @@ ${C_YELLOW}No systemd here, so nothing was started.${C_OFF} Start PocketPVE with
     $NODE_BIN --env-file=$DIR/.env server/src/index.ts
 EOF
   fi
-  if [ "$health_ok" -eq 0 ]; then
-    printf '\n%sThe Proxmox connection test failed: see the warning above.%s\n' "$C_YELLOW" "$C_OFF"
-  fi
-  print_https_steps "$port"
+  print_https_steps "$port" "$health_ok"
   target="root@$PVE_HOST"
   # The service user can rewrite this file and the line below is pasted into a root shell
   # on the Proxmox host: print nothing but a key.
@@ -1337,10 +1336,7 @@ summary_docker() {
   Upgrade    $(again_hint)
   Remove     $(remove_hint)
 EOF
-  if [ "$health_ok" -eq 0 ]; then
-    printf '\n%sThe Proxmox connection test failed: see the warning above.%s\n' "$C_YELLOW" "$C_OFF"
-  fi
-  print_https_steps "$port"
+  print_https_steps "$port" "$health_ok"
   cat <<EOF
 
 ${C_BOLD}Optional: SSH features${C_OFF} (root shell on the node, host temperatures).

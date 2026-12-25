@@ -236,6 +236,36 @@ describe("install.sh", () => {
     const r = bash("install.sh", given.map((url) => `normalize_url '${url}'; echo`).join("\n"));
     expect(r.out.trim().split("\n")).toEqual(["https://pve.example.lan:8006", "https://[2001:db8::1]:8006", "https://[2001:db8::1]:443", "https://192.0.2.7:443"]);
   });
+
+  it.each(["summary_native", "summary_docker"])("says in %s that the Proxmox connection test failed, and only then", (summary) => {
+    const run = (healthOk: number) =>
+      bash("install.sh", `DIR=/opt/x SYSTEMD=1 PVE_HOST=pve.example.lan; hint_host() { :; }; print_access() { :; }; as_svc() { :; }; ${summary} 127.0.0.1 8600 ${healthOk}`);
+    const failed = run(0);
+    expect(failed.code, failed.err).toBe(0);
+    expect(failed.out).toMatch(/The Proxmox connection test failed: see the warning above\.[^\n]*\n\n[^\n]*Next: HTTPS/);
+    expect(failed.out).toContain("tailscale serve --bg 8600");
+    expect(run(1).out).not.toContain("connection test failed");
+  });
+
+  // Everything that would touch the machine is stubbed, and the first write ends the run.
+  it.each(["install_native", "install_docker"])("in %s asks for settings on a first install and keeps them on an upgrade", (install) => {
+    const run = (fresh: number) =>
+      bash(
+        "install.sh",
+        `DIR="$T/opt" FRESH=${fresh}
+         id() { echo 0; }; have() { return 0; }; docker() { :; }; check_os() { :; }; apt_install() { :; }
+         collect_config() { echo asked; }; check_existing_env() { echo checked; }
+         mkdir() { echo writes; exit 0; }
+         ${install}`,
+      );
+    const first = run(1);
+    expect(first.code, first.err).toBe(0);
+    expect(first.out).toMatch(/asked\nwrites\n$/);
+    expect(first.out).not.toContain("checked");
+    const upgrade = run(0);
+    expect(upgrade.out).toMatch(/Upgrading the existing install in [^\n]*\nchecked\n[^\n]*Keeping [^\n]*\.env as it is\.\nwrites\n$/);
+    expect(upgrade.out).not.toContain("asked");
+  });
 });
 
 describe("pve-install.sh", () => {
@@ -317,7 +347,32 @@ describe("pve-install.sh", () => {
       const r = host(`UPGRADE=1 ASSUME_YES=1 ADOPT=${adopt}; uninstall`, line(id), comment);
       expect(r.code, r.err).toBe(0);
       expect(read("calls")).toContain("pct destroy 105 --purge");
+      expect(read("calls")).toContain("pveum user token remove pocketpve@pve pocketpve-105");
     }
+  });
+
+  it("removes the token the notes name when there are two and neither id matches", () => {
+    const both = `pveum() { case "$3 $4" in "list "*) cat "$T/tokens" ;; *) echo "pveum $*" >>"$T/calls" ;; esac; }`;
+    for (const user of ["pocketpve@pve", "root@pam"]) {
+      rmSync(join(dir, "calls"), { force: true });
+      const r = host(`${both}; UPGRADE=1 ASSUME_YES=1 ADOPT=1; uninstall`, `mine\nAPI token: ${user}!pocketpve-105\n${line(id)}`, "PocketPVE");
+      expect(r.code, r.err).toBe(0);
+      expect(read("calls")).toContain(`pveum user token remove ${user} pocketpve-105`);
+    }
+  });
+
+  it("leaves a token of a user it never makes one for, whatever the notes say", () => {
+    const r = host("UPGRADE=1 ASSUME_YES=1 ADOPT=1; uninstall", "API token: alice@pve!pocketpve-105", null);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("(none recorded for this container)");
+    expect(read("calls")).not.toContain("token remove");
+  });
+
+  it("names the install's token after an upgrade", () => {
+    const r = host("claim_install; UPGRADE=1 SSH_DONE=0 PORT=8600 CT_IP=192.0.2.5 APP_DIR=/opt/pocketpve REPO=x/y; ct() { return 1; }; summary", line(id), line(id));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("API token   pocketpve@pve!pocketpve-105");
+    expect(r.out).toContain("pveum user token remove pocketpve@pve pocketpve-105");
   });
 
   it("says that an upgrade keeps the token when another kind was asked for", () => {
