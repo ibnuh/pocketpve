@@ -14,17 +14,16 @@
  * (the session itself is fine; 401 would send the app to the login screen).
  */
 import { Hono } from "hono";
-import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
+import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
-import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
+import { checkAssertion, checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
 import { passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty } from "../auth/policy.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
 import { LOCK_MINUTES, claimsOf, newSid, type Session } from "../session.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { logSafe } from "../activity/redact.ts";
 import { currentSession, keepLock } from "./auth.ts";
 
 export function lockRoutes(kit: AuthKit) {
@@ -57,7 +56,7 @@ export function lockRoutes(kit: AuthKit) {
       rpID: rp.rpId,
       userVerification: "required",
       timeout: CHALLENGE_TTL_MS,
-      allowCredentials: store.data.passkeys.filter((p) => p.rpId === rp.rpId).map((p) => ({ id: p.id, transports: p.transports as never })),
+      allowCredentials: store.data.passkeys.filter((p) => p.rpId === rp.rpId).map((p) => ({ id: p.id, transports: p.transports })),
     });
     challenges.add(options.challenge, "unlock", rp.rpId, rp.origin, Date.now(), c.var.session.sid ?? "");
     return c.json(options);
@@ -73,27 +72,14 @@ export function lockRoutes(kit: AuthKit) {
     if (!challenge || !entry || entry.origin !== rp.origin) return fail(c, 403, "The passkey request expired. Try again.");
     const passkey = typeof response?.id === "string" ? store.passkey(response.id) : undefined;
     if (!passkey || passkey.rpId !== rp.rpId) return fail(c, 403, "This passkey is not registered for this address");
-    let verified;
-    try {
-      verified = await verifyAuthenticationResponse({
-        response: response!,
-        expectedChallenge: challenge,
-        expectedOrigin: rp.origin,
-        expectedRPID: rp.rpId,
-        credential: { id: passkey.id, publicKey: Buffer.from(passkey.publicKey, "base64url"), counter: passkey.counter, transports: passkey.transports as never },
-        requireUserVerification: true,
-      });
-    } catch (e) {
-      console.warn(`passkey unlock refused: ${logSafe((e as Error).message)}`);
-      return fail(c, 403, "The passkey could not be verified");
-    }
-    if (!verified.verified) return fail(c, 403, "The passkey could not be verified");
+    const info = await checkAssertion(passkey, response!, challenge, rp, "unlock");
+    if (!info) return fail(c, 403, "The passkey could not be verified");
     const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? passkeyOwnerRefusal(config.oidc, passkey, kit.sessions.othersSignedOutAt());
     if (refusal) return fail(c, 403, refusal);
     limiter.forgive(ip, counted);
-    passkey.counter = verified.authenticationInfo.newCounter;
+    passkey.counter = info.newCounter;
     passkey.lastUsedAt = Date.now();
-    passkey.backedUp = verified.authenticationInfo.credentialBackedUp;
+    passkey.backedUp = info.credentialBackedUp;
     saveQuietly(store);
     return null;
   }
