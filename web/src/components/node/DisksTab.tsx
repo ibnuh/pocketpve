@@ -228,7 +228,8 @@ function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefi
   const last = useRef(disk);
   if (disk) last.current = disk;
   const d = disk ?? last.current;
-  const smart = useSmart(node, disk?.devpath);
+  // The last disk's key while the sheet closes, or its content turns into the skeleton.
+  const smart = useSmart(node, d?.devpath);
   if (!d) return null;
   // keepPreviousData would show the previous disk's values under this disk's name.
   const data = smart.isPlaceholderData ? undefined : smart.data;
