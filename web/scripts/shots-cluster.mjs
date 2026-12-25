@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as cx from "./fixtures-cluster.mjs";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/cluster");
@@ -25,10 +25,6 @@ const LIVE = !!arg("live", false);
 const STANDALONE = !!arg("standalone", false);
 const MODE = LIVE ? "live" : STANDALONE ? "standalone" : "cluster";
 mkdirSync(OUT, { recursive: true });
-
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-const FAKE = "0000FA4E";
-const fakeUpid = (node, type, id) => `UPID:${node}:${FAKE}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
 
 const failures = [];
 const assert = (ok, what) => {
@@ -124,7 +120,7 @@ async function install(page, state) {
       if (m) return json(route, fakeUpid(m[1], m[2] === "qemu" ? "qmigrate" : "vzmigrate", m[3]));
       return json(route, { message: "not mocked" }, 403);
     }
-    if (path.includes(`:${FAKE}:`)) return json(route, path.endsWith("/status") ? { status: "stopped", exitstatus: "OK" } : []);
+    if (path.includes(`:${FAKE_PID}:`)) return json(route, path.endsWith("/status") ? { status: "stopped", exitstatus: "OK" } : []);
     if (LIVE) return route.fallback();
     const res = (STANDALONE ? standaloneApi : clusterApi)(path, state);
     if (res && typeof res === "object" && "status" in res && "body" in res && typeof res.status === "number") return json(route, res.body, res.status);

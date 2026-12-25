@@ -10,7 +10,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/themes");
@@ -42,11 +42,6 @@ async function rail(page, blocked) {
     }
     return route.fallback();
   });
-}
-
-async function settle(page, ms = 700) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });

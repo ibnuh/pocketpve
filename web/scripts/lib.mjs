@@ -24,7 +24,7 @@ export function chromePath() {
   throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
 }
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
+export const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 
 /** Serves site/ (or `--site=<dir containing demo/>`) on a free localhost port with a plain
  *  static server: no SPA fallback, like GitHub Pages, under / and under /pocketpve/ to prove
@@ -61,3 +61,77 @@ export async function signIn(page, base) {
   }
   await nav.waitFor({ timeout: 15_000 });
 }
+
+export const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+export async function settle(page, ms = 600) {
+  await page.waitForLoadState("networkidle").catch(() => {});
+  await page.waitForTimeout(ms);
+}
+
+/** The worker pid that marks a UPID as made up, so its status and log can be mocked. */
+export const FAKE_PID = "0000FA4E";
+export const fakeUpid = (node, type, id = "") =>
+  `UPID:${node}:${FAKE_PID}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
+
+/** The request's JSON body, or undefined when it is not JSON. */
+export function postBody(req) {
+  try {
+    return req.postDataJSON();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Sets the theme and the selected host before the app starts. */
+export const pinThemeAndHost = (context, theme, host) =>
+  context.addInitScript(
+    ([theme, host]) => {
+      try {
+        localStorage.setItem("pp-theme", theme);
+        localStorage.setItem("pocketpve.host", host);
+      } catch {}
+    },
+    [theme, host],
+  );
+
+/** Makes the app think the server runs with READ_ONLY. */
+export const readOnly = (page) =>
+  page.route("**/api/auth/me", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), readOnly: true } });
+  });
+
+/** A `check` that prints PASS or FAIL and keeps the failures in `problems`. */
+export function checker() {
+  const problems = [];
+  const check = (name, ok, detail = "") => {
+    console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
+    if (!ok) problems.push(`${name}${detail ? `: ${detail}` : ""}`);
+  };
+  return { problems, check };
+}
+
+/** A CDP authenticator standing in for the phone's passkey store. */
+export async function virtualAuthenticator(context, page) {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable", { enableUI: false });
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  return { cdp, authenticatorId };
+}
+
+/** Calls /api from inside the page, so the request carries its session cookie. */
+export const pageApi = (page) => (path, body) =>
+  page.evaluate(
+    async ([path, body]) => {
+      const res = await fetch(`/api/${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { "X-Requested-With": "pocketpve", "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    },
+    [path, body],
+  );

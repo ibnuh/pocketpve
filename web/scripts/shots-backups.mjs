@@ -16,7 +16,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, fakeUpid, json, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/backups");
@@ -29,9 +29,6 @@ const JOB = String(arg("job", "daily"));
 const STORAGE = String(arg("storage", "local"));
 const OTHER = arg("other-host", "") ? String(arg("other-host", "")) : "";
 mkdirSync(OUT, { recursive: true });
-
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-const fakeUpid = (node, type, id = "") => `UPID:${node}:0000FA4E:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
 
 const sent = [];
 async function rail(page) {
@@ -50,15 +47,6 @@ async function rail(page) {
     if (path.includes(":0000FA4E:")) return json(route, path.endsWith("/status") ? { status: "stopped", exitstatus: "OK" } : []);
     return route.fallback();
   });
-}
-
-async function login(page) {
-  await signIn(page, BASE);
-}
-
-async function settle(page, ms = 700) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
 }
 
 const problems = [];
@@ -83,12 +71,12 @@ try {
     const ctx = await browser.newContext({ viewport: { width, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: "dark" });
     const page = await ctx.newPage();
     await rail(page);
-    await login(page);
+    await signIn(page, BASE);
     const w = `w${width}`;
 
     await page.goto(`${BASE}/backups?host=${HOST}`);
     await page.getByText("Needs attention").first().waitFor({ timeout: 30_000 });
-    await settle(page);
+    await settle(page, 700);
     await shot(page, `${w}-coverage-top`);
     await shot(page, `${w}-coverage-full`, true);
     await scrollTo(page, "Guests");
@@ -125,12 +113,12 @@ try {
     }
 
     await page.goto(`${BASE}/backups?host=${HOST}&tab=runs`);
-    await settle(page);
+    await settle(page, 700);
     await shot(page, `${w}-runs`);
 
     await page.goto(`${BASE}/backups?host=${HOST}&tab=jobs`);
     await page.getByText(JOB).first().waitFor({ timeout: 15_000 });
-    await settle(page);
+    await settle(page, 700);
     await shot(page, `${w}-jobs`);
     await page.getByText("All guests", { exact: true }).first().click();
     await settle(page, 400);
@@ -174,7 +162,7 @@ try {
     await settle(page, 1200);
     await shot(page, `${w}-storage-${STORAGE}`);
     await page.goto(`${BASE}/storage?host=${HOST}`);
-    await settle(page);
+    await settle(page, 700);
     await scrollTo(page, "Backups");
     await shot(page, `${w}-storage-list`);
     await page.goto(`${BASE}/?host=${HOST}`);
@@ -199,10 +187,10 @@ try {
     if (OTHER) {
       await page.goto(`${BASE}/backups?host=${OTHER}`);
       await page.getByText("Needs attention").first().waitFor({ timeout: 30_000 });
-      await settle(page);
+      await settle(page, 700);
       await shot(page, `${w}-other-host`);
       await page.goto(`${BASE}/backups?host=${OTHER}&tab=jobs`);
-      await settle(page);
+      await settle(page, 700);
       await shot(page, `${w}-other-host-jobs`);
       await page.goto(`${BASE}/?host=${HOST}`);
       await settle(page, 600);

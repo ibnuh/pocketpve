@@ -13,7 +13,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, json, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/network");
@@ -41,7 +41,6 @@ const DIFF = [
   "",
 ].join("\n");
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 const sent = [];
 let step = 0;
@@ -117,10 +116,6 @@ async function install(page, mock) {
   });
 }
 
-async function login(page) {
-  await signIn(page, BASE);
-}
-
 const browser = await chromium.launch({ executablePath: chromePath(), headless: true });
 const dialog = (page) => page.getByRole("dialog").last();
 const open = async (page) => {
@@ -133,7 +128,7 @@ async function newPage(width, mock) {
   await context.addInitScript((h) => localStorage.setItem("pocketpve.host", h), HOST);
   const page = await context.newPage();
   await install(page, mock);
-  await login(page);
+  await signIn(page, BASE);
   await open(page);
   return page;
 }
