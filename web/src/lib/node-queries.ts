@@ -124,6 +124,9 @@ export interface NetIface {
   bridge_vids?: string;
   slaves?: string;
   bond_mode?: string;
+  ovs_ports?: string;
+  ovs_bonds?: string;
+  ovs_bridge?: string;
   "vlan-raw-device"?: string;
   "vlan-id"?: number | string;
   mtu?: number | string;

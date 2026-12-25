@@ -41,6 +41,23 @@ describe("management lock", () => {
   });
 });
 
+describe("management lock over Open vSwitch", () => {
+  const ovs: NetIface[] = [
+    { iface: "vmbr0", type: "OVSBridge", cidr: "192.0.2.10/24", ovs_ports: "bond0" },
+    { iface: "bond0", type: "OVSBond", ovs_bonds: "eno1 eno2", ovs_bridge: "vmbr0" },
+    { iface: "eno1", type: "eth" },
+    { iface: "eno2", type: "eth" },
+    // Names its bridge; the bridge does not list it back.
+    { iface: "mgmt0", type: "OVSIntPort", ovs_bridge: "vmbr0" },
+    { iface: "eno3", type: "eth" },
+  ];
+  it("follows the links the server's guard follows", () => {
+    const locks = computeLocks(ovs, ["192.0.2.10"]);
+    expect([...locks.locked].sort()).toEqual(["bond0", "eno1", "eno2", "mgmt0", "vmbr0"]);
+    expect(freePorts(ovs, locks)).toEqual(["eno3"]);
+  });
+});
+
 describe("ifacePutBody", () => {
   it("always resends the address and gateway (PVE drops an omitted address)", () => {
     expect(ifacePutBody(VMBR0, lockedEdit(VMBR0, "uplink"))).toEqual({

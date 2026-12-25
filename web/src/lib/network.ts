@@ -41,7 +41,7 @@ export function canonicalIp(value: unknown): string | undefined {
 const words = (v: unknown): string[] => (typeof v === "string" ? v.split(/[\s,;]+/).filter(Boolean) : []);
 
 function lowerDevices(i: NetIface): string[] {
-  const out = [...words(i.bridge_ports), ...words(i.slaves)];
+  const out = [...words(i.bridge_ports), ...words(i.slaves), ...words(i.ovs_ports), ...words(i.ovs_bonds), ...words(i.ovs_bridge)];
   if (i["vlan-raw-device"]) out.push(i["vlan-raw-device"]);
   const dot = /^(.+)\.\d+$/.exec(i.iface);
   if (dot?.[1]) out.push(dot[1]);
@@ -62,6 +62,8 @@ export function computeLocks(ifaces: NetIface[], ips: string[]): NetLocks {
     locked.add(name);
     const i = byName.get(name);
     if (i) lowerDevices(i).forEach(visit);
+    // An Open vSwitch port or bond names its bridge, whether or not the bridge lists it back.
+    for (const port of ifaces) if (words(port.ovs_bridge).includes(name)) visit(port.iface);
   };
   mgmt.forEach(visit);
   return { ips: [...wanted], mgmt, locked };
