@@ -1270,6 +1270,17 @@ password off the network in clear text). Pick one:
 EOF
 }
 
+# DIR is not remembered anywhere: an upgrade or uninstall without --dir acts on the default.
+again_hint() {
+  printf 'run this installer again'
+  [ "$DIR" = /opt/pocketpve ] || printf ' with --dir %s' "$DIR"
+}
+
+remove_hint() {
+  printf 'install.sh --uninstall'
+  [ "$DIR" = /opt/pocketpve ] || printf ' --dir %s' "$DIR"
+}
+
 summary_native() {
   local listen="$1" port="$2" health_ok="$3" target pub
   hint_host
@@ -1279,7 +1290,8 @@ summary_native() {
 
   Service    systemctl status $SERVICE     journalctl -u $SERVICE -f
   Settings   $DIR/.env   (then: systemctl restart $SERVICE)
-  Upgrade    run this installer again        Remove: install.sh --uninstall
+  Upgrade    $(again_hint)
+  Remove     $(remove_hint)
 EOF
   else
     cat <<EOF
@@ -1321,7 +1333,8 @@ summary_docker() {
 
   Container  cd $DIR && docker compose ps      docker compose logs -f
   Settings   $DIR/.env   (then: cd $DIR && docker compose up -d)
-  Upgrade    run this installer again        Remove: install.sh --uninstall --dir $DIR
+  Upgrade    $(again_hint)
+  Remove     $(remove_hint)
 EOF
   if [ "$health_ok" -eq 0 ]; then
     printf '\n%sThe Proxmox connection test failed: see the warning above.%s\n' "$C_YELLOW" "$C_OFF"
@@ -1346,13 +1359,23 @@ EOF
 # --- uninstall ----------------------------------------------------------------
 
 uninstall() {
-  local mode=""
+  local mode="" unit_dir=""
   step "Uninstalling PocketPVE from $DIR"
   if [ -f "$DIR/.pocketpve-install" ]; then
     mode="$(sed -n 's/^mode=//p' "$DIR/.pocketpve-install" | head -n 1)"
   fi
   if [ -z "$mode" ] && [ ! -f "/etc/systemd/system/$SERVICE.service" ]; then
     die "No PocketPVE install found in $DIR (use --dir if it lives elsewhere)."
+  fi
+  # The service and its user belong to the folder the unit runs from: removing them for
+  # another one would leave that folder, with its secrets, behind.
+  if [ "$mode" != "docker" ]; then
+    unit_dir="$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/$SERVICE.service" 2>/dev/null | tail -n 1)"
+    unit_dir="${unit_dir%/}"
+    unit_dir="${unit_dir%/app}"
+    if [ -n "$unit_dir" ] && [ "$unit_dir" != "$DIR" ] && ! [ "$unit_dir" -ef "$DIR" ]; then
+      die "The $SERVICE service runs from $unit_dir, not $DIR. Nothing was removed. To uninstall it: install.sh --uninstall --dir $unit_dir"
+    fi
   fi
   if ! confirm "Remove PocketPVE and $DIR, including .env with the API token and any SSH key?"; then
     die "Nothing was removed. (Without a terminal, pass --yes to confirm.)"

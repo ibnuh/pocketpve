@@ -822,7 +822,8 @@ Back up first (above), and read [CHANGELOG.md](../CHANGELOG.md) for settings tha
 
 - **One-command install**: `bash pve-install.sh --uninstall` on the Proxmox host.
 - **Install script**: `bash install.sh --uninstall`. Removes the service, the install directory
-  with `.env` and the SSH key, and the `pocketpve` user. Packages from apt stay.
+  with `.env` and the SSH key, and the `pocketpve` user. Packages from apt stay. If you installed
+  with `--dir`, give the same `--dir` here (and when upgrading).
 - **Docker**: `docker compose down`, then delete the directory.
 - **On the Proxmox host**, delete the token, user and role (add `--root` for a root token), and
   remove PocketPVE's key from `/root/.ssh/authorized_keys` if you enabled the SSH features:

@@ -179,6 +179,46 @@ describe("install.sh", () => {
     expect(docker.out).toContain("docker compose exec -T pocketpve ssh-keygen ");
     for (const out of [native.out, docker.out]) expect(out).not.toMatch(/>>? *\S*data\S*known_hosts(?!')/);
   });
+
+  // uninstall() with the unit file in the test folder and the privileged commands stubbed.
+  function uninstall(target: string, extra = "") {
+    const script = readFileSync(join(dir, "install.sh"), "utf8").replaceAll("/etc/systemd/system/", `${dir}/units/`);
+    writeFileSync(join(dir, "install.sh"), script);
+    return bash("install.sh", `DIR="$T/${target}" ASSUME_YES=1; id() { echo 0; }; systemctl() { :; }; userdel() { echo userdel >>"$T/calls"; }; ${extra}\nuninstall`);
+  }
+
+  it("removes nothing when the service runs from another folder than --dir", () => {
+    mkdirSync(join(dir, "units"));
+    mkdirSync(join(dir, "custom"));
+    writeFileSync(join(dir, "custom/.pocketpve-install"), "mode=native\n");
+    writeFileSync(join(dir, "units/pocketpve.service"), `[Service]\nWorkingDirectory=${dir}/custom/app\n`);
+    for (const marker of [false, true]) {
+      if (marker) {
+        mkdirSync(join(dir, "default"));
+        writeFileSync(join(dir, "default/.pocketpve-install"), "mode=native\n");
+      }
+      const r = uninstall("default");
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`--uninstall --dir ${dir}/custom`);
+      expect(existsSync(join(dir, "units/pocketpve.service"))).toBe(true);
+      expect(existsSync(join(dir, "calls"))).toBe(false);
+    }
+    expect(existsSync(join(dir, "default"))).toBe(true);
+    const own = uninstall("custom");
+    expect(own.code, own.err).toBe(0);
+    expect(existsSync(join(dir, "custom"))).toBe(false);
+    expect(existsSync(join(dir, "units/pocketpve.service"))).toBe(false);
+  });
+
+  it("names a custom --dir in the upgrade and remove hints", () => {
+    const hints = (summary: string, at: string) => bash("install.sh", `DIR=${at} PVE_HOST=pve.example.com FRESH=0 SYSTEMD=1; as_svc() { :; }; ${summary} 0.0.0.0 8600 1`).out;
+    for (const summary of ["summary_native", "summary_docker"]) {
+      const custom = hints(summary, "/srv/pp");
+      expect(custom).toContain("run this installer again with --dir /srv/pp");
+      expect(custom).toContain("install.sh --uninstall --dir /srv/pp");
+      expect(hints(summary, "/opt/pocketpve")).not.toContain("--dir");
+    }
+  });
 });
 
 describe("pve-install.sh", () => {
