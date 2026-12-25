@@ -5,6 +5,7 @@ import { cx } from "../../lib/cx.ts";
 import { errorMessage } from "../../lib/api.ts";
 import { DESK_QUERY } from "../../lib/media.ts";
 import type { TaskLog } from "../../lib/task-queries.ts";
+import { saveBlob } from "../../lib/save-blob.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../console/clipboard.ts";
 import { Button, Skeleton } from "../ui/index.ts";
@@ -101,10 +102,7 @@ const LogChunk = memo(function LogChunk({
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setNear(true);
-      return;
-    }
+    if (!el) return;
     const io = new IntersectionObserver((entries) => setNear(entries.some((e) => e.isIntersecting)), {
       rootMargin: "1500px 0px",
     });
@@ -190,9 +188,7 @@ function readLineNums(): boolean {
   } catch {
     // private mode
   }
-  return typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia(DESK_QUERY).matches
-    : false;
+  return window.matchMedia(DESK_QUERY).matches;
 }
 
 export interface LogViewerProps {
@@ -235,7 +231,6 @@ export function LogViewer({ log, running }: LogViewerProps) {
   const stats = useMemo(() => {
     const levels = new Array<LineLevel>(count);
     const errorIndices: number[] = [];
-    const warnIndices: number[] = [];
     const problemIndices: number[] = [];
     for (let i = 0; i < count; i++) {
       const lvl = lineLevel(lines[i] ?? "");
@@ -244,21 +239,19 @@ export function LogViewer({ log, running }: LogViewerProps) {
         errorIndices.push(i);
         problemIndices.push(i);
       } else if (lvl === "warn") {
-        warnIndices.push(i);
         problemIndices.push(i);
       }
     }
-    return { levels, errorIndices, warnIndices, problemIndices };
+    return { levels, errorIndices, problemIndices };
   }, [lines, count]);
 
   const errorCount = stats.errorIndices.length;
-  const warnCount = stats.warnIndices.length;
   const problemCount = stats.problemIndices.length;
+  const warnCount = problemCount - errorCount;
   const activeErrorsOnly = errorsOnly && problemCount > 0;
   const filtering = activeErrorsOnly || needle.length > 0;
 
   const visibleIndices = useMemo(() => {
-    if (!filtering) return undefined;
     const base = activeErrorsOnly ? stats.problemIndices : null;
     if (!needle) return base ?? undefined;
     const out: number[] = [];
@@ -273,23 +266,15 @@ export function LogViewer({ log, running }: LogViewerProps) {
       }
     }
     return out;
-  }, [filtering, activeErrorsOnly, stats.problemIndices, needle, lines, count]);
+  }, [activeErrorsOnly, stats.problemIndices, needle, lines, count]);
 
   const visibleCount = visibleIndices ? visibleIndices.length : count;
 
   // Error positions within the currently visible list (for cycling Jump to error).
-  const jumpableErrors = useMemo(() => {
-    if (errorCount === 0) return [];
-    if (!visibleIndices) {
-      return stats.errorIndices.map((origIdx) => ({ origIdx, visiblePos: origIdx }));
-    }
-    const out: { origIdx: number; visiblePos: number }[] = [];
-    for (let pos = 0; pos < visibleIndices.length; pos++) {
-      const origIdx = visibleIndices[pos]!;
-      if (stats.levels[origIdx] === "error") out.push({ origIdx, visiblePos: pos });
-    }
-    return out;
-  }, [errorCount, visibleIndices, stats.errorIndices, stats.levels]);
+  const jumpableErrors = useMemo(
+    () => (visibleIndices ? visibleIndices.filter((i) => stats.levels[i] === "error") : stats.errorIndices),
+    [visibleIndices, stats.errorIndices, stats.levels],
+  );
 
   // Reset cycle cursor whenever the visible error list changes length.
   useEffect(() => {
@@ -375,7 +360,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
     const nextIdx = (errorCursorRef.current + 1) % jumpableErrors.length;
     errorCursorRef.current = nextIdx;
     const target = jumpableErrors[nextIdx]!;
-    setHighlightLine(target.origIdx);
+    setHighlightLine(target);
     setJumpToken((t) => t + 1);
     if (highlightTimerRef.current !== undefined) window.clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = window.setTimeout(() => {
@@ -391,17 +376,8 @@ export function LogViewer({ log, running }: LogViewerProps) {
   };
 
   const downloadLog = () => {
-    if (count === 0) return;
     const text = lines.slice(0, count).join("\n") + "\n";
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "task-log.txt";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveBlob(new Blob([text], { type: "text/plain;charset=utf-8" }), "task-log.txt");
     toast(`Downloaded ${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`, { tone: "ok" });
   };
 
