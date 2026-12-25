@@ -11,6 +11,7 @@ import {
   findDisabledBlockRule,
   findDisabledBlockSetRule,
   isFirewallName,
+  isIcmp,
   isIpOrCidr,
   isIpv6,
   moveBody,
@@ -151,6 +152,25 @@ describe("ruleUpdateBody", () => {
     // Same values in PVE's spelling: nothing to send.
     expect(ruleUpdateBody(f, r)).toBeUndefined();
     expect(ruleUpdateBody({ ...f, dport: "53,5353" }, r)).toEqual({ dport: "53,5353" });
+  });
+});
+
+describe("a macro rule with ports set elsewhere", () => {
+  const original: FirewallRule = { pos: 0, type: "in", action: "ACCEPT", macro: "SSH", sport: "1000", dport: "2222", enable: 1 };
+  it("keeps the ports while the macro is untouched", () => {
+    expect(ruleUpdateBody(ruleToForm(original), original)).toBeUndefined();
+    expect(ruleUpdateBody({ ...ruleToForm(original), comment: "x" }, original)).toEqual({ comment: "x" });
+  });
+  it("drops them when the rule stops being that macro", () => {
+    expect(ruleUpdateBody({ ...ruleToForm(original), macro: "HTTP" }, original)).toEqual({ macro: "HTTP", delete: "dport,sport" });
+    expect(ruleUpdateBody({ ...ruleToForm(original), mode: "proto", proto: "" }, original)).toEqual({ delete: "macro,dport,sport" });
+  });
+});
+
+describe("isIcmp", () => {
+  it("knows every name the form treats as ICMP", () => {
+    for (const p of ["icmp", "ipv6-icmp", "icmpv6"]) expect(isIcmp(p), p).toBe(true);
+    expect(isIcmp("tcp")).toBe(false);
   });
 });
 

@@ -334,6 +334,11 @@ describe("config view", () => {
     expect(v.raw).toEqual([{ label: "lxc.cgroup2.devices.allow", value: "c 10:200 rwm", mono: true, wrap: true }]);
     expect(v.cloudInit).toBe(false);
   });
+  it("reads memory written as a property string", () => {
+    for (const [memory, value] of [["current=4096,max=65536", "4 GiB"], ["current=4096", "4 GiB"], ["2048,max=8192", "2 GiB"]]) {
+      expect(buildConfigView("qemu", { memory }).groups[0], memory).toEqual({ title: "Memory", rows: [{ label: "Memory", value }] });
+    }
+  });
   it("describes startup, boot and agent strings", () => {
     expect(describeStartup("order=8,up=30")).toBe("order 8 · wait 30 s after start");
     expect(describeStartup("order=7")).toBe("order 7");

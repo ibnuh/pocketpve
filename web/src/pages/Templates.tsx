@@ -268,7 +268,8 @@ export default function Templates() {
         node={node ?? ""}
         storage={storage}
         present={!!sheet && present.has(sheet.template)}
-        block={block}
+        // A template already there needs no download, so no download privilege.
+        block={sheet && present.has(sheet.template) ? mutationBlock(me) : block}
       />
       <DockSpacer />
     </Page>
