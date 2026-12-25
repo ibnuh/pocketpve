@@ -172,6 +172,9 @@ console.warn = () => {};
 const browser = await chromium.launch({ executablePath: chromePath(), headless: true });
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** `fallback` when it takes longer: a run that hangs must not hold up the rest. */
+const within = <T>(ms: number, p: Promise<T>, fallback: T) => Promise.race([p, new Promise<T>((r) => setTimeout(() => r(fallback), ms).unref())]);
+
 interface Result {
   ms: number;
   asked: number;
@@ -192,10 +195,17 @@ async function run(i: number, path: string, act: (page: Page, w: World, fresh: (
       window.showPage = (s) => { state = s; document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); };
     `);
     const page = await context.newPage();
+    // The app goes on to load its other screens. A download cut off there holds its connection
+    // for as long as the browser likes, which is not what is measured here.
+    const loading = new Set<unknown>();
+    let busyAt = Date.now();
+    page.on("request", (r) => void (r.url().includes("/assets/") && (loading.add(r), (busyAt = Date.now()))));
+    for (const end of ["requestfinished", "requestfailed"] as const) page.on(end as "requestfinished", (r) => void (loading.delete(r) && (busyAt = Date.now())));
     await page.goto(w.origin + path);
     await (path === "/guests" ? page.getByText("guest-100") : page.getByRole("navigation", { name: "Main" })).first().waitFor({ timeout: 30_000 });
+    while (loading.size || Date.now() - busyAt < 3000) await pause(200);
     // At another moment between two polls in every run.
-    await pause(6000 + i * 900);
+    await pause(3000 + i * 900);
     const seen = { asked: 0, reads: 0 };
     const from = Date.now();
     const log = (what: string, url: string) => VERBOSE && i === 0 && url.includes("/api/") && console.log(`      ${String(Date.now() - from).padStart(6)} ${what} ${url.replace(w.origin, "")}`);
@@ -208,11 +218,11 @@ async function run(i: number, path: string, act: (page: Page, w: World, fresh: (
     page.on("requestfailed", (r) => log("failed  ", r.url()));
     const before = { ...w.state };
     const fresh = () => new Promise<number>((done) => page.on("requestfinished", (r) => void (r.url().includes("/api/pve/cluster/resources") && done(Date.now()))));
-    const ms = await act(page, w, fresh);
+    const ms = await within(120_000, act(page, w, fresh), NaN);
     return { ms, ...seen, got: w.state.got - before.got, pve: w.state.pve - before.pve };
   } finally {
-    await context.close();
-    await w.close();
+    await within(5000, context.close(), undefined);
+    await within(5000, w.close(), undefined);
   }
 }
 
@@ -268,7 +278,8 @@ const scenarios: { name: string; path?: string; act: Parameters<typeof run>[2] }
 ];
 
 const spread = (xs: number[]) => {
-  const s = [...xs].sort((a, b) => a - b);
+  // A run without fresh data after 2 minutes counts as the longest.
+  const s = xs.map((x) => (Number.isNaN(x) ? 120_000 : x)).sort((a, b) => a - b);
   const mid = s[Math.floor(s.length / 2)]!;
   return s[0] === s.at(-1) ? `${mid}` : `${mid} (${s[0]}-${s.at(-1)})`;
 };
