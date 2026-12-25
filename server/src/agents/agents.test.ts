@@ -310,7 +310,6 @@ describe("policy", () => {
     expect(vzdumpRefusal({ vmid: "112", "prune-backups": "keep-last=0" }, "operate")).not.toBeNull();
     expect(vzdumpRefusal({ vmid: "112", mode: "stop" }, "operate")).not.toBeNull();
     expect(vzdumpRefusal({ all: "1" }, "operate")).not.toBeNull();
-    expect(vzdumpRefusal({ vmid: "112", script: "/x" }, "admin")).not.toBeNull();
     // Proxmox prunes by the storage's retention unless told not to, and takes a missing mode from vzdump.conf.
     expect(vzdumpRefusal({ vmid: "112", mode: "snapshot" }, "operate")).toMatch(/remove=0/);
     for (const remove of ["1", "true", "", "x"]) expect(vzdumpRefusal({ vmid: "112", mode: "snapshot", remove }, "operate"), remove).toMatch(/remove=0/);
@@ -834,6 +833,7 @@ describe("scopes and guards", () => {
         ["POST", "/api/pve/nodes/pve/qemu", { vmid: 150, hookscript: "local:snippets/x.sh" }],
         ["POST", "/api/pve/cluster/backup", { schedule: "daily", all: 1, script: "/root/x.sh" }],
         ["PUT", "/api/pve/cluster/backup/backup-1", { script: "/root/x.sh" }],
+        ["POST", "/api/pve/nodes/pve/vzdump", { vmid: 113, script: "/root/x.sh" }],
         ["PUT", "/api/pve/nodes/pve/qemu/113/config?hookscript=local:snippets/x.sh", {}],
       ] as const) {
         const res = await call(method, path, body);

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import { signSession } from "../session.ts";
 import { parseSubscription, pushHostAllowed, type Send } from "./push.ts";
 import { BACKUPS_MS, createAlerts, mapResources, RETRY_MS, smartCounters, SMART_MS, withHostParam, type AlertHost } from "./service.ts";
 import { applySettingsPatch, normalizeSettings } from "./settings.ts";
-import { AlertStore, LEGACY_ENGINE, STORE_FILE } from "./store.ts";
+import { AlertStore, STORE_FILE, writeAtomic } from "./store.ts";
 import { DEFAULT_SETTINGS } from "./types.ts";
 import { pveStub, TEST_ENV } from "../test-support.ts";
 
@@ -46,6 +46,14 @@ describe("store", () => {
     await writeFile(join(dir, STORE_FILE), "{ not json");
     await expect(AlertStore.open(dir, keys)).rejects.toThrow(/not valid JSON/);
     expect(await readFile(join(dir, STORE_FILE), "utf8")).toBe("{ not json");
+  });
+
+  it("removes the temp file when a write or the rename fails", async () => {
+    const file = join(dir, "data.json");
+    await expect(writeAtomic(file, 1 as unknown as string)).rejects.toThrow(TypeError);
+    await mkdir(file);
+    await expect(writeAtomic(file, "{}")).rejects.toThrow(/EISDIR|ENOTEMPTY|EEXIST/);
+    expect(await readdir(dir)).toEqual(["data.json"]);
   });
 
   it("serializes concurrent saves and leaves no temp files", async () => {
@@ -362,13 +370,7 @@ describe("service and routes", () => {
     expect(sent.map((p) => JSON.parse(p).url)).toEqual(["/approvals?id=x"]);
   });
 
-  it("hands state saved before multi-host support to the first host", async () => {
-    await writeFile(join(dir, STORE_FILE), JSON.stringify({ vapid: { publicKey: "p", privateKey: "k" }, engine: { pveFailures: 2, alerts: [] } }));
-    const store = await AlertStore.open(dir, keys);
-    expect(Object.keys(store.data.engines)).toEqual([LEGACY_ENGINE]);
-    createAlerts({ hosts: [{ id: "home", name: "Home", pve: fakePve(() => []), sensors: async () => ({ available: false, readings: [] }), rebootRequired: noReboot }], store, vapidSubject: "https://x.test" });
-    expect(store.data.engines.home?.pveFailures).toBe(2);
-    expect(store.data.engines[LEGACY_ENGINE]).toBeUndefined();
+  it("adds the host before the fragment of a path", () => {
     expect(withHostParam("/x?tab=a#h", "lab")).toBe("/x?tab=a&host=lab#h");
   });
 
