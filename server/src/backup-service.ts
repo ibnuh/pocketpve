@@ -80,12 +80,7 @@ export function mapJobs(data: unknown): CovJob[] {
       vmid: vmidList(j.vmid),
       exclude: vmidList(j.exclude),
       ...(typeof j.pool === "string" && j.pool ? { pool: j.pool } : {}),
-      ...(typeof j.storage === "string" ? { storage: j.storage } : {}),
-      ...(typeof j.schedule === "string" ? { schedule: j.schedule } : {}),
       ...(typeof j.node === "string" && j.node ? { node: j.node } : {}),
-      ...(typeof j.mode === "string" ? { mode: j.mode } : {}),
-      ...(num(j["next-run"]) !== undefined ? { nextRun: num(j["next-run"]) } : {}),
-      ...(typeof j.comment === "string" ? { comment: j.comment } : {}),
     }));
 }
 
@@ -95,7 +90,7 @@ export function mapGuests(resources: unknown): { guests: CovGuest[]; nodes: stri
   const offlineNodes: string[] = [];
   for (const r of list(resources)) {
     if ((r.type === "qemu" || r.type === "lxc") && typeof r.vmid === "number")
-      guests.push({ vmid: r.vmid, type: r.type, node: str(r.node), status: str(r.status), template: Number(r.template) === 1, ...(typeof r.name === "string" ? { name: r.name } : {}) });
+      guests.push({ vmid: r.vmid, type: r.type, node: str(r.node), template: Number(r.template) === 1, ...(typeof r.name === "string" ? { name: r.name } : {}) });
     else if (r.type === "node" && typeof r.node === "string") (r.status === undefined || r.status === "online" ? nodes : offlineNodes).push(r.node);
   }
   return { guests, nodes, offlineNodes };

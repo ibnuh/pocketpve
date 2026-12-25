@@ -572,7 +572,7 @@ export function createRestoreTests(deps: RestoreTestDeps) {
       const at = now();
       const outcome = verdict?.outcome ?? "cancelled";
       const text = verdict?.message ?? (run.cancel ? "Cancelled" : "Interrupted by a server restart");
-      data.last[run.host] = { vmid: run.vmid, sourceVmid: run.sourceVmid, volid: run.volid, at, outcome, message: text };
+      data.last[run.host] = { volid: run.volid, at, outcome, message: text };
       if (verdict) {
         data.results = [
           { host: run.host, volid: run.volid, vmid: run.sourceVmid, type: run.type, backupTime: run.backupTime, at, ...verdict },
