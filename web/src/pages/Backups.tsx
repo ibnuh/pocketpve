@@ -599,7 +599,7 @@ export default function Backups() {
       back="/storage"
       inSidebar
       title="Backups"
-      subtitle={c ? <span className="num">{c.summary.guests} guests<Gap />{c.runs.filter((r) => r.vmid === null).length ? `last job ${ago(c.runs.find((r) => r.vmid === null)?.starttime)}` : "no job runs"}</span> : "Reading backups…"}
+      subtitle={c ? <span className="num">{c.summary.guests} {c.summary.guests === 1 ? "guest" : "guests"}<Gap />{c.runs.filter((r) => r.vmid === null).length ? `last job ${ago(c.runs.find((r) => r.vmid === null)?.starttime)}` : "no job runs"}</span> : "Reading backups…"}
       actions={<IconButton label="Read again" icon={<RotateCw size={20} className={refreshing ? "animate-spin" : undefined} aria-hidden />} onClick={() => void refresh()} />}
       toolbar={
         <Tabs
