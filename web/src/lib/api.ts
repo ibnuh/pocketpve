@@ -335,7 +335,5 @@ export function explainError(e: unknown): Explained {
 }
 
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) return explainError(e).text;
-  if (e instanceof Error) return e.message;
-  return "Something went wrong";
+  return explainError(e).text;
 }

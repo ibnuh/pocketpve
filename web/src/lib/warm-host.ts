@@ -8,7 +8,7 @@ import { focusManager } from "@tanstack/react-query";
 import type { QueryFunctionContext, QueryKey } from "@tanstack/react-query";
 import { pve } from "./api.ts";
 import { forecastQuery } from "./forecast.ts";
-import { answerTime, forgetHost, keepAnswer, memoryGeneration, putOutdated } from "./host-memory.ts";
+import { answerTime, forgetHost, keepAnswer, putOutdated, sameSession } from "./host-memory.ts";
 import { hostKnownDown, overviewKey } from "./overview.ts";
 import { isNode } from "./pve-types.ts";
 import type { ClusterResource, HostInfo, Me } from "./pve-types.ts";
@@ -34,10 +34,10 @@ const warming = new Set<string>();
 
 /** Reads one answer of `host` and puts it where a switch finds it. */
 async function readFor(host: string, { queryKey, queryFn }: Read, signal: AbortSignal): Promise<unknown> {
-  const generation = memoryGeneration();
+  const current = sameSession();
   const data = await queryFn({ client: queryClient, queryKey, signal, meta: { early: true, host } });
   // Signed out or locked meanwhile: nothing may stay behind.
-  if (generation !== memoryGeneration()) return undefined;
+  if (!current()) return undefined;
   const at = Date.now();
   // Switched to it meanwhile: its screen is waiting for exactly this.
   if (selectedHostId() !== host) keepAnswer(host, queryKey, data, at);

@@ -1,4 +1,4 @@
-import { createStore, useStore } from "./store.ts";
+import { createStore } from "./store.ts";
 
 /** Global open state for the command palette (Cmd/Ctrl+K) and keyboard shortcuts dialog (?). */
 export const quickSwitcherOpen = createStore(false);
@@ -17,8 +17,6 @@ export const toggleQuickSwitcher = (): void => {
   quickSwitcherOpen.set(next);
 };
 
-export const useQuickSwitcherOpen = (): boolean => useStore(quickSwitcherOpen);
-
 export const openShortcuts = (): void => {
   quickSwitcherOpen.set(false);
   shortcutsOpen.set(true);
@@ -31,5 +29,3 @@ export const toggleShortcuts = (): void => {
   if (next) quickSwitcherOpen.set(false);
   shortcutsOpen.set(next);
 };
-
-export const useShortcutsOpen = (): boolean => useStore(shortcutsOpen);
