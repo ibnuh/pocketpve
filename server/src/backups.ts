@@ -468,7 +468,8 @@ export function computeCoverage(input: CoverageInput): Coverage {
         ok,
         vmid,
         // PVE ends a run in an error when any guest failed: a "failed" line in a good run is forged.
-        failed: ok ? [] : (log ?? []).filter((r) => !r.ok),
+        // While it runs, the guest it is at has no result yet: that is not a failure.
+        failed: ok ? [] : (log ?? []).filter((r) => !r.ok && (done || r.error !== "did not finish")),
         guests: log ? log.length : null,
       };
     });
