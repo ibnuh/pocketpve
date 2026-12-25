@@ -63,24 +63,27 @@ export const SHARED_MAX = 32;
  * hundreds of connections in its three workers, but passes most calls on to pvedaemon, whose three
  * workers do one call at a time: two slow reads leave one of those free, for a Start tap. Slow reads
  * that SLOW does not know can fill `other`, and still neither Home nor a write waits for them.
+ * Guest agents get one of the slow turns (`agent`): a search goes through many silent ones, and
+ * storage pages and backup coverage would wait for each of them.
  */
-export const READS = { slow: 2, other: 4, home: 3 };
+export const READS = { slow: 2, agent: 1, other: 4, home: 3 };
 /** One more than all reads can hold: a write or a probe never waits for a read. */
 export const CONNECTIONS = READS.slow + READS.other + READS.home + 1;
 
 /**
- * Reads that wait for something outside Proxmox: a guest agent (3 s when it is silent), a storage
- * (10 s and more when its server is gone), a disk's SMART data, another server on the network.
+ * Reads that wait for something outside Proxmox: a storage (10 s and more when its server is gone),
+ * a disk's SMART data, another server on the network, a guest agent (AGENT, 3 s when it is silent).
  */
 const SLOW =
-  /^nodes\/[^/]+\/(qemu\/[^/]+\/agent\/.+|storage(\/[^/]+\/(status|content|import-metadata|identity|file-restore)(\/.+)?)?|disks\/(list|smart)|scan\/.+|apt\/changelog|query-url-metadata|query-oci-repo-tags)$/;
+  /^nodes\/[^/]+\/(storage(\/[^/]+\/(status|content|import-metadata|identity|file-restore)(\/.+)?)?|disks\/(list|smart)|scan\/.+|apt\/changelog|query-url-metadata|query-oci-repo-tags)$/;
+const AGENT = /^nodes\/[^/]+\/qemu\/[^/]+\/agent\//;
 /** What Home polls, and what finds out that a host is back. pveproxy answers these itself. */
 const HOME = /^(version|cluster\/(resources|tasks)|nodes\/[^/]+\/status)$/;
 
 /** Which limit a read counts towards. */
 export function readLane(path: string): keyof typeof READS {
   const bare = path.split("?", 1)[0]!;
-  return SLOW.test(bare) ? "slow" : HOME.test(bare) ? "home" : "other";
+  return AGENT.test(bare) ? "agent" : SLOW.test(bare) ? "slow" : HOME.test(bare) ? "home" : "other";
 }
 
 export interface Pve {
@@ -143,7 +146,7 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
   const authorization = `PVEAPIToken=${config.tokenId}=${config.tokenSecret}`;
   const base = `${config.pveUrl.origin}/api2/json/`;
 
-  const lanes = { slow: createLimit(READS.slow), other: createLimit(READS.other), home: createLimit(READS.home) };
+  const lanes = { slow: createLimit(READS.slow), agent: createLimit(READS.agent), other: createLimit(READS.other), home: createLimit(READS.home) };
   const dispatcher = new Agent({
     connections: CONNECTIONS,
     pipelining: 1,
@@ -267,15 +270,15 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
         };
         signal.addEventListener("abort", leave, { once: true });
       });
-      const turn = lanes.slow(() => exchange(AbortSignal.any([unsent.signal, AbortSignal.timeout(GET_TIMEOUT_MS)])), signal);
-      return Promise.race([turn, gaveUp]);
+      const turn = () => lanes.slow(() => exchange(AbortSignal.any([unsent.signal, AbortSignal.timeout(GET_TIMEOUT_MS)])), signal);
+      return Promise.race([lane === "agent" ? lanes.agent(turn, signal) : turn(), gaveUp]);
     }
 
     const waits = isGet && !options.probe;
     const lane = waits ? readLane(path) : null;
     if (waits) waiting.add(cancel);
     try {
-      await (lane === "slow" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
+      await (lane === "slow" || lane === "agent" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
     } catch (e) {
       throw failure(e);
     } finally {

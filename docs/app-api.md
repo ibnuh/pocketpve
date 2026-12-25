@@ -214,8 +214,8 @@ timeout), at most 10 connections, its own read cache and request dedupe, its own
 reads the request's host as `c.var.host` (`{ id, name, config, pve, sensors, shells, nodeShell, wake }`).
 
 Reads of one host stand in three lines, so that slow ones hold up nothing else (`READS` in
-`server/src/pve.ts`): two at a time for those that wait for a guest agent, a storage, a disk's SMART
-data or another server, three for what Home polls (`cluster/resources`, `cluster/tasks`, node
+`server/src/pve.ts`): two at a time for those that wait for a storage, a guest agent (one at a time), a
+disk's SMART data or another server, three for what Home polls (`cluster/resources`, `cluster/tasks`, node
 `status`), four for the rest. A write never waits for a read. Time spent in line counts towards the
 15 s a read may take, after which it is answered `504`.
 

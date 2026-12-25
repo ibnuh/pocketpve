@@ -23,7 +23,7 @@ export const REFRESH_WAIT_MS = 250;
 /** How old a cluster/resources answer may be: names and addresses change rarely. */
 const RESOURCES_MAX_AGE_MS = 10_000;
 const READ_TIMEOUT_MS = 5000;
-/** Address reads at a time per host: more would only wait (READS.slow in pve.ts). */
+/** Address reads at a time per host. Guest agents are asked one by one (READS in pve.ts). */
 const ADDRESS_CONCURRENCY = 2;
 
 export interface FindSource {

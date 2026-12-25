@@ -10,7 +10,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - Home keeps updating, and a Start tap goes through at once, while silent guest agents or a storage
   that is not answering hold up other reads of the same host. Both used to wait until one of those
-  gave up, often 3 seconds or more. Such reads now run two at a time, so many at once take longer.
+  gave up, often 3 seconds or more. Such reads now run two at a time, guest agents one by one, so many at
+  once take longer.
 - Searching for an IP address answers at once with the addresses read in the last hour, instead of
   waiting up to 4 seconds for silent guest agents, and goes on filling in the rest while it is open.
   "No match" appears only once every guest has answered, or after a minute.
