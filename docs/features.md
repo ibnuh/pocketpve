@@ -124,6 +124,11 @@ Limits:
 
 - **Storage list and browser**: usage, content types, backups grouped by guest, ISO
   images, templates and disk images, with search and sorting.
+- **Provisioned space** on a thin storage (LVM-thin, Ceph RBD, Btrfs): the total size of its
+  guest disks against its capacity, linked clones in full. Snapshots take space this leaves out.
+  Not shown for ZFS and file storages, where thin or not depends on settings. Proxmox lists guest
+  disks only to a token with `VM.Config.Disk` on the guest (the default token lacks it) or
+  `Datastore.Allocate` on the storage: with it on only some guests, only theirs are counted.
 - **Storage forecast**: a fill trend from Proxmox's own storage history (one-off
   cleanups and short spikes ignored), "full in ~N days" on rows and Home, a dashed
   projection on the week, month and year charts, and an alert before it fills.
@@ -140,6 +145,7 @@ Limits:
 | Feature | Needs |
 |---|---|
 | Overview with what needs attention, graphs with average and peak and the data moved over the network, services, disks with SMART and ZFS pools, the system journal | default token |
+| On the overview, what running guests have been given: memory and vCPUs against the node's, and the total with every guest started. Limits and ballooned memory are ceilings, not reservations; host and ZFS memory come on top; templates and guests the token cannot see are not counted, nor are the vCPUs of a container that may use every thread | default token |
 | Host temperatures; offer to install lm-sensors when missing | `SSH_TARGET` |
 | Temperature history charts on the Metrics tab (sampled by PocketPVE every minute, kept a year) | `SSH_TARGET`, writable `DATA_DIR` to keep it across restarts |
 | Pending updates with changelogs | default token (`Sys.Modify`; not with `--strict`) |
