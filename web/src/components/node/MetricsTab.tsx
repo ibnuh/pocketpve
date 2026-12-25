@@ -10,6 +10,7 @@ import { Card, ErrorState, Freshness, Section, Segmented, Skeleton, TimeChart } 
 import type { TimeChartSeries } from "../ui/index.ts";
 import { TempCharts } from "./TempCharts.tsx";
 import { CAPTION, TF_VALUES, TIMEFRAMES } from "./timeframes.ts";
+import { TransferTotal } from "./TransferTotal.tsx";
 import { useUrlParam } from "./url.ts";
 
 const HEIGHT = 150;
@@ -184,6 +185,7 @@ export function MetricsTab({ node }: { node: string }) {
         )}
         <Chart>
           <TimeChart title="Network" syncKey={syncKey} label={`Network traffic in and out, ${long}`} x={d.x} y={d.net} {...stats.net} series={S.net} format={formatRate} yUnit="bytes/s" height={HEIGHT} />
+          <TransferTotal rows={rrd.isPlaceholderData ? undefined : rrd.data} timeframe={tf} keys={["netin", "netout"]} words={["in", "out"]} />
         </Chart>
         <Chart>
           <TimeChart title="Root filesystem" syncKey={syncKey} label={`Root filesystem used and total, ${long}`} x={d.x} y={d.root} {...stats.root} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />

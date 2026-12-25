@@ -9,6 +9,7 @@ import type { TimeChartSeries } from "../ui/index.ts";
 import { column, downsample, hasMetric } from "../../lib/node-queries.ts";
 import { seriesStats } from "../../lib/rrd-stats.ts";
 import { CAPTION, TIMEFRAMES } from "../node/timeframes.ts";
+import { TransferTotal } from "../node/TransferTotal.tsx";
 import { formatPressure } from "./parse.ts";
 import type { GuestTabProps } from "./shared.tsx";
 
@@ -21,6 +22,8 @@ interface ChartDef {
   yUnit?: "bytes" | "bytes/s";
   height?: number;
   fill?: boolean;
+  /** Both fields are rates: say what they add up to, in these words. */
+  total?: { keys: [string, string]; words: [string, string] };
 }
 
 const CHARTS: ChartDef[] = [
@@ -37,6 +40,7 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Network",
+    total: { keys: ["netin", "netout"], words: ["in", "out"] },
     fields: [
       { key: "netin", label: "In" },
       { key: "netout", label: "Out" },
@@ -46,6 +50,7 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Disk IO",
+    total: { keys: ["diskread", "diskwrite"], words: ["read", "written"] },
     fields: [
       { key: "diskread", label: "Read" },
       { key: "diskwrite", label: "Write" },
@@ -166,6 +171,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
                 height={def.height ?? 160}
                 {...(def.yUnit ? { yUnit: def.yUnit } : {})}
               />
+              {def.total && <TransferTotal rows={q.isPlaceholderData ? undefined : rows} timeframe={timeframe} {...def.total} />}
             </Card>
           ))}
         </div>

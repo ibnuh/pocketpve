@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { column, downsample } from "./node-queries.ts";
 import type { RrdRow } from "./node-queries.ts";
-import { needsMaxRows, seriesStats } from "./rrd-stats.ts";
+import { needsMaxRows, PERIOD_S, seriesStats, transferred } from "./rrd-stats.ts";
 
 const rows = (values: (number | undefined)[]): RrdRow[] => values.map((v, i) => ({ time: 60 * i, cpu: v }));
 const top = (xs: (number | null)[]) => Math.max(...xs.filter((v) => v !== null));
@@ -40,5 +40,42 @@ describe("seriesStats", () => {
 describe("needsMaxRows", () => {
   it("asks for MAX only where rows are long", () => {
     expect((["hour", "day", "week", "month", "year"] as const).filter(needsMaxRows)).toEqual(["week", "month", "year"]);
+  });
+});
+
+describe("transferred", () => {
+  /** `n` rows a minute apart, the newest last. */
+  const net = (n: number, rate: (i: number) => number | undefined = () => 10): RrdRow[] => Array.from({ length: n }, (_, i) => ({ time: 60 * i, netin: rate(i) }));
+  const hour = (r: RrdRow[]) => transferred(r, "netin", PERIOD_S.hour);
+
+  it("adds each row's rate over one step", () => {
+    expect(hour(net(60))).toEqual({ bytes: 36_000, partial: false });
+    expect(hour(net(60).reverse())).toEqual({ bytes: 36_000, partial: false });
+  });
+
+  it("uses the raw rows: nothing is averaged first", () => {
+    expect(hour(net(60, (i) => (i === 7 ? 1000 : 0)))).toEqual({ bytes: 60_000, partial: false });
+  });
+
+  it("leaves a missing row out instead of filling it", () => {
+    expect(hour(net(60).filter((_, i) => i !== 30))).toEqual({ bytes: 35_400, partial: false });
+    expect(hour(net(60, (i) => (i === 30 ? undefined : 10)))).toEqual({ bytes: 35_400, partial: false });
+  });
+
+  it("says when a noticeable part of the period has no samples", () => {
+    // A guest stopped for the second half, then a young guest with ten minutes of rows.
+    expect(hour(net(60, (i) => (i < 30 ? 10 : undefined)))).toEqual({ bytes: 18_000, partial: true });
+    expect(hour(net(10))).toEqual({ bytes: 6000, partial: true });
+  });
+
+  it("counts only what falls inside the period", () => {
+    expect(hour(net(70))).toEqual({ bytes: 36_000, partial: false });
+  });
+
+  it("is nothing, not 0, where it cannot be told", () => {
+    expect(hour([])).toBeNull();
+    expect(hour(net(1))).toBeNull();
+    expect(hour(net(60, () => undefined))).toBeNull();
+    expect(hour(net(60, () => 0))).toEqual({ bytes: 0, partial: false });
   });
 });
