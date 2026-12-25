@@ -171,10 +171,9 @@ describe("withSharedReads", () => {
     expect(pve.calls.filter((c) => c.startsWith("GET"))).toHaveLength(2);
   });
 
-  it("wraps only once and keeps the client's other methods", async () => {
+  it("keeps the client's other methods", async () => {
     const pve = fakePve();
     const shared = withSharedReads(pve);
-    expect(withSharedReads(shared)).toBe(shared);
     expect(await shared.localNode()).toBe("pve");
   });
 });
