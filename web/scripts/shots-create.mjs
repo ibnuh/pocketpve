@@ -3,6 +3,9 @@
 //   node --env-file=.env web/scripts/shots-create.mjs --base=http://localhost:5221
 //   node --env-file=.env web/scripts/shots-create.mjs --base=http://localhost:5221 --exercise=ct|vm|clone --vmid=9002 [--source=9004]
 //
+// --exercise=clone needs --source to be a container template: only a template has the Clone
+// button the run uses.
+//
 // SAFETY
 // - Always on host `proxmox` (set in localStorage before the app loads).
 // - Screenshot mode: reads go to the real server; every non-GET under /api/pve/ is
