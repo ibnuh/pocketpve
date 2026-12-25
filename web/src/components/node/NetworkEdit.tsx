@@ -470,7 +470,11 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
             setErrors({});
             setError(undefined);
           }}
-          mono error={name ? nameError : undefined} autoCapitalize="off" autoCorrect="off" />
+          mono
+          error={name ? nameError : undefined}
+          autoCapitalize="off"
+          autoCorrect="off"
+        />
         <Switch label="Allow VLAN tags on this bridge" checked={vlanAware} onChange={setVlanAware} />
         <Switch label="Start at boot" checked={autostart} onChange={setAutostart} />
         <PortPicker options={freePorts(ifaces, locks)} value={ports} onChange={setPorts} />
