@@ -92,6 +92,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- Node charts say so when the temperature history cannot be read, with a Retry button, instead of
+  showing a loading placeholder for ever, which also kept the phone busy.
 - Backups: a guest on an offline node is no longer reported as having no backup, a pool that cannot
   be read no longer shows its guests as in no backup job, and a running job no longer shows the
   current guest as failed. Your changes show at once, and "Read again" says when it fails.
