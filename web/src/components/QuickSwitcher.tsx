@@ -33,22 +33,23 @@ import {
   Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useOpenAlertCount } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
 import { useFavourites } from "../lib/favourites.ts";
+import type { Favourite } from "../lib/favourites.ts";
 import { openOnHost, unsearchedNote, useGuestFind } from "../lib/guest-find.ts";
+import type { FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, parseTags, runPowerAction } from "../lib/guests.ts";
 import type { PowerAction, PowerActionDef } from "../lib/guests.ts";
-import { currentHost, useHostId } from "../lib/host.ts";
 import { useFinePointer } from "../lib/media.ts";
 import { isGuest, isNode, isStorage } from "../lib/pve-types.ts";
 import type { AuthedMe, ClusterResource, GuestResource, StorageResource } from "../lib/pve-types.ts";
 import { mutationBlock, queryClient, useResources, useSession } from "../lib/queries.ts";
 import { openShortcuts } from "../lib/quick-open.ts";
-import { defaultEntries, groupEntries, matchingAddress, searchEntries } from "../lib/quick-search.ts";
+import { defaultEntries, groupEntries, matchingAddress, nameOrder, searchEntries } from "../lib/quick-search.ts";
 import type { QuickGroup, Searchable } from "../lib/quick-search.ts";
 import { setTheme, useAppearance } from "../lib/theme.ts";
 import { toast } from "../lib/toast.ts";
@@ -78,6 +79,7 @@ interface Entry extends Searchable {
   main?: boolean;
 }
 
+const isCluster = (data: readonly ClusterResource[]): boolean => data.filter(isNode).length > 1;
 const icon = (I: LucideIcon) => <I size={18} aria-hidden />;
 
 const POWER_ICON: Record<PowerAction, LucideIcon> = {
@@ -162,29 +164,20 @@ function pageEntries(me: AuthedMe, cluster: boolean, alerts: { count: number; cr
   ];
 }
 
-/** Everything that can be jumped to or run, from the latest answer of the shared resources poll. */
-function useEntries(
-  query: string,
+/** What comes from the resources poll: guests, the commands on them, and storages. On a big host
+ *  this is most of the work, so `useEntries` keeps it: a new input must become a parameter. */
+function resourceEntries(
+  me: AuthedMe,
+  data: readonly ClusterResource[],
+  favourites: readonly Favourite[],
+  found: readonly FoundGuest[],
+  host: string | undefined,
+  /** Named on every guest, on All hosts. */
+  hostName: string | undefined,
   onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void,
-): { entries: Entry[]; others: Entry[]; loading: boolean; finding: boolean; unsearched?: string } {
-  const me = useSession();
-  // No interval: the screens and the shell poll this query already.
-  const resources = useResources<ClusterResource[]>(undefined, { interval: false });
-  const favourites = useFavourites();
-  const alerts = useOpenAlertCount();
-  const appearance = useAppearance();
-  const hostId = useHostId();
-  const { hosts, current, choose } = useHosts();
-  const allHosts = useAllHostsView();
-  const navigate = useNavigate();
-  const found = useGuestFind(query);
-  if (!me) return { entries: [], others: [], loading: true, finding: false };
-  const data = resources.data ?? [];
-  const cluster = data.filter(isNode).length > 1;
-  const host = currentHost(me, hostId)?.id;
-  const addresses = new Map(found.guests.filter((g) => g.host === host).map((g) => [`${g.type}/${g.vmid}`, g.addresses]));
-  // On All hosts no host is the one at hand, so every row names its own.
-  const hostName = new Map(hosts.map((h) => [h.id, h.name]));
+): { guests: Entry[]; guestActions: Entry[]; storages: Entry[] } {
+  const cluster = isCluster(data);
+  const addresses = new Map(found.filter((g) => g.host === host).map((g) => [`${g.type}/${g.vmid}`, g.addresses]));
 
   const guestList = data.filter(isGuest);
   const guests = guestList.map((g): Entry => {
@@ -203,12 +196,109 @@ function useEntries(
       addresses: addresses.get(`${g.type}/${g.vmid}`) ?? [],
       running,
       favourite: favourites.some((f) => f.host === host && f.type === g.type && f.vmid === g.vmid),
-      detail: [allHosts && host && hostName.get(host), `${kind} ${g.vmid}`, cluster && g.node, g.template && "template"].filter(Boolean).join(" · "),
+      detail: [hostName, `${kind} ${g.vmid}`, cluster && g.node, g.template && "template"].filter(Boolean).join(" · "),
       icon: <StatusDot status={g.status ?? "unknown"} />,
       to: guestPath(g),
       ...(running && !g.template && !mutationBlock(me, g.vmid, "console") ? { console: console_ } : {}),
     };
   });
+
+  // Guest quick commands: console and applicable power actions (respecting mutationBlock).
+  const orderedGuests = [...guestList]
+    .filter((g) => !g.template)
+    .sort((a, b) => Number(isRunning(b)) - Number(isRunning(a)) || nameOrder.compare(guestName(a), guestName(b)));
+
+  const guestActions: Entry[] = [];
+  for (const g of orderedGuests) {
+    const kind = GUEST_KIND[g.type].short;
+    const name = guestName(g);
+    const running = isRunning(g);
+    const detail = [`${kind} ${g.vmid}`, cluster && g.node].filter(Boolean).join(" · ");
+    const consolePath = g.type === "qemu" ? `/console/qemu/${g.vmid}?mode=vnc` : `/console/lxc/${g.vmid}`;
+
+    if (running && !mutationBlock(me, g.vmid, "console")) {
+      guestActions.push({
+        key: `action:console:${g.type}/${g.vmid}`,
+        group: "action",
+        label: `Console: ${name}`,
+        names: [`Console: ${name}`, `console ${name}`, `terminal ${name}`, `shell ${name}`],
+        ids: [`console ${g.vmid}`, `console ${kind} ${g.vmid}`, `console ${kind}${g.vmid}`],
+        ...(cluster ? { node: g.node } : {}),
+        running: true,
+        detail,
+        icon: icon(SquareTerminal),
+        to: consolePath,
+      });
+    }
+
+    if (!mutationBlock(me, g.vmid)) {
+      for (const def of POWER_ACTIONS) {
+        if (!def.when(g)) continue;
+        const aliases = POWER_ALIASES[def.action];
+        guestActions.push({
+          key: `action:${def.action}:${g.type}/${g.vmid}`,
+          group: "action",
+          label: `${def.label}: ${name}`,
+          names: [`${def.label}: ${name}`, ...aliases.map((a) => `${a} ${name}`)],
+          ids: [`${def.action} ${g.vmid}`, `${def.action} ${kind} ${g.vmid}`, `${def.action} ${kind}${g.vmid}`],
+          ...(cluster ? { node: g.node } : {}),
+          running,
+          detail,
+          icon: icon(POWER_ICON[def.action]),
+          run: () => {
+            if (mutationBlock(me, g.vmid)) return;
+            if (def.confirm) onConfirmPower(g, def);
+            else void runPowerAction(g, def.action);
+          },
+        });
+      }
+    }
+  }
+
+  // One row per storage name: a cluster lists it once per node.
+  const byName = new Map<string, StorageResource[]>();
+  for (const s of data.filter(isStorage)) byName.set(s.storage, [...(byName.get(s.storage) ?? []), s]);
+  const storages = [...byName].map(([name, list]): Entry => {
+    const where = list[0]?.shared ? "shared" : list.map((s) => s.node).join(", ");
+    return {
+      key: `storage:${name}`,
+      group: "storage",
+      label: name,
+      names: [name],
+      detail: [list[0]?.plugintype, cluster && where].filter(Boolean).join(" · "),
+      icon: icon(Database),
+      to: `/storage/${encodeURIComponent(name)}`,
+    };
+  });
+
+  return { guests, guestActions, storages };
+}
+
+/** Everything that can be jumped to or run, from the latest answer of the shared resources poll. */
+function useEntries(
+  query: string,
+  onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void,
+): { entries: Entry[]; others: Entry[]; loading: boolean; finding: boolean; unsearched?: string } {
+  const me = useSession();
+  // No interval: the screens and the shell poll this query already.
+  const resources = useResources<ClusterResource[]>(undefined, { interval: false });
+  const favourites = useFavourites();
+  const alerts = useOpenAlertCount();
+  const appearance = useAppearance();
+  const { hosts, current, choose } = useHosts();
+  const allHosts = useAllHostsView();
+  const navigate = useNavigate();
+  const found = useGuestFind(query);
+  const host = current?.id;
+  // On All hosts no host is the one at hand, so every row names its own.
+  const hostName = new Map(hosts.map((h) => [h.id, h.name]));
+  const ownName = allHosts && host ? hostName.get(host) : undefined;
+  // Once per answer of the poll, not on every key, arrow and hover.
+  const built = useMemo(
+    () => me && resourceEntries(me, resources.data ?? [], favourites, found.guests, host, ownName, onConfirmPower),
+    [me, resources.data, favourites, found.guests, host, ownName, onConfirmPower],
+  );
+  if (!me || !built) return { entries: [], others: [], loading: true, finding: false };
 
   const others = found.guests
     .filter((g) => host !== undefined && g.host !== host && hostName.has(g.host))
@@ -291,74 +381,6 @@ function useEntries(
     },
   ];
 
-  // Guest quick commands: console and applicable power actions (respecting mutationBlock).
-  const orderedGuests = [...guestList]
-    .filter((g) => !g.template)
-    .sort((a, b) => Number(isRunning(b)) - Number(isRunning(a)) || guestName(a).localeCompare(guestName(b), undefined, { numeric: true }));
-
-  const guestActions: Entry[] = [];
-  for (const g of orderedGuests) {
-    const kind = GUEST_KIND[g.type].short;
-    const name = guestName(g);
-    const running = isRunning(g);
-    const detail = [`${kind} ${g.vmid}`, cluster && g.node].filter(Boolean).join(" · ");
-    const consolePath = g.type === "qemu" ? `/console/qemu/${g.vmid}?mode=vnc` : `/console/lxc/${g.vmid}`;
-
-    if (running && !mutationBlock(me, g.vmid, "console")) {
-      guestActions.push({
-        key: `action:console:${g.type}/${g.vmid}`,
-        group: "action",
-        label: `Console: ${name}`,
-        names: [`Console: ${name}`, `console ${name}`, `terminal ${name}`, `shell ${name}`],
-        ids: [`console ${g.vmid}`, `console ${kind} ${g.vmid}`, `console ${kind}${g.vmid}`],
-        ...(cluster ? { node: g.node } : {}),
-        running: true,
-        detail,
-        icon: icon(SquareTerminal),
-        to: consolePath,
-      });
-    }
-
-    if (!mutationBlock(me, g.vmid)) {
-      for (const def of POWER_ACTIONS) {
-        if (!def.when(g)) continue;
-        const aliases = POWER_ALIASES[def.action];
-        guestActions.push({
-          key: `action:${def.action}:${g.type}/${g.vmid}`,
-          group: "action",
-          label: `${def.label}: ${name}`,
-          names: [`${def.label}: ${name}`, ...aliases.map((a) => `${a} ${name}`)],
-          ids: [`${def.action} ${g.vmid}`, `${def.action} ${kind} ${g.vmid}`, `${def.action} ${kind}${g.vmid}`],
-          ...(cluster ? { node: g.node } : {}),
-          running,
-          detail,
-          icon: icon(POWER_ICON[def.action]),
-          run: () => {
-            if (mutationBlock(me, g.vmid)) return;
-            if (def.confirm) onConfirmPower(g, def);
-            else void runPowerAction(g, def.action);
-          },
-        });
-      }
-    }
-  }
-
-  // One row per storage name: a cluster lists it once per node.
-  const byName = new Map<string, StorageResource[]>();
-  for (const s of data.filter(isStorage)) byName.set(s.storage, [...(byName.get(s.storage) ?? []), s]);
-  const storages = [...byName].map(([name, list]): Entry => {
-    const where = list[0]?.shared ? "shared" : list.map((s) => s.node).join(", ");
-    return {
-      key: `storage:${name}`,
-      group: "storage",
-      label: name,
-      names: [name],
-      detail: [list[0]?.plugintype, cluster && where].filter(Boolean).join(" · "),
-      icon: icon(Database),
-      to: `/storage/${encodeURIComponent(name)}`,
-    };
-  });
-
   const switches = hosts
     // On All hosts no host is open yet, so the last used one is a place to go as well.
     .filter((h) => allHosts || h.id !== current?.id)
@@ -372,7 +394,7 @@ function useEntries(
     }));
 
   return {
-    entries: [...guests, ...globalActions, ...guestActions, ...storages, ...pageEntries(me, cluster, alerts), ...switches],
+    entries: [...built.guests, ...globalActions, ...built.guestActions, ...built.storages, ...pageEntries(me, isCluster(resources.data ?? []), alerts), ...switches],
     others,
     loading: resources.isPending,
     finding: found.pending,

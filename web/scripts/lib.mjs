@@ -24,7 +24,7 @@ export function chromePath() {
   throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
 }
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
+export const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 
 /** Serves site/ (or `--site=<dir containing demo/>`) on a free localhost port with a plain
  *  static server: no SPA fallback, like GitHub Pages, under / and under /pocketpve/ to prove
