@@ -114,13 +114,12 @@ export type Effect =
   | { k: "volume-delete"; storage: string; volid: string }
   /** The guest was added (locked) when the task started; this unlocks it. */
   | { k: "create"; type: GuestType; vmid: number; start: boolean }
-  | { k: "destroy"; type: GuestType; vmid: number }
   | { k: "resize"; type: GuestType; vmid: number; disk: string; size: string }
   | { k: "migrate"; type: GuestType; vmid: number; target: string }
   | { k: "move-disk"; type: GuestType; vmid: number; disk: string; storage: string; deleteOld: boolean }
   | { k: "download"; storage: string; volume: DemoVolume }
-  | { k: "node"; node: string; what: string }
-  | { k: "ext"; name: string; data: unknown };
+  | { k: "service"; node: string; service: string; running: boolean }
+  | { k: "network-apply"; node: string };
 
 export interface DemoHost {
   id: string;

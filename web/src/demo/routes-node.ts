@@ -1,5 +1,4 @@
 /** Node tabs: services, disks, network, DNS/time, updates, certificates, logs, notes. */
-import { registerExtEffect } from "./effects.ts";
 import type { DemoIface } from "./extras-model.ts";
 import { GiB, base64Utf8, hashUnit, nodeOf, nodeX, pick, syslogDate } from "./extras-util.ts";
 import { storageUsed } from "./metrics.ts";
@@ -328,23 +327,6 @@ function syslog(c: Ctx) {
 // --- register -------------------------------------------------------------------------------
 
 export function registerNode(r: Router): void {
-  registerExtEffect("service", (_s, host, data, _at) => {
-    const d = data as { node: string; service: string; running: boolean };
-    const x = host.x.nodes[d.node];
-    if (x && d.service in x.services) x.services[d.service] = d.running;
-  });
-  registerExtEffect("apt-update", (_s, host, data, at) => {
-    const x = host.x.nodes[(data as { node: string }).node];
-    if (x) x.aptUpdated = at;
-  });
-  registerExtEffect("network-apply", (_s, host, data) => {
-    const x = host.x.nodes[(data as { node: string }).node];
-    if (x?.net.staged) {
-      x.net.live = x.net.staged;
-      x.net.staged = null;
-    }
-  });
-
   r.get("pve/nodes/:node/subscription", (c) => {
     nodeOf(c);
     return {
@@ -368,7 +350,7 @@ export function registerNode(r: Router): void {
       id: svc,
       duration: 1200 + Math.floor(c.server.random() * 1300),
       log: [],
-      effect: { k: "ext", name: "service", data: { node: n.node, service: svc, running: cmd !== "stop" } },
+      effect: { k: "service", node: n.node, service: svc, running: cmd !== "stop" },
     });
   });
 
@@ -483,7 +465,7 @@ export function registerNode(r: Router): void {
       id: "networking",
       duration: 2500,
       log: ["ifreload -a", "info: requesting link dump", "info: requesting address dump", "info: loading builtin modules", "info: executing ifup on vmbr0"],
-      effect: { k: "ext", name: "network-apply", data: { node: n.node } },
+      effect: { k: "network-apply", node: n.node },
     });
   });
   r.del("pve/nodes/:node/network", (c) => {
@@ -522,7 +504,6 @@ export function registerNode(r: Router): void {
         "Fetched 90.7 kB in 1s (102 kB/s)",
         "Reading package lists...",
       ],
-      effect: { k: "ext", name: "apt-update", data: { node: n.node } },
     });
   });
   r.get("pve/nodes/:node/apt/versions", (c) => aptVersions(c));

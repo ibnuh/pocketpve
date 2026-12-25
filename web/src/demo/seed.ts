@@ -296,7 +296,7 @@ function homeHost(now: number): DemoHost {
     rebootRequired: false,
     pid: 0x1a2b3,
   };
-  return { ...base, x: seedExtras(base, now) };
+  return { ...base, x: seedExtras(base) };
 }
 
 function labHost(now: number): DemoHost {
@@ -364,7 +364,7 @@ function labHost(now: number): DemoHost {
     rebootRequired: true,
     pid: 0x2b3c4,
   };
-  return { ...base, x: seedExtras(base, now) };
+  return { ...base, x: seedExtras(base) };
 }
 
 function offsiteHost(now: number): DemoHost {
@@ -393,7 +393,7 @@ function offsiteHost(now: number): DemoHost {
     rebootRequired: false,
     pid: 0x3c4d5,
   };
-  return { ...base, x: seedExtras(base, now) };
+  return { ...base, x: seedExtras(base) };
 }
 
 export const defaultAlertSettings = (): AlertSettings => ({

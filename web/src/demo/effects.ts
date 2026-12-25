@@ -3,14 +3,6 @@ import type { DemoGuest, DemoHost, Effect } from "./model.ts";
 import type { DemoServer } from "./server.ts";
 import { guestStarted } from "./alerting.ts";
 
-type ExtEffect = (server: DemoServer, host: DemoHost, data: unknown, at: number) => void;
-const ext = new Map<string, ExtEffect>();
-
-/** Effects of the extra routes (`{ k: "ext", name, data }`). */
-export function registerExtEffect(name: string, fn: ExtEffect): void {
-  ext.set(name, fn);
-}
-
 export function findGuest(host: DemoHost, type: string, vmid: number): DemoGuest | undefined {
   return host.guests.find((g) => g.type === type && g.vmid === vmid);
 }
@@ -122,10 +114,6 @@ export function applyEffect(server: DemoServer, host: DemoHost, e: Effect, at: n
       if (e.start) setStatus(server, host, g, "running", at);
       return;
     }
-    case "destroy": {
-      host.guests = host.guests.filter((g) => !(g.type === e.type && g.vmid === e.vmid));
-      return;
-    }
     case "resize": {
       const g = mustGuest(host, e.type, e.vmid);
       const cur = g.config[e.disk];
@@ -165,17 +153,17 @@ export function applyEffect(server: DemoServer, host: DemoHost, e: Effect, at: n
       st.volumes.push({ ...e.volume, ctime: Math.floor(at / 1000) });
       return;
     }
-    case "node": {
-      const n = host.nodes.find((x) => x.node === e.node);
-      if (n && e.what === "reboot") {
-        n.bootedAt = at;
-        host.rebootRequired = false;
-      }
+    case "service": {
+      const x = host.x.nodes[e.node];
+      if (x && e.service in x.services) x.services[e.service] = e.running;
       return;
     }
-    case "ext": {
-      const fn = ext.get(e.name);
-      if (fn) fn(server, host, e.data, at);
+    case "network-apply": {
+      const x = host.x.nodes[e.node];
+      if (x?.net.staged) {
+        x.net.live = x.net.staged;
+        x.net.staged = null;
+      }
       return;
     }
   }
