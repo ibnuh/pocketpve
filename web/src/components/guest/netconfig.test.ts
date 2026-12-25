@@ -114,6 +114,17 @@ describe("validation", () => {
     expect(gatewayWarning("2001:db8::5/64", "fe80::1", 6)).toBeUndefined();
   });
 
+  it("does not throw while an IPv6 address or gateway is being typed", () => {
+    const full = "2001:db8::1:2";
+    for (let n = 0; n <= full.length; n++) {
+      const typed = full.slice(0, n);
+      expect(() => gatewayWarning("2001:db8::5/64", typed, 6), typed).not.toThrow();
+      expect(() => gatewayWarning(`${typed}/64`, "2001:db8::1", 6), typed).not.toThrow();
+    }
+    for (const bad of ["2001:db8:::1", "1:2:3:4:5:6:7:8:", ":::"]) expect(gatewayWarning("2001:db8::5/64", bad, 6), bad).toBeUndefined();
+    expect(gatewayWarning(":1:2:3:4:5:6:7:8/64", "2001:db8::1", 6)).toBeUndefined();
+  });
+
   it("lists old and new values", () => {
     const f = formFromNet("lxc", CT);
     expect(nicChanges(f, { ...f, vlan: "12", ip4: "dhcp" }, true)).toEqual([
