@@ -3,6 +3,7 @@
  *  out by the server's own pure coverage function from the simulated hosts. */
 import { computeCoverage, parseVzdumpLog } from "../../../server/src/backups.ts";
 import type { CovJob, CovStorage, CovVolume, RunResult, StorageDevice } from "../../../server/src/backups.ts";
+import { digestOf } from "./extras-util.ts";
 import { backupJobs } from "./routes-cluster.ts";
 import type { DemoHost } from "./model.ts";
 import { HttpError, num, str } from "./router.ts";
@@ -18,17 +19,7 @@ const ids = (v: unknown): number[] =>
 
 /** The host's jobs, seeded from the defaults on first use. */
 export function jobsOf(c: Ctx): Job[] {
-  if (!c.host.x.jobs) {
-    c.host.x.jobs = backupJobs(c).map((j) => {
-      const out: Job = {};
-      for (const [k, v] of Object.entries(j)) {
-        if (k === "next-run" || v === undefined) continue;
-        out[k] = typeof v === "object" ? Object.entries(v as Record<string, unknown>).map(([a, b]) => `${a}=${String(b)}`).join(",") : (v as string | number);
-      }
-      return out;
-    });
-  }
-  return c.host.x.jobs;
+  return (c.host.x.jobs ??= backupJobs(c));
 }
 
 const EVENT_WORDS: Record<string, string> = { minutely: "*/1", hourly: "*:00", daily: "00:00", weekly: "mon 00:00", monthly: "00:00", yearly: "00:00", annually: "00:00" };
@@ -127,12 +118,6 @@ function storageConfigs(h: DemoHost): StorageCfg[] {
   return [...map.values()];
 }
 
-const digest = (s: string) => {
-  let h = 2166136261;
-  for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return (h >>> 0).toString(16).padStart(8, "0").repeat(5);
-};
-
 function storageEntry(h: DemoHost, cfg: StorageCfg) {
   const extra: Record<string, unknown> =
     cfg.type === "dir"
@@ -149,7 +134,7 @@ function storageEntry(h: DemoHost, cfg: StorageCfg) {
                 ? { pool: cfg.storage, krbd: 0 }
                 : {};
   const nodesKey = !cfg.shared && h.nodes.length > 1 && cfg.nodes.length < h.nodes.length ? { nodes: cfg.nodes.join(",") } : {};
-  return { storage: cfg.storage, type: cfg.type, content: cfg.content, ...(cfg.shared ? { shared: 1 } : {}), ...extra, ...nodesKey, digest: digest(JSON.stringify(cfg)) };
+  return { storage: cfg.storage, type: cfg.type, content: cfg.content, ...(cfg.shared ? { shared: 1 } : {}), ...extra, ...nodesKey, digest: digestOf(cfg) };
 }
 
 // --- coverage ---------------------------------------------------------------------------------
@@ -229,11 +214,6 @@ export function registerBackups(r: Router): void {
   r.get("backups", coverage);
 
   r.get("pve/cluster/backup", (c) => jobsOf(c).map((j) => withNextRun(j, c.now)));
-  r.get("pve/cluster/backup/:id", (c) => {
-    const j = jobsOf(c).find((x) => x.id === c.p.id);
-    if (!j) throw new HttpError(500, `job '${c.p.id}' does not exist`);
-    return withNextRun(j, c.now);
-  });
   r.post("pve/cluster/backup", (c) => {
     const id = str(c.body.id) ?? "";
     if (!JOB_ID.test(id)) throw new HttpError(400, "Parameter verification failed.", { id: "invalid format - invalid configuration ID" });
@@ -300,7 +280,6 @@ export function registerBackups(r: Router): void {
     if (content !== undefined) for (const s of list) s.content = content;
     return null;
   });
-  r.get("pve/pools", () => []);
   r.get("pve/pools/:pool", (c) => {
     throw new HttpError(500, `pool '${c.p.pool}' does not exist`);
   });

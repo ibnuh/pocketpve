@@ -128,17 +128,6 @@ export function DemoSettings() {
   );
 }
 
-/** A note where a real server is needed. */
-export function NotInDemo({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <Section title={title}>
-      <Card>
-        <p className="text-sm leading-relaxed text-fg-2">{children}</p>
-      </Card>
-    </Section>
-  );
-}
-
 /** Stands in for noVNC: there is no VM screen to show. */
 export function VncPlaceholder({ title, detail, backTo, serialPath }: { title: string; detail: string; backTo: string; serialPath: string; node?: string; vmid?: number }) {
   return (

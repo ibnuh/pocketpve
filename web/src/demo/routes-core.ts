@@ -1,6 +1,6 @@
 /** App routes of the demo (everything under /api that is not the Proxmox passthrough):
  *  session, all-hosts overview, alerts, activity, forecast, host extras, Wake-on-LAN. */
-import type { AlertSettings } from "../lib/alerts.ts";
+import { applySettingsPatch } from "../../../server/src/alerts/settings.ts";
 import type { Channels } from "../lib/channels.ts";
 import type { AuthedMe, HostInfo, Me, RebootStatus, Sensors, TempHistory, TempSeries } from "../lib/pve-types.ts";
 import { activityPage, record } from "./activity.ts";
@@ -13,7 +13,6 @@ import type { Ctx, Router } from "./router.ts";
 import { demoAddresses } from "./routes-cluster.ts";
 import type { DemoServer } from "./server.ts";
 
-const NOT_IN_DEMO = "Not available in the demo: there is no server behind it.";
 /** Seconds a woken host takes to answer again. */
 export const WAKE_MS = 20_000;
 
@@ -220,12 +219,6 @@ function rebootStatus(h: DemoHost, now: number): RebootStatus {
   };
 }
 
-/** A world saved before quiet hours existed gets the default. */
-function alertSettingsOf(state: DemoState): AlertSettings {
-  state.alertSettings.quietHours ??= { enabled: false, start: "22:00", end: "07:00" };
-  return state.alertSettings;
-}
-
 function channelsView(state: DemoState, now: number): Channels {
   const p = state.ping;
   // An enabled ping has "just been sent": nothing really leaves the browser.
@@ -257,27 +250,6 @@ function updatePing(state: DemoState, body: Record<string, unknown>): void {
   state.ping = next;
 }
 
-function mergeSettings(cur: AlertSettings, patch: Record<string, unknown>): AlertSettings {
-  const next = structuredClone(cur) as unknown as Record<string, unknown>;
-  for (const [k, v] of Object.entries(patch)) {
-    if (!(k in next)) continue;
-    if (k === "muted" || typeof v !== "object" || v === null) next[k] = v;
-    else next[k] = { ...(next[k] as object), ...(v as object) };
-  }
-  const s = next as unknown as AlertSettings;
-  const errors: Record<string, string> = {};
-  if (s.storage.warnPct < 50 || s.storage.warnPct > 99) errors["storage.warnPct"] = "between 50 and 99";
-  if (s.storage.critPct <= s.storage.warnPct || s.storage.critPct > 100) errors["storage.critPct"] = "above warnPct, at most 100";
-  if (s.storageForecast.critDays >= s.storageForecast.warnDays) errors["storageForecast.critDays"] = "fewer than warnDays";
-  if (s.quietHours.start === s.quietHours.end) errors["quietHours.end"] = "must differ from the start";
-  if (Object.keys(errors).length) throw new HttpError(400, "Invalid alert settings", errors);
-  return s;
-}
-
-const notInDemo = () => {
-  throw new HttpError(501, NOT_IN_DEMO);
-};
-
 export function registerCore(r: Router): void {
   r.get("auth/me", me);
   r.post("auth/login", (c) => {
@@ -290,7 +262,6 @@ export function registerCore(r: Router): void {
     record(c.server, { kind: "auth", action: "signout", ok: true, summary: "Signed out" });
     return { ok: true };
   });
-  for (const p of ["auth/passkey/options", "auth/passkey/login", "lock/lock", "lock/unlock", "lock/passkey/options", "lock/settings", "host/sensors/install"]) r.post(p, notInDemo);
   r.get("security", () => ({
     rpId: null,
     method: "password",
@@ -305,7 +276,6 @@ export function registerCore(r: Router): void {
     record(c.server, { kind: "auth", action: "signout.others", ok: true, summary: "Signed out all other devices" });
     return { ok: true };
   });
-  r.post("security/*rest", notInDemo);
 
   r.get("overview", overview);
   r.get("guests/find", guestFind);
@@ -327,20 +297,14 @@ export function registerCore(r: Router): void {
       return res;
     });
   }
-  r.get("alerts/settings", (c) => alertSettingsOf(c.state));
+  r.get("alerts/settings", (c) => c.state.alertSettings);
   r.put("alerts/settings", (c) => {
-    c.state.alertSettings = mergeSettings(alertSettingsOf(c.state), c.body);
+    const result = applySettingsPatch(c.state.alertSettings, c.body);
+    if ("errors" in result) throw new HttpError(400, "Invalid alert settings", result.errors);
+    c.state.alertSettings = result.settings;
     record(c.server, { kind: "settings", action: "alerts.settings", ok: true, fields: { keys: Object.keys(c.body).join(", ") }, summary: `Changed alert settings (${Object.keys(c.body).join(", ")})` });
     return c.state.alertSettings;
   });
-  r.get("alerts/push/key", notInDemo);
-  r.post("alerts/push/status", () => ({ subscribed: false, devices: 0, list: [] }));
-  r.del("alerts/push/devices", () => ({ removed: 0 }));
-  r.del("alerts/push/devices/:id", notInDemo);
-  r.post("alerts/push/subscription", notInDemo);
-  r.del("alerts/push/subscription", () => ({ removed: false }));
-  r.post("alerts/test", notInDemo);
-
   // --- activity -----------------------------------------------------------------------------
   r.get("activity", (c) => activityPage(c.server, c.q));
   r.get("activity/export", (c) => {
@@ -374,8 +338,6 @@ export function registerCore(r: Router): void {
     return { online: h.online };
   });
 
-  r.post("console/vnc", notInDemo);
-
   // --- notification channels: they send from a real server ---------------------------------
   r.get("alerts/channels", (c) => channelsView(c.state, c.now));
   r.put("alerts/ping", (c) => {
@@ -389,12 +351,4 @@ export function registerCore(r: Router): void {
     record(c.server, { kind: "settings", action: "ping.test", ok: true, summary: "Sent a test outage ping" });
     return { ok: true, view: channelsView(c.state, c.now) };
   });
-  const noChannels = () => {
-    throw new HttpError(501, "Notification channels send messages from a real server: not available in the demo");
-  };
-  r.put("alerts/channels", noChannels);
-  r.put("alerts/channels/:kind", noChannels);
-  r.del("alerts/channels/:kind", noChannels);
-  r.post("alerts/channels/:kind/test", noChannels);
-  r.post("alerts/summary/test", noChannels);
 }

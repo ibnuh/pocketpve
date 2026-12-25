@@ -1,9 +1,9 @@
 /** Agent tokens and approvals in the demo (docs/agents.md): two invented tokens and one
  *  pending approval. Tokens can be made, edited, revoked and deleted; approving the sample
  *  starts its action for real in the simulation. The "secret" is a made-up string. */
-import type { AgentToken, AgentsState, Approval, ApprovalKey, TokenSettings } from "../lib/agents.ts";
+import { APPROVAL_KEYS, DEFAULT_APPROVAL } from "../../../server/src/agents/policy.ts";
+import type { AgentToken, AgentsState, Approval, TokenSettings } from "../lib/agents.ts";
 import { record } from "./activity.ts";
-import type { DemoState } from "./model.ts";
 import { HttpError } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
@@ -13,23 +13,6 @@ export interface DemoAgents {
   next: number;
 }
 
-const APPROVAL_KEYS: ApprovalKey[] = ["start", "stop", "shutdown", "reboot", "snapshot", "backup", "rollback", "delete", "restore", "network", "firewall", "nodePower", "alerts", "config"];
-const DEFAULT_APPROVAL: Record<ApprovalKey, boolean> = {
-  start: false,
-  stop: true,
-  shutdown: true,
-  reboot: true,
-  snapshot: false,
-  backup: false,
-  rollback: true,
-  delete: true,
-  restore: true,
-  network: true,
-  firewall: true,
-  nodePower: true,
-  alerts: false,
-  config: true,
-};
 const DAY = 86_400_000;
 
 export function seedAgents(now: number): DemoAgents {
@@ -83,20 +66,14 @@ export function seedAgents(now: number): DemoAgents {
   };
 }
 
-/** Older stored demo states have none: add them on first use. */
-function agents(state: DemoState): DemoAgents {
-  state.agents ??= seedAgents(state.createdAt);
-  return state.agents;
-}
-
 function view(c: Ctx): AgentsState {
-  const a = agents(c.state);
+  const a = c.state.agents;
   expire(a, c.now);
   return {
     tokens: a.tokens,
     hosts: c.state.hosts.map((h) => ({ id: h.id, name: h.name })),
     scopes: ["read", "operate", "admin"],
-    approvalKeys: APPROVAL_KEYS,
+    approvalKeys: [...APPROVAL_KEYS],
     defaults: { approval: { ...DEFAULT_APPROVAL }, ratePerMin: 60, approvalTimeoutMin: 15 },
     pending: a.approvals.filter((x) => x.status === "pending").length,
   };
@@ -125,13 +102,13 @@ function settings(body: Record<string, unknown>, base?: AgentToken): TokenSettin
 }
 
 function findToken(c: Ctx): AgentToken {
-  const t = agents(c.state).tokens.find((x) => x.id === c.p.id);
+  const t = c.state.agents.tokens.find((x) => x.id === c.p.id);
   if (!t) throw new HttpError(404, "No such token");
   return t;
 }
 
 function decide(c: Ctx, decision: "approve" | "deny"): Approval {
-  const a = agents(c.state);
+  const a = c.state.agents;
   expire(a, c.now);
   const x = a.approvals.find((y) => y.id === c.p.id);
   if (!x) throw new HttpError(404, "No such approval");
@@ -157,7 +134,7 @@ function decide(c: Ctx, decision: "approve" | "deny"): Approval {
 export function registerAgents(r: Router): void {
   r.get("agents", view);
   r.post("agents", (c) => {
-    const a = agents(c.state);
+    const a = c.state.agents;
     const s = settings(c.body);
     const id = `d${(a.next++).toString(16).padStart(4, "0")}${Math.floor(c.server.random() * 0xfffff).toString(16)}`;
     const token: AgentToken = { id, prefix: `ppa_${id.slice(0, 6)}`, createdAt: c.now, revokedAt: null, lastUsedAt: null, lastIp: null, status: "active", ...s };
@@ -178,19 +155,16 @@ export function registerAgents(r: Router): void {
     return t;
   });
   r.del("agents/:id", (c) => {
-    const a = agents(c.state);
+    const a = c.state.agents;
     const before = a.tokens.length;
     a.tokens = a.tokens.filter((x) => x.id !== c.p.id);
     return { removed: a.tokens.length < before };
   });
   r.get("approvals", (c) => {
-    const a = agents(c.state);
+    const a = c.state.agents;
     expire(a, c.now);
     return { approvals: [...a.approvals].sort((x, y) => y.createdAt - x.createdAt), pending: a.approvals.filter((x) => x.status === "pending").length };
   });
   r.post("approvals/:id/approve", (c) => decide(c, "approve"));
   r.post("approvals/:id/deny", (c) => decide(c, "deny"));
-  r.post("mcp", () => {
-    throw new HttpError(501, "The MCP endpoint is for agents on a real server: not available in the demo.");
-  });
 }
