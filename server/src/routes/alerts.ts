@@ -179,9 +179,7 @@ export function alertRoutes(dep: AlertsDep) {
     });
   } else {
     app.all("/channels/*", (c) => fail(c, 503, "Notification channels are off"));
-    app.all("/channels", (c) => fail(c, 503, "Notification channels are off"));
     app.all("/ping/*", (c) => fail(c, 503, "Notification channels are off"));
-    app.all("/ping", (c) => fail(c, 503, "Notification channels are off"));
   }
 
   app.post("/test", async (c) => {

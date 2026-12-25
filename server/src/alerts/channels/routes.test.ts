@@ -14,6 +14,7 @@ import { loadConfig } from "../../config.ts";
 import { createHostRegistry, makeHost } from "../../hosts.ts";
 import { PveError, type Pve } from "../../pve.ts";
 import { unavailable } from "../../reboot.ts";
+import { alertRoutes, type AlertsDep } from "../../routes/alerts.ts";
 import { signSession } from "../../session.ts";
 import { createAlerts } from "../service.ts";
 import { AlertStore } from "../store.ts";
@@ -104,6 +105,12 @@ async function setup(fetchFn: Fetch, push?: Send) {
 }
 
 describe("channel routes", () => {
+  it("answer 503 when the server runs without notification channels", async () => {
+    const app = alertRoutes({ channels: undefined } as unknown as AlertsDep);
+    for (const path of ["/channels", "/channels/ntfy", "/channels/ntfy/test", "/ping", "/ping/test"])
+      for (const method of ["GET", "POST"]) expect((await app.request(path, { method })).status, `${method} ${path}`).toBe(503);
+  });
+
   it("never sends a secret back: not in answers, the activity log or the server log", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createApp } from "../app.ts";
@@ -20,6 +21,9 @@ import { Approvals } from "./approvals.ts";
 import { describePve } from "../activity/describe.ts";
 import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal, taskGuest } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
+import { ownerAgentRoutes } from "../routes/agents.ts";
+import type { AppEnv, Deps } from "../http.ts";
+import type { Agents } from "./service.ts";
 
 const env = {
   PVE_URL: "https://pve.test:8006",
@@ -1108,6 +1112,19 @@ describe("approvals", () => {
 });
 
 describe("owner routes", () => {
+  it("refuse an agent on their own, also without the allowlist in front", async () => {
+    const config = loadConfig(env);
+    const app = new Hono<AppEnv>();
+    app.use(async (c, next) => {
+      c.set("agent", {} as never);
+      await next();
+    });
+    const agents = { store: AgentStore.memory(), approvals: new Approvals() } as unknown as Agents;
+    app.route("/api", ownerAgentRoutes({ config, hosts: { list: [] } } as unknown as Deps, agents, new AppLock()));
+    for (const path of ["/api/agents", "/api/agents/abc", "/api/approvals", "/api/approvals/abc/approve"])
+      for (const method of ["GET", "POST"]) expect((await app.request(path, { method })).status, `${method} ${path}`).toBe(403);
+  });
+
   it("creates a token, shows the secret once, and lists it without", async () => {
     const t = setup();
     const res = await t.owner("POST", "/api/agents", { name: "hermes", scope: "read" });
