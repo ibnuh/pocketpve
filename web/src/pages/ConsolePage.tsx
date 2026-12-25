@@ -154,31 +154,29 @@ export default function ConsolePage() {
   if (!node) return waiting;
 
   return (
-    <>
-      <Suspense fallback={waiting}>
-        {ctUpgrade && vmid !== undefined && <ForgetOnLeave vmid={vmid} />}
-        {mode === "vnc" ? (
-          <VncView key={`vnc-${vmid}`} node={node} vmid={vmid ?? 0} title={title} detail={detail} backTo={backTo} serialPath={`${self}?mode=serial`} allowSwitch={allowSwitch} currentKey={currentKey} />
-        ) : (
-          <TerminalView
-            key={`${kind}-${vmid ?? ""}`}
-            target={{ kind, node, vmid }}
-            title={title}
-            detail={detail}
-            backTo={backTo}
-            allowSwitch={allowSwitch}
-            currentKey={currentKey}
-            vncPath={kind === "qemu" ? `${self}?mode=vnc` : undefined}
-            oneShot={
-              kind === "upgrade"
-                ? { endedTitle: "Upgrade ended", doneLabel: "Back to updates", doneTo: UPDATES, onEnd: afterUpgrade }
-                : ctUpgrade
-                  ? { endedTitle: "Update ended", doneLabel: ctBack === UPDATES ? "Back to updates" : "Back to the container", doneTo: ctBack, onEnd: () => forgetCt(vmid ?? 0) }
-                  : undefined
-            }
-          />
-        )}
-      </Suspense>
-    </>
+    <Suspense fallback={waiting}>
+      {ctUpgrade && vmid !== undefined && <ForgetOnLeave vmid={vmid} />}
+      {mode === "vnc" ? (
+        <VncView key={`vnc-${vmid}`} node={node} vmid={vmid ?? 0} title={title} detail={detail} backTo={backTo} serialPath={`${self}?mode=serial`} allowSwitch={allowSwitch} currentKey={currentKey} />
+      ) : (
+        <TerminalView
+          key={`${kind}-${vmid ?? ""}`}
+          target={{ kind, node, vmid }}
+          title={title}
+          detail={detail}
+          backTo={backTo}
+          allowSwitch={allowSwitch}
+          currentKey={currentKey}
+          vncPath={kind === "qemu" ? `${self}?mode=vnc` : undefined}
+          oneShot={
+            kind === "upgrade"
+              ? { endedTitle: "Upgrade ended", doneLabel: "Back to updates", doneTo: UPDATES, onEnd: afterUpgrade }
+              : ctUpgrade
+                ? { endedTitle: "Update ended", doneLabel: ctBack === UPDATES ? "Back to updates" : "Back to the container", doneTo: ctBack, onEnd: () => forgetCt(vmid ?? 0) }
+                : undefined
+          }
+        />
+      )}
+    </Suspense>
   );
 }
