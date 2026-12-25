@@ -268,6 +268,8 @@ export function ruleUpdateBody(f: RuleForm, original: FirewallRule): Params | un
   const before = ruleFields(ruleToForm(original));
   for (const [k, v] of Object.entries(next)) {
     if (v === "") {
+      // A macro rule may carry ports set elsewhere: the form does not show them, so it keeps them.
+      if ((k === "dport" || k === "sport") && f.mode === "macro" && original.macro === f.macro) continue;
       if ((CLEARABLE as readonly string[]).includes(k) && str((original as unknown as Record<string, unknown>)[k]) !== "") del.push(k);
       continue;
     }

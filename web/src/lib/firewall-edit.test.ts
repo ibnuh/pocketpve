@@ -154,6 +154,18 @@ describe("ruleUpdateBody", () => {
   });
 });
 
+describe("a macro rule with ports set elsewhere", () => {
+  const original: FirewallRule = { pos: 0, type: "in", action: "ACCEPT", macro: "SSH", sport: "1000", dport: "2222", enable: 1 };
+  it("keeps the ports while the macro is untouched", () => {
+    expect(ruleUpdateBody(ruleToForm(original), original)).toBeUndefined();
+    expect(ruleUpdateBody({ ...ruleToForm(original), comment: "x" }, original)).toEqual({ comment: "x" });
+  });
+  it("drops them when the rule stops being that macro", () => {
+    expect(ruleUpdateBody({ ...ruleToForm(original), macro: "HTTP" }, original)).toEqual({ macro: "HTTP", delete: "dport,sport" });
+    expect(ruleUpdateBody({ ...ruleToForm(original), mode: "proto", proto: "" }, original)).toEqual({ delete: "macro,dport,sport" });
+  });
+});
+
 describe("moveBody", () => {
   it("uses PVE's insert-before index", () => {
     expect(moveBody({ pos: 2, digest: D }, "up", 5)).toEqual({ moveto: 1, digest: D });
