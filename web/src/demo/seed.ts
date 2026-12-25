@@ -9,12 +9,11 @@ import type { Alert, AlertSettings } from "../lib/alerts.ts";
 import type { ActivityEvent } from "../lib/activity.ts";
 import type { GuestType } from "../lib/pve-types.ts";
 import { seedExtras } from "./extras-model.ts";
+import { GiB, MiB } from "./extras-util.ts";
 import type { DemoGuest, DemoHost, DemoNode, DemoState, DemoStorage, DemoTask, DemoVolume } from "./model.ts";
 import { SCHEMA } from "./model.ts";
 import { seedAgents } from "./routes-agents.ts";
 
-const GiB = 1024 ** 3;
-const MiB = 1024 ** 2;
 const DAY = 86_400_000;
 
 const hex2 = (n: number) => (n & 0xff).toString(16).toUpperCase().padStart(2, "0");

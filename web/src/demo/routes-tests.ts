@@ -4,13 +4,12 @@ import { memoryFits, memoryNeeded, memoryReserve, spaceNeeded, testName } from "
 import type { TestResult } from "../../../server/src/restore-test.ts";
 import type { PublicRun, TestPlan } from "../../../server/src/restore-test-service.ts";
 import type { TestStatus } from "../lib/backup-tests.ts";
-import { nodeNow, storageUsed } from "./metrics.ts";
+import { configDiskBytes, nodeNow, storageUsed } from "./metrics.ts";
 import type { DemoGuest, DemoHost, DemoVolume } from "./model.ts";
 import { HttpError, Reply, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
 const DAY = 86_400_000;
-const GiB = 1024 ** 3;
 /** Seconds from the start at which each phase begins; the watch is shorter than the real 60 s. */
 const AT = { secure: 8, start: 10, watch: 14, stop: 29, end: 33 };
 
@@ -80,10 +79,7 @@ function plan(c: Ctx): TestPlan {
   let vmid = 100;
   while (used.has(vmid)) vmid++;
 
-  const disks = Object.values(guest?.config ?? {}).reduce<number>((sum, value) => {
-    const size = /(?:^|,)size=(\d+)G/.exec(String(value));
-    return sum + (size && !String(value).includes("media=cdrom") ? Number(size[1]) * GiB : 0);
-  }, 0);
+  const disks = guest ? configDiskBytes(guest) : 0;
   const need = spaceNeeded(disks || v.size * 3);
   const storages = c.host.storages
     .filter((s) => s.nodes.includes(node) && s.content.split(",").includes(type === "qemu" ? "images" : "rootdir"))

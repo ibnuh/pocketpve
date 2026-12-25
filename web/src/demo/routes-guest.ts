@@ -4,27 +4,18 @@
 import { demoCanSnapshot } from "./ct-updates.ts";
 import type { GuestType } from "../lib/pve-types.ts";
 import { findGuest } from "./effects.ts";
+import { GiB, MiB, digestOf, nodeOf } from "./extras-util.ts";
 import { configDiskBytes, configMemBytes, guestNow, guestRrd, nodeNow, nodeRrd, storageRrd, storageUsed } from "./metrics.ts";
 import type { DemoGuest, DemoHost, DemoNode, DemoStorage, DemoTask, DemoVolume, Effect } from "./model.ts";
 import { HttpError, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 import { macFor } from "./seed.ts";
 
-const GiB = 1024 ** 3;
-const MiB = 1024 ** 2;
-
 // --- lookups and guards -------------------------------------------------------------------
-
-export function nodeOf(host: DemoHost, name: string): DemoNode {
-  const n = host.nodes.find((x) => x.node === name);
-  if (!n) throw new HttpError(500, `hostname lookup '${name}' failed - failed to get address info for: ${name}: Name or service not known`);
-  if (!n.online) throw new HttpError(595, `no route to host`);
-  return n;
-}
 
 const kindLabel = (t: string) => (t === "qemu" ? "VM" : "CT");
 
-function guestAt(c: Ctx): DemoGuest {
+export function guestAt(c: Ctx): DemoGuest {
   const type = c.p.type as GuestType;
   const vmid = Number(c.p.vmid);
   const g = findGuest(c.host, type, vmid);
@@ -199,7 +190,7 @@ function effectiveConfig(g: DemoGuest): Record<string, string | number> {
 }
 
 /** The digest of a guest's config file, pending section included. */
-const configDigest = (g: DemoGuest) => digest([g.config, g.pending]);
+const configDigest = (g: DemoGuest) => digestOf([g.config, g.pending]);
 
 /** PVE's refusal of a write made from an outdated config. */
 function checkDigest(c: Ctx, g: DemoGuest): void {
@@ -213,12 +204,6 @@ function completeNet(g: DemoGuest, key: string, value: string): string {
   if (g.type === "qemu") return value.replace(/^(virtio|e1000e?|rtl8139|vmxnet3)(?=,|$)/, `$1=${macFor(g.vmid, n)}`);
   return value.includes("hwaddr=") ? value : `${value},hwaddr=${macFor(g.vmid, n)},type=veth`;
 }
-
-const digest = (o: unknown) => {
-  let h = 2166136261;
-  for (const ch of JSON.stringify(o)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return (h >>> 0).toString(16).padStart(8, "0").repeat(5);
-};
 
 function validateConfig(g: DemoGuest, key: string, value: string): string | undefined {
   if (key === "memory") {
@@ -392,7 +377,7 @@ const osFromTemplate = (t: string) => (/ubuntu/i.test(t) ? "ubuntu" : /alpine/i.
 function createGuest(c: Ctx) {
   const type = c.p.type as GuestType;
   const b = c.body;
-  nodeOf(c.host, c.p.node!);
+  nodeOf(c);
   const vmid = Number(b.vmid);
   const archive = str(type === "qemu" ? b.archive : b.restore ? b.ostemplate : undefined);
   const start = bool(b.start);
@@ -564,7 +549,7 @@ function extractConfig(c: Ctx): string {
 
 function nodeStatus(c: Ctx) {
   const h = c.host;
-  const n = nodeOf(h, c.p.node!);
+  const n = nodeOf(c);
   const u = nodeNow(h, n, c.now);
   return {
     cpu: u.cpu,
@@ -612,7 +597,7 @@ export function registerGuest(r: Router): void {
   // --- node ---
   r.get("pve/nodes/:node/status", nodeStatus);
   r.post("pve/nodes/:node/status", (c) => {
-    const n = nodeOf(c.host, c.p.node!);
+    const n = nodeOf(c);
     const command = str(c.body.command);
     if (command === "shutdown") throw new HttpError(501, "In the demo a node can be rebooted, not shut down.");
     if (command !== "reboot") throw new HttpError(400, "Parameter verification failed.", { command: "value must be one of reboot, shutdown" });
@@ -622,7 +607,7 @@ export function registerGuest(r: Router): void {
     for (const g of c.host.guests) if (g.node === n.node && g.status === "running") g.since = c.now + 25_000;
     return null;
   });
-  r.get("pve/nodes/:node/rrddata", (c) => nodeRrd(c.host, nodeOf(c.host, c.p.node!), c.q.get("timeframe") ?? "hour", c.now));
+  r.get("pve/nodes/:node/rrddata", (c) => nodeRrd(c.host, nodeOf(c), c.q.get("timeframe") ?? "hour", c.now));
   // --- tasks ---
   r.get("pve/nodes/:node/tasks", nodeTasks);
   r.get("pve/nodes/:node/tasks/:upid/status", (c) => {
@@ -652,7 +637,7 @@ export function registerGuest(r: Router): void {
 
   // --- storage ---
   r.get("pve/nodes/:node/storage", (c) => {
-    nodeOf(c.host, c.p.node!);
+    nodeOf(c);
     const content = c.q.get("content");
     return c.host.storages
       .filter((st) => st.nodes.includes(c.p.node!))
@@ -696,7 +681,7 @@ export function registerGuest(r: Router): void {
   });
   r.get("pve/nodes/:node/vzdump/extractconfig", extractConfig);
   r.post("pve/nodes/:node/vzdump", (c) => {
-    const node = nodeOf(c.host, c.p.node!).node;
+    const node = nodeOf(c).node;
     const storage = str(c.body.storage);
     const mode = str(c.body.mode) ?? "snapshot";
     const list = String(c.body.vmid ?? "")
@@ -843,7 +828,7 @@ export function registerGuest(r: Router): void {
     const parent = typeof g.config.parent === "string" ? g.config.parent : undefined;
     return [
       ...g.snapshots.map((s) => ({ ...s })),
-      { name: "current", description: "You are here!", running: g.status === "running" ? 1 : 0, ...(parent ? { parent } : {}), digest: digest(g.snapshots) },
+      { name: "current", description: "You are here!", running: g.status === "running" ? 1 : 0, ...(parent ? { parent } : {}), digest: digestOf(g.snapshots) },
     ];
   });
   r.post("pve/nodes/:node/:type(qemu|lxc)/:vmid/snapshot", (c) => {
@@ -897,7 +882,7 @@ export function registerGuest(r: Router): void {
     const target = str(c.body.target) ?? "";
     if (!c.host.cluster) throw new HttpError(500, "no such cluster node — this host is not a cluster");
     if (target === g.node) throw new HttpError(400, "Parameter verification failed.", { target: "target is local node." });
-    nodeOf(c.host, target);
+    nodeOf(c, target);
     const online = g.status === "running";
     g.lock = "migrate";
     const L = `${kindLabel(g.type)} ${g.vmid}`;

@@ -5,6 +5,7 @@ import { digestOf, fwDate, hashUnit, nodeOf, pick } from "./extras-util.ts";
 import type { DemoGuest } from "./model.ts";
 import { HttpError, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
+import { guestAt } from "./routes-guest.ts";
 
 const STALE = "detected modified configuration - file changed by other user? Try again.";
 
@@ -49,10 +50,7 @@ const DC_IPSETS = [{ name: "management", comment: "Hosts allowed to reach the we
 function guestOf(c: Ctx): DemoGuest {
   const type = c.p.type;
   if (type !== "qemu" && type !== "lxc") throw new HttpError(501, `Method 'GET /nodes/${c.p.node}/${type}' not implemented`);
-  const vmid = Number(c.p.vmid);
-  const g = c.host.guests.find((x) => x.type === type && x.vmid === vmid);
-  if (!g) throw new HttpError(500, `Configuration file 'nodes/${c.p.node}/${type === "qemu" ? "qemu-server" : "lxc"}/${c.p.vmid}.conf' does not exist`);
-  return g;
+  return guestAt(c);
 }
 
 const emptyFw = (): DemoFw => ({ options: {}, rules: [], ipsets: [], aliases: [] });

@@ -6,12 +6,12 @@
 import type { SocketLike } from "../lib/term-socket.ts";
 import { record } from "./activity.ts";
 import { demoCtUpgradeLines } from "./ct-updates.ts";
+import { GiB } from "./extras-util.ts";
 import { configDiskBytes, configMemBytes, guestNow, nodeNow, storageUsed } from "./metrics.ts";
 import type { DemoGuest, DemoHost } from "./model.ts";
 import type { DemoServer } from "./server.ts";
 import { demoServer } from "./server.ts";
 
-const GiB = 1024 ** 3;
 const enc = new TextEncoder();
 
 const human = (b: number) => {

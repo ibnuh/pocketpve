@@ -1,7 +1,8 @@
 /** Agent tokens and approvals in the demo (docs/agents.md): two invented tokens and one
  *  pending approval. Tokens can be made, edited, revoked and deleted; approving the sample
  *  starts its action for real in the simulation. The "secret" is a made-up string. */
-import type { AgentToken, AgentsState, Approval, ApprovalKey, TokenSettings } from "../lib/agents.ts";
+import { APPROVAL_KEYS, DEFAULT_APPROVAL } from "../../../server/src/agents/policy.ts";
+import type { AgentToken, AgentsState, Approval, TokenSettings } from "../lib/agents.ts";
 import { record } from "./activity.ts";
 import type { DemoState } from "./model.ts";
 import { HttpError } from "./router.ts";
@@ -13,23 +14,6 @@ export interface DemoAgents {
   next: number;
 }
 
-const APPROVAL_KEYS: ApprovalKey[] = ["start", "stop", "shutdown", "reboot", "snapshot", "backup", "rollback", "delete", "restore", "network", "firewall", "nodePower", "alerts", "config"];
-const DEFAULT_APPROVAL: Record<ApprovalKey, boolean> = {
-  start: false,
-  stop: true,
-  shutdown: true,
-  reboot: true,
-  snapshot: false,
-  backup: false,
-  rollback: true,
-  delete: true,
-  restore: true,
-  network: true,
-  firewall: true,
-  nodePower: true,
-  alerts: false,
-  config: true,
-};
 const DAY = 86_400_000;
 
 export function seedAgents(now: number): DemoAgents {
@@ -96,7 +80,7 @@ function view(c: Ctx): AgentsState {
     tokens: a.tokens,
     hosts: c.state.hosts.map((h) => ({ id: h.id, name: h.name })),
     scopes: ["read", "operate", "admin"],
-    approvalKeys: APPROVAL_KEYS,
+    approvalKeys: [...APPROVAL_KEYS],
     defaults: { approval: { ...DEFAULT_APPROVAL }, ratePerMin: 60, approvalTimeoutMin: 15 },
     pending: a.approvals.filter((x) => x.status === "pending").length,
   };

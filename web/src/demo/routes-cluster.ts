@@ -4,28 +4,15 @@ import { GiB, hashUnit, nodeOf } from "./extras-util.ts";
 import type { DemoGuest, DemoHost } from "./model.ts";
 import { HttpError } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
+import { guestAt } from "./routes-guest.ts";
 
 const sid = (g: DemoGuest) => `${g.type === "qemu" ? "vm" : "ct"}:${g.vmid}`;
 const haGuests = (h: DemoHost) => h.guests.filter((g) => g.hastate);
 const isCluster = (h: DemoHost) => h.nodes.length > 1;
 
-function guestOf(c: Ctx): DemoGuest {
-  const vmid = Number(c.p.vmid);
-  const g = c.host.guests.find((x) => x.type === c.p.type && x.vmid === vmid);
-  if (!g) throw new HttpError(500, `Configuration file 'nodes/${c.p.node}/${c.p.type === "qemu" ? "qemu-server" : "lxc"}/${c.p.vmid}.conf' does not exist`);
-  return g;
-}
-
 /** Backup jobs of each host: a nightly one for most guests, a weekly one for the rest. */
-export function backupJobs(c: Ctx) {
+export function backupJobs(c: Ctx): Record<string, string | number>[] {
   const h = c.host;
-  const nextAt = (hour: number, weekday?: number) => {
-    const d = new Date(c.now);
-    d.setHours(hour, 0, 0, 0);
-    if (d.getTime() <= c.now) d.setDate(d.getDate() + 1);
-    if (weekday !== undefined) while (d.getDay() !== weekday) d.setDate(d.getDate() + 1);
-    return Math.floor(d.getTime() / 1000);
-  };
   const store = h.storages.find((s) => s.content.includes("backup") && s.shared)?.storage ?? h.storages.find((s) => s.content.includes("backup"))?.storage ?? "local";
   const running = h.guests.filter((g) => !g.config.template && g.status === "running").map((g) => g.vmid);
   const nightly = running.slice(0, Math.max(1, Math.ceil(running.length * 0.7)));
@@ -42,7 +29,6 @@ export function backupJobs(c: Ctx) {
       "notes-template": "{{guestname}} nightly",
       comment: "Nightly backups",
       "prune-backups": "keep-daily=7,keep-weekly=4,keep-monthly=3",
-      "next-run": nextAt(2),
     },
     {
       id: "backup-d3m0-weekly",
@@ -55,8 +41,7 @@ export function backupJobs(c: Ctx) {
       mode: "stop",
       compress: "zstd",
       comment: "Weekly, everything else",
-      "prune-backups": { "keep-weekly": 4 },
-      "next-run": nextAt(3, 0),
+      "prune-backups": "keep-weekly=4",
     },
   ];
 }
@@ -233,12 +218,12 @@ export function registerCluster(r: Router): void {
 
   r.get("pve/nodes/:node/:type/:vmid/migrate", (c) => {
     if (c.p.type !== "qemu" && c.p.type !== "lxc") throw new HttpError(501, "not implemented");
-    return migratePrecheck(c, guestOf(c));
+    return migratePrecheck(c, guestAt(c));
   });
 
   r.get("pve/nodes/:node/qemu/:vmid/agent/network-get-interfaces", (c) => {
     c.p.type = "qemu";
-    const g = guestOf(c);
+    const g = guestAt(c);
     if (g.status !== "running") throw new HttpError(500, `VM ${g.vmid} is not running`);
     if (!g.config.agent || String(g.config.agent).startsWith("0")) throw new HttpError(500, "No QEMU guest agent configured");
     if (String(g.config.ostype) === "other") throw new HttpError(500, "QEMU guest agent is not running");
@@ -246,7 +231,7 @@ export function registerCluster(r: Router): void {
   });
   r.get("pve/nodes/:node/lxc/:vmid/interfaces", (c) => {
     c.p.type = "lxc";
-    const g = guestOf(c);
+    const g = guestAt(c);
     if (g.status !== "running") throw new HttpError(500, `CT ${g.vmid} not running`);
     return interfacesLxc(g);
   });
