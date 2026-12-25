@@ -1,7 +1,7 @@
 /** Building blocks shared by the New container and New VM pages. */
 import { Cpu, HardDrive, MemoryStick, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { errorMessage } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
@@ -19,7 +19,7 @@ import { diskSizeError, fitsGiB } from "./create.ts";
 import { formatMiB, memoryPresets, memoryUnit, stepMemory } from "./resources.ts";
 import { vmidError } from "./restore.ts";
 import { Notice } from "./shared.tsx";
-import { readDraft, useDraftField } from "../../lib/drafts.ts";
+import { dropDraft, readDraft, useDraftField } from "../../lib/drafts.ts";
 import type { DraftForm } from "../../lib/drafts.ts";
 import { Stepper } from "./Stepper.tsx";
 
@@ -386,6 +386,21 @@ export function VmidField({ v, show }: { v: ReturnType<typeof useNewVmid>; show:
       inputMode="numeric"
       mono
       autoComplete="off"
+    />
+  );
+}
+
+/** "Start over" drops the draft and mounts the form anew. */
+export function Restartable({ draft, Form }: { draft: DraftForm; Form: ComponentType<{ onStartOver: () => void }> }) {
+  const [round, setRound] = useState(0);
+  return (
+    <Form
+      key={round}
+      onStartOver={() => {
+        dropDraft(draft);
+        setRound((n) => n + 1);
+        window.scrollTo(0, 0);
+      }}
     />
   );
 }

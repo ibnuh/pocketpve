@@ -11,6 +11,7 @@ import {
   HostHeadroom,
   MemoryStepper,
   PresetStrip,
+  Restartable,
   ReviewSheet,
   VmidField,
   scrollToFirstError,
@@ -60,18 +61,7 @@ export const reads: PageReads = () => {
  * sheet, then `POST nodes/<node>/qemu` through runTask.
  */
 export default function NewVm() {
-  // "Start over" drops the draft and mounts the form anew.
-  const [round, setRound] = useState(0);
-  return (
-    <NewVmForm
-      key={round}
-      onStartOver={() => {
-        dropDraft("vm");
-        setRound((n) => n + 1);
-        window.scrollTo(0, 0);
-      }}
-    />
-  );
+  return <Restartable draft="vm" Form={NewVmForm} />;
 }
 
 function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
