@@ -14,6 +14,7 @@ import {
   ruleToForm,
   ruleUpdateBody,
   validateRuleForm,
+  isIcmp,
 } from "../../lib/firewall-edit.ts";
 import type { RuleAction, RuleDirection, RuleForm, RuleFormErrors, RuleMatchMode } from "../../lib/firewall-edit.ts";
 import type { FirewallRule } from "../../lib/firewall.ts";
@@ -188,7 +189,7 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
 
   const editing = !!rule;
   const ported = PORT_PROTOCOLS.includes(f.proto);
-  const icmp = f.proto === "icmp" || f.proto === "ipv6-icmp";
+  const icmp = isIcmp(f.proto);
   const body = editing ? ruleUpdateBody(f, rule) : undefined;
   const unchanged = editing && !body;
 

@@ -11,6 +11,7 @@ import {
   findDisabledBlockRule,
   findDisabledBlockSetRule,
   isFirewallName,
+  isIcmp,
   isIpOrCidr,
   isIpv6,
   moveBody,
@@ -163,6 +164,13 @@ describe("a macro rule with ports set elsewhere", () => {
   it("drops them when the rule stops being that macro", () => {
     expect(ruleUpdateBody({ ...ruleToForm(original), macro: "HTTP" }, original)).toEqual({ macro: "HTTP", delete: "dport,sport" });
     expect(ruleUpdateBody({ ...ruleToForm(original), mode: "proto", proto: "" }, original)).toEqual({ delete: "macro,dport,sport" });
+  });
+});
+
+describe("isIcmp", () => {
+  it("knows every name the form treats as ICMP", () => {
+    for (const p of ["icmp", "ipv6-icmp", "icmpv6"]) expect(isIcmp(p), p).toBe(true);
+    expect(isIcmp("tcp")).toBe(false);
   });
 });
 
