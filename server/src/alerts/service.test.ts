@@ -11,7 +11,7 @@ import { PveError, type Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
 import { signSession } from "../session.ts";
 import { parseSubscription, pushHostAllowed, type Send } from "./push.ts";
-import { createAlerts, mapResources, smartCounters, withHostParam, type AlertHost } from "./service.ts";
+import { BACKUPS_MS, createAlerts, mapResources, RETRY_MS, smartCounters, SMART_MS, withHostParam, type AlertHost } from "./service.ts";
 import { applySettingsPatch, normalizeSettings } from "./settings.ts";
 import { AlertStore, LEGACY_ENGINE, STORE_FILE } from "./store.ts";
 import { DEFAULT_SETTINGS } from "./types.ts";
@@ -516,6 +516,128 @@ describe("service and routes", () => {
       expect((await call("POST", "/api/alerts/ack", { id: open[0]!.id }, { cookie: "x" })).status).toBe(403);
       expect((await call("POST", "/api/alerts/ack", { id: open[0]!.id })).status).toBe(200);
       expect((await call("POST", "/api/alerts/mute", { id: open[0]!.id })).status).toBe(200);
+    });
+  });
+
+  describe("failed SMART and backup reads", () => {
+    const MIN = 60_000;
+
+    async function reads() {
+      let t = Date.UTC(2026, 10, 20, 9);
+      const host = { up: true, smartError: null as string | null, backupError: null as string | null };
+      const count = { smart: 0, backups: 0 };
+      const pve: Pve = {
+        ...fakePve(() => []),
+        request: async (_m, path) => {
+          if (path === "cluster/resources") {
+            if (!host.up) throw new PveError(595, "no route to host");
+            return { status: 200, data: [] };
+          }
+          if (path === "nodes/pve/disks/list") {
+            count.smart++;
+            if (host.smartError) throw new PveError(596, host.smartError);
+            return { status: 200, data: [{ devpath: "/dev/sda", serial: "S1", health: "FAILED" }] };
+          }
+          if (path === "cluster/tasks") return { status: 200, data: [] };
+          throw new PveError(404, "nope");
+        },
+      };
+      const backups = {
+        get: async () => {
+          count.backups++;
+          if (host.backupError) throw new Error(host.backupError);
+          return { guests: [], storages: [], complete: true, runs: [] };
+        },
+      };
+      const store = await AlertStore.open(dir, keys);
+      store.data.settings = { ...DEFAULT_SETTINGS, temperature: { enabled: false, threshold: "crit" } };
+      const alerts = createAlerts({
+        hosts: [{ id: "home", name: "Home", pve, sensors: async () => ({ available: false, readings: [] }), rebootRequired: noReboot }],
+        store,
+        vapidSubject: "https://x.test",
+        sharedMaxAgeMs: 0,
+        now: () => t,
+        backups: backups as never,
+      });
+      /** One check `ms` after the previous one. */
+      const after = async (ms: number) => {
+        t += ms;
+        await alerts.check();
+      };
+      return { host, count, after, store };
+    }
+
+    const kinds = [
+      { read: "smart", error: "smartError", label: "SMART", every: SMART_MS },
+      { read: "backups", error: "backupError", label: "backup coverage", every: BACKUPS_MS },
+    ] as const;
+
+    for (const { read, error, label, every } of kinds) {
+      it(`retries a failed ${label} read after 5 minutes, then keeps the normal interval`, async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.spyOn(console, "log").mockImplementation(() => {});
+        const { host, count, after } = await reads();
+        host[error] = "timeout";
+        await after(0);
+        await after(MIN);
+        await after(RETRY_MS - MIN - 1);
+        expect(count[read]).toBe(1);
+        await after(1);
+        expect(count[read]).toBe(2);
+        host[error] = null;
+        await after(RETRY_MS);
+        expect(count[read]).toBe(3);
+        await after(every - 1);
+        expect(count[read]).toBe(3);
+        await after(1);
+        expect(count[read]).toBe(4);
+        vi.restoreAllMocks();
+      });
+
+      it(`logs a failing ${label} read once, again when the message changes, and on recovery`, async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const log = vi.spyOn(console, "log").mockImplementation(() => {});
+        const { host, after } = await reads();
+        host[error] = "timeout";
+        await after(0);
+        await after(RETRY_MS);
+        await after(RETRY_MS);
+        expect(warn.mock.calls).toEqual([[`alerts: home: ${label} read failed: timeout`]]);
+        host[error] = "refused";
+        await after(RETRY_MS);
+        expect(warn.mock.calls.slice(1)).toEqual([[`alerts: home: ${label} read failed: refused`]]);
+        expect(log).not.toHaveBeenCalled();
+        host[error] = null;
+        await after(RETRY_MS);
+        await after(every);
+        expect(log.mock.calls).toEqual([[`alerts: home: ${label} read working again`]]);
+        expect(warn).toHaveBeenCalledTimes(2);
+        vi.restoreAllMocks();
+      });
+    }
+
+    it("keeps an open SMART alert open while the reads fail", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { host, after, store } = await reads();
+      const open = () => store.data.engines.home!.alerts.filter((a) => a.rule === "smart" && a.resolvedAt === null);
+      await after(0);
+      expect(open()).toHaveLength(1);
+      host.smartError = "timeout";
+      await after(SMART_MS);
+      for (let i = 0; i < 12; i++) await after(RETRY_MS);
+      expect(open()).toHaveLength(1);
+      vi.restoreAllMocks();
+    });
+
+    it("reads a host that was unreachable on its first check after it returns", async () => {
+      const { host, count, after } = await reads();
+      host.up = false;
+      await after(0);
+      await after(MIN);
+      expect(count).toEqual({ smart: 0, backups: 0 });
+      host.up = true;
+      await after(MIN);
+      expect(count).toEqual({ smart: 1, backups: 1 });
     });
   });
 

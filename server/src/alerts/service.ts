@@ -28,6 +28,8 @@ export const CHECK_MS = 60_000;
 export const SMART_MS = 30 * 60_000;
 /** Backup coverage (volumes, jobs, tasks) is read this often per host. */
 export const BACKUPS_MS = 10 * 60_000;
+/** After a failed SMART or backup read: soon enough after a blip, rare enough for a disk that times SMART out. */
+export const RETRY_MS = 5 * 60_000;
 /** More notifications than this from one check are sent as one summary. */
 export const MAX_PUSHES_PER_CHECK = 3;
 /**
@@ -173,8 +175,10 @@ interface Tagged {
 
 export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now, forecasts, sharedMaxAgeMs = SHARED_MAX_AGE_MS, notifier, backups }: AlertsDeps) {
   const pusher: Pusher = createPusher(store, vapidSubject, send);
-  const lastSmart = new Map<string, number>();
-  const lastBackups = new Map<string, number>();
+  // When each host's next SMART and backup read is due (absent: now).
+  const nextSmart = new Map<string, number>();
+  const nextBackups = new Map<string, number>();
+  const readProblems = new Map<string, string>();
   const jobRuns = new Map<string, JobRunInfo[]>();
   const checkedAt = new Map<string, number>();
   let timer: NodeJS.Timeout | null = null;
@@ -191,6 +195,18 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
   }
   const engine = (id: string): EngineState => (store.data.engines[id] ??= emptyState());
 
+  /** A lasting failed read is logged when it starts or changes, and once more when it is over. */
+  function logRead(what: string, error: string | null) {
+    if ((readProblems.get(what) ?? null) === error) return;
+    if (error === null) {
+      console.log(`alerts: ${what} read working again`);
+      readProblems.delete(what);
+    } else {
+      console.warn(`alerts: ${what} read failed: ${error}`);
+      readProblems.set(what, error);
+    }
+  }
+
   async function collect(host: AlertHost, settings: AlertSettings): Promise<Snapshot> {
     const { pve } = host;
     const at = now();
@@ -202,12 +218,14 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
     }
     const tasks = await get(pve, "cluster/tasks", sharedMaxAgeMs).then(mapTasks, () => null);
     let disks: DiskInfo[] | null = null;
-    if (settings.smart.enabled && at - (lastSmart.get(host.id) ?? 0) >= SMART_MS) {
+    if (settings.smart.enabled && at >= (nextSmart.get(host.id) ?? 0)) {
       try {
         disks = await readDisks(pve);
-        lastSmart.set(host.id, at);
+        nextSmart.set(host.id, at + SMART_MS);
+        logRead(`${host.id}: SMART`, null);
       } catch (e) {
-        console.warn(`alerts: ${host.id}: SMART read failed: ${(e as Error).message}`);
+        nextSmart.set(host.id, at + RETRY_MS);
+        logRead(`${host.id}: SMART`, (e as Error).message);
       }
     }
     let temps = null;
@@ -235,7 +253,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       });
     }
     let backupInfo: BackupsInfo | null = null;
-    if (backups && (settings.backupAge.enabled || settings.backupDegraded.enabled || settings.taskFailed.enabled) && at - (lastBackups.get(host.id) ?? 0) >= BACKUPS_MS) {
+    if (backups && (settings.backupAge.enabled || settings.backupDegraded.enabled || settings.taskFailed.enabled) && at >= (nextBackups.get(host.id) ?? 0)) {
       try {
         const bh = backupHost({ id: host.id, pve, config: { sshTarget: host.config?.sshTarget ?? null, sshPort: host.config?.sshPort ?? null } });
         const coverage = await backups.get(bh, { staleDays: settings.backupAge.days, maxAgeMs: BACKUPS_MS / 2 });
@@ -244,9 +262,11 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
           host.id,
           coverage.runs.filter((r) => r.vmid === null && r.ok !== null).map((r) => ({ node: r.node, starttime: r.starttime, failed: r.ok === false })),
         );
-        lastBackups.set(host.id, at);
+        nextBackups.set(host.id, at + BACKUPS_MS);
+        logRead(`${host.id}: backup coverage`, null);
       } catch (e) {
-        console.warn(`alerts: ${host.id}: backup coverage read failed: ${(e as Error).message}`);
+        nextBackups.set(host.id, at + RETRY_MS);
+        logRead(`${host.id}: backup coverage`, (e as Error).message);
       }
     }
     return { now: at, pve: { ok: true, ...mapped, tasks, disks }, temps, reboot, forecasts: fc, backups: backupInfo, jobRuns: jobRuns.get(host.id) ?? null };
