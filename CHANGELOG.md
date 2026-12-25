@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- A long guest list opens sooner, and so does the full list after a search: the first screen of
+  guests is drawn at once and the rest right after it.
 - The quick switcher (Ctrl+K) keeps up with typing on hosts with hundreds of guests or more: each
   key and arrow takes a small part of the time it did.
 - Searching for an IP address answers at once with the addresses read in the last hour, instead of
