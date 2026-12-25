@@ -347,11 +347,10 @@ export async function sendOnce(kind: ChannelKind, cfg: StoredChannel, m: Message
 export async function withRetry(
   attempt: () => Promise<void>,
   { retries = MAX_RETRIES, backoff = BACKOFF_MS, sleep }: { retries?: number; backoff?: readonly number[]; sleep: (ms: number) => Promise<void> },
-): Promise<{ attempts: number }> {
+): Promise<void> {
   for (let i = 0; ; i++) {
     try {
-      await attempt();
-      return { attempts: i + 1 };
+      return await attempt();
     } catch (e) {
       const err = e instanceof DeliveryError ? e : new DeliveryError("internal error", false);
       if (!err.retry || i >= retries) throw err;

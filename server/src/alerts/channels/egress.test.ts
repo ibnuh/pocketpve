@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer, type Server as TcpServer } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BlockedAddressError, checkHostEgress, classifyAddress, guardedConnect, guardedFetch, guardedLookup } from "./egress.ts";
-import { buildEmail, createNodemailerSend, nodemailerSend, sendHttp, type MailRequest } from "./send.ts";
+import { DeliveryError, buildEmail, createNodemailerSend, nodemailerSend, sendHttp, type MailRequest } from "./send.ts";
 
 // Names under `.rebind.test` resolve to loopback or the metadata address (a DNS rebinding
 // attacker's answer); every other name goes to the real resolver.
@@ -167,8 +167,9 @@ describe("SMTP egress", () => {
     );
 
   it("an email to loopback, localhost, the metadata service or a rebinding name fails at once as a final 'blocked address'", async () => {
-    for (const host of ["127.0.0.1", "[::1]", "::1", "localhost", "smtp.localhost", "169.254.169.254", "loop.rebind.test", "meta.rebind.test"]) {
+    for (const host of ["127.0.0.1", "[::1]", "::1", "0.0.0.0", "[::ffff:127.0.0.1]", "localhost", "smtp.localhost", "169.254.169.254", "loop.rebind.test", "meta.rebind.test"]) {
       const err = await nodemailerSend(req(host)).catch((e: unknown) => e);
+      expect(err, host).toBeInstanceOf(DeliveryError);
       expect(err, host).toMatchObject({ message: "blocked address", retry: false });
     }
     expect(accepted).toBe(0);

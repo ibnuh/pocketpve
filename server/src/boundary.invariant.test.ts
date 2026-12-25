@@ -10,6 +10,7 @@ import { PveError, type Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
 import { CHANGES_HEADER, CHANGES_TRUNCATED_HEADER, MAX_CHANGES_BYTES, changesHeaders } from "./routes/pve.ts";
 import { signSession } from "./session.ts";
+import { pveStub } from "./test-support.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 const SECRET = "5e17a2b4-dead-beef-cafe-0123456789ab";
@@ -30,11 +31,7 @@ function setup(respond: { current: (method: string, path: string) => unknown }) 
       if (r instanceof Error) throw r;
       return { status: 200, data: r };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "pve",
-    close: async () => {},
+    ...pveStub("pve"),
   };
   const app = createApp({
     config,
