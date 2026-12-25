@@ -5,6 +5,7 @@ import { pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import {
   appendLog,
+  datesBefore,
   filterTerms,
   logSeverity,
   matchesTerms,
@@ -75,16 +76,18 @@ function useLogStream(node: string, service: string, follow: boolean) {
           // The service log is only readable from its start: page forward to the end once,
           // keep the tail, then continue from the offset.
           let pages = 0;
+          // Kept only once every page has arrived: a retry reads the lost ones again.
+          let offset = initial ? 0 : p.offset;
           for (;;) {
             const rows = await pve.get<SyslogLine[]>(pvePath("nodes", node, "syslog"), {
               service,
               since: p.since,
-              start: p.offset,
+              start: offset,
               limit: PAGE,
             });
             if (gen !== p.gen) return;
             const real = (Array.isArray(rows) ? rows : []).filter((r) => typeof r.t === "string" && r.t !== "-- No entries --");
-            p.offset += real.length;
+            offset += real.length;
             add = [...add, ...real.map((r) => r.t)].slice(-CAP);
             pages++;
             if (real.length < PAGE) break;
@@ -93,6 +96,7 @@ function useLogStream(node: string, service: string, follow: boolean) {
               break;
             }
           }
+          p.offset = offset;
           if (initial) add = add.slice(-TAIL);
         }
         setState((s) => {
@@ -143,7 +147,7 @@ function useLogStream(node: string, service: string, follow: boolean) {
 
 interface BlockProps {
   block: LogBlock;
-  /** Date of the last line before this block, to know whether a date divider is due. */
+  /** Date of the last line shown before this block, to know whether a date divider is due. */
   prevDate: string | undefined;
   terms: string[];
   wrap: boolean;
@@ -187,14 +191,6 @@ const Block = memo(
   (a, b) => a.block === b.block && a.prevDate === b.prevDate && a.wrap === b.wrap && sameTerms(a.terms, b.terms),
 );
 
-const lastDate = (b: LogBlock | undefined): string | undefined => {
-  for (let i = (b?.lines.length ?? 0) - 1; i >= 0; i--) {
-    const d = parseLogLine((b as LogBlock).lines[i]?.text ?? "").date;
-    if (d) return d;
-  }
-  return undefined;
-};
-
 const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 140;
 const toBottom = () => window.scrollTo(0, document.documentElement.scrollHeight);
 
@@ -220,6 +216,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
     return [{ value: "", label: "System journal (all units)" }, ...names];
   }, [services, service]);
 
+  const prevDates = useMemo(() => datesBefore(state.blocks, terms), [state.blocks, terms]);
   const total = useMemo(() => state.blocks.reduce((n, b) => n + b.lines.length, 0), [state.blocks]);
   const matching = useMemo(
     () => (terms.length === 0 ? total : state.blocks.reduce((n, b) => n + b.lines.filter((l) => matchesTerms(l.text, terms)).length, 0)),
@@ -312,7 +309,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
             >
               <div className={wrap ? undefined : "w-max min-w-full"}>
                 {state.blocks.map((b, i) => (
-                  <Block key={b.key} block={b} prevDate={i === 0 ? undefined : lastDate(state.blocks[i - 1])} terms={terms} wrap={wrap} />
+                  <Block key={b.key} block={b} prevDate={prevDates[i]} terms={terms} wrap={wrap} />
                 ))}
               </div>
             </div>

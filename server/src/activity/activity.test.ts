@@ -17,12 +17,18 @@ import { AgentStore, approvalPolicy } from "../agents/tokens.ts";
 import { REFUSALS_MAX, REFUSALS_WINDOW_MS, RefusalBudget } from "./refusals.ts";
 import { MAX_VALUE, asUpid, capValue, changedKeys, pickFields, PVE_FIELDS } from "./redact.ts";
 import type { ActivityEvent, ActivityInput } from "./types.ts";
+import { pveStub } from "../test-support.ts";
 
 const UPID = "UPID:proxmox:000A1B2C:0123ABCD:6566A1B2:vzstop:112:root@pam!pocketpve:";
 
 const event = (over: Partial<ActivityEvent>): ActivityEvent => ({ id: 1, ts: 0, kind: "power", action: "guest.stop", ok: true, ...over });
 
 describe("describePve", () => {
+  it.each(["1", "yes", "on", "True"])("says a disk move with delete=%s deletes the old copy", (value) => {
+    const d = describePve("POST", ["nodes", "pve", "qemu", "100", "move_disk"], { disk: "scsi0", storage: "zfs", delete: value });
+    expect(summarise({ ...d, id: 1, ts: 0, ok: true })).toContain("old copy deleted");
+  });
+
   it("classifies guest power actions with the guest from the path", () => {
     expect(describePve("POST", ["nodes", "pve", "lxc", "112", "status", "stop"], {})).toEqual({
       kind: "power",
@@ -227,9 +233,9 @@ describe("device", () => {
     const key = "k".repeat(64);
     const a = signSession(key, 1000, "password", "sid-1");
     const b = signSession(key, 2000, "password", "sid-1");
-    const tag = sessionTag(key, a, verifySession(key, a, 1000));
+    const tag = sessionTag(key, verifySession(key, a, 1000));
     expect(tag).toHaveLength(6);
-    expect(sessionTag(key, b, verifySession(key, b, 2000))).toBe(tag);
+    expect(sessionTag(key, verifySession(key, b, 2000))).toBe(tag);
     expect(a).not.toContain(tag!);
   });
 });
@@ -241,6 +247,15 @@ describe("ActivityLog", () => {
   });
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+  });
+
+  it("does not glue the next event onto a line a power cut left unfinished", async () => {
+    await writeFile(join(dir, ACTIVITY_FILE), `${JSON.stringify(event({ id: 1 }))}\n{"id":2,"ts"`);
+    const log = await ActivityLog.open(dir);
+    log.record({ kind: "power", action: "guest.reboot", ok: true });
+    await log.flush();
+    const again = await ActivityLog.open(dir);
+    expect((await again.query({})).events.map((e) => e.action)).toEqual(["guest.reboot", "guest.stop"]);
   });
 
   it("appends JSON lines with mode 600 and reads them back after a restart", async () => {
@@ -386,11 +401,7 @@ describe("activity through the app", () => {
         if (method === "GET" && path === "cluster/resources") return { status: 200, data: [{ type: "lxc", vmid: 112, name: "media", node: "pve" }] };
         return { status: 200, data: answer };
       },
-      websocket: () => {
-        throw new Error("not used");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     };
     const activity = await ActivityLog.open(dir);
     const app = createApp({
@@ -447,6 +458,13 @@ describe("activity through the app", () => {
       summary: "Stopped CT 112 media on pve.test",
     });
     expect(e!.session).toMatch(/^[A-Za-z0-9_-]{6}$/);
+  });
+
+  it("names a container backup as one, when the guest list has not been read yet", async () => {
+    const { send, activity, settle } = await setup();
+    expect((await send("POST", "/api/pve/nodes/pve/vzdump", { vmid: "112" })).status).toBe(200);
+    await settle(1);
+    expect((await activity.query({})).events[0]).toMatchObject({ guest: { type: "lxc", vmid: 112 }, summary: "Backed up CT 112 media on pve.test" });
   });
 
   it("never writes secrets or bodies to the log", async () => {

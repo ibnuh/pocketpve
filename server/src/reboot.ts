@@ -1,7 +1,5 @@
-import { spawn } from "node:child_process";
 import type { Pve } from "./pve.ts";
-import { sshEnv } from "./sensors.ts";
-import { sshArgs } from "./ssh.ts";
+import { runSsh } from "./sensors.ts";
 
 // "Does the host need a reboot?" Debian's /var/run/reboot-required flag (written by package
 // hooks) is only visible over SSH; the kernel check also works through the PVE API: the
@@ -29,13 +27,14 @@ export interface RebootStatus {
 /** Kernel image packages: `proxmox-kernel-7.0.14-30-pve-signed` -> `7.0.14-30-pve`. Meta
  *  packages (`proxmox-kernel-7.0`), headers and the helper are not images and give null. */
 export function kernelOfPackage(name: string): string | null {
-  const m = /^(?:proxmox|pve)-kernel-(\d+(?:\.\d+)*-\d+-pve)(?:-signed)?$/.exec(name);
+  const m = /^(?:proxmox|pve)-kernel-(\d+(?:\.\d+)*-\d+(?:-bpo\d+)?-pve)(?:-signed)?$/.exec(name);
   return m ? m[1]! : null;
 }
 
 /** Compares kernel releases (`6.8.12-9-pve` < `6.8.12-10-pve`) by their numbers, not as text. */
 export function compareKernels(a: string, b: string): number {
-  const nums = (s: string) => (s.match(/\d+/g) ?? []).map(Number);
+  // `-bpo12` says which Debian it was built for, not which kernel is newer.
+  const nums = (s: string) => (s.replace(/-bpo\d+/, "").match(/\d+/g) ?? []).map(Number);
   const x = nums(a);
   const y = nums(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -125,27 +124,6 @@ export function parseRebootReport(out: string, now?: number): RebootStatus | nul
   return evaluateReboot({ source: "ssh", runningKernel: running, installed, flag, packages, ...(now !== undefined ? { now } : {}) });
 }
 
-function runSsh(target: string, port: number | null, script: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // Fixed argv, no local shell: the target is validated in config and follows `--`.
-    const args = sshArgs(target, port, [script]);
-    const child = spawn("ssh", args, { stdio: ["ignore", "pipe", "pipe"], env: sshEnv(), timeout: 15_000 });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d: Buffer) => {
-      if (out.length < 200_000) out += d.toString("utf8");
-    });
-    child.stderr.on("data", (d: Buffer) => {
-      if (err.length < 2000) err += d.toString("utf8");
-    });
-    child.on("error", reject);
-    child.on("close", (code, signal) => {
-      if (out.includes("@@end")) resolve(out);
-      else reject(new Error(`ssh exited with ${signal ?? code}: ${err.trim().split("\n").pop() ?? ""}`));
-    });
-  });
-}
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The API-only check: running kernel from nodes/<n>/status, installed ones from apt/versions. */
@@ -187,7 +165,7 @@ export function createRebootCheck(options: {
   ssh?: (target: string, port: number | null, script: string) => Promise<string>;
   now?: () => number;
 }): RebootCheck {
-  const { target, port = null, pve, ssh = runSsh, now = Date.now } = options;
+  const { target, port = null, pve, ssh = (to, at, script) => runSsh(to, at, [script], 15_000), now = Date.now } = options;
   let cached: { at: number; value: RebootStatus } | null = null;
   let inflight: Promise<RebootStatus> | null = null;
   let generation = 0;

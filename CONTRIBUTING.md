@@ -57,6 +57,7 @@ Before you open a pull request, run what CI runs:
 ```sh
 pnpm typecheck && pnpm test && pnpm build && pnpm build:demo
 pnpm e2e:demo && pnpm e2e:desktop
+pnpm bench:shift --seeds=1 --max=0.025
 shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh   # if you changed a shell script
 ```
 
@@ -72,6 +73,10 @@ compare before and after. `node web/scripts/perf.mjs` does the same for the othe
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 `node scripts/bench/net-drop.ts` measures how soon the app has fresh data after its connections
 died without a word, and what it sends to a server that is only slow.
+
+`node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
+start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a
+small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.
 
 ## Project layout
 

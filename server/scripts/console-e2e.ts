@@ -146,11 +146,6 @@ async function sshNodeShellSteps(term: Term): Promise<void> {
   );
 }
 
-async function nodeShell(node: string, cookie: string, mode: string | undefined): Promise<void> {
-  if (mode === "ssh") return sshNodeShell(node, cookie);
-  return pveNodeShell(node, cookie);
-}
-
 async function pveNodeShell(node: string, cookie: string): Promise<void> {
   const term = await openTerm(`kind=node&node=${node}`, cookie);
   term.ws.send("1:100:30:");
@@ -278,7 +273,7 @@ async function main(): Promise<void> {
   const badTarget = await upgradeStatus(open(`/api/console/term?kind=lxc&node=${me.node}&vmid=1/../2`, cookie));
   record("ws with bad target", badTarget === 400, `upgrade -> ${badTarget}`);
 
-  const steps: [string, () => Promise<void>][] = [["node shell", () => nodeShell(me.node!, cookie, me.features?.nodeShell)]];
+  const steps: [string, () => Promise<void>][] = [["node shell", () => (me.features?.nodeShell === "ssh" ? sshNodeShell : pveNodeShell)(me.node!, cookie)]];
   if (lxcVmid) steps.push([`lxc ${lxcVmid} console`, () => lxcConsole(me.node!, cookie)]);
   if (vncVmid) {
     steps.push([`vnc ${vncVmid}`, () => vnc(me.node!, cookie, 0)]);

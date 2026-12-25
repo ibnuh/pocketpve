@@ -3,6 +3,9 @@
  * the one failure limiter (password, TOTP, recovery codes, passkeys and re-entered passwords
  * all count against it), and the second-factor check.
  */
+import { verifyAuthenticationResponse } from "@simplewebauthn/server";
+import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
+import { logSafe } from "../activity/redact.ts";
 import type { Config } from "../config.ts";
 import type { Ctx } from "../http.ts";
 import type { OidcIdentity } from "../session.ts";
@@ -12,8 +15,8 @@ import { AppLock } from "./applock.ts";
 import { ChallengeStore } from "./challenges.ts";
 import { OidcClient } from "./oidc.ts";
 import { Sessions } from "./sessions.ts";
-import type { AuthData, AuthStore } from "./store.ts";
-import { passwordLoginPolicy } from "./policy.ts";
+import type { AuthData, AuthStore, StoredPasskey } from "./store.ts";
+import { passwordLoginPolicy, type RelyingParty } from "./policy.ts";
 import { hashRecoveryCode, looksLikeTotp, matchHash, verifyTotp } from "./totp.ts";
 
 /** Wrong TOTP codes after the right password, from all addresses together, per window. */
@@ -106,6 +109,27 @@ export function commit(store: AuthStore, change: (data: AuthData) => () => void)
   });
   changes.set(store, next.catch(() => {}));
   return next;
+}
+
+/**
+ * Checks a passkey assertion against the stored key, the user verified by the authenticator.
+ * Null when it does not pass; `use` names the attempt in the server log.
+ */
+export async function checkAssertion(passkey: StoredPasskey, response: AuthenticationResponseJSON, challenge: string, rp: RelyingParty, use: "sign-in" | "unlock") {
+  try {
+    const verified = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: challenge,
+      expectedOrigin: rp.origin,
+      expectedRPID: rp.rpId,
+      credential: { id: passkey.id, publicKey: Buffer.from(passkey.publicKey, "base64url"), counter: passkey.counter, transports: passkey.transports },
+      requireUserVerification: true,
+    });
+    return verified.verified ? verified.authenticationInfo : null;
+  } catch (e) {
+    console.warn(`passkey ${use} refused: ${logSafe((e as Error).message)}`);
+    return null;
+  }
 }
 
 export type SecondFactor = "totp" | "recovery" | null;

@@ -14,11 +14,11 @@
  * State, nonce and PKCE verifier travel in a short-lived signed cookie (`pp_oidc`), never in
  * server memory: a restart in the middle of a sign-in just means trying again.
  */
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import * as client from "openid-client";
 import { logSafe } from "../activity/redact.ts";
 import type { OidcConfig } from "../config.ts";
-import { OIDC_VOUCH_TTL_S, type OidcIdentity } from "../session.ts";
+import { OIDC_VOUCH_TTL_S, openSigned, type OidcIdentity } from "../session.ts";
 import type { StoredPasskey } from "./store.ts";
 
 export const TX_COOKIE = "pp_oidc";
@@ -87,15 +87,10 @@ export function signTx(sessionKey: string, tx: OidcTx): string {
 }
 
 export function verifyTx(sessionKey: string, token: string | undefined, now = Math.floor(Date.now() / 1000)): OidcTx | null {
-  if (!token || token.length > 4096) return null;
-  const [payload, sig, extra] = token.split(".");
-  if (!payload || !sig || extra !== undefined) return null;
-  const given = Buffer.from(sig, "base64url");
-  if (given.toString("base64url") !== sig) return null; // one spelling only, as for the session cookie
-  const expected = txMac(sessionKey, payload);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  const json = token && token.length <= 4096 ? openSigned(txKey(sessionKey), token) : null;
+  if (json === null) return null;
   try {
-    const t = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Partial<OidcTx> & { k?: unknown };
+    const t = JSON.parse(json) as Partial<OidcTx> & { k?: unknown };
     if (t.k !== "oidc-tx" || typeof t.iat !== "number" || t.iat > now + 60 || now - t.iat > TX_TTL_S) return null;
     if (typeof t.state !== "string" || typeof t.nonce !== "string" || typeof t.verifier !== "string" || typeof t.redirectUri !== "string") return null;
     if (t.purpose !== "signin" && t.purpose !== "unlock") return null;
@@ -146,9 +141,6 @@ export function ownerRefusal(cfg: OidcConfig | null, owner: OidcIdentity | undef
   return "This passkey was added by an account that is no longer allowed to sign in";
 }
 
-/** When the provider last vouched for this passkey's owner (epoch s). */
-export const ownerConfirmedAt = (p: Pick<StoredPasskey, "ownerConfirmedAt" | "createdAt">): number => p.ownerConfirmedAt ?? Math.floor(p.createdAt / 1000);
-
 /**
  * Why a passkey may not sign in or unlock for its owner, or null. The rules are applied to what
  * was stored about them, which says nothing about someone removed at the provider only: the
@@ -157,14 +149,14 @@ export const ownerConfirmedAt = (p: Pick<StoredPasskey, "ownerConfirmedAt" | "cr
  */
 export function passkeyOwnerRefusal(
   cfg: OidcConfig | null,
-  passkey: Pick<StoredPasskey, "owner" | "ownerConfirmedAt" | "createdAt">,
+  passkey: Pick<StoredPasskey, "owner" | "ownerConfirmedAt">,
   signedOutAt: number,
   now = Math.floor(Date.now() / 1000),
 ): string | null {
   if (!cfg || !passkey.owner) return null;
   const refusal = ownerRefusal(cfg, passkey.owner);
   if (refusal) return refusal;
-  const at = ownerConfirmedAt(passkey);
+  const at = passkey.ownerConfirmedAt ?? 0;
   // A time from the future is from a clock that was set back since: it proves nothing.
   return at > signedOutAt && at + OIDC_VOUCH_TTL_S > now && at <= now + 60 ? null : `Sign in with ${cfg.name} once to use this passkey again`;
 }
@@ -180,19 +172,15 @@ function groupsOf(v: unknown): string[] | undefined {
 
 // ---- Client ------------------------------------------------------------------------------------
 
-export interface OidcClientOptions {
-  /** Seconds per request to the provider. */
-  timeoutS?: number;
-}
+/** Seconds per request to the provider. */
+const TIMEOUT_S = 10;
 
 export class OidcClient {
   readonly cfg: OidcConfig;
   private discovered: { at: number; config: Promise<client.Configuration> } | null = null;
-  private timeoutS: number;
 
-  constructor(cfg: OidcConfig, opts: OidcClientOptions = {}) {
+  constructor(cfg: OidcConfig) {
     this.cfg = cfg;
-    this.timeoutS = opts.timeoutS ?? 10;
   }
 
   /** The provider's configuration, discovered on first use. */
@@ -201,22 +189,17 @@ export class OidcClient {
     if (d && now - d.at < REDISCOVER_MS) return d.config;
     const { issuer, clientId, clientSecret } = this.cfg;
     const local = issuer.protocol === "http:";
-    const config = client
-      .discovery(
-        issuer,
-        clientId,
-        { [client.clockTolerance]: CLOCK_SKEW_S },
-        clientSecret ? client.ClientSecretBasic(clientSecret) : client.None(),
-        {
-          timeout: this.timeoutS,
-          // Plain http only for a loopback issuer (config.ts refuses any other).
-          execute: [...(local ? [client.allowInsecureRequests] : []), client.enableNonRepudiationChecks],
-        },
-      )
-      .then((c) => {
-        c.timeout = this.timeoutS;
-        return c;
-      });
+    const config = client.discovery(
+      issuer,
+      clientId,
+      { [client.clockTolerance]: CLOCK_SKEW_S },
+      clientSecret ? client.ClientSecretBasic(clientSecret) : client.None(),
+      {
+        timeout: TIMEOUT_S,
+        // Plain http only for a loopback issuer (config.ts refuses any other).
+        execute: [...(local ? [client.allowInsecureRequests] : []), client.enableNonRepudiationChecks],
+      },
+    );
     this.discovered = { at: now, config };
     // A failed discovery is tried again on a later sign-in (after a short pause).
     config.catch(() => {
@@ -225,14 +208,18 @@ export class OidcClient {
     return config;
   }
 
-  /** The URL to send the browser to. `fresh` asks the provider for a new login (unlock). */
-  async authorizationUrl(tx: OidcTx, fresh: boolean): Promise<URL> {
-    let config: client.Configuration;
+  /** `configuration()` for a sign-in: a provider that cannot be reached is an `OidcError`. */
+  private async provider(): Promise<client.Configuration> {
     try {
-      config = await this.configuration();
+      return await this.configuration();
     } catch (e) {
       throw new OidcError("unavailable", `OIDC discovery failed: ${(e as Error).message}`);
     }
+  }
+
+  /** The URL to send the browser to. `fresh` asks the provider for a new login (unlock). */
+  async authorizationUrl(tx: OidcTx, fresh: boolean): Promise<URL> {
+    const config = await this.provider();
     return client.buildAuthorizationUrl(config, {
       redirect_uri: tx.redirectUri,
       scope: this.cfg.scopes,
@@ -252,12 +239,7 @@ export class OidcClient {
   async finish(tx: OidcTx, query: URLSearchParams, fresh: boolean): Promise<OidcUser> {
     const error = query.get("error");
     if (error) throw new OidcError(error === "access_denied" ? "denied" : "failed", `The provider answered ${logSafe(error, 64)}`);
-    let config: client.Configuration;
-    try {
-      config = await this.configuration();
-    } catch (e) {
-      throw new OidcError("unavailable", `OIDC discovery failed: ${(e as Error).message}`);
-    }
+    const config = await this.provider();
     // The URL the provider redirected to, rebuilt from what we sent (not from the request,
     // which may have come through a proxy under another address).
     const current = new URL(tx.redirectUri);

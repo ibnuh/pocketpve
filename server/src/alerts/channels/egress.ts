@@ -81,9 +81,7 @@ export function classifyAddress(ip: string): AddressClass {
     // The canonical form (lower case, zeros compressed, mapped IPv4 in hex), so every spelling
     // of one address (0:0:0:0:0:ffff:7f00:1, ::FFFF:127.0.0.1) takes the same path below.
     raw = canonicalIPv6(raw);
-    // IPv4-mapped (::ffff:a.b.c.d or ::ffff:7f00:1) is the IPv4 address.
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(raw);
-    if (mapped) return classifyAddress(mapped[1]!);
+    // IPv4-mapped is the IPv4 address. The canonical form always writes it in hex, never dotted.
     const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw);
     if (hex) {
       const n = (parseInt(hex[1]!, 16) << 16) | parseInt(hex[2]!, 16);
@@ -97,11 +95,7 @@ export function classifyAddress(ip: string): AddressClass {
 }
 
 function canonicalIPv6(raw: string): string {
-  try {
-    return new URL(`http://[${raw}]/`).hostname.replace(/^\[|\]$/g, "");
-  } catch {
-    return raw.toLowerCase();
-  }
+  return new URL(`http://[${raw}]/`).hostname.replace(/^\[|\]$/g, "");
 }
 
 /** `lan`: the owner marked the target as on the LAN, which allows http:// to private addresses only. */
@@ -213,9 +207,7 @@ export async function guardedFetch(url: string, init: RequestInit, policy: Egres
   const u = new URL(url);
   const allowed = allowedFor(u.protocol, policy);
   if (!allowed.size) throw new BlockedAddressError();
-  const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(host) && !allowed.has(classifyAddress(host))) throw new BlockedAddressError();
-  if (/^localhost$|\.localhost$/i.test(host)) throw new BlockedAddressError();
+  checkHostEgress(u.hostname, allowed);
   const dispatcher = agentFor(u.protocol === "https:" ? "https" : "lan", allowed);
   const res = await undiciFetch(url, { ...(init as object), redirect: "manual", dispatcher } as Parameters<typeof undiciFetch>[1]);
   return res as unknown as Response;

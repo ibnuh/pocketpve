@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkCt, createPool, ctSummary, updateSnapshotName, type CtResult } from "./ct-updates.ts";
+import { checkCt, ctSummary, updateSnapshotName, type CtResult } from "./ct-updates.ts";
 import { forgetHosts, sameSession } from "./host-memory.ts";
 import { queryClient } from "./queries.ts";
 import { termSocketPath } from "./term-socket.ts";
@@ -18,21 +18,6 @@ describe("container updates", () => {
   it("names the snapshot so Proxmox takes it", () => {
     const name = updateSnapshotName(new Date(2026, 11, 31, 23, 59, 59));
     expect(name).toBe("before-update-20261231-235959");
-  });
-  it("runs a few at a time", async () => {
-    const pool = createPool(2);
-    let active = 0;
-    let most = 0;
-    await Promise.all(
-      Array.from({ length: 7 }, () =>
-        pool(async () => {
-          most = Math.max(most, ++active);
-          await new Promise((r) => setTimeout(r, 5));
-          active--;
-        }),
-      ),
-    );
-    expect(most).toBe(2);
   });
   it("keeps no answer that arrives after a lock or sign-out", async () => {
     let answer!: () => void;

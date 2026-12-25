@@ -307,7 +307,8 @@ find_install() {
   INSTALL_STATE="notoken"
   desc="$(ct_description "$CTID")" || die "could not read the notes of CT $CTID"
   desc_id="$(install_id_in "$desc")"
-  recorded="$(ct_token)"
+  # The token the notes name, to pick one when both users have a token.
+  recorded="$(sed -n '/^API token: */{s///;s/[[:space:]].*//;p;q;}' <<<"$desc")"
   for user in pocketpve@pve root@pam; do
     full="$user!pocketpve-$CTID"
     token_exists "$full" || continue
@@ -458,6 +459,9 @@ validate_settings() {
   if [ "$IP_CFG" != "dhcp" ]; then
     [[ "$IP_CFG" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || die "--ip must look like 192.0.2.50/24 (or dhcp)"
     [ -z "$GATEWAY" ] || [[ "$GATEWAY" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "--gateway must be an IPv4 address"
+  elif [ -n "$GATEWAY" ]; then
+    warn "--gateway is only used with --ip: ignored"
+    GATEWAY=""
   fi
   [ -n "$STORAGE" ] || die "no storage for containers found; pass --storage"
   pvesm status --content rootdir 2>/dev/null | awk 'NR>1{print $1}' | grep -qxF "$STORAGE" \
@@ -963,7 +967,7 @@ wait_app() {
 summary() {
   local url="http://$CT_IP:$PORT" line="=============================================================================="
   local token_line ssh_line
-  token_line="${TOKEN_ID:-${INSTALL_TOKEN:-$(ct_token)}}"
+  token_line="${TOKEN_ID:-$INSTALL_TOKEN}"
   if [ "$SSH_DONE" -eq 1 ]; then
     ssh_line="on: root@$PVE_IP (anyone with the password has root on this host)"
   elif ct grep -q '^SSH_TARGET=' "$APP_DIR/.env" >/dev/null 2>&1; then
@@ -1015,13 +1019,6 @@ EOF
   fi
 }
 
-# The token recorded in the container's description by this script, if any.
-ct_token() {
-  pct config "$CTID" </dev/null 2>/dev/null | sed -n 's/^description: //p' | sed 's/%0A/\n/g; s/%3A/:/g' \
-    | sed -n 's/^API token: *\([^[:space:]]*\).*/\1/p' | head -n 1 \
-    | grep -E "^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+!pocketpve-$CTID\$" || true
-}
-
 # --- uninstall ------------------------------------------------------------------------------
 
 uninstall() {
@@ -1034,9 +1031,7 @@ uninstall() {
        install id in the token and in the container's notes. Nothing was removed. If it is
        your PocketPVE container, run this again with --uninstall --adopt --ctid $CTID."
   fi
-  token="${INSTALL_TOKEN:-$(ct_token)}"
-  # Only a token this script names: <user>!pocketpve-<ctid>.
-  [[ "$token" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+!pocketpve-$CTID$ ]] || token=""
+  token="$INSTALL_TOKEN"
   cat <<EOF
 
 This removes:

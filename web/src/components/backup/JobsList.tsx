@@ -2,9 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Pencil, Play, Plus, Power, PowerOff, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { pve, pvePath } from "../../lib/api.ts";
-import { describeSchedule, runPlan, type JobConfig, type StorageCoverage } from "../../lib/backups.ts";
+import { describeSchedule, rereadCoverage, runPlan, type JobConfig, type StorageCoverage } from "../../lib/backups.ts";
 import { formatDateTime } from "../../lib/format.ts";
-import { backupSelection, pruneSummary } from "../../lib/node-queries.ts";
+import { backupSelection, neverPrunes, pruneSummary } from "../../lib/node-queries.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Meta, Section, SheetAction, SkeletonRows, StatusBadge } from "../ui/index.ts";
@@ -69,10 +69,11 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
   const block = mutationBlock(me);
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["pve", "cluster", "backup"] });
-    void client.invalidateQueries({ queryKey: ["host", "backups"] });
+    void rereadCoverage(client);
   };
   const list = jobs.data;
-  const failing = (s: string | undefined) => storages?.find((c) => c.storage === s)?.degraded;
+  // A job runs on several nodes: any node's storage of that name counts.
+  const failing = (s: string | undefined) => storages?.some((c) => c.storage === s && c.degraded);
 
   return (
     <Section
@@ -95,7 +96,7 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
         ) : (
           list.map((j) => {
             const on = j.enabled !== 0;
-            const keep = j.remove !== undefined && /^(0|false)$/.test(String(j.remove)) ? "never prunes" : pruneSummary(j["prune-backups"]);
+            const keep = pruneSummary(j["prune-backups"]);
             return (
               <button
                 key={j.id}
@@ -120,7 +121,7 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
                     ) : null}
                   </span>
                   <span className="num block text-13 leading-snug text-fg-2">
-                    {<Meta items={[j.mode, keep ? `keeps ${keep}` : "storage's retention", on ? `next ${formatDateTime(j["next-run"])}` : "not scheduled"]} />}
+                    {<Meta items={[j.mode, neverPrunes(j) ? "never prunes" : keep ? `keeps ${keep}` : "storage's retention", on ? `next ${formatDateTime(j["next-run"])}` : "not scheduled"]} />}
                   </span>
                 </span>
               </button>

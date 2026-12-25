@@ -131,12 +131,12 @@ const BASE = `http://127.0.0.1:${server.address().port}`;
 function wsFlood(batches, linesPerBatch, gapMs, line) {
   const make = line ?? ((i) => `${String(i).padStart(5)}  ${new Date().toISOString()} worker alive, queue depth ${i % 900}, rss ${((i * 13) % 4096).toFixed(0)} MiB`);
   let n = 0;
+  let sent = 0;
   return new Promise((done) => {
     const send = () => {
-      if (n >= batches) return done();
+      if (sent++ >= batches) return done();
       const text = Array.from({ length: linesPerBatch }, (_, i) => make(++n)).join("\r\n") + "\r\n";
       for (const c of termClients) if (c.readyState === 1) c.send(Buffer.from(text, "utf8"), { binary: true });
-      n++;
       setTimeout(send, gapMs);
     };
     send();
@@ -207,12 +207,11 @@ const INIT = `
     const ev = p ? p.events.filter((e) => e.t >= t0 && e.t < t1) : [];
     const byName = Object.create(null);
     const self = Object.create(null);
-    const buckets = [];
+    const buckets = Array.from({ length: Math.ceil((t1 - t0) / bucketMs) }, () => 0);
     for (const e of ev) {
       byName[e.name] = (byName[e.name] || 0) + 1;
       self[e.name] = (self[e.name] || 0) + e.dur;
-      const b = buckets[Math.floor((e.t - t0) / bucketMs)] ?? (buckets[Math.floor((e.t - t0) / bucketMs)] = 0);
-      buckets[Math.floor((e.t - t0) / bucketMs)] = b + 1;
+      buckets[Math.floor((e.t - t0) / bucketMs)]++;
     }
     return {
       renders: ev.length,
@@ -451,8 +450,8 @@ function report(name, w, extra = []) {
     `LoAF: ${fmtLoafs(w.loafs)}`,
     `CLS ${(w.clsWindow ?? 0).toFixed(4)} in window (${(w.cls ?? 0).toFixed(4)} since load)  LCP ${w.lcp ? Math.round(w.lcp) + "ms" : "-"}  renders ${w.renders ?? 0}${w.droppedEvents ? ` (+${w.droppedEvents} dropped events)` : ""}`,
   ];
-  const buckets = (w.buckets ?? []).filter((b) => b !== undefined);
-  if (buckets.length > 1) lines.push(`renders by ${w.windowMs > 20000 ? "5s" : "250ms"} bucket: ${buckets.map((b) => b ?? 0).join(" ")}`);
+  const buckets = w.buckets ?? [];
+  if (buckets.length > 1) lines.push(`renders by ${w.windowMs > 20000 ? "5s" : "250ms"} bucket: ${buckets.join(" ")}`);
   const top = topRenders(w);
   if (top.length) lines.push(`top renders: ${top.map((t) => `${t.name} x${t.renders} (${t.selfMs}ms self)`).join(", ")}`);
   lines.push(...extra.filter(Boolean));

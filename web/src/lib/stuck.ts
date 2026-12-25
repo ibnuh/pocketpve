@@ -4,14 +4,15 @@
  *
  * A read without an answer after a moment is not proof: Proxmox can be slow, and asking again
  * would only add to its work. So the server is asked, on another connection, whether the read
- * arrived. Only one that never did, or whose answer got lost, is sent again; aborting it closes
- * the dead connection (HTTP/1.1). Nothing extra is sent while answers come promptly. Writes are
- * never sent again.
+ * arrived. Only one that never did is sent again; aborting it closes the dead connection
+ * (HTTP/1.1). One that arrived is left to its time limit, also when its answer may be lost: that
+ * looks the same as an answer still on its way. Nothing extra is sent while answers come
+ * promptly. Writes are never sent again.
  */
 import { pageVisible } from "./page-visible.ts";
 
 export const REQUEST_HEADER = "X-PocketPVE-Request";
-/** Silence before the server is asked. Doubles each time it says the read is under way. */
+/** Silence before the server is asked. Doubles each time it says that the read arrived. */
 export const ASK_AFTER_MS = 1500;
 /** The same for a read that was sent again: the next idle connection may be dead as well. */
 export const ASK_AGAIN_MS = 500;
@@ -27,8 +28,6 @@ interface Sent {
   askAt: number;
   wait: number;
   resends: number;
-  /** The server had answered it at the last question already. */
-  answered: boolean;
   /** Set while a read waits for its response headers. */
   resend: (() => void) | undefined;
 }
@@ -54,13 +53,13 @@ function schedule(): void {
 
 /** `credentials: "omit"` is what gets it a connection of its own: browsers keep those apart
  *  from connections with cookies, so it neither queues behind dead ones nor reuses one. */
-async function ask(ids: string[]): Promise<Record<string, unknown> | undefined> {
+async function ask(ids: string[]): Promise<unknown[] | undefined> {
   const controller = new AbortController();
   const limit = setTimeout(() => controller.abort(), ASK_LIMIT_MS);
   try {
     const res = await fetch(`/api/health?requests=${ids.join(",")}`, { credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
-    const body = res.ok ? ((await res.json()) as { requests?: unknown } | null) : undefined;
-    return body?.requests && typeof body.requests === "object" ? (body.requests as Record<string, unknown>) : undefined;
+    const body = res.ok ? ((await res.json()) as { received?: unknown } | null) : undefined;
+    return Array.isArray(body?.received) ? body.received : undefined;
   } catch {
     return undefined;
   } finally {
@@ -76,27 +75,18 @@ async function check(): Promise<void> {
   // Those sent at about the same time go into one question.
   const due = [...sent].filter((s) => s.resend && s.askAt <= from + 100).slice(0, MAX_ASKED);
   const ids = due.map((s) => s.id);
-  const progress = due.length ? await ask(ids) : undefined;
+  const received = due.length ? await ask(ids) : undefined;
   const took = Date.now() - from;
   const order = [...sent];
   const later = (s: Sent) => {
-    s.answered = false;
     s.wait = Math.max(s.wait, ASK_AFTER_MS) * 2;
     s.askAt = Date.now() + s.wait;
   };
   due.forEach((s, i) => {
     if (!s.resend || s.id !== ids[i]) return; // answered or given up meanwhile
-    const state = progress?.[s.id];
-    // No word from the server either, or it is at work.
-    if (!progress || state === "running") return later(s);
-    // Its answer may be on its way still: lost only when it is not here by the next question.
-    if (state !== undefined && !s.answered) {
-      s.answered = true;
-      s.askAt = Date.now() + ASK_AGAIN_MS + took;
-      return;
-    }
-    // Not sent by the browser yet, most likely: every connection is taken.
-    if (state === undefined && order.indexOf(s) >= CONNECTIONS) return later(s);
+    // No word from the server either, or it has the read. Or the browser has not sent it yet,
+    // most likely: every connection is taken.
+    if (!received || received.includes(s.id) || order.indexOf(s) >= CONNECTIONS) return later(s);
     if (s.resends >= CONNECTIONS) return void (s.askAt = Infinity);
     s.resends++;
     s.wait = ASK_AGAIN_MS + took;
@@ -108,7 +98,7 @@ async function check(): Promise<void> {
 
 /** Follows one request from here to `end()`, which comes after its body. */
 export function follow() {
-  const s: Sent = { id: "", askAt: 0, wait: ASK_AFTER_MS, resends: 0, answered: false, resend: undefined };
+  const s: Sent = { id: "", askAt: 0, wait: ASK_AFTER_MS, resends: 0, resend: undefined };
   sent.add(s);
   return {
     /** The response of a read. `send` starts it under the given id, `abort` stops that one. */
@@ -116,7 +106,6 @@ export function follow() {
       for (;;) {
         let again = false;
         s.id = newId();
-        s.answered = false;
         s.askAt = Date.now() + s.wait;
         s.resend = () => {
           again = true;

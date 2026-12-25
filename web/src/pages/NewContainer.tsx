@@ -24,7 +24,6 @@ import {
   bridgesOf,
   credentialErrors,
   ctBody,
-  describeIp,
   diskSizeError,
   dnsNameError,
   netErrors,
@@ -35,6 +34,7 @@ import {
   volumeFile,
 } from "../components/guest/create.ts";
 import type { Ip4Mode, Ip6Mode, NetForm } from "../components/guest/create.ts";
+import { ipText } from "../components/guest/netconfig.ts";
 import { formatMiB } from "../components/guest/resources.ts";
 import { Notice } from "../components/guest/shared.tsx";
 import { pve, pvePath } from "../lib/api.ts";
@@ -151,7 +151,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
   const nErrs = netErrors(netForm);
   const errors = {
     vmid: vmid.error,
-    template: ostemplate ? undefined : "Pick a template.",
+    // A draft can name a template that has been deleted since.
+    template: templates.includes(ostemplate) ? undefined : "Pick a template.",
     hostname: dnsNameError(hostname, true),
     ...cred,
     storage: storage ? undefined : "Pick a storage.",
@@ -472,8 +473,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
             wrap: true,
           },
           { label: "Bridge", value: netForm.bridge, mono: true },
-          { label: "IPv4", value: describeIp(netForm, 4), mono: netForm.ip4 === "static" },
-          { label: "IPv6", value: describeIp(netForm, 6), mono: netForm.ip6 === "static" },
+          { label: "IPv4", value: netForm.ip4 === "none" ? "None" : ipText(netForm, 4), mono: netForm.ip4 === "static" },
+          { label: "IPv6", value: netForm.ip6 === "none" ? "None" : ipText(netForm, 6), mono: netForm.ip6 === "static" },
           { label: "Firewall", value: netForm.firewall ? "On" : "Off" },
           { label: "Start after", value: start ? "Yes" : "No" },
         ]}

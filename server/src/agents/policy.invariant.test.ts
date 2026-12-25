@@ -8,9 +8,9 @@ import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { guardDecision } from "../pvepath.ts";
 import { unavailable } from "../reboot.ts";
-import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, type Scope } from "./policy.ts";
-import { DEFAULT_APPROVAL } from "./policy.ts";
+import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, DEFAULT_APPROVAL, type Scope } from "./policy.ts";
 import { AgentStore, widens, type TokenSettings } from "./tokens.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 
@@ -132,24 +132,14 @@ describe("A1 end to end", () => {
   /** The full app with a mock Proxmox client; an admin token limited to guest 101 whose
    *  "config" actions do not wait for approval. Returns the writes Proxmox received. */
   async function run(method: string, path: string, body: unknown) {
-    const config = loadConfig({
-      PVE_URL: "https://pve.test:8006",
-      PVE_TOKEN_ID: "root@pam!test",
-      PVE_TOKEN_SECRET: "secret",
-      APP_PASSWORD: "correct horse battery",
-      SESSION_SECRET: "0123456789abcdef".repeat(3),
-    });
+    const config = loadConfig(TEST_ENV);
     const writes: string[] = [];
     const pve: Pve = {
       request: async (m, p, o) => {
         if (m !== "GET") writes.push(`${m} ${p} [${o?.form ?? ""}]`);
         return { status: 200, data: m === "GET" ? [] : "UPID:pve:0:0:0:qmmove:101:root@pam!test:" };
       },
-      websocket: () => {
-        throw new Error("not used");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     };
     const agentStore = AgentStore.memory();
     const made = await agentStore.create({
@@ -198,10 +188,11 @@ describe("A1 end to end", () => {
 });
 
 describe("pveForbidden", () => {
+  const keyword = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
+
   it("A2: every console/shell/agent endpoint is forbidden, whatever the letter case", () => {
-    const word = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
     fc.assert(
-      fc.property(word, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, t, upper) => {
+      fc.property(keyword, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, t, upper) => {
         const s = upper ? w.toUpperCase() : w;
         expect(pveForbidden(["nodes", "pve", t, "101", s])).not.toBeNull();
         expect(pveForbidden(["nodes", "pve", s])).not.toBeNull();
@@ -217,7 +208,6 @@ describe("pveForbidden", () => {
     expect(pveForbidden(["nodes", "monitor", "status"])).toBeNull();
   });
 
-  const keyword = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
   it("A3: a node, storage, snapshot or volume named after a keyword is reachable", () => {
     fc.assert(
       fc.property(keyword, fc.constantFrom("qemu", "lxc"), (w, t) => {
@@ -289,11 +279,12 @@ describe("token settings lattice", () => {
     scope: fc.constantFrom(...SCOPES),
     hosts: fc.option(fc.subarray(["a", "b", "c"], { minLength: 1 }), { nil: null }),
     guests: fc.option(fc.record({ vmids: fc.subarray([100, 101, 102]), tags: fc.subarray(["web", "db"]) }), { nil: null }),
-    ratePerMin: fc.integer({ min: 1, max: 600 }),
+    ratePerMin: fc.integer({ min: 1, max: 4 }), // few values, so that requests land on both sides
     approval: fc.record(Object.fromEntries(APPROVAL_KEYS.map((k) => [k, fc.boolean()])) as Record<(typeof APPROVAL_KEYS)[number], fc.Arbitrary<boolean>>),
     approvalTimeoutMin: fc.integer({ min: 1, max: 1440 }),
     expiresAt: fc.option(fc.integer({ min: 1, max: 10 }), { nil: null }),
   });
+  const FIELDS = ["scope", "hosts", "guests", "ratePerMin", "approval", "expiresAt"] as const;
   /** Whether a token with these settings may do this without the owner (the permission it grants). */
   const grants = (s: TokenSettings, req: { scope: Scope; host: string; vmid: number; tags: string; action: string; at: number; rate: number }) =>
     scopeAllows(s.scope, req.scope) &&
@@ -309,12 +300,15 @@ describe("token settings lattice", () => {
     tags: fc.constantFrom("", "web", "db", "WEB"),
     action: fc.constantFrom("guest.start", "guest.stop", "guest.reboot", "snapshot.create", "alert.ack", "node.network", "something.else"),
     at: fc.integer({ min: 0, max: 11 }),
-    rate: fc.integer({ min: 1, max: 600 }),
+    rate: fc.integer({ min: 1, max: 4 }),
   });
   it("A5: an update widens() calls empty grants nothing the old settings did not (no silent widening)", () => {
     fc.assert(
-      fc.property(settings, settings, request, (prev, next, req) => {
-        if (widens(prev, next).length === 0 && grants(next, req)) expect(grants(prev, req)).toBe(true);
+      // An update changes a few fields: two unrelated settings are almost never free of widening.
+      fc.property(settings, settings, fc.subarray([...FIELDS], { maxLength: 3 }), fc.array(request, { minLength: 200, maxLength: 200 }), (prev, other, changed, reqs) => {
+        const next: TokenSettings = { ...prev, ...Object.fromEntries(changed.map((k) => [k, other[k]])) };
+        if (widens(prev, next).length) return;
+        for (const req of reqs) if (grants(next, req)) expect(grants(prev, req)).toBe(true);
       }),
       { numRuns },
     );

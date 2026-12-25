@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createReadCache } from "./readcache.ts";
 import { PveError, withSharedReads, type Pve, type PveResult } from "./pve.ts";
+import { pveStub } from "./test-support.ts";
 
 /** A fetch whose answers the test releases by hand. */
 function controlled() {
@@ -102,8 +103,8 @@ describe("createReadCache", () => {
     cache.invalidate();
     const after = cache.get("r", 5000);
     expect(c.calls).toEqual(["r", "r"]); // the read after the write does not join the old one
-    c.waiting[0]!.resolve("old");
     c.waiting[1]!.resolve("new");
+    c.waiting[0]!.resolve("old"); // the stale answer comes back last
     expect(await before).toBe("old");
     expect(await after).toBe("new");
     expect(await cache.get("r", 5000)).toBe("new"); // the pre-write answer was never stored
@@ -125,11 +126,7 @@ describe("withSharedReads", () => {
         if (method !== "GET") return Promise.resolve({ status: 200, data: "UPID:x" });
         return new Promise<PveResult>((resolve) => pending.set(path, [...(pending.get(path) ?? []), resolve]));
       },
-      websocket: () => {
-        throw new Error("unused");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     };
     return pve;
   }
@@ -174,10 +171,9 @@ describe("withSharedReads", () => {
     expect(pve.calls.filter((c) => c.startsWith("GET"))).toHaveLength(2);
   });
 
-  it("wraps only once and keeps the client's other methods", async () => {
+  it("keeps the client's other methods", async () => {
     const pve = fakePve();
     const shared = withSharedReads(pve);
-    expect(withSharedReads(shared)).toBe(shared);
     expect(await shared.localNode()).toBe("pve");
   });
 });

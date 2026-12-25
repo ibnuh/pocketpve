@@ -32,12 +32,13 @@ export function registerServiceWorker(): void {
   });
 }
 
-/** Ask the browser to check for a new build now. Resolves true when a reload is useful. */
-export async function checkForUpdate(): Promise<boolean> {
+/** Ask the browser to check for a new build now. Resolves true when a reload is useful, and
+ *  null when the server's page could not be read. */
+export async function checkForUpdate(): Promise<boolean | null> {
   try {
     const res = await fetch(import.meta.env.BASE_URL, { cache: "no-store" });
     // A 5xx page or a proxy's error page lists none of our scripts: that is not an update.
-    if (!res.ok || !(res.headers.get("content-type") ?? "").toLowerCase().includes("text/html")) return false;
+    if (!res.ok || !(res.headers.get("content-type") ?? "").toLowerCase().includes("text/html")) return null;
     const html = await res.text();
     const current = [...document.querySelectorAll<HTMLScriptElement>("script[src*='/assets/']")].map((s) =>
       new URL(s.src).pathname,
@@ -45,6 +46,6 @@ export async function checkForUpdate(): Promise<boolean> {
     if (current.length === 0) return false; // dev server
     return !current.every((src) => html.includes(src));
   } catch {
-    return false;
+    return null;
   }
 }

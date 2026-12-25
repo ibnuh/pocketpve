@@ -5,6 +5,7 @@ import { digestOf, fwDate, hashUnit, nodeOf, pick } from "./extras-util.ts";
 import type { DemoGuest } from "./model.ts";
 import { HttpError, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
+import { guestAt } from "./routes-guest.ts";
 
 const STALE = "detected modified configuration - file changed by other user? Try again.";
 
@@ -49,10 +50,7 @@ const DC_IPSETS = [{ name: "management", comment: "Hosts allowed to reach the we
 function guestOf(c: Ctx): DemoGuest {
   const type = c.p.type;
   if (type !== "qemu" && type !== "lxc") throw new HttpError(501, `Method 'GET /nodes/${c.p.node}/${type}' not implemented`);
-  const vmid = Number(c.p.vmid);
-  const g = c.host.guests.find((x) => x.type === type && x.vmid === vmid);
-  if (!g) throw new HttpError(500, `Configuration file 'nodes/${c.p.node}/${type === "qemu" ? "qemu-server" : "lxc"}/${c.p.vmid}.conf' does not exist`);
-  return g;
+  return guestAt(c);
 }
 
 const emptyFw = (): DemoFw => ({ options: {}, rules: [], ipsets: [], aliases: [] });
@@ -98,7 +96,7 @@ function validateRule(r: DemoFwRule, fw: DemoFw): void {
     if (v.startsWith("+")) {
       const name = v.slice(1).replace(/^(guest|dc)\//, "");
       if (!fw.ipsets.some((s) => s.name === name) && !DC_IPSETS.some((s) => s.name === name)) errors[k] = `no such ipset '${name}'`;
-    } else if (/^[A-Za-z]/.test(v)) {
+    } else if (/^[A-Za-z]/.test(v) && !v.includes(":")) {
       const name = v.replace(/^(guest|dc)\//, "");
       if (!fw.aliases.some((a) => a.name === name) && !DC_ALIASES.some((a) => a.name === name)) errors[k] = `no such alias '${name}'`;
     } else if (!/^[0-9a-fA-F:.,/\-\s]+$/.test(v)) errors[k] = "invalid IP address or network";
@@ -178,15 +176,10 @@ export function registerFirewall(r: Router): void {
       if (k === "digest" || k === "delete") continue;
       fw.options[k] = typeof v === "boolean" ? (v ? 1 : 0) : (v as string | number);
     }
-    for (const d of (str(c.body.delete) ?? "").split(",").filter(Boolean)) delete fw.options[d];
     return null;
   });
 
   r.get(`${G}/rules`, (c) => ruleList(readFw(c)));
-  r.get(`${G}/rules/:pos`, (c) => {
-    const fw = readFw(c);
-    return ruleList(fw)[rulePos(c, fw)];
-  });
   r.post(`${G}/rules`, (c) => {
     const fw = writeFw(c);
     const rule: DemoFwRule = { type: "", action: "" };
@@ -228,13 +221,6 @@ export function registerFirewall(r: Router): void {
     const fw = writeFw(c);
     const name = str(c.body.name) ?? "";
     validName(name, "IPSet");
-    const rename = str(c.body.rename);
-    if (rename) {
-      const s = fw.ipsets.find((x) => x.name === rename);
-      if (!s) throw new HttpError(500, `no such IPSet '${rename}'`);
-      s.name = name;
-      return null;
-    }
     if (fw.ipsets.some((s) => s.name === name)) throw new HttpError(500, `IPSet '${name}' already exists`);
     const comment = str(c.body.comment);
     fw.ipsets.push({ name, ...(comment ? { comment } : {}), entries: [] });
@@ -339,17 +325,9 @@ export function registerFirewall(r: Router): void {
       return fwRow(n, at, vmid, pick(chains, hashUnit(n, 22)));
     });
   });
-  for (const k of ["aliases", "ipset"]) r.get(`pve/nodes/:node/firewall/${k}`, () => []);
 
   // --- datacenter (read-only) ---
   r.get("pve/cluster/firewall/options", () => ({ enable: 1, policy_in: "DROP", policy_out: "ACCEPT", policy_forward: "ACCEPT", ebtables: 1, log_ratelimit: "burst=5,enable=1,rate=1/second", digest: digestOf("dc-options") }));
-  r.get("pve/cluster/firewall/rules", () => {
-    const digest = digestOf("dc-rules");
-    return [
-      { pos: 0, type: "in", action: "ACCEPT", source: "+management", proto: "tcp", dport: "8006", enable: 1, comment: "Web UI from the management set", digest },
-      { pos: 1, type: "group", action: "webserver", enable: 1, comment: "Shared web server rules", digest },
-    ];
-  });
   r.get("pve/cluster/firewall/groups", () => [{ group: "webserver", comment: "HTTP and HTTPS from anywhere", digest: digestOf("groups") }]);
   r.get("pve/cluster/firewall/groups/:group", (c) => {
     if (c.p.group !== "webserver") throw new HttpError(500, `no such security group '${c.p.group}'`);
@@ -359,16 +337,5 @@ export function registerFirewall(r: Router): void {
       { pos: 1, type: "in", action: "ACCEPT", macro: "HTTPS", enable: 1, digest },
     ];
   });
-  r.get("pve/cluster/firewall/aliases", () => DC_ALIASES.map((a) => ({ ...a, digest: digestOf(DC_ALIASES) })));
-  r.get("pve/cluster/firewall/ipset", () => DC_IPSETS.map((s) => ({ name: s.name, comment: s.comment, digest: digestOf(DC_IPSETS) })));
-  r.get("pve/cluster/firewall/ipset/:name", (c) => {
-    const s = DC_IPSETS.find((x) => x.name === c.p.name);
-    if (!s) throw new HttpError(500, `no such IPSet '${c.p.name}'`);
-    return s.entries;
-  });
   r.get("pve/cluster/firewall/macros", () => MACROS);
-  r.get("pve/cluster/firewall/refs", () => [
-    ...DC_ALIASES.map((a) => ({ type: "alias", name: a.name, ref: a.name, scope: "dc", comment: a.comment })),
-    ...DC_IPSETS.map((s) => ({ type: "ipset", name: s.name, ref: `+${s.name}`, scope: "dc", comment: s.comment })),
-  ]);
 }

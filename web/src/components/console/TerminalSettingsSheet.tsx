@@ -16,6 +16,7 @@ import {
   removeKey,
   resolveKey,
 } from "./keybar-config.ts";
+import type { CustomKey } from "./keybar-config.ts";
 import { CLASSIC_FIRST_ROW, KEY_LAYOUTS, LAYOUT_INFO, fixedKeyIds } from "./keybar-layout.ts";
 import type { KeyLayout } from "./keybar-layout.ts";
 import { FONTS, fontStack, loadFont } from "./term-fonts.ts";
@@ -269,7 +270,7 @@ function LookTab({ prefs }: { prefs: TermPrefs }) {
   const [fontState, setFontState] = useState<"idle" | "loading" | "failed">("idle");
   useEffect(() => {
     let live = true;
-    if (prefs.font === "system") return;
+    if (prefs.font === "system") return setFontState("idle");
     setFontState("loading");
     void loadFont(prefs.font).then((ok) => live && setFontState(ok ? "idle" : "failed"));
     return () => {
@@ -334,12 +335,18 @@ function LookTab({ prefs }: { prefs: TermPrefs }) {
         />
         <Switch label="Blinking cursor" checked={prefs.cursorBlink} onChange={(cursorBlink) => setTermPrefs({ cursorBlink })} className="mt-1" />
       </Group>
-      <div className="px-gutter pt-3">
-        <Button variant="ghost" full icon={<RotateCcw size={16} aria-hidden />} onClick={() => resetTermPrefs("look")}>
-          Reset look to defaults
-        </Button>
-      </div>
+      <ResetButton part="look" label="Reset look to defaults" />
     </>
+  );
+}
+
+function ResetButton({ part, label }: { part: Parameters<typeof resetTermPrefs>[0]; label: string }) {
+  return (
+    <div className="px-gutter pt-3">
+      <Button variant="ghost" full icon={<RotateCcw size={16} aria-hidden />} onClick={() => resetTermPrefs(part)}>
+        {label}
+      </Button>
+    </div>
   );
 }
 
@@ -406,11 +413,7 @@ function BehaviourTab({ prefs }: { prefs: TermPrefs }) {
           />
         </div>
       </Group>
-      <div className="px-gutter pt-3">
-        <Button variant="ghost" full icon={<RotateCcw size={16} aria-hidden />} onClick={() => resetTermPrefs("behaviour")}>
-          Reset behaviour to defaults
-        </Button>
-      </div>
+      <ResetButton part="behaviour" label="Reset behaviour to defaults" />
     </>
   );
 }
@@ -424,6 +427,14 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
   const fixed = new Set(fixedKeyIds(prefs.keyLayout));
   const classic = prefs.keyLayout === "classic";
 
+  /** Loads the form with `k`, or empties it for a new key. */
+  const startEdit = (k?: CustomKey) => {
+    setEditing(k?.id);
+    setLabel(k?.label ?? "");
+    setBytes(k ? encodeKeyBytes(k.data) : "");
+    setError(undefined);
+  };
+
   const saveCustom = () => {
     const name = label.trim();
     if (!name) return setError("Give the key a label");
@@ -436,9 +447,7 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
       const id = newId();
       setTermPrefs((p) => ({ customKeys: [...p.customKeys, { id, label: name, data: r.data }], keys: addKey(p.keys, customKeyId(id)) }));
     }
-    setLabel("");
-    setBytes("");
-    setEditing(undefined);
+    startEdit();
   };
 
   return (
@@ -518,14 +527,14 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
                   <IconButton
                     label={`Edit ${k.label}`}
                     icon={<Pencil size={17} />}
-                    onClick={() => {
-                      setEditing(k.id);
-                      setLabel(k.label);
-                      setBytes(encodeKeyBytes(k.data));
-                      setError(undefined);
+                    onClick={() => startEdit(k)}
+                  />
+                  <IconButton label={`Delete ${k.label}`} icon={<Trash2 size={17} />} onClick={() => {
+                      // Keeps the typed text, which Save then adds as a new key.
+                      if (editing === k.id) setEditing(undefined);
+                      setTermPrefs((p) => ({ customKeys: p.customKeys.filter((x) => x.id !== k.id) }));
                     }}
                   />
-                  <IconButton label={`Delete ${k.label}`} icon={<Trash2 size={17} />} onClick={() => setTermPrefs((p) => ({ customKeys: p.customKeys.filter((x) => x.id !== k.id) }))} />
                 </div>
               );
             })}
@@ -549,15 +558,7 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
             />
             <div className="flex gap-2">
               {editing && (
-                <Button
-                  full
-                  onClick={() => {
-                    setEditing(undefined);
-                    setLabel("");
-                    setBytes("");
-                    setError(undefined);
-                  }}
-                >
+                <Button full onClick={() => startEdit()}>
                   Cancel
                 </Button>
               )}
@@ -568,11 +569,7 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
           </Card>
         )}
       </Group>
-      <div className="px-gutter pt-3">
-        <Button variant="ghost" full icon={<RotateCcw size={16} aria-hidden />} onClick={() => resetTermPrefs("keys")}>
-          Restore the default key bar
-        </Button>
-      </div>
+      <ResetButton part="keys" label="Restore the default key bar" />
     </>
   );
 }
@@ -646,7 +643,7 @@ function SnippetsTab({ prefs }: { prefs: TermPrefs }) {
                     {s.enter ? " ⏎" : ""}
                   </div>
                 </div>
-                <IconButton label={`Move ${s.name} up`} icon={<ArrowUp size={18} />} disabled={i === 0} onClick={() => setTermPrefs((p) => ({ snippets: moveKeyList(p.snippets, i, -1) }))} />
+                <IconButton label={`Move ${s.name} up`} icon={<ArrowUp size={18} />} disabled={i === 0} onClick={() => setTermPrefs((p) => ({ snippets: moveKey(p.snippets, i, -1) }))} />
                 <IconButton label={`Edit ${s.name}`} icon={<Pencil size={17} />} onClick={() => setForm({ ...s })} />
                 <IconButton label={`Delete ${s.name}`} icon={<Trash2 size={17} />} onClick={() => setTermPrefs((p) => ({ snippets: p.snippets.filter((x) => x.id !== s.id) }))} />
               </div>
@@ -656,14 +653,6 @@ function SnippetsTab({ prefs }: { prefs: TermPrefs }) {
       </Group>
     </>
   );
-}
-
-function moveKeyList<T>(list: readonly T[], index: number, delta: number): T[] {
-  const out = [...list];
-  const to = index + delta;
-  if (to < 0 || to >= out.length) return out;
-  [out[index], out[to]] = [out[to]!, out[index]!];
-  return out;
 }
 
 // --- sheets -------------------------------------------------------------------------------

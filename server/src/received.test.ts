@@ -25,26 +25,26 @@ function setup(keep?: number) {
 describe("createReceived", () => {
   it("knows a request while it runs, after it, and not before", async () => {
     const { received, get, finish } = setup();
-    expect(received.progress(id(1))).toEqual({});
+    expect(received.among(id(1))).toEqual([]);
     const slow = get("/slow", id(1));
     await Promise.resolve();
-    expect(received.progress(`${id(1)},${id(2)}`)).toEqual({ [id(1)]: "running" });
+    expect(received.among(`${id(1)},${id(2)}`)).toEqual([id(1)]);
     finish();
     expect((await slow).headers.get(REQUEST_HEADER)).toBe("1");
-    expect(received.progress(id(1))).toEqual({ [id(1)]: "answered" });
+    expect(received.among(id(1))).toEqual([id(1)]);
   });
 
-  it("counts a request that failed as answered", async () => {
+  it("counts a request that failed", async () => {
     const { received, get } = setup();
     expect((await get("/broken", id(1))).status).toBe(500);
-    expect(received.progress(id(1))).toEqual({ [id(1)]: "answered" });
+    expect(received.among(id(1))).toEqual([id(1)]);
   });
 
   it("ignores anything that is not an id", async () => {
     const { received, get } = setup();
     for (const name of ["", "x", "__proto__", "A".repeat(16), id(1) + "0"]) {
       expect((await get("/", name)).headers.get(REQUEST_HEADER)).toBeNull();
-      expect(received.progress(name)).toEqual({});
+      expect(received.among(name)).toEqual([]);
     }
   });
 
@@ -53,7 +53,7 @@ describe("createReceived", () => {
     const slow = get("/slow", id(100));
     for (let n = 1; n <= 5; n++) await get("/", id(n));
     const all = [100, 1, 2, 3, 4, 5].map(id).join(",");
-    expect(Object.keys(received.progress(all)).sort()).toEqual([3, 4, 5, 100].map(id));
+    expect(received.among(all).sort()).toEqual([3, 4, 5, 100].map(id));
     finish();
     await slow;
   });
@@ -61,6 +61,6 @@ describe("createReceived", () => {
   it("answers about a limited number at once", async () => {
     const { received, get } = setup();
     await get("/", id(1));
-    expect(received.progress([...Array.from({ length: MAX_ASKED }, () => "x"), id(1)].join(","))).toEqual({});
+    expect(received.among([...Array.from({ length: MAX_ASKED }, () => "x"), id(1)].join(","))).toEqual([]);
   });
 });

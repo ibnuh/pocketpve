@@ -1,9 +1,9 @@
 /** Usage numbers and RRD history for the demo, as pure functions of the guest, its status
  *  history and the clock: nothing is stored, and every poll sees the curves move on. */
+import type { StorageForecast } from "../lib/forecast.ts";
+import { GiB, MiB } from "./extras-util.ts";
 import type { DemoGuest, DemoHost, DemoNode, DemoStorage } from "./model.ts";
 
-const GiB = 1024 ** 3;
-const MiB = 1024 ** 2;
 const DAY_S = 86_400;
 
 /** Smooth noise in about [-1, 1]. */
@@ -222,24 +222,8 @@ export function storageRrd(host: DemoHost, st: DemoStorage, timeframe: string, n
   return times.map((t) => ({ time: t, used: storageUsed(host, st, t * 1000), total: st.total }));
 }
 
-export interface Forecast {
-  node: string;
-  storage: string;
-  trend: "growing" | "steady" | "unknown";
-  bytesPerDay: number | null;
-  at: number;
-  used: number;
-  total: number;
-  full90At: number | null;
-  full100At: number | null;
-  daysTo90: number | null;
-  daysTo100: number | null;
-  spanDays: number;
-  checkedAt: number;
-}
-
 /** The fit the server would find: the storage's own growth rate. */
-export function forecast(host: DemoHost, st: DemoStorage, node: string, nowMs: number): Forecast {
+export function forecast(host: DemoHost, st: DemoStorage, node: string, nowMs: number): StorageForecast {
   const used = storageUsed(host, st, nowMs);
   const at = Math.floor(nowMs / 1000);
   const base = { node, storage: st.storage, at, used, total: st.total, spanDays: 30, checkedAt: nowMs };

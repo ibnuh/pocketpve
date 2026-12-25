@@ -45,7 +45,6 @@
   root.setAttribute("data-palette", palette);
   root.setAttribute("data-text", text);
   if (accent) root.setAttribute("data-accent", accent);
-  else root.removeAttribute("data-accent");
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", bgs[light ? 1 : 0]);
 })();

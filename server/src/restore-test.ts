@@ -29,8 +29,6 @@ export interface TestResult {
 
 /** The end of the newest test on a host, cancelled ones included. */
 export interface TestEnd {
-  vmid: number;
-  sourceVmid: number;
   volid: string;
   at: number;
   outcome: TestResult["outcome"] | "cancelled";

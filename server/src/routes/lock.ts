@@ -14,27 +14,21 @@
  * (the session itself is fine; 401 would send the app to the login screen).
  */
 import { Hono } from "hono";
-import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
+import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
-import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
+import { checkAssertion, checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
 import { passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty } from "../auth/policy.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
-import { LOCK_MINUTES, claimsOf, newSid, type Session } from "../session.ts";
+import { LOCK_MINUTES, claimsOf, type Session } from "../session.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { logSafe } from "../activity/redact.ts";
-import { currentSession, keepLock } from "./auth.ts";
+import { currentSession, keepLock, tooMany } from "./auth.ts";
 
 export function lockRoutes(kit: AuthKit) {
   const { config, lock, limiter, store, challenges } = kit;
   const app = new Hono<AppEnv>();
-
-  const tooMany = (c: Ctx, wait: number, message = "Too many failed attempts, try again later") => {
-    c.header("Retry-After", String(wait));
-    return fail(c, 429, message);
-  };
 
   app.use(async (c, next) => {
     const session = currentSession(c, kit);
@@ -45,7 +39,7 @@ export function lockRoutes(kit: AuthKit) {
 
   app.post("/lock", (c) => {
     const session = c.var.session;
-    if (!session.lock || !session.sid) return fail(c, 409, "The app lock is off on this device");
+    if (!session.lock) return fail(c, 409, "The app lock is off on this device");
     lock.lock(session.sid);
     return c.json(lock.state(session));
   });
@@ -57,9 +51,9 @@ export function lockRoutes(kit: AuthKit) {
       rpID: rp.rpId,
       userVerification: "required",
       timeout: CHALLENGE_TTL_MS,
-      allowCredentials: store.data.passkeys.filter((p) => p.rpId === rp.rpId).map((p) => ({ id: p.id, transports: p.transports as never })),
+      allowCredentials: store.data.passkeys.filter((p) => p.rpId === rp.rpId).map((p) => ({ id: p.id, transports: p.transports })),
     });
-    challenges.add(options.challenge, "unlock", rp.rpId, rp.origin, Date.now(), c.var.session.sid ?? "");
+    challenges.add(options.challenge, "unlock", rp.rpId, rp.origin, Date.now(), c.var.session.sid);
     return c.json(options);
   });
 
@@ -73,37 +67,24 @@ export function lockRoutes(kit: AuthKit) {
     if (!challenge || !entry || entry.origin !== rp.origin) return fail(c, 403, "The passkey request expired. Try again.");
     const passkey = typeof response?.id === "string" ? store.passkey(response.id) : undefined;
     if (!passkey || passkey.rpId !== rp.rpId) return fail(c, 403, "This passkey is not registered for this address");
-    let verified;
-    try {
-      verified = await verifyAuthenticationResponse({
-        response: response!,
-        expectedChallenge: challenge,
-        expectedOrigin: rp.origin,
-        expectedRPID: rp.rpId,
-        credential: { id: passkey.id, publicKey: Buffer.from(passkey.publicKey, "base64url"), counter: passkey.counter, transports: passkey.transports as never },
-        requireUserVerification: true,
-      });
-    } catch (e) {
-      console.warn(`passkey unlock refused: ${logSafe((e as Error).message)}`);
-      return fail(c, 403, "The passkey could not be verified");
-    }
-    if (!verified.verified) return fail(c, 403, "The passkey could not be verified");
+    const info = await checkAssertion(passkey, response!, challenge, rp, "unlock");
+    if (!info) return fail(c, 403, "The passkey could not be verified");
     const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? passkeyOwnerRefusal(config.oidc, passkey, kit.sessions.othersSignedOutAt());
     if (refusal) return fail(c, 403, refusal);
     limiter.forgive(ip, counted);
-    passkey.counter = verified.authenticationInfo.newCounter;
+    passkey.counter = info.newCounter;
     passkey.lastUsedAt = Date.now();
+    passkey.backedUp = info.credentialBackedUp;
     saveQuietly(store);
     return null;
   }
 
   app.post("/unlock", async (c) => {
     const session = c.var.session;
-    if (!session.sid) return fail(c, 409, "This session has no id: sign out and in again");
     const ip = requestIp(c, config);
     const body = ((await c.req.json().catch(() => null)) ?? {}) as { password?: unknown; code?: unknown; response?: unknown };
     const wait = limiter.retryAfter(ip);
-    if (wait > 0) return tooMany(c, wait);
+    if (wait > 0) return tooMany(c, wait, "Too many failed attempts, try again later");
     if (body.response !== undefined) {
       addAudit(c, { fields: { method: "passkey" } });
       const refused = await refusePasskey(c, body.response as AuthenticationResponseJSON, ip);
@@ -134,12 +115,11 @@ export function lockRoutes(kit: AuthKit) {
     // Weaker (off, or longer) needs a recent verification; stronger does not.
     const weaker = current > 0 && (minutes === 0 || minutes > current);
     if (weaker && !lock.recentlyVerified(session.sid)) return c.json({ message: "Verify it is you first", need: "verify" }, 403);
-    // A cookie from before session ids existed gets one: the lock is kept per sid.
-    const next: Session = { ...session, sid: session.sid ?? newSid() };
+    const next: Session = { ...session };
     if (minutes) next.lock = minutes;
     else delete next.lock;
-    lock.start(next.sid!, minutes);
-    kit.sessions.noteLock(next.sid!, minutes > 0);
+    lock.start(next.sid, minutes);
+    kit.sessions.noteLock(next.sid, minutes > 0);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
     c.header("Set-Cookie", kit.sessions.cookie(claimsOf(next), secure), { append: true });
     keepLock(c, config.sessionKey, next.lock, secure);

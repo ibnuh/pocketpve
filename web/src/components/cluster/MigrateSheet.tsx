@@ -9,7 +9,7 @@ import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession, useStorages } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Gap, Select, Skeleton, StatusDot, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Gap, Select, SheetFooter, Skeleton, StatusDot, TextField } from "../ui/index.ts";
 
 /**
  * Move a guest to another node of the cluster. VMs that run migrate live; containers that run
@@ -101,14 +101,11 @@ export function MigrateSheet({ guest, onClose }: { guest: GuestResource | undefi
         </span>
       }
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!canGo} icon={<ArrowRightLeft size={18} aria-hidden />} onClick={() => void submit()}>
             {target ? `Migrate to ${target}` : "Migrate"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">

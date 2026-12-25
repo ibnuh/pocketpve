@@ -179,6 +179,93 @@ describe("install.sh", () => {
     expect(docker.out).toContain("docker compose exec -T pocketpve ssh-keygen ");
     for (const out of [native.out, docker.out]) expect(out).not.toMatch(/>>? *\S*data\S*known_hosts(?!')/);
   });
+
+  // uninstall() with the unit file in the test folder and the privileged commands stubbed.
+  function uninstall(target: string, extra = "") {
+    const script = readFileSync(join(dir, "install.sh"), "utf8").replaceAll("/etc/systemd/system/", `${dir}/units/`);
+    writeFileSync(join(dir, "install.sh"), script);
+    return bash("install.sh", `DIR="$T/${target}" ASSUME_YES=1; id() { echo 0; }; systemctl() { :; }; userdel() { echo userdel >>"$T/calls"; }; ${extra}\nuninstall`);
+  }
+
+  it("removes nothing when the service runs from another folder than --dir", () => {
+    mkdirSync(join(dir, "units"));
+    mkdirSync(join(dir, "custom"));
+    writeFileSync(join(dir, "custom/.pocketpve-install"), "mode=native\n");
+    writeFileSync(join(dir, "units/pocketpve.service"), `[Service]\nWorkingDirectory=${dir}/custom/app\n`);
+    for (const marker of [false, true]) {
+      if (marker) {
+        mkdirSync(join(dir, "default"));
+        writeFileSync(join(dir, "default/.pocketpve-install"), "mode=native\n");
+      }
+      const r = uninstall("default");
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`--uninstall --dir ${dir}/custom`);
+      expect(existsSync(join(dir, "units/pocketpve.service"))).toBe(true);
+      expect(existsSync(join(dir, "calls"))).toBe(false);
+    }
+    expect(existsSync(join(dir, "default"))).toBe(true);
+    const own = uninstall("custom");
+    expect(own.code, own.err).toBe(0);
+    expect(existsSync(join(dir, "custom"))).toBe(false);
+    expect(existsSync(join(dir, "units/pocketpve.service"))).toBe(false);
+  });
+
+  it("names a custom --dir in the upgrade and remove hints", () => {
+    const hints = (summary: string, at: string) => bash("install.sh", `DIR=${at} PVE_HOST=pve.example.com FRESH=0 SYSTEMD=1; as_svc() { :; }; ${summary} 0.0.0.0 8600 1`).out;
+    for (const summary of ["summary_native", "summary_docker"]) {
+      const custom = hints(summary, "/srv/pp");
+      expect(custom).toContain("run this installer again with --dir /srv/pp");
+      expect(custom).toContain("install.sh --uninstall --dir /srv/pp");
+      expect(hints(summary, "/opt/pocketpve")).not.toContain("--dir");
+    }
+  });
+
+  it("keeps everything when docker compose down fails", () => {
+    mkdirSync(join(dir, "app"));
+    writeFileSync(join(dir, "app/.pocketpve-install"), "mode=docker\n");
+    writeFileSync(join(dir, "app/docker-compose.yml"), "services: {}\n");
+    const failed = uninstall("app", "docker() { return 1; }");
+    expect(failed.code).toBe(1);
+    expect(failed.err).toContain("nothing was removed");
+    expect(failed.out).not.toContain("Container removed");
+    expect(existsSync(join(dir, "app/docker-compose.yml"))).toBe(true);
+  });
+
+  it("adds port 8006 to a bare address, IPv6 in brackets included", () => {
+    const given = ["pve.example.lan", "[2001:db8::1]", "[2001:db8::1]:443", "192.0.2.7:443"];
+    const r = bash("install.sh", given.map((url) => `normalize_url '${url}'; echo`).join("\n"));
+    expect(r.out.trim().split("\n")).toEqual(["https://pve.example.lan:8006", "https://[2001:db8::1]:8006", "https://[2001:db8::1]:443", "https://192.0.2.7:443"]);
+  });
+
+  it.each(["summary_native", "summary_docker"])("says in %s that the Proxmox connection test failed, and only then", (summary) => {
+    const run = (healthOk: number) =>
+      bash("install.sh", `DIR=/opt/x SYSTEMD=1 PVE_HOST=pve.example.lan; hint_host() { :; }; print_access() { :; }; as_svc() { :; }; ${summary} 127.0.0.1 8600 ${healthOk}`);
+    const failed = run(0);
+    expect(failed.code, failed.err).toBe(0);
+    expect(failed.out).toMatch(/The Proxmox connection test failed: see the warning above\.[^\n]*\n\n[^\n]*Next: HTTPS/);
+    expect(failed.out).toContain("tailscale serve --bg 8600");
+    expect(run(1).out).not.toContain("connection test failed");
+  });
+
+  // Everything that would touch the machine is stubbed, and the first write ends the run.
+  it.each(["install_native", "install_docker"])("in %s asks for settings on a first install and keeps them on an upgrade", (install) => {
+    const run = (fresh: number) =>
+      bash(
+        "install.sh",
+        `DIR="$T/opt" FRESH=${fresh}
+         id() { echo 0; }; have() { return 0; }; docker() { :; }; check_os() { :; }; apt_install() { :; }
+         collect_config() { echo asked; }; check_existing_env() { echo checked; }
+         mkdir() { echo writes; exit 0; }
+         ${install}`,
+      );
+    const first = run(1);
+    expect(first.code, first.err).toBe(0);
+    expect(first.out).toMatch(/asked\nwrites\n$/);
+    expect(first.out).not.toContain("checked");
+    const upgrade = run(0);
+    expect(upgrade.out).toMatch(/Upgrading the existing install in [^\n]*\nchecked\n[^\n]*Keeping [^\n]*\.env as it is\.\nwrites\n$/);
+    expect(upgrade.out).not.toContain("asked");
+  });
 });
 
 describe("pve-install.sh", () => {
@@ -260,7 +347,32 @@ describe("pve-install.sh", () => {
       const r = host(`UPGRADE=1 ASSUME_YES=1 ADOPT=${adopt}; uninstall`, line(id), comment);
       expect(r.code, r.err).toBe(0);
       expect(read("calls")).toContain("pct destroy 105 --purge");
+      expect(read("calls")).toContain("pveum user token remove pocketpve@pve pocketpve-105");
     }
+  });
+
+  it("removes the token the notes name when there are two and neither id matches", () => {
+    const both = `pveum() { case "$3 $4" in "list "*) cat "$T/tokens" ;; *) echo "pveum $*" >>"$T/calls" ;; esac; }`;
+    for (const user of ["pocketpve@pve", "root@pam"]) {
+      rmSync(join(dir, "calls"), { force: true });
+      const r = host(`${both}; UPGRADE=1 ASSUME_YES=1 ADOPT=1; uninstall`, `mine\nAPI token: ${user}!pocketpve-105\n${line(id)}`, "PocketPVE");
+      expect(r.code, r.err).toBe(0);
+      expect(read("calls")).toContain(`pveum user token remove ${user} pocketpve-105`);
+    }
+  });
+
+  it("leaves a token of a user it never makes one for, whatever the notes say", () => {
+    const r = host("UPGRADE=1 ASSUME_YES=1 ADOPT=1; uninstall", "API token: alice@pve!pocketpve-105", null);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("(none recorded for this container)");
+    expect(read("calls")).not.toContain("token remove");
+  });
+
+  it("names the install's token after an upgrade", () => {
+    const r = host("claim_install; UPGRADE=1 SSH_DONE=0 PORT=8600 CT_IP=192.0.2.5 APP_DIR=/opt/pocketpve REPO=x/y; ct() { return 1; }; summary", line(id), line(id));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("API token   pocketpve@pve!pocketpve-105");
+    expect(r.out).toContain("pveum user token remove pocketpve@pve pocketpve-105");
   });
 
   it("says that an upgrade keeps the token when another kind was asked for", () => {
@@ -322,6 +434,19 @@ describe("pve-install.sh", () => {
     for (const mode of ["--strict", "--root"]) {
       expect(bash("pve-install.sh", `parse_args --vm-monitor ${mode}`).err).toContain("--vm-monitor cannot be used");
     }
+  });
+
+  it("drops a gateway given without --ip before the plan shows it", () => {
+    const r = bash(
+      "pve-install.sh",
+      `CTID=105 BRIDGE=lo STORAGE=s TEMPLATE_STORAGE=s PVE_URL=https://192.0.2.10:8006
+       pvesm() { printf 'Name\\ns\\n'; }
+       parse_args --gateway 192.0.2.1; validate_settings; show_plan`,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("--gateway is only used with --ip");
+    expect(r.out).not.toContain("192.0.2.1 ");
+    expect(r.out).not.toContain("via");
   });
 
   it("uses sibling scripts only when it runs from its own file", () => {
@@ -391,5 +516,16 @@ esac
 
   it("leaves VM.Monitor out with --strict", () => {
     expect(setup(["--strict"], null).privs).toBe("Sys.Audit,VM.Audit");
+  });
+
+  it("keeps privileges added to the role, but not the ones it takes away", () => {
+    const known = `${PVE8},VM.Config.CPU,VM.Config.Memory`;
+    const added = `${PVE8},VM.Config.CPU,VM.Config.Memory`;
+    const again = setup(["--rotate"], added, known);
+    expect(again.privs).toBe(`${DEFAULT},VM.Config.CPU,VM.Config.Memory`);
+    expect(again.err).toContain("==> Keeping privileges added to role PocketPVE: VM.Config.CPU VM.Config.Memory");
+    expect(setup(["--vm-monitor"], added, known).privs).toBe(`${DEFAULT},VM.Monitor,VM.Config.CPU,VM.Config.Memory`);
+    expect(setup(["--strict"], added, known).privs).toBe("Sys.Audit,VM.Audit,VM.Config.CPU,VM.Config.Memory");
+    expect(setup([], DEFAULT).err).not.toContain("Keeping privileges");
   });
 });

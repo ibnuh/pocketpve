@@ -6,9 +6,8 @@
  * Every channel runs on its own: a channel that throws, hangs or keeps failing never delays
  * another one or the checker (`dispatch` returns at once; the checker never awaits it).
  */
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomic } from "../store.ts";
+import { readIfThere, writeAtomic } from "../store.ts";
 import type { Severity } from "../types.ts";
 import {
   applyChannelPatch,
@@ -104,12 +103,7 @@ export class Notifier {
 
   static async open(opts: NotifierOptions): Promise<Notifier> {
     const file = join(opts.dir, CHANNELS_FILE);
-    let text: string | null = null;
-    try {
-      text = await readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
+    const text = await readIfThere(file);
     if (text === null) return new Notifier(file, defaultChannelsData(), true, opts);
     try {
       const n = new Notifier(file, normalizeChannelsData(JSON.parse(text)), true, opts);
@@ -301,7 +295,8 @@ export class Notifier {
         run = (async () => {
           for (const m of list) {
             const r = await this.deliver(kind, ch, m);
-            this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
+            // Removed or turned off while this was out: nothing to note on it.
+            if (this.data.channels[kind].enabled) this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
             if (!r.ok) this.warn(`alerts: ${kind} delivery failed: ${r.detail}`);
           }
         })().catch((e: unknown) => this.warn(`alerts: ${kind}: ${(e as Error)?.name ?? "error"}`));

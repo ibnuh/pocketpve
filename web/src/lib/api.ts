@@ -209,7 +209,8 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
     try {
       data = JSON.parse(text);
     } catch {
-      data = undefined;
+      // A proxy's or a captive portal's page: the request never reached PocketPVE.
+      if (res.ok) throw new ApiError(res.status, "The answer did not come from PocketPVE");
     }
   }
 

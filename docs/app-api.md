@@ -18,7 +18,7 @@ agent token (`Authorization: Bearer ppa_…`, no cookie, no `X-Requested-With`);
 | `POST /api/auth/login` | Body `{ "password": string, "code"?: string }` (at most 4 KiB, else `413`). `200 { ok: true }` and sets the `pp_session` cookie (HttpOnly, SameSite=Strict, `Secure` when the request arrived over HTTPS, 30 day rolling; see [OpenID Connect](#openid-connect) for the limit on its users). When TOTP is on and the password is right but `code` is missing: `200 { ok: false, need: "totp" }`, no cookie, no failure counted; send the password again with `code`, either a 6-digit TOTP code (one step of clock drift either side; each code works once) or a recovery code (dashes, spaces and case ignored; each works once). A recovery-code sign-in answers `{ ok: true, recoveryCodesLeft: number }`. `401` on a wrong password (`"Wrong password"`) or code (`"Wrong code"`). `500` when a recovery code cannot be saved as used; it is not accepted then. `403` when `AUTH_REQUIRE_2FA=1` and passkeys exist but no TOTP (checked only after a right password), and always with `OIDC_ONLY=1` (`"Password sign-in is turned off on this server (OIDC_ONLY)"`, no failure counted). `429` (with `Retry-After`) after 5 failures in 5 minutes from one client (IPv6 clients count per /64; when 10,000 clients are being tracked, new ones share one bucket). Wrong passwords, wrong codes, failed passkey sign-ins and wrong passwords re-entered in Settings all count against the same limit. Wrong TOTP codes sent with the right password are also counted across all clients: after 10 in 15 minutes every TOTP code gets `429` until the window has passed, while recovery codes, passkeys and OIDC keep working. Passwords have no such shared limit, so nobody can lock you out. |
 | `POST /api/auth/passkey/options` | Body `{}`. WebAuthn `PublicKeyCredentialRequestOptionsJSON` for this host name: empty `allowCredentials` (discoverable passkeys), `userVerification: "required"`, a single-use challenge valid 2 minutes. See [Passkeys](#passkeys) for how the origin is checked. `400` when the page origin cannot carry a passkey. |
 | `POST /api/auth/passkey/login` | Body `{ response: AuthenticationResponseJSON }` (at most 16 KiB). `200 { ok: true }` and the session cookie (method `passkey`; no TOTP asked). `401` when the challenge is unknown, used or expired, the passkey is not registered for this host name, the signature does not verify, or the OIDC user who added it no longer passes the access rules; counts against the login limit. |
-| `POST /api/auth/logout` | Ends the session: the server remembers its id in `DATA_DIR/sessions.json` (up to 5000, each for 30 days), so a copy of the cookie stops working too, and clears the cookie. If the file cannot be written this holds until a restart. Changing `SESSION_SECRET`, `APP_PASSWORD` or a sign-in setting (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_ALLOWED_*`, `OIDC_GROUPS_CLAIM`, `OIDC_ONLY`, `AUTH_REQUIRE_2FA`) invalidates every session at the next start (the signing key is derived from them). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail, and the OIDC user behind it (also for a passkey that user added); cookies from before passkeys count as `password`), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey or turning TOTP on or off never ends a session by itself, including sessions signed in with a credential that was since removed: use `POST /api/security/sign-out-others`. |
+| `POST /api/auth/logout` | Ends the session: the server remembers its id in `DATA_DIR/sessions.json` (up to 5000, each for 30 days), so a copy of the cookie stops working too, and clears the cookie. If the file cannot be written this holds until a restart. Changing `SESSION_SECRET`, `APP_PASSWORD` or a sign-in setting (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_ALLOWED_*`, `OIDC_GROUPS_CLAIM`, `OIDC_ONLY`, `AUTH_REQUIRE_2FA`) invalidates every session at the next start (the signing key is derived from them). The cookie records how it signed in (`password`, `password+2fa`, `passkey` or `oidc`, with the OIDC subject and e-mail, and the OIDC user behind it (also for a passkey that user added)), the device's app lock timeout, and a random session id; all of it is kept when the cookie rolls over. A cookie without the sign-in method or the session id is refused. A new sign-in keeps the app lock timeout of the cookie it replaces, and an OIDC sign-in from such a device asks the provider for a fresh login. Adding, removing or renaming a passkey or turning TOTP on or off never ends a session by itself, including sessions signed in with a credential that was since removed: use `POST /api/security/sign-out-others`. |
 | `GET /api/auth/oidc/start` | Browser navigation, not a fetch (only with `OIDC_ISSUER`, see [OpenID Connect](#openid-connect)). Sets the `pp_oidc` transaction cookie and redirects (302) to the provider. `?purpose=unlock` unlocks or freshly verifies the current session instead, with or without an app lock (see [App lock](#app-lock)). |
 | `GET /api/auth/oidc/callback` | The redirect URI. Checks everything, then sets the session cookie (method `oidc`) and redirects (303) to `/`, or to `/?oidc_error=denied\|failed\|unavailable\|expired`. Logged in the activity log, refusals too when the transaction cookie is valid. |
 | `GET /api/auth/me` | Never 401. Signed out: `{ authenticated: false, login: { password: boolean, oidc: { name } \| null } }` (what the login screen offers). A session whose app lock is closed: `{ authenticated: true, locked: true, lock: Lock, unlock: { passkey: boolean, password: boolean, oidc: { name } \| null } }` and nothing about the hosts. Otherwise `{ authenticated: true, locked: false, lock: Lock, session: { method, user? }, pve: { url, tokenId }, node: string \| null, protectedVmids: number[], readOnly: boolean, features: { sensors: boolean, nodeShell: "ssh" \| "pve", upgrade: boolean, ctUpdates: boolean, wol: boolean }, hosts: Host[] }` with `Host = { id, name, pve: { url, tokenId }, node, protectedVmids, features }`. `hosts` lists every Proxmox host in configuration order (see [Hosts](#hosts)); the top-level `pve`, `node`, `protectedVmids` and `features` repeat those of the first host. The server looks the node names up when it starts. `node` is `null` when the host did not answer within 0.8 s; a host that did not answer the last time is not waited for at all, and its name is looked up in the background. `nodeShell` says what `kind=node` terminals give: `"ssh"` a root shell on the host, `"pve"` the host's `login:` prompt (see Consoles). `upgrade` says whether `kind=upgrade` and `kind=ct-upgrade` terminals exist (same condition as `"ssh"`). `ctUpdates` says whether [container updates](#container-updates) can be read (`SSH_TARGET`). `wol` says whether the host has Wake-on-LAN (see [Wake-on-LAN](#wake-on-lan)). This route ignores `X-PocketPVE-Host`, so a device with a stale host id still gets the list. |
@@ -37,7 +37,7 @@ login and every write answer `403`). The reads that make a Proxmox node connect 
 from the request (listed under `READ_ONLY` in [Guards](#proxmox-passthrough)) need the header
 too: an image or link on another service of the same domain carries the session cookie.
 Request bodies under `/api` are limited to 256 KiB (`413 { message }`). Responses under `/api` are `Cache-Control: no-store`
-and gzip-compressed when the client accepts it.
+and gzip-compressed when the client accepts it and the answer is 1 KiB or more.
 
 Every response (the SPA included) carries `Content-Security-Policy` (scripts only from the
 app's own origin, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options:
@@ -110,8 +110,8 @@ and similar), set up with `OIDC_*` ([install guide](install.md#openid-connect-si
   them, however much it is used; `Max-Age` never goes past that. Their passkey is refused then
   too, with the same message. A sign-in or unlock through the provider by the same subject in
   between moves it, and the next request of each of their sessions gets a new cookie. A cookie
-  from before this counts from its own issue time. A passkey from before this counts from when
-  it was added. Password sessions, passkeys without an owner, agent tokens and servers without
+  with an OIDC user and no such time is refused, and so is their passkey until they sign in
+  through the provider once. Password sessions, passkeys without an owner, agent tokens and servers without
   OIDC have no such limit.
 - `OIDC_ONLY=1` turns password sign-in (and password unlock) off; passkeys still work. Settings actions that ask for the password again (adding a passkey, TOTP) ask for a verification in the last 5 minutes instead (`403 { need: "verify" }`).
 
@@ -535,7 +535,8 @@ history PocketPVE samples itself (Proxmox keeps none): `{ available, step, serie
 per bucket; a row with only `time` is a gap. The server reads each SSH host's sensors once a
 minute (backing off up to 15 min while a host does not answer), reduces them to one series
 per CPU and drive and the hottest of each other kind, and keeps fixed rings (1 min for a day,
-30 min for a week, 2 h for a month, 1 day for a year) in `DATA_DIR/temps.json`.
+30 min for a week, 2 h for a month, 1 day for a year) in `DATA_DIR/temps.json`, with the samples
+since its last rewrite in `DATA_DIR/temps.log`.
 
 `GET /api/host/sensors` returns
 `{ available: boolean, readings: { chip: string, label: string, temp: number, high?: number, crit?: number }[], reason?: "no-ssh" | "not-installed" | "unreachable" | "error" }`.
@@ -629,7 +630,9 @@ alerts that can be dismissed (failed tasks, rising SMART errors); `mutable` and
 `unreachable`, `storageForecast`, `backupAge`, `backupDegraded`. Settings, push subscriptions and [notification channels](#notification-channels) are global, not per host. There is at most one open alert per subject; a push goes out
 when it opens, when it escalates to critical and, with `notifyResolved`, when it resolves
 (recovery from `unreachable` always, unless it was acknowledged or snoozed); [quiet hours](#quiet-hours) can delay delivery. Conditions resolve after 2 clear checks; a failed task
-resolves when the same job later succeeds, or after 24 h.
+resolves when the same job later succeeds (a guest's task on any node, since guests move; any
+other on the same node), or after 24 h. A "SMART errors rising" alert stays 24 h after the
+latest rise.
 
 **What counts.** An alert *counts* (nav badge, app icon, `open`, `hosts[].open`) when it is
 unresolved, not acknowledged and not snoozed (`needsAttention` in `server/src/alerts/engine.ts`;
@@ -670,7 +673,8 @@ When `DATA_DIR` is not usable every route below answers `503 { message }`.
 | `DELETE /api/alerts/push/devices` | Removes all. `{ removed: number }` |
 | `POST /api/alerts/test` | Body `{ endpoint? }`: a test push to that device, or to all. `{ sent, failed, removed }`; `409` when no device (or not that one) is subscribed |
 
-A push payload is JSON `{ title, body, url }` and nothing else; with several hosts the title
+More than 3 from one check go out as one push, "4 new alerts", or "4 alert updates" when any of
+them is not a newly opened alert. A push payload is JSON `{ title, body, url }` and nothing else; with several hosts the title
 starts with the host's name, and `url` always carries `?host=<id>`. Subscriptions the push
 service reports as gone (`404`/`410`) are removed, and all of them at the first start after
 `APP_PASSWORD`, `SESSION_SECRET` or a sign-in setting changed. These routes are app state, not Proxmox
@@ -692,13 +696,11 @@ backup"); templates never count. `backupDegraded` (default on) raises one alert 
 holds the only backups of some guests and has SMART trouble (any reallocated, pending or
 uncorrectable sector, media errors: warning; SMART health failing: critical): "Only backups of
 27 guests are on failing disk sda". Both clear after 2 clear checks; a backup storage that could
-not be read holds `backupAge`, and unknown disks (no SSH, no mapping) hold `backupDegraded`.
+not be read holds `backupAge` (as does, for a guest on an offline node with backup storage of
+its own, having no recent backup elsewhere), and unknown disks (no SSH, no mapping) hold `backupDegraded`.
 Keys `backupage:<type>/<vmid>` and `backupdisk:<serial>`. A failed job run (vzdump without a
 guest) stays a `taskFailed` alert, titled "Backup job failed on <node>" and, when the job runs
 before it on that node failed too, ", 3 runs in a row".
-
-`alerts.json` written before acknowledge and snooze existed loads as is: each alert gets
-`ackedAt: null` and `snoozedUntil: null`, settings get `muted: []`, and no field is dropped.
 
 `POST /api/host/sensors/install` installs lm-sensors on the selected host over SSH with a fixed
 command (`DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends lm-sensors`;
@@ -977,7 +979,9 @@ is the age after which a guest counts as `stale`; `fresh=1` skips the cache. The
 `pools/<id>` for pool jobs), the backup content of every enabled storage that allows `backup`
 on every online node (a shared storage once), and `nodes/<node>/tasks?typefilter=vzdump`; it
 reads the logs of the newest 4 job runs per node (a finished log is kept for good). The answer
-is cached for 60 s per host; concurrent callers share one read.
+is cached for 60 s per host; concurrent callers share one read. `fresh=1` starts a new read and
+drops everything cached for the host, whatever its `days`; a read that was already running is
+neither reused nor cached. The app asks for it after changing backups, jobs or storages.
 
 Disks: for the host's own node, a dir storage's `path` is mapped to its mount with a fixed
 `findmnt -rn -o SOURCE,TARGET` over SSH (`SSH_TARGET`; nothing from the request reaches the
@@ -987,9 +991,14 @@ map through their `vgname`. SMART comes from `disks/smart`. Read every 30 minute
 on other cluster nodes, or for ZFS and network storages the device is `null` (unknown, never
 "healthy") and `deviceNote` says why when nothing could be mapped.
 
-`{ checkedAt, staleDays, complete, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
+`{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
 
-- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, noJob, singleCopy, onDegradedOnly, ageDays }`.
+- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, unread, unknown, noJob, jobUnknown, singleCopy, onDegradedOnly, ageDays }`.
+  `unread`: its node is offline and has backup storage of its own (not shared), which was not
+  read. `unknown`: `unread` and no backup newer than `days` elsewhere; such a guest is neither
+  `stale` nor backed up, and an `unread` one is never `singleCopy`. `jobUnknown`: no job selects
+  it as far as could be read, but a pool job's pool could not be; it is then not `noJob`.
+  `summary.unknown` counts the `unknown` guests.
   `last` is the newest backup volume (`ctime`, epoch s); `lastAttempt` the newest outcome in
   the task history (a one-off backup, or the guest's line in a job log: "Finished Backup of
   VM n" / "ERROR: Backup of VM n failed - why", read only from the start of a line). `copies` counts distinct places: storages on
@@ -1005,8 +1014,10 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   pending or uncorrectable sector or media error.
 - `runs[]`: vzdump tasks, newest first: `{ upid, node, starttime, endtime?, status?, user?, ok, vmid, failed: { vmid, ok, error }[], guests }`;
   `vmid` is null for a job run, `guests` the number of guests its log mentions (null when not read).
+- `unreadPools`: pools of enabled jobs that could not be read (a pool that no longer exists
+  has no members and is not listed).
 - `failStreak`: job runs in a row, newest first, that ended with an error.
-- `complete`: false when a backup storage could not be read (then ages and copies may be understated).
+- `complete`: false when a backup storage on an online node could not be read (then ages and copies may be understated).
 
 ## Backup tests
 
@@ -1040,8 +1051,8 @@ does not resume a test, it cleans up.
 ## Wake-on-LAN
 
 These name the host in the path, so they work on any host, not just the one in
-`X-PocketPVE-Host` (a stale header is still answered `400` by the host middleware, like
-every authenticated route).
+`X-PocketPVE-Host` (a stale header is still answered `400` by the host middleware, as for
+the other [routes of one host](#hosts)).
 
 | Route | Notes |
 |---|---|
@@ -1108,8 +1119,7 @@ an `agent.refused` event. Successful sign-ins and what a signed-in user does are
 
 Every event of a session names the device: the User-Agent family ("Android Chrome", "iPhone
 Safari"), the client address (`ip`) and a 6-character session id. The id is an HMAC of a random `sid` that the session cookie
-gets at sign-in and keeps when it rolls over (cookies from before have none; their id
-then changes once a day). The cookie and the raw User-Agent are never stored.
+gets at sign-in and keeps when it rolls over. The cookie and the raw User-Agent are never stored.
 
 **What is never stored.** Request bodies are not copied: each action keeps only its own
 short list of parameter keys (a snapshot its `snapname`, a backup its `vmid`, `storage`,
@@ -1167,11 +1177,7 @@ Approval keys: `start`, `stop` (also suspend; stop, suspend and reset need the a
 `firewall`, `nodePower` (host reboot/shutdown, start/stop all, Wake-on-LAN), `alerts`
 (acknowledge, snooze, dismiss) and `config` (anything else). By default all but `start`,
 `snapshot`, `backup` and `alerts` wait.
-Some actions wait when any of several keys does (the list is in [agents.md](agents.md#approvals)):
-a `remote_migrate` when `config`, `stop` or `delete` does, and a backup job write (`POST` or `PUT
-cluster/backup`) also when `stop` does, unless it says `mode=snapshot`, and when `delete` does,
-unless it says `remove=0` and sets no `prune-backups` or `maxfiles` (naming `mode` or `remove` in a
-`delete=` list does not count as saying it).
+Some actions wait when any of several keys does (the list is in [agents.md](agents.md#approvals)).
 
 **The agent's routes** (a token only; `403` to a session):
 
@@ -1195,19 +1201,22 @@ Pending approvals are kept in memory: a restart drops them.
 The SPA (`dist/`): content-hashed files under `assets/` are sent with
 `Cache-Control: public, max-age=31536000, immutable`; everything else (`index.html`, `sw.js`,
 the manifest, icons, client routes) with `Cache-Control: no-cache` and a weak `ETag` (size and
-modification time), so a revalidation is a `304`. Text files over 1 KiB are sent
-brotli- or gzip-compressed (`Vary: Accept-Encoding`); the compressed copies are made once in
-the background and kept in memory (at most 24 MB).
+modification time), so a revalidation is a `304`. A path that is no file is a client route and
+gets `index.html`; one with a dot in its last part (`/storage/nas.local`) only for a navigation
+(`Accept: text/html`), and never under `assets/` or with a file type of the build (`404`). Text files over 1 KiB are sent
+brotli- or gzip-compressed (`Vary: Accept-Encoding`). `pnpm build` makes the compressed copies
+(`.br` and `.gz` next to each file; asking for one by name is a `404`). The server uses a copy only
+when it unpacks to exactly the file, and otherwise makes its own once in the background. The copies
+that browsers asked for are kept in memory (at most 24 MB).
 
 `GET /api/health` returns `{ ok: true }` without a session (but is subject to
 `APP_ALLOWED_HOSTS`, so probe it with a listed `Host`).
 
-`GET /api/health?requests=<id>,<id>` also says which requests arrived: `{ ok: true, requests:
-{ [id]: "running" | "answered" } }`, without those that never did (and with `Connection: close`).
-An id is 16 hex digits, chosen at random by the client and sent with any `/api` request as
-`X-PocketPVE-Request`; the answer to that request carries the header too, which tells the client
-that asking works. The server remembers running ones and the last 2000 answered ones, in memory,
-and answers about 50 at a time. The app asks when a read has had no answer for 1.5 s, on a
-connection without the cookie: a read that never arrived (its connection died without a word) or
-whose answer got lost is sent again, at most 6 times and within its normal time limit. One that is
-running is left alone, and a write is never sent again.
+`GET /api/health?requests=<id>,<id>` also says which of those requests arrived, answered or not:
+`{ ok: true, received: id[] }` (with `Connection: close`). An id is 16 hex digits, chosen at
+random by the client and sent with any `/api` request as `X-PocketPVE-Request`; the answer to that
+request carries the header too, which tells the client that asking works. The server remembers
+running ones and the last 2000 answered ones, in memory, and looks at 50 ids of a question. The
+app asks when a read has had no answer for 1.5 s, on a connection without the cookie: a read that
+never arrived (its connection died without a word) is sent again, at most 6 times and within its
+normal time limit. One that arrived is left alone, and a write is never sent again.

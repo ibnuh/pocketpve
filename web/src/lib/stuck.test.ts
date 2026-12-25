@@ -10,8 +10,8 @@ interface Call {
 }
 let calls: Call[];
 let asked: string[][];
-/** What the server says about an id: "running", "answered" or never arrived. */
-let progress: (id: string) => string | undefined;
+/** Whether the server got the reads. */
+let arrived: boolean;
 let serverThere: boolean;
 /** The server echoes the header: it knows what the question means. */
 let knows: boolean;
@@ -27,7 +27,7 @@ beforeEach(async () => {
   [api, stuck] = [await import("./api.ts"), await import("./stuck.ts")];
   calls = [];
   asked = [];
-  progress = () => undefined;
+  arrived = false;
   serverThere = true;
   knows = true;
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
@@ -37,7 +37,7 @@ beforeEach(async () => {
       asked.push(ids);
       expect(init.credentials).toBe("omit");
       if (!serverThere) return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(gone())));
-      return Promise.resolve(new Response(JSON.stringify({ ok: true, requests: Object.fromEntries(ids.map((id) => [id, progress(id)])) })));
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, received: arrived ? ids : [] })));
     }
     return new Promise<Response>((resolve, reject) => {
       const headers = knows ? { [stuck.REQUEST_HEADER]: "1" } : undefined;
@@ -81,33 +81,14 @@ describe("a read without an answer", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("is left alone while the server works on it, and asked about less and less", async () => {
-    progress = () => "running";
+  it("is left alone once the server has it, and asked about less and less", async () => {
+    arrived = true;
     const result = settle(api.app.get("alerts"));
     await vi.advanceTimersByTimeAsync(GET_TIMEOUT_MS - 1);
     expect(calls).toHaveLength(1);
     expect(asked).toHaveLength(3); // after 1.5, 4.5 and 10.5 s
     calls[0]!.answer("7");
     expect(await result).toBe(7);
-  });
-
-  it("is sent again when its answer got lost, but not at the first word of it", async () => {
-    progress = () => "answered";
-    void settle(api.app.get("alerts"));
-    await vi.advanceTimersByTimeAsync(stuck.ASK_AFTER_MS);
-    expect([calls.length, asked.length]).toEqual([1, 1]);
-    await vi.advanceTimersByTimeAsync(stuck.ASK_AGAIN_MS);
-    expect([calls.length, asked.length]).toEqual([2, 2]);
-  });
-
-  it("takes an answer that came between the two questions", async () => {
-    progress = () => "answered";
-    const result = settle(api.app.get("alerts"));
-    await vi.advanceTimersByTimeAsync(stuck.ASK_AFTER_MS);
-    calls[0]!.answer("3");
-    expect(await result).toBe(3);
-    await vi.advanceTimersByTimeAsync(GET_TIMEOUT_MS);
-    expect([calls.length, asked.length]).toEqual([1, 1]);
   });
 
   it("fails as before, at the same moment, when nothing gets through", async () => {

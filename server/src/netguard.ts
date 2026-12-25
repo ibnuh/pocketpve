@@ -10,6 +10,7 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import type { Pve } from "./pve.ts";
+import { truthy } from "./pvepath.ts";
 
 export interface NetIfaceConfig {
   iface: string;
@@ -40,15 +41,9 @@ export function canonicalIp(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const ip = value.trim().replace(/\/\d+$/, "").replace(/%.*$/, "");
   const v = isIP(ip);
-  if (v === 4) return ip.split(".").map((p) => String(Number(p))).join(".");
-  if (v === 6) {
-    try {
-      return new URL(`http://[${ip}]/`).hostname.slice(1, -1);
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
+  // isIP takes one spelling of an IPv4 address; the URL parser shortens an IPv6 one.
+  if (v === 6) return new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  return v === 4 ? ip : undefined;
 }
 
 /** "255.255.255.0" or "24" to "24"; anything else unchanged. */
@@ -60,14 +55,6 @@ export function prefixOf(mask: unknown): string {
 }
 
 const list = (v: unknown): string[] => (typeof v === "string" ? v.split(/[\s,;]+/).filter(Boolean) : []);
-
-/** The addresses an interface has, now or pending. */
-function ifaceIps(i: NetIfaceConfig): string[] {
-  const pending = i.pending && typeof i.pending === "object" ? (i.pending as Record<string, unknown>) : {};
-  return [i.address, i.cidr, i.address6, i.cidr6, pending.address, pending.cidr, pending.address6, pending.cidr6]
-    .map(canonicalIp)
-    .filter((x): x is string => !!x);
-}
 
 /** The addresses of an interface configuration or of a request, each with its prefix length. */
 function addressesOf(c: Record<string, unknown>, iface: string): IfaceAddress[] {
@@ -82,6 +69,9 @@ function addressesOf(c: Record<string, unknown>, iface: string): IfaceAddress[] 
     return [{ iface, ip, prefix }];
   });
 }
+
+/** The addresses an interface has, now and pending. */
+const configured = (i: NetIfaceConfig): IfaceAddress[] => [...addressesOf(i, i.iface), ...(isRecord(i.pending) ? addressesOf(i.pending, i.iface) : [])];
 
 /** The management network that `a` equals or lies inside, if any. A wider one loses to it in routing. */
 function insideNet(a: IfaceAddress, nets: IfaceAddress[]): IfaceAddress | undefined {
@@ -108,7 +98,7 @@ function lowerDevices(i: NetIfaceConfig): string[] {
 /** Which interfaces carry `ips`, and the set of interfaces that must stay as they are. */
 export function computeLocks(ifaces: NetIfaceConfig[], ips: string[]): NetLocks {
   const wanted = new Set(ips.map(canonicalIp).filter((x): x is string => !!x));
-  const mgmt = ifaces.filter((i) => ifaceIps(i).some((ip) => wanted.has(ip))).map((i) => i.iface);
+  const mgmt = ifaces.filter((i) => configured(i).some((a) => wanted.has(a.ip))).map((i) => i.iface);
   const byName = new Map(ifaces.map((i) => [i.iface, i]));
   const locked = new Set<string>();
   const visit = (name: string) => {
@@ -122,20 +112,18 @@ export function computeLocks(ifaces: NetIfaceConfig[], ips: string[]): NetLocks 
   mgmt.forEach(visit);
   const nets = ifaces
     .filter((i) => mgmt.includes(i.iface))
-    .flatMap((i) => [...addressesOf(i, i.iface), ...(isRecord(i.pending) ? addressesOf(i.pending, i.iface) : [])])
+    .flatMap(configured)
     // Every interface has a link-local address: it is not a network to protect.
     .filter((a) => !/^fe[89ab][0-9a-f]:/.test(a.ip));
   return { ips: [...wanted], mgmt, locked, nets };
 }
-
-const truthy = (v: unknown) => v !== undefined && v !== null && v !== "" && !/^(0|false|no|off)$/i.test(String(v).trim());
 
 /** Parameters that may change on a locked interface. Everything else must keep its value. */
 const FREE_ON_LOCKED = new Set(["comments", "comments6"]);
 const LIST_KEYS = new Set(["bridge_ports", "slaves", "ovs_ports", "ovs_bonds", "bridge_vids"]);
 const BOOL_KEYS = new Set(["autostart", "bridge_vlan_aware"]);
 /** Parameters that would hand a device to the new or changed interface. */
-const PORT_KEYS = ["bridge_ports", "slaves", "ovs_ports", "ovs_bonds", "ovs_bridge", "vlan-raw-device"];
+const PORT_KEYS = ["bridge_ports", "slaves", "ovs_ports", "ovs_bonds", "ovs_bridge"];
 
 function sameValue(key: string, sent: string, current: unknown): boolean {
   if (LIST_KEYS.has(key)) {
@@ -150,19 +138,12 @@ function sameValue(key: string, sent: string, current: unknown): boolean {
 }
 
 /** The v4 or v6 address a PUT leaves on the interface ("ip/prefix"), as PVE computes it. */
-function addressAfter(params: Record<string, string>, current: NetIfaceConfig, v6: boolean): string | undefined {
+function addressAfter(params: Record<string, unknown>, current: NetIfaceConfig, v6: boolean): string | undefined {
   const [cidrK, addrK, maskK] = v6 ? ["cidr6", "address6", "netmask6"] : ["cidr", "address", "netmask"];
-  const sent = params[cidrK] || (params[addrK] ? `${params[addrK]}/${params[maskK] ?? current[maskK] ?? ""}` : "");
+  const sent = String(params[cidrK] || (params[addrK] ? `${String(params[addrK])}/${String(params[maskK] ?? current[maskK] ?? "")}` : ""));
   // PVE turns the interface to "manual" (no address) when a PUT leaves the address out.
   if (!sent) return undefined;
   const [ip, prefix] = sent.split("/");
-  return `${canonicalIp(ip) ?? "?"}/${prefixOf(prefix)}`;
-}
-function currentAddress(current: NetIfaceConfig, v6: boolean): string | undefined {
-  const [cidrK, addrK, maskK] = v6 ? ["cidr6", "address6", "netmask6"] : ["cidr", "address", "netmask"];
-  const raw = typeof current[cidrK] === "string" ? (current[cidrK] as string) : current[addrK] ? `${String(current[addrK])}/${String(current[maskK] ?? "")}` : "";
-  if (!raw) return undefined;
-  const [ip, prefix] = raw.split("/");
   return `${canonicalIp(ip) ?? "?"}/${prefixOf(prefix)}`;
 }
 
@@ -189,7 +170,7 @@ export function netWriteDecision({ method, segments, params, locks, current }: N
   if (!isLocked && (m === "POST" || m === "PUT")) {
     for (const key of PORT_KEYS)
       for (const d of list(params[key]))
-        if (locks.locked.has(d) && !(key === "vlan-raw-device")) return `Refused: ${lockedName(d)}; it cannot be added to another interface`;
+        if (locks.locked.has(d)) return `Refused: ${lockedName(d)}; it cannot be added to another interface`;
     for (const key of ["address", "cidr", "address6", "cidr6"]) {
       const ip = canonicalIp(params[key]);
       if (ip && locks.ips.includes(ip)) return `Refused: ${ip} is the management IP of this host`;
@@ -211,7 +192,7 @@ export function netWriteDecision({ method, segments, params, locks, current }: N
 
   for (const k of list(params.delete))
     if (!FREE_ON_LOCKED.has(k)) return `Refused: ${lockedName(iface)}; only its comment can be changed here`;
-  if (addressAfter(params, current, false) !== currentAddress(current, false) || addressAfter(params, current, true) !== currentAddress(current, true))
+  if (addressAfter(params, current, false) !== addressAfter(current, current, false) || addressAfter(params, current, true) !== addressAfter(current, current, true))
     return `Refused: ${lockedName(iface)}; its address cannot be changed or removed here`;
   for (const [k, v] of Object.entries(params)) {
     if (FREE_ON_LOCKED.has(k) || k === "delete") continue;

@@ -9,13 +9,10 @@ import { PveError, pveErrorFrom, type Pve } from "./pve.ts";
 import { parseTermTarget, sameOrigin } from "./console.ts";
 import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const env = {
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
+  ...TEST_ENV,
   PROTECTED_VMIDS: "103",
 };
 
@@ -27,11 +24,7 @@ function setup(extra: Record<string, string> = {}, respond: () => unknown = () =
       calls.push(`${method} ${path}${options?.form ? ` [${options.form}]` : ""}`);
       return { status: 200, data: respond(), ...(changes === undefined ? {} : { changes }) };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "proxmox",
-    close: async () => {},
+    ...pveStub("proxmox"),
   };
   const app = createApp({
     config,
@@ -142,10 +135,10 @@ describe("app guards", () => {
     const id = "0123456789abcdef";
     const ask = async (list: string) => (await app.request(`/api/health?requests=${list}`)).json();
     expect(await (await app.request("/api/health")).json()).toEqual({ ok: true });
-    expect(await ask(id)).toEqual({ ok: true, requests: {} });
+    expect(await ask(id)).toEqual({ ok: true, received: [] });
     const refused = await app.request("/api/pve/version", { headers: { "X-PocketPVE-Request": id } });
     expect([refused.status, refused.headers.get("X-PocketPVE-Request")]).toEqual([401, "1"]);
-    expect(await ask(`${id},x`)).toEqual({ ok: true, requests: { [id]: "answered" } });
+    expect(await ask(`${id},x`)).toEqual({ ok: true, received: [id] });
   });
 
   it("never forwards a write to a protected guest", async () => {

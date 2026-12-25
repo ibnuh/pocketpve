@@ -3,6 +3,9 @@
 //   node --env-file=.env web/scripts/shots-create.mjs --base=http://localhost:5221
 //   node --env-file=.env web/scripts/shots-create.mjs --base=http://localhost:5221 --exercise=ct|vm|clone --vmid=9002 [--source=9004]
 //
+// --exercise=clone needs --source to be a container template: only a template has the Clone
+// button the run uses.
+//
 // SAFETY
 // - Always on host `proxmox` (set in localStorage before the app loads).
 // - Screenshot mode: reads go to the real server; every non-GET under /api/pve/ is
@@ -13,7 +16,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/create");
@@ -72,17 +75,7 @@ async function run(width) {
   const context = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: "dark" });
   const page = await context.newPage();
   await install(page);
-  const pw = process.env.APP_PASSWORD;
-  if (!pw) throw new Error("APP_PASSWORD missing: run with node --env-file=.env");
-  await page.goto(`${BASE}/`);
-  const field = page.locator("#password");
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await field.or(nav).first().waitFor({ timeout: 15_000 });
-  if (await field.isVisible()) {
-    await field.fill(pw);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  }
-  await nav.waitFor({ timeout: 10_000 });
+  await signIn(page, BASE);
 
   const settle = async (ms = 700) => {
     await page.waitForLoadState("networkidle").catch(() => {});

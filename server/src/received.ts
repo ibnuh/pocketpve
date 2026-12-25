@@ -1,8 +1,8 @@
 /**
  * Which requests reached this server. The app names its reads (`X-PocketPVE-Request`), and asks
- * `GET /api/health?requests=` about one that stays silent: only one that never arrived, or whose
- * answer got lost, is sent again (web/src/lib/stuck.ts). Kept in memory, no session needed: an
- * answer says nothing to who does not know the random id.
+ * `GET /api/health?requests=` about one that stays silent: only one that never arrived is sent
+ * again (web/src/lib/stuck.ts). Kept in memory, no session needed: an answer says nothing to
+ * who does not know the random id.
  */
 import type { MiddlewareHandler } from "hono";
 
@@ -10,8 +10,6 @@ export const REQUEST_HEADER = "x-pocketpve-request";
 const ID = /^[0-9a-f]{16}$/;
 /** More ids than this in one question are ignored. */
 export const MAX_ASKED = 50;
-
-export type Progress = "running" | "answered";
 
 export function createReceived(keep = 2000) {
   // Apart, so that a flood of requests can push out finished ones only: forgetting one that
@@ -34,12 +32,7 @@ export function createReceived(keep = 2000) {
     }
   };
 
-  /** What became of each id in a comma list. One that never arrived is left out. */
-  const progress = (list: string): Record<string, Progress> => {
-    const out: Record<string, Progress> = {};
-    for (const id of list.split(",", MAX_ASKED)) if (running.has(id)) out[id] = "running";
-    else if (answered.has(id)) out[id] = "answered";
-    return out;
-  };
-  return { middleware, progress };
+  /** The ids of a comma list that arrived, whether answered yet or not. */
+  const among = (list: string): string[] => list.split(",", MAX_ASKED).filter((id) => running.has(id) || answered.has(id));
+  return { middleware, among };
 }

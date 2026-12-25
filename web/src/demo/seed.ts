@@ -5,16 +5,16 @@
  *  - "offsite": a small node that is asleep until woken (Wake-on-LAN).
  *
  *  Addresses are private or documentation ranges; nothing here names a real machine. */
+import { DEFAULT_SETTINGS } from "../../../server/src/alerts/types.ts";
 import type { Alert, AlertSettings } from "../lib/alerts.ts";
 import type { ActivityEvent } from "../lib/activity.ts";
 import type { GuestType } from "../lib/pve-types.ts";
 import { seedExtras } from "./extras-model.ts";
+import { GiB, MiB } from "./extras-util.ts";
 import type { DemoGuest, DemoHost, DemoNode, DemoState, DemoStorage, DemoTask, DemoVolume } from "./model.ts";
 import { SCHEMA } from "./model.ts";
 import { seedAgents } from "./routes-agents.ts";
 
-const GiB = 1024 ** 3;
-const MiB = 1024 ** 2;
 const DAY = 86_400_000;
 
 const hex2 = (n: number) => (n & 0xff).toString(16).toUpperCase().padStart(2, "0");
@@ -262,7 +262,7 @@ function homeHost(now: number): DemoHost {
         tmpl("local", "alpine-3.22-default_20250617_amd64.tar.xz", 3 * MiB, now - 60 * DAY),
       ],
     },
-    { storage: "local-lvm", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 794 * GiB, base: 660 * GiB, growth: 2.4 * GiB, growthT0: now, volumes: [] },
+    { storage: "local-lvm", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 794 * GiB, base: 680 * GiB, growth: 2.4 * GiB, growthT0: now, volumes: [] },
     { storage: "backup-nas", nodes: [N], plugintype: "nfs", content: "backup", shared: 1, total: 3.58 * 1024 * GiB, base: 1.1 * 1024 * GiB, growth: 6 * GiB, growthT0: now, volumes: [] },
     { storage: "sata-data", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 931 * GiB, base: 214 * GiB, growth: 0, growthT0: now, volumes: [] },
   ];
@@ -296,7 +296,7 @@ function homeHost(now: number): DemoHost {
     rebootRequired: false,
     pid: 0x1a2b3,
   };
-  return { ...base, x: seedExtras(base, now) };
+  return { ...base, x: seedExtras(base) };
 }
 
 function labHost(now: number): DemoHost {
@@ -364,7 +364,7 @@ function labHost(now: number): DemoHost {
     rebootRequired: true,
     pid: 0x2b3c4,
   };
-  return { ...base, x: seedExtras(base, now) };
+  return { ...base, x: seedExtras(base) };
 }
 
 function offsiteHost(now: number): DemoHost {
@@ -393,30 +393,21 @@ function offsiteHost(now: number): DemoHost {
     rebootRequired: false,
     pid: 0x3c4d5,
   };
-  return { ...base, x: seedExtras(base, now) };
+  return { ...base, x: seedExtras(base) };
 }
 
+/** The server's defaults, with marks low enough for the seeded storage and temperature alerts. */
 export const defaultAlertSettings = (): AlertSettings => ({
-  guestStopped: { enabled: true },
-  taskFailed: { enabled: true, backupsOnly: false },
-  storage: { enabled: true, warnPct: 85, critPct: 95 },
-  smart: { enabled: true },
-  temperature: { enabled: true, threshold: "high" },
-  rebootRequired: { enabled: true },
-  unreachable: { enabled: true, checks: 3 },
-  storageForecast: { enabled: true, warnDays: 14, critDays: 3 },
-  backupAge: { enabled: true, days: 2 },
-  backupDegraded: { enabled: true },
-  notifyResolved: false,
-  muted: [],
-  quietHours: { enabled: false, start: "22:00", end: "07:00" },
+  ...structuredClone(DEFAULT_SETTINGS),
+  storage: { ...DEFAULT_SETTINGS.storage, warnPct: 85 },
+  temperature: { ...DEFAULT_SETTINGS.temperature, threshold: "high" },
 });
 
-function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" | "host">, names: Record<string, string>, now: number): Alert {
+function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" | "host">, now: number): Alert {
   return {
     severity: "warning",
     body: "",
-    hostName: names[o.host] ?? o.host,
+    hostName: o.host,
     firstSeen: now - 3600_000,
     resolvedAt: null,
     ackedAt: null,
@@ -430,17 +421,16 @@ function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" |
 }
 
 function seedAlerts(home: DemoHost, now: number): Alert[] {
-  const names = { home: "home", lab: "lab", offsite: "offsite" };
   // Like the server: a failed task's alert leads to the task.
   const failedStart = home.tasks.find((t) => t.type === "qmstart" && t.status !== "OK");
   return [
-    alert({ id: "home:guestStopped:lxc/120", rule: "guestStopped", severity: "warning", title: "CT 120 immich is stopped", body: "It is set to start at boot but is not running.", url: "/guests/lxc/120?host=home", host: "home", firstSeen: now - 3 * 86_400_000, subjectLabel: "CT 120 immich" }, names, now),
-    alert({ id: "home:taskFailed:104", rule: "taskFailed", severity: "warning", title: "Start VM 104 failed", body: "start failed: QEMU exited with code 1", url: `/tasks/${encodeURIComponent(failedStart?.upid ?? "")}?host=home`, host: "home", firstSeen: now - 3600_000, event: true, subjectLabel: "VM 104 windows-11-ltsc" }, names, now),
-    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 83% full", body: "local-lvm on proxmox: 660 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, names, now),
-    alert({ id: "lab:rebootRequired:reboot", rule: "rebootRequired", severity: "warning", title: "lab needs a reboot", body: "A new kernel (6.17.4-1-pve) is installed.", url: "/node?host=lab", host: "lab", firstSeen: now - 2 * 86_400_000, subjectLabel: "reboot" }, names, now),
-    alert({ id: "lab:temperature:nvme-pci-0400/Composite", rule: "temperature", severity: "warning", title: "nvme Composite is at 79 °C", body: "Above its high mark of 76 °C on pve2.", url: "/node?host=lab", host: "lab", firstSeen: now - 50 * 60_000, ackedAt: now - 40 * 60_000, subjectLabel: "nvme-pci-0400/Composite" }, names, now),
-    alert({ id: "offsite:unreachable", rule: "unreachable", severity: "critical", title: "offsite is unreachable", body: "No answer from https://192.168.50.2:8006 for 3 checks.", url: "/?host=offsite", host: "offsite", firstSeen: now - 9 * 3600_000, mutable: false }, names, now),
-    alert({ id: "home:taskFailed:vzdump", rule: "taskFailed", severity: "warning", title: "Backup job failed", body: "job errors", url: "/tasks?host=home", host: "home", firstSeen: now - 9 * 86_400_000, resolvedAt: now - 8 * 86_400_000, event: true, mutable: false }, names, now),
+    alert({ id: "home:guestStopped:lxc/120", rule: "guestStopped", severity: "warning", title: "CT 120 immich is stopped", body: "It is set to start at boot but is not running.", url: "/guests/lxc/120?host=home", host: "home", firstSeen: now - 3 * 86_400_000, subjectLabel: "CT 120 immich" }, now),
+    alert({ id: "home:taskFailed:104", rule: "taskFailed", severity: "warning", title: "Start VM 104 failed", body: "start failed: QEMU exited with code 1", url: `/tasks/${encodeURIComponent(failedStart?.upid ?? "")}?host=home`, host: "home", firstSeen: now - 3600_000, event: true, subjectLabel: "VM 104 windows-11-ltsc" }, now),
+    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 87% full", body: "local-lvm on proxmox: 694 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, now),
+    alert({ id: "lab:rebootRequired:reboot", rule: "rebootRequired", severity: "warning", title: "lab needs a reboot", body: "A new kernel (6.17.4-1-pve) is installed.", url: "/node?host=lab", host: "lab", firstSeen: now - 2 * 86_400_000, subjectLabel: "reboot" }, now),
+    alert({ id: "lab:temperature:nvme-pci-0400/Composite", rule: "temperature", severity: "warning", title: "nvme Composite is at 79 °C", body: "Above its high mark of 76 °C on pve2.", url: "/node?host=lab", host: "lab", firstSeen: now - 50 * 60_000, ackedAt: now - 40 * 60_000, subjectLabel: "nvme-pci-0400/Composite" }, now),
+    alert({ id: "offsite:unreachable", rule: "unreachable", severity: "critical", title: "offsite is unreachable", body: "No answer from https://192.168.50.2:8006 for 3 checks.", url: "/?host=offsite", host: "offsite", firstSeen: now - 9 * 3600_000, mutable: false }, now),
+    alert({ id: "home:taskFailed:vzdump", rule: "taskFailed", severity: "warning", title: "Backup job failed", body: "job errors", url: "/tasks?host=home", host: "home", firstSeen: now - 9 * 86_400_000, resolvedAt: now - 8 * 86_400_000, event: true, mutable: false }, now),
   ];
 }
 
@@ -455,11 +445,11 @@ function seedActivity(now: number): ActivityEvent[] {
   });
   return [
     ev(6, 50 * 60_000, { kind: "alert", action: "alert.ack", host: "lab", hostName: "lab", fields: { title: "nvme Composite is at 79 °C" }, summary: "Acknowledged “nvme Composite is at 79 °C” on lab" }),
-    ev(5, 3600_000, { kind: "power", action: "guest.start", ok: false, status: 500, host: "home", hostName: "home", node: "proxmox", guest: { type: "qemu", vmid: 104, name: "windows-11-ltsc" }, error: "start failed: QEMU exited with code 1", summary: "Start VM 104 windows-11-ltsc on home failed" }),
+    ev(5, 3600_000, { kind: "power", action: "guest.start", ok: false, status: 500, host: "home", hostName: "home", node: "proxmox", guest: { type: "qemu", vmid: 104, name: "windows-11-ltsc" }, error: "start failed: QEMU exited with code 1", summary: "Could not start VM 104 windows-11-ltsc on home" }),
     ev(4, 5 * 3600_000, { kind: "power", action: "guest.start", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 113, name: "paperless-ngx" }, summary: "Started CT 113 paperless-ngx on home" }),
-    ev(3, 26 * 3600_000, { kind: "config", action: "guest.config", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { keys: "memory" }, summary: "Changed memory of CT 112 jellyfin on home" }),
+    ev(3, 26 * 3600_000, { kind: "config", action: "guest.config", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { keys: "memory" }, summary: "Changed the configuration of CT 112 jellyfin (memory) on home" }),
     ev(2, 27 * 3600_000, { kind: "auth", action: "signin", fields: { method: "passkey" }, summary: "Signed in with a passkey" }),
-    ev(1, 3 * 86_400_000, { kind: "backup", action: "backup.run", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { storage: "local", mode: "snapshot" }, summary: "Backed up CT 112 jellyfin to local on home" }),
+    ev(1, 3 * 86_400_000, { kind: "backup", action: "backup.create", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { storage: "local", mode: "snapshot" }, summary: "Backed up CT 112 jellyfin on home" }),
   ];
 }
 
@@ -467,7 +457,6 @@ export function seedState(now: number, _random: () => number = Math.random): Dem
   const home = homeHost(now);
   return {
     schema: SCHEMA,
-    createdAt: now,
     hosts: [home, labHost(now), offsiteHost(now)],
     alerts: seedAlerts(home, now),
     alertSettings: defaultAlertSettings(),

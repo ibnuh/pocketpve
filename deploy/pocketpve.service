@@ -18,11 +18,8 @@
 #         Environment=PATH=%h/.local/share/mise/installs/node/26/bin:/usr/local/bin:/usr/bin:/bin
 #         ExecStart=%h/.local/share/mise/installs/node/26/bin/node --env-file=.env server/src/index.ts
 #   - PATH must also contain `ssh` and `python3` (the node shell and the temperature sensors).
-#   - DATA_DIR (default ./data, i.e. data/ in the checkout): the service writes alerts.json
-#     (alerts, push, VAPID keys), channels.json (notification channels), auth.json (passkeys,
-#     TOTP), agents.json (agent API tokens), temps.json (temperature history) and
-#     activity.jsonl there, mode 600.
-#     It must stay writable; back it up with .env.
+#   - DATA_DIR (default ./data, i.e. data/ in the checkout): the server's state, mode 600
+#     (docs/configuration.md#data-directory). It must stay writable; back it up with .env.
 #
 # The SSH key for SSH_TARGET must be usable without a passphrase prompt: a user service has no
 # ssh-agent unless you provide one.

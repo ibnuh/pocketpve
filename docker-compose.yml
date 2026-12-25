@@ -3,9 +3,6 @@
 #   1. Put your settings in .env next to this file (see .env.example and docs/install.md).
 #   2. docker compose up -d
 #   3. Open http://127.0.0.1:8600 and put HTTPS in front of it (docs/install.md, step 3).
-#
-# Note on .env: Compose strips quotes and expands $VAR in env_file values. Keep
-# values unquoted and free of $, # and spaces and the same file works everywhere.
 
 services:
   pocketpve:
@@ -28,23 +25,18 @@ services:
       # POCKETPVE_BIND=0.0.0.0 (shell or .env) or write "8600:8600" here. PocketPVE
       # speaks plain HTTP, so only do that on a network you trust.
       #
-      # Behind an HTTPS proxy on this machine the container sees the Docker gateway as the
-      # client: set TRUSTED_PROXIES in .env to its address, shown by
-      # docker inspect pocketpve -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}'
+      # Behind an HTTPS proxy on this machine, set TRUSTED_PROXIES: see .env.example.
       - "${POCKETPVE_BIND:-127.0.0.1}:${POCKETPVE_PORT:-8600}:8600"
     volumes:
-      # Writable by uid 1000 (the user the container runs as): the server keeps
-      # alerts.json (alerts, push subscriptions, VAPID keys), channels.json (notification
-      # channels and their tokens), auth.json (passkeys, TOTP), agents.json (agent API
-      # tokens, hashed), temps.json (temperature history) and activity.jsonl (the
-      # activity log) there, mode 600. Back it up with .env.
+      # Writable by uid 1000 (the user the container runs as): the server keeps its state
+      # there, mode 600 (docs/configuration.md#data-directory). Back it up with .env.
       #   mkdir -p data && sudo chown 1000:1000 data
       # Optional files in it:
       #   data/hosts.json        -> HOSTS_FILE=/data/hosts.json (several hosts), mode 600
       #   data/pve-root-ca.pem   -> PVE_CA_FILE=/data/pve-root-ca.pem
       #   data/ssh/id_ed25519    -> key for the SSH features (SSH_TARGET), mode 600
       #   data/ssh/known_hosts   -> host key of the Proxmox host
-      # With :ro alerts, push, passkeys, TOTP and the activity log are off.
+      # With :ro, alerts and the activity log are off and nothing else can be saved.
       - ./data:/data
     read_only: true
     tmpfs:

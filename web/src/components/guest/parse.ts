@@ -1,9 +1,10 @@
 /** Pure parsers and shaping helpers for the guest screen (no React, no fetch): PVE
- *  property strings, the snapshot tree, RRD downsampling, guest interfaces. Tested in
- *  parse.test.ts. */
+ *  property strings, the snapshot tree, guest interfaces. Tested in parse.test.ts. */
 import { isMinorAddress } from "../../../../server/src/addresses.ts";
 import { isIpv4, isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType, PveTask } from "../../lib/pve-types.ts";
+import { toNum } from "../../lib/storage-queries.ts";
+import { formatMiB } from "./resources.ts";
 
 // --- property strings -----------------------------------------------------------------
 
@@ -83,13 +84,6 @@ export function isDiskKey(type: GuestType, key: string): boolean {
 const DISK_SKIP = new Set(["size", "media", "mp", "file", "volume"]);
 const DISK_FLAG_LABEL: Record<string, string> = {
   ro: "read-only",
-  iothread: "iothread",
-  ssd: "ssd",
-  discard: "discard",
-  replicate: "replicate",
-  shared: "shared",
-  acl: "acl",
-  quota: "quota",
   "pre-enrolled-keys": "pre-enrolled keys",
 };
 
@@ -241,14 +235,16 @@ const BIOS: Record<string, string> = { ovmf: "OVMF (UEFI)", seabios: "SeaBIOS" }
 const yesNo = (v: unknown): string => (truthy(String(v)) ? "Yes" : "No");
 const natural = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true });
 
+/** QEMU `memory` is "4096" or (PVE 8+) "current=4096[,max=...]"; LXC sends a number. */
+export function parseMemoryMiB(v: unknown): number | undefined {
+  const p = parseProps(v);
+  const s = p.props.current ?? p.head;
+  return s && Number.isFinite(Number(s)) ? Number(s) : undefined;
+}
+
 function mib(v: unknown): string | undefined {
-  const n = Number(v);
-  if (v === undefined || v === null || v === "" || !Number.isFinite(n)) return undefined;
-  if (n >= 1024) {
-    const g = n / 1024;
-    return `${Number.isInteger(g) ? g : g.toFixed(2)} GiB`;
-  }
-  return `${n} MiB`;
+  const n = toNum(v);
+  return n === undefined ? undefined : formatMiB(n);
 }
 
 /** "order=8,up=30,down=60" -> "order 8 · wait 30 s after start · 60 s shutdown timeout" */
@@ -308,9 +304,7 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
 
   // Shown elsewhere on the screen (header, notes card, quick settings).
   for (const k of ["name", "hostname", "description", "tags", "onboot", "template", "lock"]) take(k);
-  for (const k of HIDDEN_KEYS) take(k);
 
-  // CPU
   const cores = take("cores");
   const sockets = take("sockets");
   const nSockets = Number(sockets ?? 1) || 1;
@@ -331,23 +325,20 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   ]);
   take("numa");
 
-  // Memory
   const balloon = take("balloon");
   push("Memory", [
-    row("Memory", mib(take("memory"))),
+    row("Memory", mib(parseMemoryMiB(take("memory")))),
     has(balloon) && { label: "Ballooning", value: Number(balloon) === 0 ? "Off" : `minimum ${mib(balloon)}` },
     row("Shares", take("shares")),
     type === "lxc" && row("Swap", mib(take("swap"))),
   ]);
 
-  // Disks
   const disks = keysLike(/^(scsi|virtio|sata|ide|efidisk|tpmstate|unused|mp)\d+$|^rootfs$/)
     .filter((k) => isDiskKey(type, k))
     .map((k) => parseDisk(k, take(k)));
   const diskOrder: DiskKind[] = ["rootfs", "disk", "mountpoint", "efi", "tpm", "cloudinit", "cdrom", "unused"];
   disks.sort((a, b) => diskOrder.indexOf(a.kind) - diskOrder.indexOf(b.kind) || natural(a.key, b.key));
 
-  // Network
   const nets = keysLike(/^net\d+$/).map((k) => parseNet(k, take(k)));
 
   // Cloud-init (qemu)
@@ -382,7 +373,6 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
     }
   }
 
-  // Boot and options
   take("startup"); // next to "Start at boot"
   const agent = take("agent");
   const os = take("ostype");
@@ -416,7 +406,6 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   ]);
   take("boot");
 
-  // Passthrough
   const pass: (ConfigRow | false)[] = [
     ...keysLike(/^hostpci\d+$/).map((k) => row(`PCI ${k.replace("hostpci", "")}`, take(k), { mono: true, wrap: true })),
     ...keysLike(/^usb\d+$/).map((k) => row(`USB ${k.replace("usb", "")}`, take(k), { mono: true, wrap: true })),
@@ -565,55 +554,6 @@ export function tagError(tag: string): string | undefined {
   return undefined;
 }
 
-// --- RRD ------------------------------------------------------------------------------
-
-export interface RrdRow {
-  time: number;
-  [key: string]: number | null | undefined;
-}
-
-export interface Series {
-  x: number[];
-  y: Record<string, (number | null)[]>;
-}
-
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-
-/** Reduce a series to at most `max` points by averaging consecutive buckets. Missing
- *  values stay missing: a bucket with no sample for a field is null (never 0), so gaps
- *  remain gaps in the chart. The x of a bucket is its last timestamp. */
-export function downsample(rows: readonly RrdRow[], fields: readonly string[], max = 300): Series {
-  const sorted = [...rows].filter((r) => Number.isFinite(r.time)).sort((a, b) => a.time - b.time);
-  const size = Math.max(1, Math.ceil(sorted.length / Math.max(1, max)));
-  const x: number[] = [];
-  const y: Record<string, (number | null)[]> = {};
-  for (const f of fields) y[f] = [];
-  for (let i = 0; i < sorted.length; i += size) {
-    const bucket = sorted.slice(i, i + size);
-    const last = bucket[bucket.length - 1];
-    if (!last) continue;
-    x.push(last.time);
-    for (const f of fields) {
-      let sum = 0;
-      let n = 0;
-      for (const r of bucket) {
-        const v = num(r[f]);
-        if (v !== null) {
-          sum += v;
-          n++;
-        }
-      }
-      y[f]?.push(n ? sum / n : null);
-    }
-  }
-  return { x, y };
-}
-
-/** Does any row carry a real value for this field? */
-export function hasField(rows: readonly RrdRow[], field: string): boolean {
-  return rows.some((r) => num(r[field]) !== null);
-}
-
 // --- guest interfaces -----------------------------------------------------------------
 
 export interface GuestAddress {
@@ -628,8 +568,6 @@ export interface GuestInterface {
   mac?: string;
   addresses: GuestAddress[];
 }
-
-export { isMinorAddress };
 
 /** A guest answers for itself through its agent, as much and whatever it likes. */
 const MAX_INTERFACES = 64;
@@ -699,58 +637,6 @@ export function mainAddress(list: readonly GuestInterface[]): string | undefined
 
 // --- misc -----------------------------------------------------------------------------
 
-const TASK_VERBS: Record<string, string> = {
-  start: "Start",
-  stop: "Stop",
-  shutdown: "Shutdown",
-  reboot: "Reboot",
-  reset: "Reset",
-  suspend: "Suspend",
-  pause: "Pause",
-  resume: "Resume",
-  snapshot: "Snapshot",
-  rollback: "Rollback",
-  delsnapshot: "Delete snapshot",
-  clone: "Clone",
-  migrate: "Migrate",
-  destroy: "Destroy",
-  create: "Create",
-  restore: "Restore",
-  config: "Configure",
-  template: "Convert to template",
-  move: "Move volume",
-  resize: "Resize disk",
-};
-const TASK_TYPES: Record<string, string> = {
-  vzdump: "Backup",
-  vncproxy: "Console",
-  termproxy: "Console",
-  vncshell: "Shell",
-  spiceproxy: "SPICE console",
-  resize: "Resize disk",
-  move_volume: "Move volume",
-  move_disk: "Move disk",
-  imgdel: "Erase data",
-  imgcopy: "Copy data",
-  qmigrate: "Migrate",
-  vzmigrate: "Migrate",
-  qmmove: "Move disk",
-  qmtemplate: "Convert to template",
-  vztemplate: "Convert to template",
-  hastart: "HA start",
-  hastop: "HA stop",
-};
-
-/** "qmstart" -> "Start", "vzdump" -> "Backup". The guest is implied by the screen. */
-export function taskVerb(type: string | undefined): string {
-  if (!type) return "Task";
-  const direct = TASK_TYPES[type];
-  if (direct) return direct;
-  const m = /^(?:qm|vz)(.+)$/.exec(type);
-  const verb = m?.[1] ? TASK_VERBS[m[1]] : undefined;
-  return verb ?? type;
-}
-
 /** The task that explains why a guest is stopped: its failed start, or the shutdown or stop
  *  that was its last power action. Undefined when the newest one says neither (it went
  *  down from inside, or nothing is in the history). */
@@ -763,21 +649,6 @@ export function stopReason(tasks: readonly PveTask[]): { task: PveTask; kind: "f
   return failed ? undefined : { task, kind: action as "shutdown" | "stop" };
 }
 
-/** The part of a volume id after "storage:" and any "backup/" folder. */
-export function volidFile(volid: string): string {
-  const afterStorage = volid.includes(":") ? volid.slice(volid.indexOf(":") + 1) : volid;
-  return afterStorage.slice(afterStorage.lastIndexOf("/") + 1);
-}
-export function volidStorage(volid: string): string {
-  return volid.includes(":") ? volid.slice(0, volid.indexOf(":")) : "";
-}
-
-/** Pressure values arrive as numbers (qemu) or strings like "0.00" (lxc), in percent. */
-export function pressureValue(v: unknown): number | undefined {
-  if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
-}
 export function formatPressure(v: number | null | undefined): string {
   if (v === undefined || v === null || !Number.isFinite(v)) return "–";
   return `${v.toFixed(v >= 10 ? 1 : 2)}%`;

@@ -7,7 +7,7 @@
  * in the background, batched. A write that fails is reported in the server log and dropped;
  * the request that caused the event never waits for the disk or sees the error.
  */
-import { appendFile, chmod, mkdir, readFile, rename, stat, unlink } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, rename, stat, unlink, open } from "node:fs/promises";
 import { join } from "node:path";
 import { summarise } from "./describe.ts";
 import { ACTIVITY_KINDS, type ActivityEvent, type ActivityInput, type ActivityKind } from "./types.ts";
@@ -94,6 +94,17 @@ function matcher(query: ActivityQuery): (e: ActivityEvent) => boolean {
   };
 }
 
+async function endsWithNewline(file: string, size: number): Promise<boolean> {
+  const handle = await open(file, "r");
+  try {
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] === 0x0a;
+  } finally {
+    await handle.close();
+  }
+}
+
 export class ActivityLog implements Activity {
   readonly file: string;
   private readonly maxBytes: number;
@@ -107,6 +118,8 @@ export class ActivityLog implements Activity {
   private truncated = false;
   private nextId = 1;
   private size = 0;
+  /** The file may end in a line cut short (power cut, full disk): the next batch starts a new one. */
+  private torn = false;
   private pending: string[] = [];
   private writing: Promise<void> | null = null;
   private lastWarn = 0;
@@ -126,6 +139,7 @@ export class ActivityLog implements Activity {
     const log = new ActivityLog(join(dir, ACTIVITY_FILE), options);
     try {
       log.size = (await stat(log.file)).size;
+      log.torn = log.size > 0 && !(await endsWithNewline(log.file, log.size));
       await chmod(log.file, 0o600).catch(() => {});
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -225,10 +239,13 @@ export class ActivityLog implements Activity {
         const bytes = batch.reduce((n, l) => n + Buffer.byteLength(l) + 1, 0);
         if (this.size > 0 && this.size + bytes > this.maxBytes) await this.rotate();
         const fresh = this.size === 0;
-        await appendFile(this.file, `${batch.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
+        const lead = this.torn ? "\n" : "";
+        await appendFile(this.file, `${lead}${batch.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
         if (fresh) await chmod(this.file, 0o600).catch(() => {});
-        this.size += bytes;
+        this.size += bytes + lead.length;
+        this.torn = false;
       } catch (e) {
+        this.torn = true;
         this.complain(`activity: cannot write ${this.file}: ${(e as Error).message}`);
       }
     }
@@ -239,6 +256,7 @@ export class ActivityLog implements Activity {
     await unlink(files[files.length - 1]!).catch(() => {});
     for (let i = files.length - 2; i >= 0; i--) await rename(files[i]!, files[i + 1]!).catch(() => {});
     this.size = 0;
+    this.torn = false;
   }
 
   /** Resolves once everything recorded so far is on disk (or failed). */

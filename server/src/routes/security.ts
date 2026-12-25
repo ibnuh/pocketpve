@@ -31,8 +31,9 @@ import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps, requestHost } from "../http.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import type { AlertsDep } from "./alerts.ts";
+import { tooMany } from "./auth.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { claimsOf, newSid, safeEqual } from "../session.ts";
+import { claimsOf, safeEqual } from "../session.ts";
 
 export const MAX_PASSKEYS = 50;
 /** How long a TOTP secret shown for enrolment waits for its first code. */
@@ -64,9 +65,15 @@ async function newRecoveryCodes(): Promise<{ codes: string[]; salt: string; hash
   return { codes, salt, hashes };
 }
 
-function writeFailed(c: Ctx, e: unknown) {
-  console.warn(`Cannot write auth.json: ${(e as Error).message}`);
-  return fail(c, 500, "The server cannot save credentials: check that DATA_DIR is writable");
+/** Commits a change to auth.json; null, or the answer to send when it cannot be written. */
+async function save(c: Ctx, store: AuthKit["store"], change: Parameters<typeof commit>[1]) {
+  try {
+    await commit(store, change);
+    return null;
+  } catch (e) {
+    console.warn(`Cannot write auth.json: ${(e as Error).message}`);
+    return fail(c, 500, "The server cannot save credentials: check that DATA_DIR is writable");
+  }
 }
 
 /** What Settings > Security shows about OIDC: no secrets, and the rules only as counts. */
@@ -91,10 +98,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
   const app = new Hono<AppEnv>();
   /** TOTP enrolments in progress, per session (sid): two tabs or devices never mix them up. */
   const pendingTotp = new Map<string, { secret: string; expires: number }>();
-  const pendingKey = (c: Ctx) => c.var.session.sid ?? "";
-  const prunePending = (now = Date.now()) => {
-    for (const [k, p] of pendingTotp) if (p.expires <= now) pendingTotp.delete(k);
-  };
+  const pendingKey = (c: Ctx) => c.var.session.sid;
 
   const readBody = async (c: Ctx) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
 
@@ -119,10 +123,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
   const refusePassword = async (c: Ctx, body: Record<string, unknown>) => {
     const ip = requestIp(c, config);
     const wait = limiter.retryAfter(ip);
-    if (wait > 0) {
-      c.header("Retry-After", String(wait));
-      return fail(c, 429, "Too many failed attempts, try again later");
-    }
+    if (wait > 0) return tooMany(c, wait, "Too many failed attempts, try again later");
     const recent = lock.recentlyVerified(c.var.session.sid);
     if (config.oidcOnly || !config.appPassword) return recent ? null : verifyFirst(c);
     // 403, not 401: the session is fine, and a 401 would send the app to the login screen.
@@ -170,10 +171,9 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const session = c.var.session;
     // Asked again: another device may have done the same while the check ran.
     if (!sessions.current(session)) return fail(c, 401, "unauthenticated");
-    const sid = session.sid ?? newSid();
-    const saved = sessions.endOthers(sid);
+    const saved = sessions.endOthers(session.sid);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
-    c.header("Set-Cookie", sessions.cookie({ ...claimsOf(session), sid }, secure), { append: true });
+    c.header("Set-Cookie", sessions.cookie(claimsOf(session), secure), { append: true });
     await saved;
     if (alerts && !("unavailable" in alerts)) {
       const keep = typeof body.endpoint === "string" ? body.endpoint : undefined;
@@ -250,15 +250,12 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
       ...(owner ? { owner, ownerConfirmedAt: ownerAt } : {}),
     };
     const couldBefore = passwordSignsIn();
-    try {
-      await commit(store, (d) => {
-        const old = d.passkeys;
-        d.passkeys = [...old, passkey];
-        return () => void (d.passkeys = old);
-      });
-    } catch (e) {
-      return writeFailed(c, e);
-    }
+    const failed = await save(c, store, (d) => {
+      const old = d.passkeys;
+      d.passkeys = [...old, passkey];
+      return () => void (d.passkeys = old);
+    });
+    if (failed) return failed;
     tightened(c, couldBefore);
     return c.json(publicPasskey(passkey));
   });
@@ -268,17 +265,14 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     if (!name) return fail(c, 400, "Give the passkey a name", { name: "1 to 64 characters" });
     const id = c.req.param("id");
     if (!store.passkey(id)) return fail(c, 404, "No such passkey");
-    try {
-      await commit(store, (d) => {
-        const p = d.passkeys.find((x) => x.id === id);
-        if (!p) return () => {};
-        const old = p.name;
-        p.name = name;
-        return () => void (p.name = old);
-      });
-    } catch (e) {
-      return writeFailed(c, e);
-    }
+    const failed = await save(c, store, (d) => {
+      const p = d.passkeys.find((x) => x.id === id);
+      if (!p) return () => {};
+      const old = p.name;
+      p.name = name;
+      return () => void (p.name = old);
+    });
+    if (failed) return failed;
     return c.json({ ok: true });
   });
 
@@ -293,15 +287,12 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
       const refused = await refusePassword(c, body);
       if (refused) return refused;
     }
-    try {
-      await commit(store, (d) => {
-        const old = d.passkeys;
-        d.passkeys = old.filter((p) => p.id !== id);
-        return () => void (d.passkeys = old);
-      });
-    } catch (e) {
-      return writeFailed(c, e);
-    }
+    const failed = await save(c, store, (d) => {
+      const old = d.passkeys;
+      d.passkeys = old.filter((p) => p.id !== id);
+      return () => void (d.passkeys = old);
+    });
+    if (failed) return failed;
     return c.json({ ok: true });
   });
 
@@ -313,7 +304,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     if (refused) return refused;
     if (store.data.totp) return fail(c, 409, "Two-factor codes are already on. Turn them off first to start again.");
     const secret = generateTotpSecret();
-    prunePending();
+    for (const [k, p] of pendingTotp) if (p.expires <= Date.now()) pendingTotp.delete(k);
     const key = pendingKey(c);
     pendingTotp.delete(key);
     // Full of live enrolments: the oldest gives way (a Map keeps insertion order).
@@ -328,10 +319,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const ip = requestIp(c, config);
     const code = (await readBody(c)).code;
     const wait = limiter.retryAfter(ip);
-    if (wait > 0) {
-      c.header("Retry-After", String(wait));
-      return fail(c, 429, "Too many failed attempts, try again later");
-    }
+    if (wait > 0) return tooMany(c, wait, "Too many failed attempts, try again later");
     const pending = pendingTotp.get(pendingKey(c));
     if (!pending || pending.expires <= Date.now()) return fail(c, 409, "Start the setup again: the code expired");
     if (store.data.totp) return fail(c, 409, "Two-factor codes are already on");
@@ -344,15 +332,16 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     pendingTotp.clear();
     const { codes, salt, hashes } = await newRecoveryCodes();
     const couldBefore = passwordSignsIn();
-    try {
-      await commit(store, (d) => {
-        const { totp, recovery } = d;
-        d.totp = { secret: pending.secret, enabledAt: Date.now(), lastCounter: step };
-        d.recovery = { salt, hashes, createdAt: Date.now() };
-        return () => void Object.assign(d, { totp, recovery });
-      });
-    } catch (e) {
-      return writeFailed(c, e);
+    const failed = await save(c, store, (d) => {
+      const { totp, recovery } = d;
+      d.totp = { secret: pending.secret, enabledAt: Date.now(), lastCounter: step };
+      d.recovery = { salt, hashes, createdAt: Date.now() };
+      return () => void Object.assign(d, { totp, recovery });
+    });
+    if (failed) {
+      // Nothing was turned on: the secret in the authenticator app stays good for another try.
+      if (!pendingTotp.has(pendingKey(c))) pendingTotp.set(pendingKey(c), pending);
+      return failed;
     }
     tightened(c, couldBefore);
     return c.json({ recoveryCodes: codes });
@@ -362,16 +351,13 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const refused = await refusePassword(c, await readBody(c));
     if (refused) return refused;
     pendingTotp.clear();
-    try {
-      await commit(store, (d) => {
-        const { totp, recovery } = d;
-        d.totp = null;
-        d.recovery = null;
-        return () => void Object.assign(d, { totp, recovery });
-      });
-    } catch (e) {
-      return writeFailed(c, e);
-    }
+    const failed = await save(c, store, (d) => {
+      const { totp, recovery } = d;
+      d.totp = null;
+      d.recovery = null;
+      return () => void Object.assign(d, { totp, recovery });
+    });
+    if (failed) return failed;
     return c.json({ ok: true });
   });
 
@@ -381,15 +367,12 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     if (refused) return refused;
     if (!store.data.totp) return fail(c, 409, "Two-factor codes are off");
     const { codes, salt, hashes } = await newRecoveryCodes();
-    try {
-      await commit(store, (d) => {
-        const { recovery } = d;
-        d.recovery = { salt, hashes, createdAt: Date.now() };
-        return () => void (d.recovery = recovery);
-      });
-    } catch (e) {
-      return writeFailed(c, e);
-    }
+    const failed = await save(c, store, (d) => {
+      const { recovery } = d;
+      d.recovery = { salt, hashes, createdAt: Date.now() };
+      return () => void (d.recovery = recovery);
+    });
+    if (failed) return failed;
     return c.json({ recoveryCodes: codes });
   });
 

@@ -1,10 +1,9 @@
 import { Hono } from "hono";
-import { generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
+import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
-import { logSafe } from "../activity/redact.ts";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
-import { checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
-import { ownerConfirmedAt, passkeyOwnerRefusal } from "../auth/oidc.ts";
+import { checkAssertion, checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
+import { passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty, requestRpId } from "../auth/policy.ts";
 import type { Host } from "../hosts.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
@@ -45,7 +44,7 @@ export function currentSession(c: Ctx, { config, lock, sessions }: Pick<AuthKit,
   const stale = chosen !== undefined && chosen !== (session.lock ?? 0);
   if (stale && chosen) session.lock = chosen;
   else if (stale) delete session.lock;
-  if (session.sid && session.lock) sessions.noteLock(session.sid, true);
+  if (session.lock) sessions.noteLock(session.sid, true);
   const renew = !session.ending && (stale || session.revouched || Date.now() / 1000 - session.iat > RENEW_AFTER_S);
   if (renew) c.header("Set-Cookie", sessions.cookie(claimsOf(session), secure), { append: true });
   const differs = c.req.path.startsWith(`${LOCK_COOKIE_PATH}/`) && signedOutLock(c, secret) !== session.lock;
@@ -109,11 +108,6 @@ export function startSession(
   return cookie;
 }
 
-/** How a signed-out browser can sign in here (the login screen asks /me). */
-export function loginOptions(config: Config) {
-  return { password: !config.oidcOnly, oidc: config.oidc ? { name: config.oidc.name } : null };
-}
-
 /** How long /me waits for the name of a node it has not asked for yet. */
 export const NODE_WAIT_MS = 800;
 
@@ -147,7 +141,7 @@ export function oidcHere(c: Ctx, config: Config): boolean {
   return requestHost(c.req.header(), c.env?.incoming, config.trustedProxies) === fixed.host;
 }
 
-function tooMany(c: Ctx, wait: number, message = "Too many failed sign-ins, try again later") {
+export function tooMany(c: Ctx, wait: number, message = "Too many failed sign-ins, try again later") {
   c.header("Retry-After", String(wait));
   return fail(c, 429, message);
 }
@@ -177,8 +171,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     const ip = requestIp(c, config);
     const wait = optionsLimiter.retryAfter(ip);
     if (wait > 0) {
-      c.header("Retry-After", String(wait));
-      return fail(c, 429, "Too many passkey requests, try again later");
+      return tooMany(c, wait, "Too many passkey requests, try again later");
     }
     optionsLimiter.fail(ip);
     const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
@@ -201,35 +194,17 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     if (!challenge || !challenges.checkLogin(challenge, rp.rpId, rp.origin)) return fail(c, 401, "The passkey request expired. Try again.");
     const passkey = typeof response?.id === "string" ? store.passkey(response.id) : undefined;
     if (!passkey || passkey.rpId !== rp.rpId) return fail(c, 401, "This passkey is not registered for this address");
-    let verified;
-    try {
-      verified = await verifyAuthenticationResponse({
-        response: response!,
-        expectedChallenge: challenge,
-        expectedOrigin: rp.origin,
-        expectedRPID: rp.rpId,
-        credential: {
-          id: passkey.id,
-          publicKey: Buffer.from(passkey.publicKey, "base64url"),
-          counter: passkey.counter,
-          transports: passkey.transports,
-        },
-        requireUserVerification: true,
-      });
-    } catch (e) {
-      console.warn(`passkey sign-in refused: ${logSafe((e as Error).message)}`);
-      return fail(c, 401, "The passkey could not be verified");
-    }
-    if (!verified.verified) return fail(c, 401, "The passkey could not be verified");
+    const info = await checkAssertion(passkey, response!, challenge, rp, "sign-in");
+    if (!info) return fail(c, 401, "The passkey could not be verified");
     if (!challenges.useLogin(challenge)) return fail(c, 401, "The passkey request expired. Try again.");
     const refusal = passkeyAddressRefusal(passkey, rp, config.allowedHosts) ?? passkeyOwnerRefusal(config.oidc, passkey, kit.sessions.othersSignedOutAt());
     if (refusal) return fail(c, 401, refusal);
     limiter.forgive(ip, counted);
-    passkey.counter = verified.authenticationInfo.newCounter;
-    passkey.backedUp = verified.authenticationInfo.credentialBackedUp;
+    passkey.counter = info.newCounter;
+    passkey.backedUp = info.credentialBackedUp;
     passkey.lastUsedAt = Date.now();
     saveQuietly(store);
-    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner, ownerAt: ownerConfirmedAt(passkey) } : {});
+    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner, ownerAt: passkey.ownerConfirmedAt ?? 0 } : {});
     return c.json({ ok: true });
   });
 
@@ -257,7 +232,11 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
 
   app.get("/me", async (c) => {
     const session = currentSession(c, kit);
-    if (!session) return c.json({ authenticated: false, login: loginOptions(config) });
+    if (!session) {
+      // What the login screen offers.
+      const login = { password: !config.oidcOnly, oidc: config.oidc ? { name: config.oidc.name } : null };
+      return c.json({ authenticated: false, login });
+    }
     // `state` does not count as activity: /me is polled, and is the first call after a resume.
     const lock = kit.lock.state(session);
     if (lock.locked) {

@@ -4,13 +4,12 @@ import { memoryFits, memoryNeeded, memoryReserve, spaceNeeded, testName } from "
 import type { TestResult } from "../../../server/src/restore-test.ts";
 import type { PublicRun, TestPlan } from "../../../server/src/restore-test-service.ts";
 import type { TestStatus } from "../lib/backup-tests.ts";
-import { nodeNow, storageUsed } from "./metrics.ts";
-import type { DemoGuest, DemoHost, DemoVolume } from "./model.ts";
+import { configDiskBytes, nodeNow, storageUsed } from "./metrics.ts";
+import type { DemoGuest, DemoHost } from "./model.ts";
 import { HttpError, Reply, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
 const DAY = 86_400_000;
-const GiB = 1024 ** 3;
 /** Seconds from the start at which each phase begins; the watch is shorter than the real 60 s. */
 const AT = { secure: 8, start: 10, watch: 14, stop: 29, end: 33 };
 
@@ -24,14 +23,13 @@ export interface DemoTests {
 
 const backups = (host: DemoHost) => host.storages.flatMap((s) => s.volumes.filter((v) => v.content === "backup" && v.vmid !== undefined).map((v) => ({ ...v, storage: s.storage })));
 const nameOf = (g: DemoGuest | undefined) => String(g?.config.name ?? g?.config.hostname ?? "");
-const typeOf = (v: DemoVolume) => v.subtype ?? (v.volid.includes("lxc") || v.volid.includes("/ct/") ? "lxc" : "qemu");
 
 function seeded(c: Ctx): TestResult[] {
   if (c.host !== c.state.hosts[0]) return [];
   const newest = (vmid: number) => backups(c.host).filter((v) => v.vmid === vmid).sort((a, b) => b.ctime - a.ctime)[0];
   const result = (vmid: number, daysAgo: number, r: Pick<TestResult, "outcome" | "message" | "ranSeconds" | "agent">): TestResult[] => {
     const v = newest(vmid);
-    return v ? [{ host: c.host.id, volid: v.volid, vmid, type: typeOf(v), backupTime: v.ctime, at: c.now - daysAgo * DAY, ...r }] : [];
+    return v ? [{ host: c.host.id, volid: v.volid, vmid, type: v.subtype!, backupTime: v.ctime, at: c.now - daysAgo * DAY, ...r }] : [];
   };
   return [
     ...result(101, 3, { outcome: "passed", message: "Started and stayed on for 60 s; the guest agent answered", ranSeconds: 60, agent: "answered" }),
@@ -46,7 +44,7 @@ function testsOf(c: Ctx): DemoTests {
   if (!run) return t;
   const elapsed = (c.now - run.startedAt) / 1000;
   const end = (outcome: "passed" | "cancelled", message: string) => {
-    t.last = { vmid: run.vmid, sourceVmid: run.sourceVmid, volid: run.volid, at: c.now, outcome, message };
+    t.last = { volid: run.volid, at: c.now, outcome, message };
     if (outcome === "passed") {
       const agent = run.type === "qemu" && String(c.host.guests.find((g) => g.vmid === run.sourceVmid)?.config.agent ?? "").startsWith("1") ? "answered" : "none";
       t.results = [
@@ -74,16 +72,13 @@ function plan(c: Ctx): TestPlan {
   const n = c.host.nodes.find((x) => x.node === node);
   if (!v || !n) throw new HttpError(404, "That backup is no longer on the storage");
   const t = testsOf(c);
-  const type = typeOf(v);
+  const type = v.subtype!;
   const guest = c.host.guests.find((g) => g.vmid === v.vmid);
   const used = new Set([...c.host.guests.map((g) => g.vmid), ...backups(c.host).map((b) => b.vmid!)]);
   let vmid = 100;
   while (used.has(vmid)) vmid++;
 
-  const disks = Object.values(guest?.config ?? {}).reduce<number>((sum, value) => {
-    const size = /(?:^|,)size=(\d+)G/.exec(String(value));
-    return sum + (size && !String(value).includes("media=cdrom") ? Number(size[1]) * GiB : 0);
-  }, 0);
+  const disks = guest ? configDiskBytes(guest) : 0;
   const need = spaceNeeded(disks || v.size * 3);
   const storages = c.host.storages
     .filter((s) => s.nodes.includes(node) && s.content.split(",").includes(type === "qemu" ? "images" : "rootdir"))

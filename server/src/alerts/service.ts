@@ -6,7 +6,7 @@
  * requests to one host are sequential (pveproxy has three workers). A check never overlaps
  * the previous one: the next is scheduled only once it has finished.
  */
-import type { Pve } from "../pve.ts";
+import { isRecord, type Pve } from "../pve.ts";
 import type { StorageForecasts } from "../forecast-service.ts";
 import { backupHost, type BackupCoverage } from "../backup-service.ts";
 import { backupsAlertInfo } from "../backups.ts";
@@ -38,11 +38,10 @@ export const MAX_PUSHES_PER_CHECK = 3;
  */
 export const SHARED_MAX_AGE_MS = 5000;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
+export const str = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-async function get(pve: Pve, path: string, maxAgeMs?: number): Promise<unknown> {
+export async function get(pve: Pve, path: string, maxAgeMs?: number): Promise<unknown> {
   return (await pve.request("GET", path, maxAgeMs === undefined ? {} : { maxAgeMs })).data;
 }
 
@@ -354,9 +353,10 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       url: withHostParam(note.url, host.id),
       severity: note.severity,
     }));
+    const title = `${shaped.length} ${notes.every((t) => t.note.kind === "open") ? "new alerts" : "alert updates"}`;
     const batch =
       shaped.length > MAX_PUSHES_PER_CHECK
-        ? [{ title: `${shaped.length} new alerts`, body: shaped.slice(0, 3).map((n) => n.title).join(" · "), url: "/alerts", severity: shaped.some((n) => n.severity === "critical") ? "critical" : "warning" }]
+        ? [{ title, body: shaped.slice(0, 3).map((n) => n.title).join(" · "), url: "/alerts", severity: shaped.some((n) => n.severity === "critical") ? "critical" : "warning" }]
         : shaped;
     for (const n of batch) push({ title: n.title, body: n.body, url: n.url }, n.severity === "critical");
   }
@@ -375,9 +375,9 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
           store.data.engines[host.id] = result.state;
           checkedAt.set(host.id, snap.now);
           changed ||= result.changed;
-          const byId = (id: string) => result.state.alerts.find((a) => a.id === id);
-          for (const note of result.notifications) notes[i]!.push({ host, note, alert: byId(note.alertId) });
-          for (const note of result.quietResolves ?? []) notes[i]!.push({ host, note, alert: byId(note.alertId), quiet: true });
+          const byId = new Map(result.state.alerts.map((a) => [a.id, a]));
+          for (const note of result.notifications) notes[i]!.push({ host, note, alert: byId.get(note.alertId) });
+          for (const note of result.quietResolves ?? []) notes[i]!.push({ host, note, alert: byId.get(note.alertId), quiet: true });
         } catch (e) {
           complete = false;
           console.error(`alerts: ${host.id}: check failed:`, e);
@@ -461,7 +461,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       const raw = hosts.flatMap((h) => engine(h.id).alerts.map((a) => ({ a, view: shown(h, a) })));
       const all = raw.map((r) => r.view);
       const counting = raw.filter((r) => needsAttention(r.a, at)).map((r) => r.view);
-      const unresolved = all.filter((a) => a.resolvedAt === null && !counting.includes(a));
+      const unresolved = raw.filter((r) => r.a.resolvedAt === null && !needsAttention(r.a, at)).map((r) => r.view);
       const status = hosts.map((h) => {
         const mine = counting.filter((a) => a.host === h.id);
         return {

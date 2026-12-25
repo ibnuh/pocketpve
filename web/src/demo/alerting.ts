@@ -76,11 +76,9 @@ export function alertAction(state: DemoState, action: AlertAction, body: Record<
       const subject = a.id.split(":").slice(2).join(":") || a.rule;
       const mute: Mute = { host: a.host, rule: a.rule, subject, label: a.subjectLabel ?? subject, createdAt: now };
       state.alertSettings.muted = [...state.alertSettings.muted.filter((m) => !(m.host === mute.host && m.rule === mute.rule && m.subject === mute.subject)), mute];
-      for (const x of state.alerts) {
-        if (x.resolvedAt === null && x.host === a.host && x.rule === a.rule && x.id === a.id) {
-          x.resolvedAt = now;
-          x.closedBy = "muted";
-        }
+      if (a.resolvedAt === null) {
+        a.resolvedAt = now;
+        a.closedBy = "muted";
       }
       return { mute, settings: state.alertSettings };
     }

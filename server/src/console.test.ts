@@ -93,6 +93,14 @@ function collect(ws: WebSocket): Promise<{ control: string[]; binary: string; co
   });
 }
 
+/** What the upgrade was answered with: 101 when it opened (and is closed again), 0 when the connection failed. */
+const statusOf = (ws: WebSocket) =>
+  new Promise<number>((resolve) => {
+    ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+    ws.on("open", () => (resolve(101), ws.close()));
+    ws.on("error", () => resolve(0));
+  });
+
 /** Sends a raw upgrade request and returns the status line the server answers with. */
 function rawUpgrade(target: string, headers: Record<string, string> = {}): Promise<string> {
   const { port } = new URL(origin);
@@ -135,7 +143,7 @@ describe("app lock", () => {
     const open = () => new WebSocket(`ws://${at}/api/console/term?kind=lxc&node=proxmox&vmid=109`, { headers: { cookie: lockedCookie }, origin: `http://${at}` });
     try {
       // No record of the session (a restart): locked, so refused.
-      const refused = await new Promise<number>((resolve) => open().on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0)).on("error", () => {}));
+      const refused = await statusOf(open());
       expect(refused).toBe(423);
       lock.verify("sidA");
       const ws = open();
@@ -159,8 +167,7 @@ describe("sessions ended early", () => {
     const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
     const open = (value: string) =>
       new WebSocket(`ws://${at}/api/console/term?kind=lxc&node=proxmox&vmid=109`, { headers: { cookie: `pp_session=${value}` }, origin: `http://${at}` });
-    const refused = (value: string) =>
-      new Promise<number>((resolve) => open(value).on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0)).on("error", () => {}));
+    const refused = (value: string) => statusOf(open(value));
     try {
       const old = signedIn.sign({ method: "password", sid: "other" });
       // Signed before the sign-out: a second later it would be a new cookie, and let in.
@@ -211,6 +218,12 @@ describe.concurrent("app lock timeout and sign-out", () => {
     return { lock, open, close: () => (consoles.closeAll(), srv.close()) };
   }
 
+  /** Keeps sending `frame` from a session about to lock: 1008 when the console closes, "open" when it stays. */
+  function run(s: Awaited<ReturnType<typeof serve>>, sid: string, frame: string, stays = false) {
+    s.lock.verify(sid);
+    return keepSending(s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`), s.lock, sid, frame, stays);
+  }
+
   it("closes an idle console once the app lock's time runs out, without waiting for input", async () => {
     const s = await serve(BEAT_MS);
     try {
@@ -245,12 +258,8 @@ describe.concurrent("app lock timeout and sign-out", () => {
   it("counts typing as activity, but not the page reporting what it has drawn", async () => {
     const s = await serve(BEAT_MS);
     try {
-      const run = (sid: string, frame: string, stays = false) => {
-        s.lock.verify(sid);
-        return keepSending(s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`), s.lock, sid, frame, stays);
-      };
       // A log that keeps running on an unattended phone does not keep it unlocked.
-      expect(await Promise.all([run("sidWatch", "2:4096:"), run("sidAway", "4:"), run("sidType", "0:1:x", true)])).toEqual([1008, 1008, "open"]);
+      expect(await Promise.all([run(s, "sidWatch", "2:4096:"), run(s, "sidAway", "4:"), run(s, "sidType", "0:1:x", true)])).toEqual([1008, 1008, "open"]);
     } finally {
       s.close();
     }
@@ -260,10 +269,6 @@ describe.concurrent("app lock timeout and sign-out", () => {
     const s = await serve(BEAT_MS);
     const input = (data: string) => `0:${Buffer.byteLength(data)}:${data}`;
     try {
-      const run = (sid: string, frame: string, stays = false) => {
-        s.lock.verify(sid);
-        return keepSending(s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`), s.lock, sid, frame, stays);
-      };
       const replies = [
         "\x1b[24;80R",
         "\x1b[?1;2c",
@@ -276,9 +281,9 @@ describe.concurrent("app lock timeout and sign-out", () => {
         "\x1bP1$r0m\x1b\\",
       ];
       const frames = [...replies.map(input), "1:80:24:"];
-      expect(await Promise.all(frames.map((frame, i) => run(`sidReply${i}`, frame)))).toEqual(frames.map(() => 1008));
+      expect(await Promise.all(frames.map((frame, i) => run(s, `sidReply${i}`, frame)))).toEqual(frames.map(() => 1008));
       // Keys that look nearly the same do count: an arrow, and Alt+].
-      expect(await Promise.all([run("sidArrow", input("\x1b[A"), true), run("sidAlt", input("\x1b]"), true)])).toEqual(["open", "open"]);
+      expect(await Promise.all([run(s, "sidArrow", input("\x1b[A"), true), run(s, "sidAlt", input("\x1b]"), true)])).toEqual(["open", "open"]);
     } finally {
       s.close();
     }
@@ -581,13 +586,7 @@ describe.skipIf(!hasPython())("node shell over ssh", () => {
   });
 
   it("refuses upgrades for hosts outside APP_ALLOWED_HOSTS", async () => {
-    const status = (headers: Record<string, string>) =>
-      new Promise((resolve) => {
-        const ws = open("/api/console/term?kind=node&node=other", headers);
-        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode));
-        ws.on("open", () => (resolve(101), ws.close()));
-        ws.on("error", () => resolve(0));
-      });
+    const status = (headers: Record<string, string>) => statusOf(open("/api/console/term?kind=node&node=other", headers));
     expect(await status({ host: "evil.example" })).toBe(421);
     expect(await status({ "x-forwarded-host": "evil.example" })).toBe(421);
     expect(await status({})).toBe(101);
@@ -638,11 +637,7 @@ describe("upgrade terminal", () => {
     const ro = createServer().on("upgrade", readOnly.handleUpgrade);
     await new Promise<void>((r) => ro.listen(0, "127.0.0.1", r));
     const roOrigin = `http://127.0.0.1:${(ro.address() as AddressInfo).port}`;
-    const status = await new Promise((resolve) => {
-      const ws = new WebSocket(`${roOrigin.replace("http", "ws")}/api/console/term?kind=upgrade&node=proxmox`, { headers: { cookie }, origin: roOrigin });
-      ws.on("unexpected-response", (_req, res) => resolve(res.statusCode));
-      ws.on("open", () => (resolve(101), ws.close()));
-    });
+    const status = await statusOf(new WebSocket(`${roOrigin.replace("http", "ws")}/api/console/term?kind=upgrade&node=proxmox`, { headers: { cookie }, origin: roOrigin }));
     expect(status).toBe(403);
     readOnly.closeAll();
     ro.close();
@@ -733,12 +728,7 @@ describe("vnc bridge", () => {
     await new Promise((r) => ws.on("close", r));
     expect(chunks).toEqual(["RFB 003.008\n", "client-bytes"]);
 
-    const again = connect(`/api/console/vnc/${id}`);
-    const status = await new Promise((resolve) => {
-      again.on("unexpected-response", (_req, res) => resolve(res.statusCode));
-      again.on("open", () => resolve(101));
-    });
-    expect(status).toBe(404);
+    expect(await statusOf(connect(`/api/console/vnc/${id}`))).toBe(404);
   });
 
   it("limits how many VNC sessions can wait for a browser", async () => {
@@ -797,13 +787,7 @@ describe("VNC reservations", () => {
 });
 
 describe("upgrade checks", () => {
-  const status = (path: string, headers: Record<string, string>, from: string | undefined) =>
-    new Promise((resolve) => {
-      const ws = new WebSocket(origin.replace("http", "ws") + path, { headers, origin: from });
-      ws.on("unexpected-response", (_req, res) => resolve(res.statusCode));
-      ws.on("open", () => resolve(101));
-      ws.on("error", () => resolve(0));
-    });
+  const status = (path: string, headers: Record<string, string>, from: string | undefined) => statusOf(new WebSocket(origin.replace("http", "ws") + path, { headers, origin: from }));
 
   it("needs a session, a matching origin and a valid target", async () => {
     const path = "/api/console/term?kind=node&node=proxmox";
@@ -863,12 +847,7 @@ describe("resource limits", () => {
     await new Promise((r) => first.on("open", r));
 
     // A second console is refused while the first is open.
-    const second = open();
-    const status = await new Promise((resolve) => {
-      second.on("unexpected-response", (_req, res) => resolve(res.statusCode));
-      second.on("open", () => resolve(101));
-    });
-    expect(status).toBe(503);
+    expect(await statusOf(open())).toBe(503);
 
     // 100 KiB of input before the terminal is ready: only the first 64 KiB is kept.
     const chunk = `0:1024:${"x".repeat(1024)}`;

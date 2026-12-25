@@ -10,7 +10,8 @@ import { createOutput } from "./term-output.ts";
 // so the terminal lives in a small python helper that talks plain pipes.
 
 export const PTY_HELPER = resolve(import.meta.dirname, "../helpers/pty-bridge.py");
-const MAX_QUEUED_BYTES = 64 * 1024;
+/** Input a terminal holds before it is ready, and frames held while the node is looked up. */
+export const MAX_QUEUED_BYTES = 64 * 1024;
 const MAX_STDERR = 4000;
 const MAX_DIM = 1000;
 const DEFAULT_SIZE = { cols: 80, rows: 24 };
@@ -80,8 +81,16 @@ export function hasPython(python = "python3"): boolean {
 /** The session gets what ssh needs and none of the server's secrets. */
 const shellEnv = (): NodeJS.ProcessEnv => ({ ...sshEnv(), TERM: "xterm-256color" });
 
-const toBuffer = (data: RawData): Buffer =>
+export const toBuffer = (data: RawData): Buffer =>
   Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+
+/** Closes a websocket in whatever state it is. */
+export function stop(ws: WebSocket | undefined): void {
+  if (!ws) return;
+  if (ws.isPaused) ws.resume(); // paused for backpressure: let the close handshake through
+  if (ws.readyState === WebSocket.OPEN) ws.close();
+  else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
+}
 
 /** The last thing the command said on stderr, made safe to show. */
 function lastLine(stderr: string): string {
@@ -115,10 +124,8 @@ export interface ShellRun {
   onEnd?: () => void;
 }
 
-export interface ShellOptions {
-  /** The command to run on the terminal, as an argv (no shell involved). Left out when every
-   *  `attach` brings its own. */
-  command?: string[];
+/** Without a `command`, every `attach` brings its own. */
+export interface ShellOptions extends Partial<ShellRun> {
   /** Concurrent sessions; further ones are answered with an `error` frame. */
   max?: number;
   python?: string;
@@ -126,10 +133,6 @@ export interface ShellOptions {
   sizeWaitMs?: number;
   /** Names the session in messages ("Node shell", "Upgrade"). */
   name?: string;
-  /** For a command (not a shell): printed with its exit status on the terminal before closing. */
-  reportExit?: string;
-  /** Called when a session that got ready has ended. */
-  onEnd?: () => void;
 }
 
 export interface Shells {
@@ -192,9 +195,7 @@ export function createShells(options: ShellOptions): Shells {
       clearTimeout(sizeTimer);
       output.close(); // a pipe that stays paused never ends, and the child would never be forgotten
       if (child) kill(child);
-      if (browser.isPaused) browser.resume(); // paused for backpressure: let the close handshake through
-      if (browser.readyState === WebSocket.OPEN) browser.close();
-      else if (browser.readyState === WebSocket.CONNECTING) browser.terminate();
+      stop(browser);
       const secs = Math.round((Date.now() - started) / 1000);
       console.log(`console close ${label} after ${secs}s${why ? ` (${why})` : ""}`);
     };
@@ -208,7 +209,7 @@ export function createShells(options: ShellOptions): Shells {
       clearTimeout(sizeTimer);
       const { cols, rows } = size ?? DEFAULT_SIZE;
       // An argv array and no shell: nothing in `argv` is ever interpreted here.
-      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--stderr-pipe", "--", ...argv], {
+      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--", ...argv], {
         stdio: ["pipe", "pipe", "pipe", "pipe"],
         env: shellEnv(),
       });

@@ -109,7 +109,7 @@ export function registerLibrary(r: Router): void {
     if (/(^|\.)invalid(\/|:|$)|\/404/.test(url)) throw new HttpError(500, "invalid server response: '404 Not Found'");
     const ext = name.split(".").pop()?.toLowerCase() ?? "";
     const size = Math.round((ext === "iso" ? 0.6 + hashUnit(url.length, 3) * 2.5 : ext === "qcow2" || ext === "img" ? 0.3 + hashUnit(url.length) : 0.05 + hashUnit(url.length) * 0.2) * GiB);
-    const mimetype = ext === "iso" ? "application/x-iso9660-image" : ext === "zst" || ext === "xz" || ext === "gz" ? "application/octet-stream" : "application/octet-stream";
+    const mimetype = ext === "iso" ? "application/x-iso9660-image" : "application/octet-stream";
     return { filename: name, size, mimetype };
   });
 

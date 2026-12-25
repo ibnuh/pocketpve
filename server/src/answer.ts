@@ -5,20 +5,12 @@ import type { MiddlewareHandler } from "hono";
 import { compress } from "hono/compress";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Ctx } from "./http.ts";
+import { acceptsEncoding } from "./static.ts";
 
 /** A smaller answer is not worth compressing (it fits one packet). */
 export const MIN_GZIP_BYTES = 1024;
 const JSON_TYPE = "application/json";
 const gzipAsync = promisify(gzip);
-
-/** As `acceptsEncoding` of static.ts, for gzip. */
-function acceptsGzip(header: string | undefined): boolean {
-  return !!header && header.toLowerCase().split(",").some((part) => {
-    const [name, ...params] = part.split(";").map((p) => p.trim());
-    const q = params.find((p) => p.startsWith("q="));
-    return name === "gzip" && (q === undefined || Number(q.slice(2)) > 0);
-  });
-}
 
 /**
  * Compresses answers. Hono's `compress` puts every one, however small, through a web stream,
@@ -34,7 +26,7 @@ export function compressAnswers(): MiddlewareHandler {
       c.req.method === "HEAD" ||
       res.headers.get("content-type") !== JSON_TYPE ||
       res.headers.has("content-encoding") ||
-      !acceptsGzip(c.req.header("accept-encoding"))
+      !acceptsEncoding(c.req.header("accept-encoding"), "gzip")
     )
       return void (await other(c, async () => {}));
     let body = new Uint8Array(await res.arrayBuffer());
@@ -62,7 +54,7 @@ export async function sharedJson(c: Ctx, key: object, value: unknown, status = 2
   if (!made) encoded.set(key, (made = { text: JSON.stringify(value) }));
   const headers: Record<string, string> = { "Content-Type": JSON_TYPE };
   // Byte length is at least the text's, so nothing small is taken for large.
-  if (made.text.length < MIN_GZIP_BYTES || c.req.method === "HEAD" || !acceptsGzip(c.req.header("accept-encoding")))
+  if (made.text.length < MIN_GZIP_BYTES || c.req.method === "HEAD" || !acceptsEncoding(c.req.header("accept-encoding"), "gzip"))
     return c.body(made.text, status as ContentfulStatusCode, headers);
   made.gz ??= gzipAsync(made.text).then((b) => new Uint8Array(b));
   const body = await made.gz;

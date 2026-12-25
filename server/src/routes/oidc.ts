@@ -48,23 +48,19 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
   const record = (c: Ctx, action: "signin" | "unlock", ok: boolean, user: OidcUser | undefined, error?: string, setCookie?: string) => {
     const activity = deps.activity;
     if (!activity) return;
-    try {
-      const ua = c.req.header("user-agent");
-      const who = setCookie ? whoFromSetCookie(config.sessionKey, setCookie, ua) : whoFromHeaders(config.sessionKey, c.req.header("cookie"), ua);
-      const shown = capValue(user?.email ?? user?.name ?? user?.sub, 120);
-      const to = ok ? activity : (refusals ?? activity);
-      to.record({
-        kind: "auth",
-        action,
-        ok,
-        ...(ok ? {} : { error: capValue(error, 200) as string | undefined }),
-        ip: requestIp(c, config),
-        ...who,
-        fields: { method: "oidc", ...(shown !== undefined ? { user: shown } : {}) },
-      });
-    } catch {
-      /* never let the log break a sign-in */
-    }
+    const ua = c.req.header("user-agent");
+    const who = setCookie ? whoFromSetCookie(config.sessionKey, setCookie, ua) : whoFromHeaders(config.sessionKey, c.req.header("cookie"), ua);
+    const shown = capValue(user?.email ?? user?.name ?? user?.sub, 120);
+    const to = ok ? activity : (refusals ?? activity);
+    to.record({
+      kind: "auth",
+      action,
+      ok,
+      ...(ok ? {} : { error: capValue(error, 200) as string | undefined }),
+      ip: requestIp(c, config),
+      ...who,
+      fields: { method: "oidc", ...(shown !== undefined ? { user: shown } : {}) },
+    });
   };
 
   app.get("/start", async (c) => {
@@ -75,7 +71,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
       return c.redirect(`${cfg.redirectUri!.origin}/api/auth/oidc/start`, 302);
     }
     const session = currentSession(c, kit);
-    if (purpose === "unlock" && !session?.sid) return back(c, "expired");
+    if (purpose === "unlock" && !session) return back(c, "expired");
     // A device with the app lock on asks for a fresh login for a sign-in too: otherwise a
     // locked phone would get a new, unlocked session from the provider's live SSO session.
     // Signing out first, or coming here from another site (which leaves the Strict session
@@ -93,7 +89,7 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
       iat: Math.floor(Date.now() / 1000),
       ...(fresh ? { fresh: true } : {}),
       ...(lock ? { lock } : {}),
-      ...(purpose === "unlock" ? { sid: session!.sid! } : {}),
+      ...(purpose === "unlock" ? { sid: session!.sid } : {}),
       ...(purpose === "unlock" && session?.method === "oidc" && session.sub ? { sub: session.sub } : {}),
     };
     let url: URL;

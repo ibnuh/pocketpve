@@ -10,6 +10,7 @@ import { createHostRegistry, makeHost } from "./hosts.ts";
 import { PveError, type Pve } from "./pve.ts";
 import { signSession } from "./session.ts";
 import { RELAY_SCRIPT, createWaker, magicPacket, normalizeMac, relayCommand, sendLocal, wolFromEnv, wolFromFile } from "./wol.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const MAC = "00:00:5E:00:53:AF";
 
@@ -95,13 +96,7 @@ describe("wol config", () => {
     expect(env({ WOL_MAC: "x" }).problems).toEqual(["WOL_MAC must be a MAC address like AA:BB:CC:DD:EE:FF"]);
   });
   it("is part of loadConfig, and WOL_* clashes with HOSTS_FILE", () => {
-    const base = {
-      PVE_URL: "https://pve.test:8006",
-      PVE_TOKEN_ID: "root@pam!test",
-      PVE_TOKEN_SECRET: "secret",
-      APP_PASSWORD: "correct horse",
-      SESSION_SECRET: "0123456789abcdef".repeat(3),
-    };
+    const base = TEST_ENV;
     expect(loadConfig(base).hosts[0]!.wol).toBeNull();
     expect(loadConfig({ ...base, WOL_MAC: MAC }).hosts[0]!.wol?.mac).toBe(MAC);
     expect(() => loadConfig({ ...base, WOL_MAC: "nope" })).toThrow(/WOL_MAC must be a MAC/);
@@ -217,11 +212,7 @@ describe("wake routes", () => {
         if (opts.down) throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)");
         return { status: 200, data: { version: "9" } };
       },
-      websocket: () => {
-        throw new Error("not used");
-      },
-      localNode: async () => id,
-      close: async () => {},
+      ...pveStub(id),
     });
     const app = createApp({
       config,

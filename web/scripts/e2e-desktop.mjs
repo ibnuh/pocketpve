@@ -207,12 +207,17 @@ async function hosts() {
 async function quickSwitcher() {
   const { context, page } = await open();
   const field = page.getByRole("combobox", { name: "Go to a guest or page" });
+  // Shown is not enough: keys typed before the field has the focus go nowhere.
+  const opened = async () => {
+    await field.waitFor();
+    await expect("focus in the field", () => field.evaluate((el) => el === document.activeElement), true);
+  };
   await page.goto(`${BASE}#/`);
   await page.getByRole("link", { name: "Activity", exact: true }).waitFor();
 
   await step(page, "quick switcher: Ctrl+K, a name and Enter open the guest", async () => {
     await page.keyboard.press("Control+k");
-    await field.waitFor();
+    await opened();
     await page.keyboard.type("piho");
     await expect("best match", () => page.getByRole("option", { selected: true }).innerText().then((t) => /pihole/.test(t)), true);
     await page.screenshot({ path: join(OUT, "quick-switcher.png") });
@@ -229,7 +234,7 @@ async function quickSwitcher() {
 
   await step(page, "quick switcher: Escape closes it and nothing moves", async () => {
     await page.keyboard.press("Control+k");
-    await field.waitFor();
+    await opened();
     await page.keyboard.press("Escape");
     await field.waitFor({ state: "detached" });
     await expect("hash", () => hash(page), "#/");

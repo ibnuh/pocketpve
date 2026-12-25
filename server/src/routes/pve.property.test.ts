@@ -8,13 +8,10 @@ import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
 import { signSession } from "../session.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const config = loadConfig({
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
+  ...TEST_ENV,
   PROTECTED_VMIDS: "103",
 });
 const calls: string[] = [];
@@ -25,11 +22,7 @@ const pve: Pve = {
     if (path === "cluster/ha/resources") return { status: 200, data: [{ sid: "vm:103", group: "g1" }] };
     return { status: 200, data: "UPID:x" };
   },
-  websocket: () => {
-    throw new Error("not used");
-  },
-  localNode: async () => "proxmox",
-  close: async () => {},
+  ...pveStub("proxmox"),
 };
 const app = createApp({
   config,

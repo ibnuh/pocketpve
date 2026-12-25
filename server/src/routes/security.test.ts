@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { GRACE_S } from "../auth/sessions.ts";
@@ -10,24 +10,13 @@ import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { readCookie, signSession, verifySession } from "../session.ts";
 import { PASSKEY_OPTIONS_PER_MINUTE, TOTP_FAILURES_MAX } from "../auth/kit.ts";
-
-const env = {
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
-};
+import { PASSKEY_ORIGIN, pveStub, softwarePasskey, TEST_ENV } from "../test-support.ts";
 
 function setup(extra: Record<string, string> = {}, store = AuthStore.memory()) {
-  const config = loadConfig({ ...env, ...extra });
+  const config = loadConfig({ ...TEST_ENV, ...extra });
   const pve: Pve = {
     request: async () => ({ status: 200, data: null }),
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "proxmox",
-    close: async () => {},
+    ...pveStub("proxmox"),
   };
   const app = createApp({
     config,
@@ -88,7 +77,7 @@ describe("security settings", () => {
 
   it("keeps the sign-in method when the rolling cookie is renewed", async () => {
     const t = setup();
-    const old = signSession(loadConfig(env).sessionKey, Math.floor(Date.now() / 1000) - 2 * 86400, "passkey");
+    const old = signSession(loadConfig(TEST_ENV).sessionKey, Math.floor(Date.now() / 1000) - 2 * 86400, "passkey");
     const res = await t.send("/api/security", undefined, { cookie: `pp_session=${old}` });
     expect(((await res.json()) as { method: string }).method).toBe("passkey");
     expect(t.sessionOf(res)?.method).toBe("passkey");
@@ -151,6 +140,19 @@ describe("security settings", () => {
     expect(await ok.json()).toEqual({ ok: true, recoveryCodesLeft: 9 });
     expect(t.sessionOf(ok)?.method).toBe("password+2fa");
     expect((await t.login({ password: "correct horse", code })).status).toBe(401);
+  });
+
+  it("keeps the enrolment when turning two-factor on cannot be saved", async () => {
+    const t = setup();
+    const res = await t.send("/api/security/totp/setup", { password: "correct horse" });
+    const { secret } = (await res.json()) as { secret: string };
+    const save = t.store.save;
+    t.store.save = async () => {
+      throw new Error("ENOSPC");
+    };
+    expect((await t.send("/api/security/totp/enable", { code: totpCode(secret) })).status).toBe(500);
+    t.store.save = save;
+    expect((await t.send("/api/security/totp/enable", { code: totpCode(secret) })).status).toBe(200);
   });
 
   it("does not accept a recovery code it cannot save as used", async () => {
@@ -436,35 +438,47 @@ describe("wrong TOTP codes from many addresses", () => {
 });
 
 describe("passkey sign-in", () => {
-  const origin = "https://pocket.example.dev";
+  const origin = PASSKEY_ORIGIN;
 
-  /** A passkey with a software key, and its answer to a challenge. */
-  function authenticator(store: AuthStore) {
-    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    const jwk = publicKey.export({ format: "jwk" });
-    const xy = (v: string) => Buffer.from(v, "base64url");
-    // COSE: kty EC2, alg ES256, crv P-256, x, y.
-    const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
-    const id = randomBytes(16).toString("base64url");
-    store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: 1, lastUsedAt: null, backedUp: false });
-    return (challenge: string) => {
-      const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
-      // rpIdHash, flags (present and verified), counter 0.
-      const data = Buffer.concat([createHash("sha256").update("pocket.example.dev").digest(), Buffer.from([0x05, 0, 0, 0, 0])]);
-      const signature = sign("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), privateKey);
-      return {
-        id,
-        rawId: id,
-        type: "public-key",
-        clientExtensionResults: {},
-        response: { clientDataJSON: client.toString("base64url"), authenticatorData: data.toString("base64url"), signature: signature.toString("base64url") },
-      };
-    };
-  }
+  it("notes on unlock that the passkey has been backed up since", async () => {
+    const t = setup();
+    const answer = softwarePasskey(t.store);
+    const headers = { cookie: "", origin };
+    const challengeOf = async (res: Response) => ((await res.json()) as { challenge: string }).challenge;
+    const login = await t.send("/api/auth/passkey/login", { response: answer(await challengeOf(await t.send("/api/auth/passkey/options", {}, headers))) }, headers);
+    const signedIn = { cookie: login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), origin };
+    const challenge = await challengeOf(await t.send("/api/lock/passkey/options", {}, signedIn));
+    // Flags: present, verified, eligible for backup, backed up.
+    expect((await t.send("/api/lock/unlock", { response: answer(challenge, undefined, 0x1d) }, signedIn)).status).toBe(200);
+    expect(t.store.data.passkeys[0]!.backedUp).toBe(true);
+  });
+
+  it("refuses a wrong signature and a user who was not verified, at sign-in and at unlock", async () => {
+    const t = setup();
+    const answer = softwarePasskey(t.store);
+    const other = softwarePasskey(t.store);
+    const id = t.store.data.passkeys[0]!.id;
+    for (const [at, path, status, cookie] of [
+      ["/api/auth/passkey/options", "/api/auth/passkey/login", 401, { cookie: "", origin }],
+      ["/api/lock/passkey/options", "/api/lock/unlock", 403, { origin }],
+    ] as const) {
+      const challenge = async () => ((await (await t.send(at, {}, cookie)).json()) as { challenge: string }).challenge;
+      // Signed by another key under this passkey's id; then signed rightly, without user verification.
+      for (const response of [{ ...other(await challenge()), id, rawId: id }, answer(await challenge(), undefined, 0x01)]) {
+        const refused = await t.send(path, { response }, cookie);
+        expect(refused.status, path).toBe(status);
+        expect(await refused.json()).toMatchObject({ message: "The passkey could not be verified" });
+      }
+      expect(t.store.data.passkeys[0]!.lastUsedAt).toBeNull();
+      expect((await t.send(path, { response: answer(await challenge()) }, cookie)).status, path).toBe(200);
+      expect(t.store.data.passkeys[0]!.lastUsedAt).not.toBeNull();
+      t.store.data.passkeys[0]!.lastUsedAt = null;
+    }
+  });
 
   it("works once, however many challenges were asked for since", async () => {
     const t = setup();
-    const answer = authenticator(t.store);
+    const answer = softwarePasskey(t.store);
     const headers = { cookie: "", origin };
     const options = (await (await t.send("/api/auth/passkey/options", {}, headers)).json()) as { challenge: string };
     for (let i = 0; i < 5; i++) await t.send("/api/auth/passkey/options", {}, headers);
@@ -501,11 +515,9 @@ describe("how long the OIDC provider's word about a user counts", () => {
     expect((await get(t, cookie(t, nowS(), { owner, ownerAt: nowS() - 30 * DAY }))).status).toBe(401);
   });
 
-  it("counts an older cookie without the time from its own, and keeps that", async () => {
+  it("refuses a cookie with an owner and no time from the provider", async () => {
     const t = oidc();
-    const iat = nowS() - 2 * DAY;
-    const res = await get(t, cookie(t, iat, { owner }));
-    expect(t.sessionOf(res)).toMatchObject({ ownerAt: iat, exp: iat + 30 * DAY });
+    expect((await get(t, cookie(t, nowS(), { owner }))).status).toBe(401);
   });
 
   it("leaves alone a password session, and a server without OIDC", async () => {

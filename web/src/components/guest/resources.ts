@@ -3,27 +3,17 @@
  *  `PUT config` body, predicting whether a change applies now or after a reboot, and the
  *  size math of a disk grow. Tested in resources.test.ts. */
 import type { GuestType } from "../../lib/pve-types.ts";
-import { parseProps } from "./parse.ts";
+import { toNum } from "../../lib/storage-queries.ts";
+import { parseDisk, parseMemoryMiB, parseProps } from "./parse.ts";
+
+export { parseMemoryMiB };
 
 const KiB = 1024;
 const MiB = 1024 ** 2;
 const GiB = 1024 ** 3;
 const TiB = 1024 ** 4;
 
-const num = (v: unknown): number | undefined => {
-  if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
-};
-
 // --- memory ---------------------------------------------------------------------------
-
-/** QEMU `memory` is "4096" or (PVE 8+) "current=4096[,max=...]"; LXC sends a number. */
-export function parseMemoryMiB(v: unknown): number | undefined {
-  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
-  const p = parseProps(v);
-  return num(p.props.current ?? p.head);
-}
 
 /** New `memory` value that keeps any other property of the original ("max=..."). */
 export function memoryValue(original: unknown, mib: number): string | number {
@@ -155,19 +145,19 @@ export interface NodeLimits {
 
 /** Is the balloon device on? Unset means on, with the minimum equal to memory. */
 export function ballooning(cfg: Record<string, unknown>): boolean {
-  return num(cfg.balloon) !== 0;
+  return toNum(cfg.balloon) !== 0;
 }
 
 export function formFromConfig(type: GuestType, cfg: Record<string, unknown>): ResourceForm {
   const memory = parseMemoryMiB(cfg.memory) ?? 512;
   return {
-    cores: num(cfg.cores) ?? (type === "qemu" ? 1 : 0),
-    sockets: num(cfg.sockets) ?? 1,
-    vcpus: num(cfg.vcpus) ?? 0,
-    cpulimit: num(cfg.cpulimit) ?? 0,
+    cores: toNum(cfg.cores) ?? (type === "qemu" ? 1 : 0),
+    sockets: toNum(cfg.sockets) ?? 1,
+    vcpus: toNum(cfg.vcpus) ?? 0,
+    cpulimit: toNum(cfg.cpulimit) ?? 0,
     memory,
-    balloon: type === "qemu" && ballooning(cfg) ? (num(cfg.balloon) ?? memory) : undefined,
-    swap: num(cfg.swap) ?? 512,
+    balloon: type === "qemu" && ballooning(cfg) ? (toNum(cfg.balloon) ?? memory) : undefined,
+    swap: toNum(cfg.swap) ?? 512,
   };
 }
 
@@ -222,7 +212,7 @@ export function resourceChanges(type: GuestType, cfg: Record<string, unknown>, f
   if (f.memory !== before.memory) out.memory = memoryValue(cfg.memory, f.memory);
   if (type === "qemu" && f.balloon !== undefined) {
     // Unset balloon means "minimum = memory", so a minimum that follows the memory stays unset.
-    const explicit = num(cfg.balloon);
+    const explicit = toNum(cfg.balloon);
     if (explicit === undefined ? f.balloon !== f.memory : f.balloon !== explicit) out.balloon = f.balloon;
   }
   if (type === "lxc" && f.swap !== before.swap) out.swap = f.swap;
@@ -281,16 +271,14 @@ export function resizableDisks(type: GuestType, cfg: Record<string, unknown>): R
   for (const [key, value] of Object.entries(cfg)) {
     const ok = type === "qemu" ? QEMU_RESIZABLE.test(key) : key === "rootfs" || /^mp\d+$/.test(key);
     if (!ok || typeof value !== "string") continue;
-    const p = parseProps(value);
-    const file = p.head ?? p.props.file ?? p.props.volume ?? "";
-    if (file.startsWith("/") || file === "none") continue;
-    const colon = file.indexOf(":");
-    if (colon <= 0) continue;
-    if (p.props.media === "cdrom" || /cloudinit/.test(file)) continue;
-    const disk: ResizableDisk = { key, storage: file.slice(0, colon), volume: file.slice(colon + 1) };
-    if (p.props.size) {
-      disk.size = p.props.size;
-      const b = parseSizeBytes(p.props.size);
+    const { storage, volume, kind } = parseDisk(key, value);
+    if (!storage || kind === "cdrom" || kind === "cloudinit") continue;
+    const disk: ResizableDisk = { key, storage, volume };
+    // The size as the config writes it: parseDisk only keeps the readable form.
+    const size = parseProps(value).props.size;
+    if (size) {
+      disk.size = size;
+      const b = parseSizeBytes(size);
       if (b !== undefined) disk.bytes = b;
     }
     out.push(disk);

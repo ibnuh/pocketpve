@@ -90,11 +90,7 @@ function lastHop(value: string | string[] | undefined): string | undefined {
     .at(-1);
 }
 
-/**
- * The address used for rate limiting. `X-Forwarded-For` is believed only when the peer is
- * loopback (tailscale serve / the Vite dev proxy) or listed in TRUSTED_PROXIES (a reverse
- * proxy on another machine); the last entry is the one that proxy added.
- */
+/** The address used for rate limiting. */
 export function clientIp(
   remote: string | undefined,
   forwardedFor: string | string[] | undefined,
@@ -161,6 +157,9 @@ export function requestHost(
 ): string | undefined {
   return forwardedHost(headers, req, trustedProxies) ?? first(headers.host)?.split(",")[0]?.trim().toLowerCase();
 }
+
+/** The request's JSON body; undefined when it is not JSON. */
+export const jsonBody = (c: Ctx): Promise<unknown> => c.req.json().catch(() => undefined);
 
 export function fail(c: Ctx, status: number, message: string, errors?: Record<string, string>) {
   return c.json(errors ? { message, errors } : { message }, status as ContentfulStatusCode);

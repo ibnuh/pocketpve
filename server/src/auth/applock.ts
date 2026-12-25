@@ -42,25 +42,21 @@ export interface LockState {
   verifiedAgo?: number;
 }
 
+/** Sessions tracked at once. */
+const MAX_ENTRIES = 10_000;
+
 export class AppLock {
   private entries = new Map<string, Entry>();
   private listeners = new Set<(sid: string) => void>();
-  private max: number;
-
-  constructor(max = 10_000) {
-    this.max = max;
-  }
-
   /** The lock state of a session, locking it when its time is up. Does not count as activity. */
   state(session: Session, now = Date.now()): LockState {
     const minutes = (this.chosen(session.sid) ?? session.lock) || null;
     if (!minutes) return { minutes: null, locked: false, unlockedUntil: null };
-    // A lock needs a sid to be tracked; a cookie with a lock always has one (signClaims).
-    const entry = session.sid ? this.entries.get(session.sid) : undefined;
+    const entry = this.entries.get(session.sid);
     if (!entry || entry.locked) return { minutes, locked: true, unlockedUntil: null };
     const until = entry.seen + minutes * 60_000;
     if (now >= until) {
-      this.lock(session.sid!);
+      this.lock(session.sid);
       return { minutes, locked: true, unlockedUntil: null };
     }
     return { minutes, locked: false, unlockedUntil: until, ...(entry.verified ? { verifiedAgo: Math.max(0, now - entry.verified) } : {}) };
@@ -68,7 +64,6 @@ export class AppLock {
 
   /** Activity of an unlocked session: moves the timer on. Call only after `state` said unlocked. */
   touch(session: Session, now = Date.now()): void {
-    if (!session.sid) return;
     const entry = this.entries.get(session.sid);
     if (entry && !entry.locked) entry.seen = now;
   }
@@ -84,7 +79,7 @@ export class AppLock {
       return;
     }
     // When full, the oldest entries go; their sessions then count as locked (fail closed).
-    while (this.entries.size >= this.max) this.entries.delete(this.entries.keys().next().value!);
+    while (this.entries.size >= MAX_ENTRIES) this.entries.delete(this.entries.keys().next().value!);
     this.entries.set(sid, { seen: now, verified: now, locked: false });
   }
 
@@ -97,7 +92,7 @@ export class AppLock {
       entry.minutes = minutes;
       return;
     }
-    while (this.entries.size >= this.max) this.entries.delete(this.entries.keys().next().value!);
+    while (this.entries.size >= MAX_ENTRIES) this.entries.delete(this.entries.keys().next().value!);
     this.entries.set(sid, { seen: now, verified: 0, locked: false, minutes });
   }
 
@@ -141,9 +136,5 @@ export class AppLock {
   onLock(fn: (sid: string) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
-  }
-
-  get size(): number {
-    return this.entries.size;
   }
 }

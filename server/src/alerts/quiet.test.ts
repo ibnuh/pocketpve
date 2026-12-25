@@ -17,6 +17,7 @@ import { createAlerts } from "./service.ts";
 import { applySettingsPatch, normalizeSettings } from "./settings.ts";
 import { AlertStore } from "./store.ts";
 import { DEFAULT_SETTINGS, type HeldState } from "./types.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const night = { enabled: true, start: "22:00", end: "07:00" };
 /** Local time on January `day`. */
@@ -64,13 +65,6 @@ describe("the quiet window", () => {
 });
 
 describe("holding and summing up", () => {
-  const env = {
-    PVE_URL: "https://pve.test:8006",
-    PVE_TOKEN_ID: "root@pam!test",
-    PVE_TOKEN_SECRET: "secret",
-    APP_PASSWORD: "correct horse",
-    SESSION_SECRET: "0123456789abcdef".repeat(3),
-  };
   let dir: string;
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "pp-quiet-"));
@@ -88,11 +82,7 @@ describe("holding and summing up", () => {
       if (path === "cluster/tasks") return { status: 200, data: [] };
       throw new PveError(404, "nope");
     },
-    websocket: () => {
-      throw new Error("unused");
-    },
-    localNode: async () => "pve",
-    close: async () => {},
+    ...pveStub("pve"),
   };
   let clock = 0;
   let pushed: { title: string; body: string }[] = [];
@@ -108,7 +98,7 @@ describe("holding and summing up", () => {
 
   /** A server process on `dir`: calling it again is a restart. */
   async function boot() {
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const hosts = createHostRegistry(config.hosts.map((h) => makeHost(h, { pve, rebootRequired: { read: async () => unavailable(1), invalidate: () => {} } })));
     const store = await AlertStore.open(dir, () => ({ publicKey: "pub", privateKey: "priv" }));
     const notifier = await Notifier.open({
