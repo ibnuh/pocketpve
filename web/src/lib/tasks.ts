@@ -61,6 +61,10 @@ const store = createStore<TrackedTask[]>([]);
 const POLL = 1000;
 const OK_LINGER = 4000;
 
+/** The wait before the next status read: 1 s in a task's first minute, then a sixtieth of its
+ *  age, at most 3 s. A clock that moved back gives a negative age, and 1 s. */
+export const pollDelay = (ageMs: number): number => Math.min(3 * POLL, Math.max(POLL, ageMs / 60));
+
 function patch(upid: string, change: Partial<TrackedTask>): void {
   store.set((list) => list.map((t) => (t.upid === upid ? { ...t, ...change } : t)));
 }
@@ -96,8 +100,9 @@ async function readProgress(upid: string, node: string): Promise<void> {
 async function poll(upid: string, node: string, failures = 0): Promise<void> {
   await pageVisible();
   // Asked after the wait: a lock or sign-out meanwhile drops the followed tasks.
-  if (!store.get().some((t) => t.upid === upid && t.state === "running")) return;
-  let delay = POLL;
+  const task = store.get().find((t) => t.upid === upid && t.state === "running");
+  if (!task) return;
+  let delay = pollDelay(Date.now() - task.startedAt);
   try {
     const s = await pve.get<TaskStatus>(pvePath("nodes", node, "tasks", upid, "status"));
     if (s.status === "stopped") {
