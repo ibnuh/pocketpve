@@ -82,7 +82,6 @@ function standaloneApi(path, state) {
   if (path === "auth/me") return { ...fx.me, features: { sensors: true, nodeShell: "ssh", upgrade: true, wol: false } };
   if (path === "host/sensors") return fx.sensors;
   if (path === "host/reboot-required") return { available: true, required: false, source: "ssh", flag: false, packages: [], runningKernel: "6.17.2-1-pve", newestKernel: "6.17.2-1-pve", kernelPending: false, checkedAt: Date.now() };
-  if (path.startsWith("alerts")) return { enabled: false, open: [], items: [], alerts: [] };
   if (p === "cluster/resources") return fx.resources();
   if (p === "cluster/status") return [{ nodeid: 0, local: 1, ip: "10.20.0.2", id: `node/${fx.NODE}`, level: "", name: fx.NODE, online: 1, type: "node" }];
   if (p === "cluster/tasks") return fx.tasks();
@@ -190,7 +189,6 @@ async function run(name, view, path, fn, setup) {
   await page.screenshot({ path: join(OUT, `${id}.png`), fullPage: false });
   if (state.unmocked.size) console.log(`  (unmocked GETs: ${[...state.unmocked].join(", ")})`);
   await context.close();
-  return state;
 }
 
 const shot = (page, view, name) => page.screenshot({ path: join(OUT, `${MODE}${HOST ? `-${HOST}` : ""}-${name}-${view.suffix}.png`), fullPage: false });
@@ -228,7 +226,7 @@ async function clusterSuite(view) {
     assert(await group.isVisible(), "node picker shown");
     assert((await group.getByRole("button").count()) === 3, "three node chips");
     assert(await page.getByRole("heading", { name: "Temperatures" }).isVisible(), "local node shows temperatures");
-    assert(await page.getByText("needs a reboot", { exact: false }).first().isVisible().catch(() => false) || (await page.getByText(/reboot/i).count()) > 0, "local node shows the reboot check");
+    assert((await page.getByText("Reboot required", { exact: true }).count()) === 1, "local node shows the reboot check");
     await group.getByRole("button", { name: /pve2/ }).click();
     await settle(page);
     assert(new URL(page.url()).searchParams.get("node") === "pve2", "?node=pve2 in the URL");

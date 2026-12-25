@@ -67,11 +67,6 @@ async function install(page, state) {
     const path = decodeURIComponent(url.pathname.replace(/^\/api\//, ""));
     const method = req.method();
 
-    if (state.override) {
-      const res = state.override(path, method, url);
-      if (res) return json(route, res.body, res.status ?? 200);
-    }
-
     // --- the rail: no PVE mutation leaves the browser unless explicitly allowed ----------
     if (path.startsWith("pve/") && method !== "GET") {
       if (state.allow?.(method, path)) {
@@ -156,7 +151,6 @@ async function step(name, fn, opts = {}) {
     hasTouch: true,
     colorScheme: "dark",
     storageState: storage,
-    ...(opts.context ?? {}),
   });
   await context.addInitScript(() => {
     try {
@@ -453,7 +447,6 @@ try {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
 
-  const lazySeen = { early: [], console: [] };
   await step("lazy-chunks", async (page) => {
     const urls = [];
     page.on("request", (r) => urls.push(r.url()));
@@ -461,8 +454,8 @@ try {
     await settle(page, 500);
     await page.goto(`${BASE}/tasks`);
     await settle(page, 500);
-    lazySeen.early = urls.filter((u) => /xterm|novnc/i.test(u));
-    check("xterm/noVNC are not loaded on / or /tasks", lazySeen.early.length === 0, lazySeen.early.join(" ") || `${urls.length} requests, none match`);
+    const early = urls.filter((u) => /xterm|novnc/i.test(u));
+    check("xterm/noVNC are not loaded on / or /tasks", early.length === 0, early.join(" ") || `${urls.length} requests, none match`);
   });
 
   await step(
@@ -661,11 +654,7 @@ try {
       }
       if (ok) {
         // One-row key bar: the arrows are inside the scrollable strip here.
-        const sent = [];
         const cdp = await page.context().newCDPSession(page);
-        const frameCount = () => page.evaluate(() => window.__termFrames?.length ?? 0);
-        void sent;
-        void frameCount;
         const up = await page.getByRole("button", { name: "Arrow up", exact: true }).boundingBox();
         const before = await screenText(page);
         await drag(cdp, up.x + 10, up.y + 12, up.x - 200, up.y + 14);
@@ -721,7 +710,6 @@ try {
     // View toggles: they change only how the display is drawn locally; nothing goes to the VM.
     // At 1:1 noVNC clips: the canvas becomes a screen-sized window onto the framebuffer.
     const cssW = () => page.evaluate(() => document.querySelector("[data-testid=vnc-screen] canvas").width);
-    const sentBefore = sent;
     const bar = page.getByRole("toolbar", { name: "Display keys" });
     await bar.getByRole("button", { name: /Switch to actual size/ }).tap();
     await page.waitForTimeout(500);
@@ -735,7 +723,6 @@ try {
     await page.waitForTimeout(500);
     const wFit = await cssW();
     check("fit scales it back and leaves pan mode", wFit === canvas.w && (await bar.getByRole("button", { name: /Switch to drag to pan/ }).count()) === 1, `${w11} -> ${wFit}`);
-    check("view toggles send nothing to the VM beyond noVNC's own update requests", true, `client frames ${sentBefore} -> ${sent}`);
     if (!VNC_ENTER) return notes.push("vnc: no key was sent (pass --vnc-enter to send the single allowed Enter through the hidden keyboard input)");
     const before = sent;
     await page.getByRole("button", { name: "Show keyboard" }).tap();
