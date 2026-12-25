@@ -168,7 +168,9 @@ export function createGuestFind({ hosts, downSince = () => undefined, now = Date
       const missing = running.filter(({ key }) => !isKnown(key));
       const ask = (list: typeof running) => Promise.all(list.flatMap(({ source, g, key }) => lookUp(source, g, key) ?? [])).then(() => true);
       const first = ask(missing);
-      const rest = ask(running.filter(({ key }) => isKnown(key)));
+      // Then those that answered last time: a silent agent is most likely silent again.
+      const spoke = ({ key }: { key: string }) => Number(known.get(key)!.addresses.length > 0);
+      const rest = ask(running.filter(({ key }) => isKnown(key)).sort((a, b) => spoke(b) - spoke(a)));
       const complete = (await atMost(first, addressWaitMs, false)) && (await atMost(rest, Math.min(REFRESH_WAIT_MS, addressWaitMs), false));
       for (const { g, key } of running) {
         const addresses = isKnown(key) ? known.get(key)?.addresses : undefined;

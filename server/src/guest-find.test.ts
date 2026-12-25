@@ -219,6 +219,23 @@ describe("createGuestFind", () => {
       expect((await l.search()).found).toEqual({ ...both, 200: "192.0.2.7" });
     });
 
+    it("are read again before the guests that did not answer last time", async () => {
+      let t = 0;
+      const order: string[] = [];
+      const vm = (vmid: number) => ({ type: "qemu", vmid, node: "pve1", status: "running" });
+      const a = host("a", (path) => {
+        if (path === "cluster/resources") return [vm(300), vm(301), vm(302)];
+        order.push(path.split("/")[3]!);
+        if (path.includes("/300/")) throw new PveError(500, "QEMU guest agent is not running");
+        return VM;
+      });
+      const find = createGuestFind({ hosts: [a], now: () => t });
+      await find.read(true);
+      t += ADDRESS_TTL_MS;
+      await find.read(true);
+      expect(order).toEqual(["300", "301", "302", "301", "302", "300"]);
+    });
+
     it("count a silent agent's failure as an answer: the next search does not wait for it", async () => {
       let t = 0;
       let silent = false;
