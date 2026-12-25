@@ -545,7 +545,7 @@ Temperatures are not in the PVE API, so the server runs `sensors -j` on the host
 over SSH (`SSH_TARGET`, e.g. `root@proxmox`, optional `SSH_PORT`; per host `sshTarget`/`sshPort`)
 and caches the result for 10 s per host. The short ssh runs (sensors, the reboot-required check,
 the Wake-on-LAN relay) share one connection per target (OpenSSH `ControlMaster=auto`,
-`ControlPersist=60s`, sockets in `$XDG_RUNTIME_DIR` or the temp dir under
+`ControlPersist=90s`, sockets in `$XDG_RUNTIME_DIR` or the temp dir under
 `pocketpve-ssh-<uid>`, mode 700); when that directory is not private or its path is too long,
 each run connects on its own. The node shell and the upgrade terminal never share.
 `available` is `false` when `SSH_TARGET` is unset or the command fails (a failure is
