@@ -82,18 +82,6 @@ export const useClusterFirewallOptions = () => useFirewallOptions(CLUSTER);
  *  digest or rule position must not linger. */
 const refresh = (g: GuestRef) => queryClient.invalidateQueries({ queryKey: scopeKey({ kind: "guest", g }) });
 
-/** `PUT .../firewall/options enable=0|1`, guarded by the digest that was read. */
-export async function setGuestFirewall(g: GuestRef, label: string, enable: boolean, digest: string | undefined): Promise<void> {
-  await runTask(label, () => pve.put(guestApi(g, "firewall", "options"), { enable: enable ? 1 : 0, digest }));
-  await refresh(g);
-}
-
-/** `PUT .../firewall/rules/<pos> enable=0|1` with the digest of the list `pos` came from. */
-export async function setGuestRule(g: GuestRef, label: string, rule: FirewallRule, enable: boolean): Promise<void> {
-  await runTask(label, () => pve.put(guestApi(g, "firewall", "rules", rule.pos), { enable: enable ? 1 : 0, digest: rule.digest }));
-  await refresh(g);
-}
-
 /** One macro of `GET cluster/firewall/macros`. */
 export interface FirewallMacro {
   macro: string;
@@ -135,6 +123,14 @@ async function guestWrite<T>(g: GuestRef, label: string, action: () => Promise<T
     await refresh(g);
   }
 }
+
+/** `PUT .../firewall/options enable=0|1`, guarded by the digest that was read. */
+export const setGuestFirewall = (g: GuestRef, label: string, enable: boolean, digest: string | undefined) =>
+  guestWrite(g, label, () => pve.put(guestApi(g, "firewall", "options"), { enable: enable ? 1 : 0, digest }));
+
+/** `PUT .../firewall/rules/<pos> enable=0|1` with the digest of the list `pos` came from. */
+export const setGuestRule = (g: GuestRef, label: string, rule: FirewallRule, enable: boolean) =>
+  guestWrite(g, label, () => pve.put(guestApi(g, "firewall", "rules", rule.pos), { enable: enable ? 1 : 0, digest: rule.digest }));
 
 export const createGuestRule = (g: GuestRef, label: string, body: Params) =>
   guestWrite(g, label, () => pve.post<null>(fw(g, "rules"), body), { rethrow: true });
