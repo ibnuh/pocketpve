@@ -207,9 +207,7 @@ export async function guardedFetch(url: string, init: RequestInit, policy: Egres
   const u = new URL(url);
   const allowed = allowedFor(u.protocol, policy);
   if (!allowed.size) throw new BlockedAddressError();
-  const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(host) && !allowed.has(classifyAddress(host))) throw new BlockedAddressError();
-  if (/^localhost$|\.localhost$/i.test(host)) throw new BlockedAddressError();
+  checkHostEgress(u.hostname, allowed);
   const dispatcher = agentFor(u.protocol === "https:" ? "https" : "lan", allowed);
   const res = await undiciFetch(url, { ...(init as object), redirect: "manual", dispatcher } as Parameters<typeof undiciFetch>[1]);
   return res as unknown as Response;
