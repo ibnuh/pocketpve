@@ -161,7 +161,7 @@ if (!isMainThread) {
       for (let i = 0; i < Math.min(RUNS, 3); i++) {
         const s = await start();
         await s.home();
-        const reads = Array.from({ length: n }, (_, k) => s.ask(unknown ? `pve/nodes/pve/services/slow-${k}/state` : `pve/nodes/pve/storage/slow-${k}/content`, { seen: slowSeen }));
+        const reads = Array.from({ length: n }, (_, k) => s.ask(unknown ? `pve/nodes/pve/services/slow-${k}/state` : `pve/nodes/pve/storage/slow-${k}/content`, { seen: i === 0 ? slowSeen : undefined }));
         await sleep(1700); // past the 1.5 s an answer of cluster/resources is reused
         await Promise.all([s.home(seen).then((x) => polls.push(x)), s.tap(seen).then((x) => taps.push(x))]);
         // All of them take a while, and always the same: once is enough.

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { Agent, fetch } from "undici";
 import { WebSocket } from "ws";
 import type { HostConfig } from "./config.ts";
@@ -244,6 +245,9 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
         status = res.status;
         statusText = res.statusText;
         text = await readBody(res);
+        // The connection is free again a moment after its answer. Without this the next in line does
+        // not see that, and opens a new one: two or three round trips more.
+        await setImmediate();
       } catch (e) {
         // Before the turn passes on: a host that is down is not asked again by the next in line.
         throw failure(e);
