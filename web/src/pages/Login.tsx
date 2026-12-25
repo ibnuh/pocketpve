@@ -89,7 +89,7 @@ export default function Login() {
     setPasskeyBusy(true);
     setError(undefined);
     try {
-      await loginWithPasskey(false);
+      await loginWithPasskey();
       await signedIn();
     } catch (e) {
       const text = passkeyError(e);
