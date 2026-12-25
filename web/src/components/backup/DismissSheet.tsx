@@ -34,7 +34,7 @@ export function DismissSheet({ guests, onClose }: { guests: readonly DismissGues
     try {
       await setSkipped(client, picked, true);
       onClose();
-      toast(`Dismissed for ${count(picked.length)}`, { tone: "ok", detail: "Undo it on the Backups screen, under No backup needed." });
+      toast(`${count(picked.length)} dismissed`, { tone: "ok", detail: "Undo in Backups, under No backup needed" });
     } catch (e) {
       toast("Could not dismiss", { tone: "error", detail: errorMessage(e) });
       setBusy(false);
@@ -55,7 +55,7 @@ export function DismissSheet({ guests, onClose }: { guests: readonly DismissGues
       }
     >
       <p className="text-13 leading-snug text-fg-2">
-        Backup warnings and backup age alerts stop for these guests, on every device. A new guest still gets them.
+        You won't be warned about these again. New guests will still show up.
       </p>
       {guests.length > 1 && (
         <Button size="sm" variant="ghost" className="mt-2 -ml-2" onClick={() => setOut(picked.length ? new Set(guests.map((g) => g.vmid)) : new Set())}>
