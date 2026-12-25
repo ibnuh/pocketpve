@@ -8,8 +8,7 @@ import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { guardDecision } from "../pvepath.ts";
 import { unavailable } from "../reboot.ts";
-import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, type Scope } from "./policy.ts";
-import { DEFAULT_APPROVAL } from "./policy.ts";
+import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, DEFAULT_APPROVAL, type Scope } from "./policy.ts";
 import { AgentStore, widens, type TokenSettings } from "./tokens.ts";
 import { pveStub, TEST_ENV } from "../test-support.ts";
 
@@ -189,10 +188,11 @@ describe("A1 end to end", () => {
 });
 
 describe("pveForbidden", () => {
+  const keyword = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
+
   it("A2: every console/shell/agent endpoint is forbidden, whatever the letter case", () => {
-    const word = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
     fc.assert(
-      fc.property(word, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, t, upper) => {
+      fc.property(keyword, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, t, upper) => {
         const s = upper ? w.toUpperCase() : w;
         expect(pveForbidden(["nodes", "pve", t, "101", s])).not.toBeNull();
         expect(pveForbidden(["nodes", "pve", s])).not.toBeNull();
@@ -208,7 +208,6 @@ describe("pveForbidden", () => {
     expect(pveForbidden(["nodes", "monitor", "status"])).toBeNull();
   });
 
-  const keyword = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
   it("A3: a node, storage, snapshot or volume named after a keyword is reachable", () => {
     fc.assert(
       fc.property(keyword, fc.constantFrom("qemu", "lxc"), (w, t) => {
