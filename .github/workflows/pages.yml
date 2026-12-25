@@ -19,7 +19,7 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       # The demo's simulated backend imports from it.
-      - "server/src/backups.ts"
+      - "server/src/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
