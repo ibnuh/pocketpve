@@ -10,6 +10,8 @@ import type { NodeStatus } from "./pve-types.ts";
 import { SLOW_POLL_MS, nodeRrdQuery, nodeStatusQuery, qk, rebootRequiredQuery, sensorsQuery, useNodeRrd } from "./queries.ts";
 import type { RrdTimeframe } from "./queries.ts";
 import { toNum } from "./storage-queries.ts";
+import { readTail } from "./firewall-log.ts";
+import type { ReadLogPage, TailCursor, TailRead } from "./firewall-log.ts";
 
 // ---------------------------------------------------------------------------------------
 // Shapes
@@ -823,6 +825,27 @@ export function appendLog(
     total -= (out.shift() as LogBlock).lines.length;
   }
   return { blocks: out, nextId: id };
+}
+
+/** Lines of a service's log shown at first, and kept while it is followed. */
+export const SERVICE_TAIL = 200;
+export const LOG_KEPT = 500;
+/** For each page Proxmox runs journalctl over the whole period, so nearly every log has to fit in
+ *  the first one: a smaller page would cost most of them a second run. */
+const SERVICE_PAGE = 5000;
+
+/** Reads a service's log (`nodes/{node}/syslog`) from the cursor to its end, see `readTail`. */
+export function readServiceLog(read: ReadLogPage, from: TailCursor): Promise<TailRead> {
+  const keep = from.lastN === 0 ? SERVICE_TAIL : LOG_KEPT;
+  return readTail(
+    async (start, limit) => {
+      const { data, total } = await read(start, limit);
+      // What journalctl says of a period without a line counts as one.
+      return { data: Array.isArray(data) ? data.filter((r: Partial<SyslogLine>) => r?.t !== "-- No entries --") : data, total };
+    },
+    from,
+    { keep, first: SERVICE_PAGE, page: SERVICE_PAGE, maxPages: 8 },
+  );
 }
 
 /** Lowercased search terms of a filter box; every term must match (AND). */

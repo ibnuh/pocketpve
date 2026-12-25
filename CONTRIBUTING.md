@@ -81,6 +81,9 @@ and 1,000 guests; `--check` tests that every guest stays reachable while the lis
 `node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
 start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a
 small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.
+
+`node scripts/bench/backups.ts` measures a cold read of backup coverage against an invented cluster,
+`--roots=<old>,<new>` two checkouts in turns, `--silent` with a node that never answers.
 `node scripts/bench/address-search.mjs` (after `pnpm build`) does the same for searching an IP address
 while some guest agents are silent (`--guests=20 --silent=2`).
 `node scripts/bench/slow-reads.mjs` (no build needed) measures Home's poll and a Start tap while a
@@ -90,6 +93,10 @@ screens open on a healthy one. `--only=home|sweep|healthy` runs one part, `--roo
 guests: how long each answer takes and when the list of those that start at boot is whole.
 `node scripts/bench/ssh-connections.ts` counts the SSH connections of an idle server to an sshd of its
 own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
+
+`node scripts/bench/long-logs.ts` (after `pnpm build`) measures how long a firewall, service or
+running task's log takes to open on a slow phone link. `--lines=300` for a short one,
+`--root=<other checkout>` compares.
 
 ## Project layout
 
