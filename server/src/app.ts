@@ -2,6 +2,7 @@ import { inspect } from "node:util";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compressAnswers } from "./answer.ts";
+import { createReceived } from "./received.ts";
 import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost, type AppEnv, type Deps } from "./http.ts";
 import { HOST_HEADER } from "./hosts.ts";
 import { activityMiddleware } from "./activity/middleware.ts";
@@ -124,7 +125,14 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     return fail(c, 500, "Internal server error");
   });
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  const received = createReceived();
+  app.get("/api/health", (c) => {
+    const asked = c.req.query("requests");
+    if (asked === undefined) return c.json({ ok: true });
+    // Asked because connections went dead: the next question must not reuse this one.
+    return c.json({ ok: true, received: received.among(asked) }, 200, { Connection: "close" });
+  });
+  app.use("/api/*", received.middleware);
 
   // Agent tokens (Authorization: Bearer ppa_…): authenticated before the CSRF check, which
   // they skip (a browser cannot attach the header cross-site), and kept to their allowlist.

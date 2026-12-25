@@ -8,6 +8,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Fresh data about 2 seconds after coming back to the app, instead of 20, when its connections
+  died unnoticed (the phone slept, or went from Wi-Fi to mobile data). Only reads that never
+  reached the server are sent again, so a slow Proxmox host gets no extra work. Behind a reverse
+  proxy with HTTP/2 it still takes 10 seconds or more, until the browser notices.
 - A long guest list opens sooner, and so does the full list after a search: the first screen of
   guests is drawn at once and the rest right after it.
 - The quick switcher (Ctrl+K) keeps up with typing on hosts with hundreds of guests or more: each
