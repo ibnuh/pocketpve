@@ -232,9 +232,9 @@ describe("device", () => {
     const key = "k".repeat(64);
     const a = signSession(key, 1000, "password", "sid-1");
     const b = signSession(key, 2000, "password", "sid-1");
-    const tag = sessionTag(key, a, verifySession(key, a, 1000));
+    const tag = sessionTag(key, verifySession(key, a, 1000));
     expect(tag).toHaveLength(6);
-    expect(sessionTag(key, b, verifySession(key, b, 2000))).toBe(tag);
+    expect(sessionTag(key, verifySession(key, b, 2000))).toBe(tag);
     expect(a).not.toContain(tag!);
   });
 });

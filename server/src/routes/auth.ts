@@ -44,7 +44,7 @@ export function currentSession(c: Ctx, { config, lock, sessions }: Pick<AuthKit,
   const stale = chosen !== undefined && chosen !== (session.lock ?? 0);
   if (stale && chosen) session.lock = chosen;
   else if (stale) delete session.lock;
-  if (session.sid && session.lock) sessions.noteLock(session.sid, true);
+  if (session.lock) sessions.noteLock(session.sid, true);
   const renew = !session.ending && (stale || session.revouched || Date.now() / 1000 - session.iat > RENEW_AFTER_S);
   if (renew) c.header("Set-Cookie", sessions.cookie(claimsOf(session), secure), { append: true });
   const differs = c.req.path.startsWith(`${LOCK_COOKIE_PATH}/`) && signedOutLock(c, secret) !== session.lock;

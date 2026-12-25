@@ -22,7 +22,7 @@ import { passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty } from "../auth/policy.ts";
 import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
-import { LOCK_MINUTES, claimsOf, newSid, type Session } from "../session.ts";
+import { LOCK_MINUTES, claimsOf, type Session } from "../session.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { currentSession, keepLock } from "./auth.ts";
 
@@ -44,7 +44,7 @@ export function lockRoutes(kit: AuthKit) {
 
   app.post("/lock", (c) => {
     const session = c.var.session;
-    if (!session.lock || !session.sid) return fail(c, 409, "The app lock is off on this device");
+    if (!session.lock) return fail(c, 409, "The app lock is off on this device");
     lock.lock(session.sid);
     return c.json(lock.state(session));
   });
@@ -58,7 +58,7 @@ export function lockRoutes(kit: AuthKit) {
       timeout: CHALLENGE_TTL_MS,
       allowCredentials: store.data.passkeys.filter((p) => p.rpId === rp.rpId).map((p) => ({ id: p.id, transports: p.transports })),
     });
-    challenges.add(options.challenge, "unlock", rp.rpId, rp.origin, Date.now(), c.var.session.sid ?? "");
+    challenges.add(options.challenge, "unlock", rp.rpId, rp.origin, Date.now(), c.var.session.sid);
     return c.json(options);
   });
 
@@ -86,7 +86,6 @@ export function lockRoutes(kit: AuthKit) {
 
   app.post("/unlock", async (c) => {
     const session = c.var.session;
-    if (!session.sid) return fail(c, 409, "This session has no id: sign out and in again");
     const ip = requestIp(c, config);
     const body = ((await c.req.json().catch(() => null)) ?? {}) as { password?: unknown; code?: unknown; response?: unknown };
     const wait = limiter.retryAfter(ip);
@@ -121,12 +120,11 @@ export function lockRoutes(kit: AuthKit) {
     // Weaker (off, or longer) needs a recent verification; stronger does not.
     const weaker = current > 0 && (minutes === 0 || minutes > current);
     if (weaker && !lock.recentlyVerified(session.sid)) return c.json({ message: "Verify it is you first", need: "verify" }, 403);
-    // A cookie from before session ids existed gets one: the lock is kept per sid.
-    const next: Session = { ...session, sid: session.sid ?? newSid() };
+    const next: Session = { ...session };
     if (minutes) next.lock = minutes;
     else delete next.lock;
-    lock.start(next.sid!, minutes);
-    kit.sessions.noteLock(next.sid!, minutes > 0);
+    lock.start(next.sid, minutes);
+    kit.sessions.noteLock(next.sid, minutes > 0);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
     c.header("Set-Cookie", kit.sessions.cookie(claimsOf(next), secure), { append: true });
     keepLock(c, config.sessionKey, next.lock, secure);
