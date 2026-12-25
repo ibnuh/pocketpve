@@ -214,10 +214,7 @@ def main():
             writers.append(master)
         if to_parent:
             writers.append(1)
-        try:
-            readable, writable, _ = select.select(readers, writers, [], 1.0)
-        except InterruptedError:
-            continue
+        readable, writable, _ = select.select(readers, writers, [], 1.0)
 
         if wake_r in readable:
             try:
