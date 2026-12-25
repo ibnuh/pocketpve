@@ -551,11 +551,7 @@ export function createAgents(deps: AgentsDeps) {
     record,
     /** A push and every notification channel, to the owner (token made, scope raised, revoked). */
     notifyOwner(note: PushNote) {
-      try {
-        deps.notify?.(note);
-      } catch (e) {
-        console.warn(`agents: notify failed: ${(e as Error).message}`);
-      }
+      deps.notify?.(note);
     },
     /** Sends an internal request as a token (MCP tools); the app sets this once it exists. */
     setDispatch(fn: Dispatch) {

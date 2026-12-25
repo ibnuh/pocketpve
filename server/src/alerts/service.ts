@@ -323,16 +323,12 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
 
   function deliverMorning(items: MorningItem[], dropped: number) {
     if (!items.length) return;
-    try {
-      notifier?.dispatchEach((ch) =>
-        morningMessage(
-          items.filter((i) => (ch.minSeverity !== "critical" || i.severity === "critical") && (ch.sendResolved || i.state !== "resolved")),
-          dropped,
-        ),
-      );
-    } catch (e) {
-      console.warn(`alerts: channels: ${(e as Error).name}`);
-    }
+    notifier?.dispatchEach((ch) =>
+      morningMessage(
+        items.filter((i) => (ch.minSeverity !== "critical" || i.severity === "critical") && (ch.sendResolved || i.state !== "resolved")),
+        dropped,
+      ),
+    );
     const m = morningMessage(items.filter((i) => i.push), dropped);
     if (m && pusher.count() > 0) push({ title: m.title, body: m.body, url: m.path }, m.severity === "critical");
   }
@@ -340,11 +336,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
   function deliver(all: Tagged[]) {
     if (!all.length) return;
     // Channels first and apart: a push failure (or no device at all) changes nothing for them.
-    try {
-      notifier?.dispatch(all.map(toMessage));
-    } catch (e) {
-      console.warn(`alerts: channels: ${(e as Error).name}`);
-    }
+    notifier?.dispatch(all.map(toMessage));
     const notes = all.filter((t) => !t.quiet);
     if (!notes.length || pusher.count() === 0) return;
     const shaped = notes.map(({ host, note }) => ({
@@ -545,12 +537,8 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
     /** A push to every device that is not about an alert (an agent waiting for approval). */
     notify: (note: { title: string; body: string; url: string }) => {
       // Every enabled channel (as critical, so a channel set to critical-only still gets it), then push.
-      try {
-        notifier?.dispatch([{ kind: "open", severity: "critical", title: note.title, body: note.body, path: note.url }]);
-      } catch (e) {
-        console.warn(`alerts: channels: ${(e as Error).name}`);
-      }
-      void pusher.sendAll(note, { urgency: "high" }).catch((e: Error) => console.warn(`alerts: push failed: ${e.message}`));
+      notifier?.dispatch([{ kind: "open", severity: "critical", title: note.title, body: note.body, path: note.url }]);
+      push(note, true);
     },
     test: (only?: string) =>
       pusher.sendAll({ title: "PocketPVE test", body: "Push notifications work on this device.", url: "/alerts" }, only === undefined ? {} : { only }),
