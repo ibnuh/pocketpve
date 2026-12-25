@@ -5,7 +5,7 @@ import type { GuestType } from "../../lib/pve-types.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { parseBackupName, toNum } from "../../lib/storage-queries.ts";
 import { isDiskKey, parseDisk } from "./parse.ts";
-import { parseSizeBytes } from "./resources.ts";
+import { parseMemoryMiB, parseSizeBytes } from "./resources.ts";
 
 export type RestoreMode = "replace" | "new";
 
@@ -72,7 +72,10 @@ export function parseBackupConfig(text: unknown, type: GuestType): BackupConfigS
     if (key === "name" || key === "hostname") out.name = value;
     else if (key === "cores" && n !== undefined) out.cores = n;
     else if (key === "sockets" && n !== undefined) out.sockets = n;
-    else if (key === "memory" && n !== undefined) out.memory = n;
+    else if (key === "memory") {
+      const memory = parseMemoryMiB(value);
+      if (memory !== undefined) out.memory = memory;
+    }
     else if (key === "swap" && type === "lxc" && n !== undefined) out.swap = n;
     else if (key === "ostype") out.ostype = value;
     else if (key === "unprivileged") out.unprivileged = value === "1";
