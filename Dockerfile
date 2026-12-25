@@ -34,10 +34,10 @@ RUN pnpm build
 # --- production dependencies only --------------------------------------------
 FROM pnpm AS deps
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile --prod
-# This stage is shared by all platforms, so a compiled dependency would be the wrong one on some.
-RUN native="$(find node_modules -name '*.node')"; \
-    if [ -n "$native" ]; then echo "Compiled dependency, build this stage per platform: $native" >&2; exit 1; fi
+    pnpm install --frozen-lockfile --prod \
+ # All platforms share this stage, so a compiled dependency would be the wrong one on some.
+ && native="$(find node_modules -name '*.node')" \
+ && if [ -n "$native" ]; then echo "Compiled dependency, build this stage per platform: $native" >&2; exit 1; fi
 
 # --- runtime -----------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
