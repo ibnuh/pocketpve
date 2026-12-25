@@ -15,7 +15,7 @@ import type { AlertsDep } from "../routes/alerts.ts";
 import { AuthStore } from "../auth/store.ts";
 import { AgentStore, approvalPolicy } from "../agents/tokens.ts";
 import { REFUSALS_MAX, REFUSALS_WINDOW_MS, RefusalBudget } from "./refusals.ts";
-import { MAX_VALUE, asUpid, capValue, changedKeys, pickFields, PVE_FIELDS } from "./redact.ts";
+import { MAX_VALUE, asUpid, capValue, changedKeys, pickFields, PVE_ACTION_FIELDS } from "./redact.ts";
 import type { ActivityEvent, ActivityInput } from "./types.ts";
 import { pveStub } from "../test-support.ts";
 
@@ -200,7 +200,8 @@ describe("redaction", () => {
     expect(pickFields(params, ["password", "code", "tokenSecret", "response", "snapname"])).toEqual({ snapname: "ok" });
   });
   it("does not list secret keys in the PVE allow-list", () => {
-    for (const k of ["password", "cipassword", "sshkeys", "code", "tokenSecret", "response", "description", "notes"]) expect(PVE_FIELDS).not.toContain(k);
+    const kept = Object.values(PVE_ACTION_FIELDS).flat();
+    for (const k of ["password", "cipassword", "sshkeys", "code", "tokenSecret", "response", "description", "notes"]) expect(kept).not.toContain(k);
   });
   it("caps values and drops objects", () => {
     expect(String(capValue("x".repeat(500))).length).toBe(MAX_VALUE);

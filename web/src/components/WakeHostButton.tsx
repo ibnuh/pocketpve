@@ -1,17 +1,9 @@
 import { CircleCheck, LoaderCircle, Power } from "lucide-react";
 import { useNow } from "../lib/hooks.ts";
-import type { HostInfo } from "../lib/pve-types.ts";
 import { useSession } from "../lib/queries.ts";
 import { toast } from "../lib/toast.ts";
 import { WAKE_TIMEOUT_MS, useWake, wakeHost, type WakeState } from "../lib/wake.ts";
 import { Button, type ButtonProps } from "./ui/index.ts";
-
-/** Why this device cannot wake the host, or undefined when it can. */
-export function wakeBlock(me: ReturnType<typeof useSession>, host: HostInfo | undefined): string | undefined {
-  if (!host?.features.wol) return "Wake-on-LAN is not configured for this host";
-  if (me?.readOnly) return "PocketPVE is in read-only mode";
-  return undefined;
-}
 
 /** What the wake is doing, as one short line ("Waiting for the host… 0:42"). */
 export function wakeLabel(state: WakeState | undefined, now: number): string | undefined {
@@ -34,12 +26,10 @@ export function wakeLabel(state: WakeState | undefined, now: number): string | u
   }
 }
 
-interface Props extends Pick<ButtonProps, "size" | "variant" | "full" | "className"> {
+interface Props extends Pick<ButtonProps, "size" | "variant" | "full"> {
   hostId: string;
   /** "Send wake packet" for a host that may already be on (Settings); default "Wake host". */
   label?: string;
-  /** Show the progress line under the button (default true). */
-  progress?: boolean;
 }
 
 /**
@@ -47,13 +37,13 @@ interface Props extends Pick<ButtonProps, "size" | "variant" | "full" | "classNa
  * answer (up to 3 minutes), online. Renders nothing when the host has no `wol` configured.
  * The state is shared per host, so every button for the same host shows the same progress.
  */
-export function WakeHostButton({ hostId, label = "Wake host", progress = true, variant = "primary", size = "md", full, className }: Props) {
+export function WakeHostButton({ hostId, label = "Wake host", variant = "primary", size = "md", full }: Props) {
   const me = useSession();
   const host = me?.hosts?.find((h) => h.id === hostId);
   const state = useWake(hostId);
   const now = useNow(state?.phase === "waiting" ? 1000 : 60_000);
   if (!host?.features.wol) return null;
-  const blocked = wakeBlock(me, host);
+  const blocked = me?.readOnly ? "PocketPVE is in read-only mode" : undefined;
   // A second packet stays the grey "Send again" while it is out, not the blue "Wake host".
   const waiting = state?.phase === "waiting" || (state?.phase === "sending" && !!state.resend);
   const line = wakeLabel(state, now);
@@ -68,7 +58,6 @@ export function WakeHostButton({ hostId, label = "Wake host", progress = true, v
         variant={waiting ? "secondary" : variant}
         size={size}
         full={full}
-        className={className}
         disabled={!!blocked}
         loading={state?.phase === "sending"}
         title={blocked}
@@ -84,7 +73,7 @@ export function WakeHostButton({ hostId, label = "Wake host", progress = true, v
       >
         {waiting ? "Send again" : state?.phase === "online" ? "Online" : label}
       </Button>
-      {progress && (line || blocked) && (
+      {(line || blocked) && (
         <p
           role="status"
           className={`mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed ${state?.phase === "error" || state?.phase === "timeout" ? "text-err" : state?.phase === "online" ? "text-ok" : "text-fg-2"}`}

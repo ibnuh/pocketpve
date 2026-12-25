@@ -3,6 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app } from "./api.ts";
+import { UNITS, scale } from "./format.ts";
 import { readAhead, useSession } from "./queries.ts";
 
 export interface StorageForecast {
@@ -52,16 +53,11 @@ export function findForecast(list: StorageForecast[] | undefined, node: string |
   return list?.find((f) => f.storage === storage && (node === undefined || f.node === node));
 }
 
-const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-
 /** "1.2 GiB", "16 GiB", "350 MiB": one decimal below ten, for rates. */
 export function shortBytes(n: number): string {
-  let v = Math.abs(n);
-  let i = 0;
-  while (v >= 1024 && i < UNITS.length - 1) {
-    v /= 1024;
-    i++;
-  }
+  const { value, idx } = scale(n);
+  let v = Math.abs(value);
+  let i = idx;
   if (Math.round(v) >= 1024 && i < UNITS.length - 1) {
     v /= 1024;
     i++;

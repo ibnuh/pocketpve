@@ -251,6 +251,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
   `new TextDecoder().decode(Uint8Array.from(atob(h), (c) => c.charCodeAt(0)))`.
   The text is capped at 6 KiB of UTF-8 (cut on a character boundary) so the header stays
   under proxy limits; when it was cut, `X-PVE-Changes-Truncated: 1` is set as well.
+- When PVE's response has a top-level `total` (how many rows a paged list has, whatever `start`
+  and `limit` say), it is sent in the response header `X-PVE-Total`: a whole number, 0 or more.
+  A list that was filtered for an agent token never has it.
 - Failure: the PVE status code with `{ message, errors? }` (`message` falls back to
   the HTTP status text when the body has none). `502` when PVE is unreachable, `504`
   on timeout (15 s default, 60 s for non-GET). One exception: a `401` from PVE means
@@ -545,7 +548,7 @@ Temperatures are not in the PVE API, so the server runs `sensors -j` on the host
 over SSH (`SSH_TARGET`, e.g. `root@proxmox`, optional `SSH_PORT`; per host `sshTarget`/`sshPort`)
 and caches the result for 10 s per host. The short ssh runs (sensors, the reboot-required check,
 the Wake-on-LAN relay) share one connection per target (OpenSSH `ControlMaster=auto`,
-`ControlPersist=60s`, sockets in `$XDG_RUNTIME_DIR` or the temp dir under
+`ControlPersist=90s`, sockets in `$XDG_RUNTIME_DIR` or the temp dir under
 `pocketpve-ssh-<uid>`, mode 700); when that directory is not private or its path is too long,
 each run connects on its own. The node shell and the upgrade terminal never share.
 `available` is `false` when `SSH_TARGET` is unset or the command fails (a failure is
@@ -926,10 +929,13 @@ for 1.5 s at most. `unanswered` has the ids of the hosts left out.
 With `?addresses=1`, running guests carry their addresses (IPv4 first): containers from
 `lxc/<vmid>/interfaces`, VMs from the guest agent, without loopback, link-local and
 container-bridge addresses (`server/src/addresses.ts`); only real IP addresses count, from at most
-64 interfaces and 256 addresses a guest. They are read two at a time per host and
-each answer, a refusal or a silent agent too, is kept for 5 minutes. After 4 s the answer goes out with what has
-arrived and `partial: true`; the rest is in a later answer. Addresses of stopped guests are not
-listed.
+64 interfaces and 256 addresses a guest. They are read two at a time per host, and each guest is
+asked again only when its last answer (a refusal or a silent agent too) is 5 minutes old. The
+search waits up to 4 s for guests without an answer from the last hour; for the others it waits
+0.25 s and otherwise lists the addresses from their last answer. `partial: true` means that reads
+are still under way, so some addresses are missing or up to an hour old. Asking again gets what
+has arrived since and starts no second read; the app does so while the search is open, every 0.5 s
+for 5 s and then every 1.5 s, for a minute at most. Addresses of stopped guests are not listed.
 
 ## Storage forecast
 
@@ -979,10 +985,10 @@ is the age after which a guest counts as `stale`; `fresh=1` skips the cache. The
 `pools/<id>` for pool jobs), the backup content of every enabled storage that allows `backup`
 on every online node (a shared storage once), and `nodes/<node>/tasks?typefilter=vzdump`; it
 reads the logs of the newest 4 job runs per node (a finished log is kept for good). At most 2 of
-these reads run at once on one node, and 3 through one host. The answer
-is cached for 60 s per host; concurrent callers share one read. `fresh=1` starts a new read and
-drops everything cached for the host, whatever its `days`; a read that was already running is
-neither reused nor cached. The app asks for it after changing backups, jobs or storages.
+these reads run at once on one node, and 3 through one host. The answer is cached for 60 s per
+host; concurrent callers share one read. `fresh=1` starts a new read and drops everything cached
+for the host, whatever its `days`; a read that was already running is neither reused nor cached.
+The app asks for it after changing backups, jobs or storages.
 
 Disks: for the host's own node, a dir storage's `path` is mapped to its mount with a fixed
 `findmnt -rn -o SOURCE,TARGET` over SSH (`SSH_TARGET`; nothing from the request reaches the

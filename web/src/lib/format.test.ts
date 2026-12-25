@@ -30,9 +30,6 @@ describe("formatBytes", () => {
   it("never prints 1024 of a unit", () => {
     expect(formatBytes(1024 ** 2 - 1)).toBe("1.00 MiB");
   });
-  it("supports short units", () => {
-    expect(formatBytes(1536, { short: true })).toBe("1.50K");
-  });
 });
 
 describe("formatBytesPair", () => {

@@ -1,5 +1,4 @@
-// Scenes for app screens beyond the dashboard and guest list. Kept apart so a screen that
-// is not finished yet can be removed from the run without touching capture.mjs.
+// Scenes for app screens beyond the dashboard and guest list, kept apart from capture.mjs.
 import * as fx from "./demo-fixtures.mjs";
 
 const guest = "/guests/lxc/112";

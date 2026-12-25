@@ -116,6 +116,12 @@ const params = (body: unknown): Record<string, unknown> =>
 const present = (v: unknown) => v !== undefined && v !== null && v !== "";
 export const truthy = (v: unknown) => present(v) && !/^(0|false|no|off)$/i.test(String(v).trim());
 
+/** A guest id from a path or a parameter, or null when it is not one. */
+export function parseVmid(value: unknown): number | null {
+  const s = typeof value === "number" ? String(value) : typeof value === "string" ? value : "";
+  return /^[1-9]\d{2,8}$/.test(s) ? Number(s) : null;
+}
+
 /** A comma/space separated id list; anything that is not plain digits becomes NaN (fails closed). */
 export function idList(value: unknown): number[] {
   const list = Array.isArray(value) ? value.map(String) : String(value).split(/[,;\s]+/);

@@ -18,9 +18,9 @@ import type { Notifier } from "./channels/notifier.ts";
 import type { Message } from "./channels/send.ts";
 import { announced, breaksThrough, hold, inQuietHours, morningItems, morningMessage, type MorningItem } from "./quiet.ts";
 import { summarizeHost } from "./channels/summary.ts";
-import { createPusher, parseSubscription, type Pusher, type Send } from "./push.ts";
+import { createPusher, parseSubscription, type Send } from "./push.ts";
 import { addMute, applySettingsPatch } from "./settings.ts";
-import { LEGACY_ENGINE, type AlertStore } from "./store.ts";
+import type { AlertStore } from "./store.ts";
 import { emptyState } from "./types.ts";
 import type { Alert, AlertSettings, BackupsInfo, JobRunInfo, Mute, DiskInfo, EngineState, ForecastInfo, RebootInfo, GuestInfo, Notification, SmartCounters, Snapshot, StorageInfo, TaskInfo } from "./types.ts";
 
@@ -74,7 +74,6 @@ export function mapTasks(data: unknown): TaskInfo[] {
       const endtime = num(t.endtime);
       if (endtime !== undefined) task.endtime = endtime;
       if (typeof t.status === "string") task.status = t.status;
-      if (typeof t.user === "string") task.user = t.user;
       return task;
     });
 }
@@ -173,7 +172,7 @@ interface Tagged {
 }
 
 export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now, forecasts, sharedMaxAgeMs = SHARED_MAX_AGE_MS, notifier, backups }: AlertsDeps) {
-  const pusher: Pusher = createPusher(store, vapidSubject, send);
+  const pusher = createPusher(store, vapidSubject, send);
   // When each host's next SMART and backup read is due (absent: now).
   const nextSmart = new Map<string, number>();
   const nextBackups = new Map<string, number>();
@@ -185,13 +184,6 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
   let stopped = false;
   const multi = hosts.length > 1;
 
-  // State saved before multi-host support belongs to the first host.
-  const legacy = store.data.engines[LEGACY_ENGINE];
-  if (legacy) {
-    const first = hosts[0];
-    if (first && !store.data.engines[first.id]) store.data.engines[first.id] = legacy;
-    delete store.data.engines[LEGACY_ENGINE];
-  }
   const engine = (id: string): EngineState => (store.data.engines[id] ??= emptyState());
 
   /** A lasting failed read is logged when it starts or changes, and once more when it is over. */
@@ -323,16 +315,12 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
 
   function deliverMorning(items: MorningItem[], dropped: number) {
     if (!items.length) return;
-    try {
-      notifier?.dispatchEach((ch) =>
-        morningMessage(
-          items.filter((i) => (ch.minSeverity !== "critical" || i.severity === "critical") && (ch.sendResolved || i.state !== "resolved")),
-          dropped,
-        ),
-      );
-    } catch (e) {
-      console.warn(`alerts: channels: ${(e as Error).name}`);
-    }
+    notifier?.dispatchEach((ch) =>
+      morningMessage(
+        items.filter((i) => (ch.minSeverity !== "critical" || i.severity === "critical") && (ch.sendResolved || i.state !== "resolved")),
+        dropped,
+      ),
+    );
     const m = morningMessage(items.filter((i) => i.push), dropped);
     if (m && pusher.count() > 0) push({ title: m.title, body: m.body, url: m.path }, m.severity === "critical");
   }
@@ -340,11 +328,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
   function deliver(all: Tagged[]) {
     if (!all.length) return;
     // Channels first and apart: a push failure (or no device at all) changes nothing for them.
-    try {
-      notifier?.dispatch(all.map(toMessage));
-    } catch (e) {
-      console.warn(`alerts: channels: ${(e as Error).name}`);
-    }
+    notifier?.dispatch(all.map(toMessage));
     const notes = all.filter((t) => !t.quiet);
     if (!notes.length || pusher.count() === 0) return;
     const shaped = notes.map(({ host, note }) => ({
@@ -545,12 +529,8 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
     /** A push to every device that is not about an alert (an agent waiting for approval). */
     notify: (note: { title: string; body: string; url: string }) => {
       // Every enabled channel (as critical, so a channel set to critical-only still gets it), then push.
-      try {
-        notifier?.dispatch([{ kind: "open", severity: "critical", title: note.title, body: note.body, path: note.url }]);
-      } catch (e) {
-        console.warn(`alerts: channels: ${(e as Error).name}`);
-      }
-      void pusher.sendAll(note, { urgency: "high" }).catch((e: Error) => console.warn(`alerts: push failed: ${e.message}`));
+      notifier?.dispatch([{ kind: "open", severity: "critical", title: note.title, body: note.body, path: note.url }]);
+      push(note, true);
     },
     test: (only?: string) =>
       pusher.sendAll({ title: "PocketPVE test", body: "Push notifications work on this device.", url: "/alerts" }, only === undefined ? {} : { only }),

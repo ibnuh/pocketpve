@@ -156,8 +156,10 @@ describe("sortVolumes", () => {
     expect(VOLS.map((v) => v.volid)).toEqual(before);
   });
   it("treats string ctime as a number", () => {
-    const d = sortVolumes(VOLS.filter((v) => v.content === "images"), "date");
-    expect(d[0]?.volid).toBe("local-lvm:vm-103-cloudinit");
+    // The newer disk sorts last by name, so ignoring the string times would not put it first.
+    const disk = (name: string, ctime: string): StorageVolume => ({ volid: `local-lvm:${name}`, content: "images", ctime });
+    const d = sortVolumes([disk("vm-103-disk-0", "1794663061"), disk("vm-103-disk-1", "1794663066")], "date");
+    expect(d[0]?.volid).toBe("local-lvm:vm-103-disk-1");
   });
 });
 

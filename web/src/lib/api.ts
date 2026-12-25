@@ -261,6 +261,18 @@ export const pve = {
     });
     return { data, changes };
   },
+  /** Like `get`, plus how many rows there are in all (`X-PVE-Total`), when PVE says. */
+  getWithTotal: async <T>(path: string, params?: Params) => {
+    let total: number | undefined;
+    const data = await request<T>("GET", pveUrl(path), {
+      params,
+      onHeaders: (h) => {
+        const raw = h.get("X-PVE-Total");
+        total = raw && /^\d+$/.test(raw) ? Number(raw) : undefined;
+      },
+    });
+    return { data, total };
+  },
   post: <T = string>(path: string, body?: Params) => request<T>("POST", pveUrl(path), { body: body ?? {} }),
   put: <T = null>(path: string, body?: Params) => request<T>("PUT", pveUrl(path), { body: body ?? {} }),
   del: <T = string>(path: string, params?: Params) => request<T>("DELETE", pveUrl(path), { params }),
@@ -323,7 +335,5 @@ export function explainError(e: unknown): Explained {
 }
 
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) return explainError(e).text;
-  if (e instanceof Error) return e.message;
-  return "Something went wrong";
+  return explainError(e).text;
 }

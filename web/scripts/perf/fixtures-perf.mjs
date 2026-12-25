@@ -7,7 +7,6 @@
 // detail endpoints for route transitions. All invented data; nothing from a real host.
 import * as fx from "../fixtures.mjs";
 
-export { fx };
 export const NODE = fx.NODE;
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;

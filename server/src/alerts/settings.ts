@@ -33,8 +33,6 @@ export function addMute(list: readonly Mute[], mute: Mute): Mute[] {
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-const int = (v: unknown, min: number, max: number) => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
-
 /**
  * Merges a partial `{ storage: { warnPct: 85 } }` into `current`. With `lenient`, bad values
  * are skipped; otherwise they are reported per field (`storage.warnPct`).
@@ -53,6 +51,11 @@ export function applySettingsPatch(
     if (typeof v === "boolean") set(v);
     else errors[path] = "must be true or false";
   };
+  const whole = (path: string, v: unknown, min: number, max: number, set: (n: number) => void) => {
+    if (v === undefined) return;
+    if (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max) set(v);
+    else errors[path] = `must be a whole number from ${min} to ${max}`;
+  };
   const section = (name: keyof AlertSettings): Record<string, unknown> | undefined => {
     const v = patch[name];
     if (v === undefined) return undefined;
@@ -70,14 +73,8 @@ export function applySettingsPatch(
 
   const st = section("storage");
   if (st) {
-    if (st.warnPct !== undefined) {
-      if (int(st.warnPct, 50, 99)) next.storage.warnPct = st.warnPct as number;
-      else errors["storage.warnPct"] = "must be a whole number from 50 to 99";
-    }
-    if (st.critPct !== undefined) {
-      if (int(st.critPct, 51, 100)) next.storage.critPct = st.critPct as number;
-      else errors["storage.critPct"] = "must be a whole number from 51 to 100";
-    }
+    whole("storage.warnPct", st.warnPct, 50, 99, (n) => (next.storage.warnPct = n));
+    whole("storage.critPct", st.critPct, 51, 100, (n) => (next.storage.critPct = n));
     if (!errors["storage.warnPct"] && !errors["storage.critPct"] && next.storage.critPct <= next.storage.warnPct)
       errors["storage.critPct"] = "must be above the warning level";
   }
@@ -89,30 +86,18 @@ export function applySettingsPatch(
   }
 
   const un = section("unreachable");
-  if (un && un.checks !== undefined) {
-    if (int(un.checks, 1, 60)) next.unreachable.checks = un.checks as number;
-    else errors["unreachable.checks"] = "must be a whole number from 1 to 60";
-  }
+  if (un) whole("unreachable.checks", un.checks, 1, 60, (n) => (next.unreachable.checks = n));
 
   const fc = section("storageForecast");
   if (fc) {
-    if (fc.warnDays !== undefined) {
-      if (int(fc.warnDays, 2, 90)) next.storageForecast.warnDays = fc.warnDays as number;
-      else errors["storageForecast.warnDays"] = "must be a whole number from 2 to 90";
-    }
-    if (fc.critDays !== undefined) {
-      if (int(fc.critDays, 1, 60)) next.storageForecast.critDays = fc.critDays as number;
-      else errors["storageForecast.critDays"] = "must be a whole number from 1 to 60";
-    }
+    whole("storageForecast.warnDays", fc.warnDays, 2, 90, (n) => (next.storageForecast.warnDays = n));
+    whole("storageForecast.critDays", fc.critDays, 1, 60, (n) => (next.storageForecast.critDays = n));
     if (!errors["storageForecast.warnDays"] && !errors["storageForecast.critDays"] && next.storageForecast.critDays >= next.storageForecast.warnDays)
       errors["storageForecast.critDays"] = "must be fewer days than the warning";
   }
 
   const ba = section("backupAge");
-  if (ba && ba.days !== undefined) {
-    if (int(ba.days, 1, 60)) next.backupAge.days = ba.days as number;
-    else errors["backupAge.days"] = "must be a whole number from 1 to 60";
-  }
+  if (ba) whole("backupAge.days", ba.days, 1, 60, (n) => (next.backupAge.days = n));
 
   bool("notifyResolved", patch.notifyResolved, (b) => (next.notifyResolved = b));
 

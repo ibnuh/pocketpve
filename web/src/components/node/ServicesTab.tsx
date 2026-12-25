@@ -1,7 +1,8 @@
 import { CircleSlash, Play, RotateCw, ScrollText, Square } from "lucide-react";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
+import { useLast } from "../../lib/hooks.ts";
 import { serviceLevel, serviceName, serviceRisk, sortServices, useServices } from "../../lib/node-queries.ts";
 import type { NodeService, ServiceLevel } from "../../lib/node-queries.ts";
 import { useIsCluster } from "../../lib/cluster-queries.ts";
@@ -67,12 +68,8 @@ export function ServicesTab({ node }: { node: string }) {
   const list = useMemo(() => (services.data ? sortServices(services.data, standalone) : undefined), [services.data, standalone]);
 
   const current = list?.find((s) => s.service === open);
-  const last = useRef<NodeService | undefined>(current);
-  if (current) last.current = current;
-  const s = current ?? last.current;
-  const lastConfirm = useRef(confirm);
-  if (confirm) lastConfirm.current = confirm;
-  const c = confirm ?? lastConfirm.current;
+  const s = useLast(current);
+  const c = useLast(confirm);
 
   if (!list) {
     return services.isError ? (

@@ -1,6 +1,6 @@
 import { describeTask } from "./tasks.ts";
 import { describe, expect, it } from "vitest";
-import { outcomeLabel, taskInfo, taskOutcome, taskTitle, taskUser } from "./task-names.ts";
+import { outcomeLabel, taskInfo, taskOutcome, taskUser } from "./task-names.ts";
 import { isUpid, parseUpid } from "./tasks.ts";
 
 const guests = [
@@ -8,6 +8,8 @@ const guests = [
   { vmid: 9000, type: "lxc" as const, name: "pocketpve-test" },
   { vmid: 120, type: "lxc" as const, name: "  " },
 ];
+
+const taskTitle = (...args: Parameters<typeof taskInfo>) => taskInfo(...args).title;
 
 describe("taskTitle", () => {
   it("names the guest when it is known", () => {
@@ -28,12 +30,10 @@ describe("taskTitle", () => {
     const ct = ["vzstart", "vzstop", "vzshutdown", "vzreboot", "vzsnapshot", "vzrollback", "vzdelsnapshot", "vzcreate", "vzdestroy", "vzclone", "vzmigrate", "vzrestore"];
     for (const type of vm) {
       const info = taskInfo({ type, id: "117" });
-      expect(info.known, type).toBe(true);
       expect(info.title, type).toMatch(/ VM 117$/);
     }
     for (const type of ct) {
       const info = taskInfo({ type, id: "117" });
-      expect(info.known, type).toBe(true);
       expect(info.title, type).toMatch(/ CT 117$/);
     }
   });
@@ -66,7 +66,7 @@ describe("taskTitle", () => {
     expect(taskTitle({ type: "wipedisk", id: "sdb" })).toBe("Wipe disk sdb");
   });
   it("has a readable fallback for unknown types", () => {
-    expect(taskInfo({ type: "some_new-task", id: "abc" })).toMatchObject({ title: "Some new task abc", known: false });
+    expect(taskInfo({ type: "some_new-task", id: "abc" })).toMatchObject({ title: "Some new task abc" });
     expect(taskTitle({ type: "" })).toBe("Task");
   });
   it("links to the guest only when it exists", () => {

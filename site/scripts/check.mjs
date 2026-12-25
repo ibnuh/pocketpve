@@ -9,11 +9,10 @@
 //    from 360 px up, tabs / copy buttons / theme toggle work, page works without JS,
 //    transfer size of the first view, screenshots in both themes.
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { arg } from "../../web/scripts/lib.mjs";
+import { arg, chromePath } from "../../web/scripts/lib.mjs";
 
 const SITE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE = String(arg("base", "http://localhost:8620/")).replace(/\/?$/, "/");
@@ -70,12 +69,6 @@ const all = readFileSync(join(SITE, "index.html"), "utf8") + readFileSync(join(S
 for (const f of readdirSync(join(SITE, "assets", "screens"))) if (!all.includes(`assets/screens/${f}`)) note(`  note: assets/screens/${f} is not referenced by any page`);
 
 // ---------- 2. browser ----------
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  const d = readdirSync(cache).filter((x) => /^chromium-\d+$/.test(x)).sort().reverse()[0];
-  return join(cache, d, "chrome-linux64", "chrome");
-}
 const browser = await chromium.launch({ executablePath: chromePath() });
 if (!NO_SHOTS) mkdirSync(SHOTS, { recursive: true });
 const origin = new URL(BASE).origin;

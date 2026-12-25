@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as cx from "./fixtures-cluster.mjs";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/cluster");
@@ -25,10 +25,6 @@ const LIVE = !!arg("live", false);
 const STANDALONE = !!arg("standalone", false);
 const MODE = LIVE ? "live" : STANDALONE ? "standalone" : "cluster";
 mkdirSync(OUT, { recursive: true });
-
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-const FAKE = "0000FA4E";
-const fakeUpid = (node, type, id) => `UPID:${node}:${FAKE}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
 
 const failures = [];
 const assert = (ok, what) => {
@@ -86,7 +82,6 @@ function standaloneApi(path, state) {
   if (path === "auth/me") return { ...fx.me, features: { sensors: true, nodeShell: "ssh", upgrade: true, wol: false } };
   if (path === "host/sensors") return fx.sensors;
   if (path === "host/reboot-required") return { available: true, required: false, source: "ssh", flag: false, packages: [], runningKernel: "6.17.2-1-pve", newestKernel: "6.17.2-1-pve", kernelPending: false, checkedAt: Date.now() };
-  if (path.startsWith("alerts")) return { enabled: false, open: [], items: [], alerts: [] };
   if (p === "cluster/resources") return fx.resources();
   if (p === "cluster/status") return [{ nodeid: 0, local: 1, ip: "10.20.0.2", id: `node/${fx.NODE}`, level: "", name: fx.NODE, online: 1, type: "node" }];
   if (p === "cluster/tasks") return fx.tasks();
@@ -124,7 +119,7 @@ async function install(page, state) {
       if (m) return json(route, fakeUpid(m[1], m[2] === "qemu" ? "qmigrate" : "vzmigrate", m[3]));
       return json(route, { message: "not mocked" }, 403);
     }
-    if (path.includes(`:${FAKE}:`)) return json(route, path.endsWith("/status") ? { status: "stopped", exitstatus: "OK" } : []);
+    if (path.includes(`:${FAKE_PID}:`)) return json(route, path.endsWith("/status") ? { status: "stopped", exitstatus: "OK" } : []);
     if (LIVE) return route.fallback();
     const res = (STANDALONE ? standaloneApi : clusterApi)(path, state);
     if (res && typeof res === "object" && "status" in res && "body" in res && typeof res.status === "number") return json(route, res.body, res.status);
@@ -194,7 +189,6 @@ async function run(name, view, path, fn, setup) {
   await page.screenshot({ path: join(OUT, `${id}.png`), fullPage: false });
   if (state.unmocked.size) console.log(`  (unmocked GETs: ${[...state.unmocked].join(", ")})`);
   await context.close();
-  return state;
 }
 
 const shot = (page, view, name) => page.screenshot({ path: join(OUT, `${MODE}${HOST ? `-${HOST}` : ""}-${name}-${view.suffix}.png`), fullPage: false });
@@ -232,7 +226,7 @@ async function clusterSuite(view) {
     assert(await group.isVisible(), "node picker shown");
     assert((await group.getByRole("button").count()) === 3, "three node chips");
     assert(await page.getByRole("heading", { name: "Temperatures" }).isVisible(), "local node shows temperatures");
-    assert(await page.getByText("needs a reboot", { exact: false }).first().isVisible().catch(() => false) || (await page.getByText(/reboot/i).count()) > 0, "local node shows the reboot check");
+    assert((await page.getByText("Reboot required", { exact: true }).count()) === 1, "local node shows the reboot check");
     await group.getByRole("button", { name: /pve2/ }).click();
     await settle(page);
     assert(new URL(page.url()).searchParams.get("node") === "pve2", "?node=pve2 in the URL");

@@ -159,7 +159,6 @@ describe("nodeChoices", () => {
 describe("migration precheck", () => {
   it("parses the PVE 9 VM answer", () => {
     const p = parseMigratePrecheck(QEMU_RUNNING);
-    expect(p.running).toBe(true);
     expect(p.allowed).toEqual(["pve2"]);
     expect(p.notAllowed).toEqual({ pve3: { storages: ["local-zfs"], ha: [] } });
     expect(p.localDisks).toHaveLength(3);
@@ -184,7 +183,7 @@ describe("migration precheck", () => {
     const p = parseMigratePrecheck({ running: 1, local_disks: [], local_resources: [] });
     expect(p.allowed).toBeUndefined();
     expect(migrateBlockers("qemu", true, "pve2", p).blockers).toEqual([]);
-    expect(parseMigratePrecheck(null)).toMatchObject({ running: undefined, allowed: undefined, localDisks: [] });
+    expect(parseMigratePrecheck(null)).toMatchObject({ allowed: undefined, localDisks: [] });
   });
 
   it("a clean target has no blockers and a note about the copied disks", () => {
@@ -302,8 +301,8 @@ describe("HA", () => {
 
   it("parses resources, defaulting the state to started", () => {
     expect(parseHaResources([{ sid: "vm:100", group: "prefer-a", max_restart: 2, max_relocate: 1 }, { sid: "ct:110", state: "ignored" }])).toEqual([
-      { sid: "vm:100", state: "started", group: "prefer-a", comment: undefined, maxRestart: 2, maxRelocate: 1 },
-      { sid: "ct:110", state: "ignored", group: undefined, comment: undefined, maxRestart: undefined, maxRelocate: undefined },
+      { sid: "vm:100", state: "started", group: "prefer-a", maxRestart: 2, maxRelocate: 1 },
+      { sid: "ct:110", state: "ignored", group: undefined, maxRestart: undefined, maxRelocate: undefined },
     ]);
   });
 

@@ -135,5 +135,3 @@ export function createPusher(store: AlertStore, subject: string, send: Send = we
     count: () => store.data.subscriptions.length,
   };
 }
-
-export type Pusher = ReturnType<typeof createPusher>;

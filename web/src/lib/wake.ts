@@ -69,19 +69,12 @@ export function createWakeTracker({ send, online, onOnline, now = Date.now, visi
         /* PocketPVE itself unreachable for a moment: keep waiting */
       }
       if (store.get()[id] !== state) return;
-      if (up) {
-        const done: WakeState = { phase: "online", startedAt: state.startedAt };
-        set(id, done);
-        onOnline?.(id);
-        clearLater(id, done);
-        return;
-      }
-      if (now() - state.startedAt >= WAKE_TIMEOUT_MS) {
-        const done: WakeState = { phase: "timeout", startedAt: state.startedAt };
-        set(id, done);
-        clearLater(id, done);
-        return;
-      }
+      if (!up && now() - state.startedAt < WAKE_TIMEOUT_MS) continue;
+      const done: WakeState = { phase: up ? "online" : "timeout", startedAt: state.startedAt };
+      set(id, done);
+      if (up) onOnline?.(id);
+      clearLater(id, done);
+      return;
     }
   }
 

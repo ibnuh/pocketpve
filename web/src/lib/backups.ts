@@ -222,7 +222,7 @@ export function effectiveForm(f: JobForm, protectedVmids: readonly number[]): Jo
   return includesProtected(f, protectedVmids) ? { ...f, mode: "snapshot", retention: "never" } : f;
 }
 
-const PRUNE_ORDER = ["keep-all", "keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly", "keep-yearly"];
+export const PRUNE_ORDER = ["keep-all", "keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly", "keep-yearly"];
 /** `keep-weekly=4,keep-daily=7` -> `keep-daily=7,keep-weekly=4`: one spelling, to compare. */
 function canonicalPrune(prune: Record<string, string>): string {
   return Object.entries(prune)
@@ -311,8 +311,8 @@ function diffParams(have: Record<string, string>, want: Record<string, string>) 
   const body: Params = {};
   const del: string[] = [];
   for (const [k, v] of Object.entries(want)) if (have[k] !== v) body[k] = v;
-  // `all` and `enabled` are always in `want`; `remove=1` is PVE's default, absent is the same.
-  for (const k of Object.keys(have)) if (!(k in want) && !(k === "remove" && have.remove === "1")) del.push(k);
+  // `all` and `enabled` are always in `want`.
+  for (const k of Object.keys(have)) if (!(k in want)) del.push(k);
   return { body, del, guarded: GUARDED_KEYS.some((k) => k in body || del.includes(k)) };
 }
 
@@ -396,7 +396,6 @@ export function runPlan(j: JobConfig, guests: GuestRef[], protectedVmids: readon
 // ---------------------------------------------------------------------------------------
 
 const DAYS: Record<string, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
-const plural = (d: string) => `${DAYS[d]}s`;
 
 function daysInWords(spec: string): string | null {
   const parts = spec.toLowerCase().split(",");
@@ -404,7 +403,7 @@ function daysInWords(spec: string): string | null {
   for (const p of parts) {
     const range = /^(mon|tue|wed|thu|fri|sat|sun)\.\.(mon|tue|wed|thu|fri|sat|sun)$/.exec(p);
     if (range) words.push(`${DAYS[range[1]!]} to ${DAYS[range[2]!]}`);
-    else if (DAYS[p]) words.push(plural(p));
+    else if (DAYS[p]) words.push(`${DAYS[p]}s`);
     else return null;
   }
   return words.join(", ");

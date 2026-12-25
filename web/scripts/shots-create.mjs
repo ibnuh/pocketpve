@@ -16,7 +16,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, json, postBody, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/create");
@@ -27,7 +27,6 @@ const WIDTHS = String(arg("widths", "390,412")).split(",").map(Number);
 if (EXERCISE && !(VMID >= 9002 && VMID <= 9009)) throw new Error("--vmid must be 9002-9009");
 mkdirSync(OUT, { recursive: true });
 
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 const state = { mutations: [], sent: [] };
 
 function allowed(method, path, body, host) {
@@ -47,12 +46,7 @@ async function install(page) {
     const path = decodeURIComponent(new URL(req.url()).pathname.replace(/^\/api\//, ""));
     const method = req.method();
     if (path.startsWith("pve/") && method !== "GET") {
-      let body;
-      try {
-        body = req.postDataJSON();
-      } catch {
-        body = undefined;
-      }
+      const body = postBody(req);
       // Keys only: values may be passwords.
       const entry = `${method} ${path} [${Object.keys(body ?? {}).join(",")}]`;
       if (allowed(method, path, body, req.headers()["x-pocketpve-host"])) {
@@ -77,10 +71,6 @@ async function run(width) {
   await install(page);
   await signIn(page, BASE);
 
-  const settle = async (ms = 700) => {
-    await page.waitForLoadState("networkidle").catch(() => {});
-    await page.waitForTimeout(ms);
-  };
   const shot = async (name, full = false) => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (overflow > 0) problems.push(`${width} ${name}: horizontal overflow of ${overflow}px`);
@@ -95,17 +85,17 @@ async function run(width) {
 
   if (!EXERCISE) {
     await page.goto(`${BASE}/guests`);
-    await settle();
+    await settle(page, 700);
     await page.getByRole("button", { name: "New guest" }).click();
-    await settle(400);
+    await settle(page, 400);
     await shot("plus-menu");
 
     // New container: empty review shows the errors, then a filled form and its review.
     await page.goto(`${BASE}/guests/new/ct`);
-    await settle(1200);
+    await settle(page, 1200);
     await shot("ct-top");
     await page.getByRole("button", { name: "Review" }).click();
-    await settle(600);
+    await settle(page, 600);
     await shot("ct-errors");
     await setVmid();
     await page.getByLabel("Hostname").fill("ct-test");
@@ -114,46 +104,46 @@ async function run(width) {
     await page.getByRole("radio", { name: "Static" }).first().click();
     await page.getByLabel("IPv4 address").fill("192.168.1.250/24");
     await page.getByLabel("IPv4 gateway (optional)").fill("192.168.1.1");
-    await settle(300);
+    await settle(page, 300);
     await shot("ct-full", true);
     await page.getByRole("button", { name: "Review" }).click();
-    await settle(600);
+    await settle(page, 600);
     await shot("ct-review");
     await sheet().getByRole("button", { name: /^Create CT/ }).click();
-    await settle(800);
+    await settle(page, 800);
     await shot("ct-after-create");
 
     await page.goto(`${BASE}/guests/new/vm`);
-    await settle(1200);
+    await settle(page, 1200);
     await setVmid();
     await page.getByRole("radio", { name: "UEFI (OVMF)" }).click();
-    await settle(300);
+    await settle(page, 300);
     await shot("vm-full", true);
     await page.getByRole("button", { name: "Review" }).click();
-    await settle(600);
+    await settle(page, 600);
     await shot("vm-review");
     await sheet().getByRole("button", { name: "Back" }).click();
 
     // Clone sheet from the guest list's action menu (CT 9000, the test container).
     await page.goto(`${BASE}/guests/lxc/9000`);
-    await settle(1000);
+    await settle(page, 1000);
     await page.getByRole("button", { name: "Power actions" }).click();
-    await settle(400);
+    await settle(page, 400);
     await shot("actions-with-clone");
     await sheet().getByRole("button", { name: /^Clone/ }).click();
-    await settle(1000);
+    await settle(page, 1000);
     await shot("clone-sheet");
     // Protected source: VM 103 may be cloned (read-only source).
     await page.goto(`${BASE}/guests/qemu/103`);
-    await settle(1000);
+    await settle(page, 1000);
     await page.getByRole("button", { name: "Power actions" }).click();
-    await settle(400);
+    await settle(page, 400);
     await sheet().getByRole("button", { name: /^Clone/ }).click();
-    await settle(1000);
+    await settle(page, 1000);
     await shot("clone-protected-source");
   } else if (EXERCISE === "ct" || EXERCISE === "vm") {
     await page.goto(`${BASE}/guests/new/${EXERCISE}`);
-    await settle(1500);
+    await settle(page, 1500);
     await setVmid();
     if (EXERCISE === "ct") {
       await page.getByLabel("Hostname").fill(`pp-test-${VMID}`);
@@ -172,22 +162,22 @@ async function run(width) {
       await agent.waitFor();
     }
     await page.getByRole("button", { name: "Review" }).click();
-    await settle(600);
+    await settle(page, 600);
     await shot(`live-${EXERCISE}-review`);
     await sheet().getByRole("button", { name: /^Create/ }).click();
-    await settle(3000);
+    await settle(page, 3000);
     await shot(`live-${EXERCISE}-created`);
   } else if (EXERCISE === "clone") {
     await page.goto(`${BASE}/guests/lxc/${SOURCE}`);
-    await settle(1500);
+    await settle(page, 1500);
     await page.getByRole("button", { name: "Clone", exact: true }).click();
-    await settle(1500);
+    await settle(page, 1500);
     await setVmid();
     await page.getByLabel(/Hostname/).fill(`pp-clone-${VMID}`);
-    await settle(300);
+    await settle(page, 300);
     await shot("live-clone-sheet");
     await sheet().getByRole("button", { name: /^Clone to/ }).click();
-    await settle(3000);
+    await settle(page, 3000);
     await shot("live-clone-done");
   }
   await context.close();

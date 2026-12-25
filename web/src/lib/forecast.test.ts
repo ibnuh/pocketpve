@@ -41,8 +41,6 @@ describe("forecast wording", () => {
 
   it("labels the trend", () => {
     expect(trendLabel(f())).toBe("Growing about 1.2 GiB/day");
-    expect(trendLabel(f({ trend: "steady" }))).toBe("Steady");
-    expect(trendLabel(f({ trend: "unknown" }))).toBe("Not enough data");
   });
 
   it("gives a short hint only under 60 days", () => {

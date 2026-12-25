@@ -1,14 +1,14 @@
 import { History, ListChecks, SquareTerminal, X } from "lucide-react";
-import { useCallback, useEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { TaskRow } from "../components/tasks/TaskRow.tsx";
 import { Button, Card, Chip, EmptyState, ErrorState, Freshness, Gap, IconButton, Page, SkeletonRows } from "../components/ui/index.ts";
 import { errorMessage } from "../lib/api.ts";
 import { dayLabel } from "../lib/activity.ts";
-import { useNow } from "../lib/hooks.ts";
+import { useNow, useSetParam } from "../lib/hooks.ts";
 import type { PveTask } from "../lib/pve-types.ts";
 import type { PageReads } from "../lib/ahead.ts";
-import { isConsoleTask, isRunningTask, selectedNodeName, useGuests, useNodeName, useSession } from "../lib/queries.ts";
+import { isConsoleTask, isRunningTask, selectGuests, selectedNodeName, useNodeName, useResources, useSession } from "../lib/queries.ts";
 import { taskInfo } from "../lib/task-names.ts";
 import { taskListReads, useTaskHistory } from "../lib/task-queries.ts";
 import type { TaskFilter, TaskHistoryParams } from "../lib/task-queries.ts";
@@ -25,11 +25,6 @@ const AUTO_LOAD_ROWS = 400;
 const MIN_VISIBLE = 12;
 /** More rows than the first screen of a tall window holds. */
 const EAGER_ROWS = 30;
-
-function dayKey(epochSeconds: number | undefined): string {
-  const d = new Date((epochSeconds ?? 0) * 1000);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
 
 function GroupHeader({ children, count, live }: { children: string; count?: number; live?: boolean }) {
   return (
@@ -64,26 +59,14 @@ export const reads: PageReads = ({ search }) => {
 export default function TaskList() {
   const node = useNodeName();
   const ownUser = useSession()?.pve.tokenId;
-  const guests = useGuests().data;
+  // For guest names only: the shell's poll keeps them recent.
+  const guests = useResources(selectGuests, { interval: false }).data;
   const [params, setParams] = useSearchParams();
 
   const { filter, vmid, typefilter } = historyParams(params);
   const showConsoles = params.get("consoles") === "1";
 
-  const setParam = useCallback(
-    (key: string, value: string | undefined) => {
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (!value) next.delete(key);
-          else next.set(key, value);
-          return next;
-        },
-        { replace: true, preventScrollReset: true },
-      );
-    },
-    [setParams],
-  );
+  const setParam = useSetParam();
 
   const history = useTaskHistory(node, { filter, vmid, typefilter });
   const all = history.tasks;
@@ -108,7 +91,7 @@ export default function TaskList() {
         running.push(t);
         continue;
       }
-      const key = dayKey(t.starttime);
+      const key = new Date((t.starttime ?? 0) * 1000).toDateString();
       const last = days[days.length - 1];
       if (last && last.key === key) last.tasks.push(t);
       else days.push({ key, first: t.starttime, tasks: [t] });

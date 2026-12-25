@@ -5,24 +5,20 @@ import type { UsageLevel } from "./Meter.tsx";
 export interface SparklineProps {
   /** Samples, oldest first. null/undefined are gaps. */
   data: readonly (number | null | undefined)[];
-  /** Fixed scale. Defaults: min 0, max = the largest sample (at least `floor`). */
-  min?: number;
+  /** Top of the scale, which starts at 0. Default: the largest sample (at least `floor`). */
   max?: number;
   /** Lower bound for the automatic max, so a flat idle series does not look dramatic. */
   floor?: number;
-  height?: number;
   /** Token colour: chart-1 (accent) by default. */
-  color?: "accent" | "ok" | "warn" | "err" | "fg-2";
+  color?: "accent" | "warn" | "err" | "fg-2";
   /** Optional usage threshold band; overrides color for warn/crit. */
   level?: UsageLevel;
   /** Describes the trend for screen readers, e.g. "CPU last hour". */
   label: string;
-  className?: string;
 }
 
 const COLOR = {
   accent: "text-accent",
-  ok: "text-ok",
   warn: "text-warn",
   err: "text-err",
   "fg-2": "text-fg-2",
@@ -32,20 +28,17 @@ const COLOR = {
  *  value as text; it is decoration plus trend, not a precise reading. */
 export const Sparkline = memo(function Sparkline({
   data,
-  min = 0,
   max,
   floor = 0,
-  height = 28,
   color = "accent",
   level,
   label,
-  className,
 }: SparklineProps) {
   const W = 100;
   const H = 100;
   const values = data.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  const top = max ?? Math.max(floor, ...values, min + 1e-9);
-  const span = top - min || 1;
+  const top = max ?? Math.max(floor, ...values, 1e-9);
+  const span = top || 1;
   const n = data.length;
   const resolvedColor = level === "crit" ? "err" : level === "warn" ? "warn" : color;
 
@@ -71,7 +64,7 @@ export const Sparkline = memo(function Sparkline({
   data.forEach((v, i) => {
     if (typeof v !== "number" || !Number.isFinite(v)) return flush();
     const x = n > 1 ? (i / (n - 1)) * W : W;
-    const y = H - Math.min(1, Math.max(0, (v - min) / span)) * (H - 6) - 3;
+    const y = H - Math.min(1, Math.max(0, v / span)) * (H - 6) - 3;
     lastPoint = [x, y];
     run.push([x, y]);
   });
@@ -81,8 +74,7 @@ export const Sparkline = memo(function Sparkline({
     <span
       role="img"
       aria-label={label}
-      className={cx("relative block w-full", COLOR[resolvedColor], className)}
-      style={{ height }}
+      className={cx("relative block h-7 w-full", COLOR[resolvedColor])}
     >
       <svg
         viewBox={`0 0 ${W} ${H}`}

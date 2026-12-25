@@ -416,7 +416,8 @@ const TaskLine = memo(function TaskLine({ t, now }: { t: PveTask; now: number })
 });
 
 const TaskSection = memo(function TaskSection() {
-  const tasks = useClusterTasks();
+  // The shell's nav badge polls cluster/tasks (POLL_MS while a task runs, SLOW_POLL_MS otherwise).
+  const tasks = useClusterTasks({ interval: false });
   const now = useNow(15_000);
   const work = tasks.data?.filter((t) => !isConsoleTask(t));
   const running = work?.filter(isRunningTask) ?? [];

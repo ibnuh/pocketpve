@@ -28,9 +28,6 @@ describe("withHost", () => {
     expect(withHost(me, null)).toMatchObject({ node: "node-a", protectedVmids: [100] });
     // An id the server does not have: the first host.
     expect(withHost(me, "gone")).toMatchObject({ node: "node-a" });
-    // A server without `hosts` (older version) is left alone.
-    const { hosts: _, ...old } = me;
-    expect(withHost(old, "b")).toEqual(old);
   });
   it("makes mutationBlock follow the selected host", () => {
     const onB = withHost(me, "b") as AuthedMe;

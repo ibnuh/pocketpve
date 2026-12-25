@@ -39,9 +39,6 @@ export const PVE_ACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "storage.oci-pull": ["reference", "filename"],
 };
 
-/** Every key any action keeps (for tests and docs). */
-export const PVE_FIELDS: readonly string[] = [...new Set(Object.values(PVE_ACTION_FIELDS).flat())];
-
 /** Keys whose values are never kept, whatever list a caller passes (defence in depth). */
 const NEVER = /pass|secret|token|code|key|response|cookie|endpoint|auth|sshkeys|ticket|signature/i;
 

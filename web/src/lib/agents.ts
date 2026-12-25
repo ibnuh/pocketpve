@@ -3,10 +3,13 @@
  * token itself is shown once, right after it is made, and never stored in the browser.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ApprovalStatus } from "../../../server/src/agents/approvals.ts";
+import type { ApprovalKey, Scope } from "../../../server/src/agents/policy.ts";
+import type { GuestLimit, PublicToken as AgentToken } from "../../../server/src/agents/tokens.ts";
 import { app, request } from "./api.ts";
 import { formatTimeLeft } from "./format.ts";
 
-export type Scope = "read" | "operate" | "admin";
+export type { AgentToken, ApprovalKey, ApprovalStatus, GuestLimit, Scope };
 export const SCOPES: Scope[] = ["read", "operate", "admin"];
 
 export const SCOPE_TEXT: Record<Scope, { label: string; description: string }> = {
@@ -14,22 +17,6 @@ export const SCOPE_TEXT: Record<Scope, { label: string; description: string }> =
   operate: { label: "Operate", description: "Read, plus start, shut down, reboot, snapshots, backups now and acknowledging alerts." },
   admin: { label: "Admin", description: "Everything the app can do, under the same server guards. Never consoles, shells or security settings." },
 };
-
-export type ApprovalKey =
-  | "start"
-  | "stop"
-  | "shutdown"
-  | "reboot"
-  | "snapshot"
-  | "backup"
-  | "rollback"
-  | "delete"
-  | "restore"
-  | "network"
-  | "firewall"
-  | "nodePower"
-  | "alerts"
-  | "config";
 
 export const APPROVAL_TEXT: Record<ApprovalKey, { label: string; description?: string }> = {
   start: { label: "Start" },
@@ -48,30 +35,6 @@ export const APPROVAL_TEXT: Record<ApprovalKey, { label: string; description?: s
   config: { label: "Any other change", description: "Configuration, storage, services ..." },
 };
 
-export interface GuestLimit {
-  vmids: number[];
-  tags: string[];
-}
-
-export interface AgentToken {
-  id: string;
-  name: string;
-  prefix: string;
-  scope: Scope;
-  hosts: string[] | null;
-  guests: GuestLimit | null;
-  ratePerMin: number;
-  approval: Record<ApprovalKey, boolean>;
-  approvalTimeoutMin: number;
-  createdAt: number;
-  expiresAt: number | null;
-  revokedAt: number | null;
-  lastUsedAt: number | null;
-  lastIp: string | null;
-  /** `blocked`: the OIDC user who made it may no longer sign in. */
-  status: "active" | "expired" | "revoked" | "blocked";
-}
-
 export interface AgentsState {
   tokens: AgentToken[];
   hosts: { id: string; name: string }[];
@@ -83,8 +46,6 @@ export interface AgentsState {
 
 export type TokenSettings = Pick<AgentToken, "name" | "scope" | "hosts" | "guests" | "ratePerMin" | "approval" | "approvalTimeoutMin" | "expiresAt">;
 
-export type ApprovalStatus = "pending" | "approved" | "executed" | "failed" | "denied" | "expired" | "cancelled";
-
 export interface Approval {
   id: string;
   tokenId: string;
@@ -95,8 +56,7 @@ export interface Approval {
   summary: string;
   guest?: { type: "qemu" | "lxc"; vmid: number; name?: string };
   node?: string;
-  paramKeys: string[];
-  /** The parameters as they will be sent, in full; `value` null is a secret. Missing from an older server. */
+  /** The parameters as they will be sent, in full; `value` null is a secret. */
   params?: { name: string; value: string | null }[];
   method: string;
   path: string;

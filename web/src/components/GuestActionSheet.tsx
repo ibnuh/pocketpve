@@ -1,15 +1,14 @@
 import { ArrowRightLeft, Copy, FileText, Pause, Play, Power, RotateCw, Shield, Square, SquareTerminal, Zap } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { pve } from "../lib/api.ts";
 import { formatUptime } from "../lib/format.ts";
-import { guestApi, useGuestStatus } from "../lib/guest-queries.ts";
+import { useGuestStatus } from "../lib/guest-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, runPowerAction } from "../lib/guests.ts";
 import type { PowerAction } from "../lib/guests.ts";
+import { useLast } from "../lib/hooks.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
 import { mutationBlock, useNodeOffline, useSession } from "../lib/queries.ts";
-import { runTask } from "../lib/tasks.ts";
 import { FavouriteSheetAction } from "./FavouriteStar.tsx";
 import { CloneSheet } from "./guest/CloneSheet.tsx";
 import { MigrateSheet } from "./cluster/MigrateSheet.tsx";
@@ -86,13 +85,6 @@ const SHEET_ACTIONS: Record<SheetPowerAction, SheetPowerDef> = {
   },
 };
 
-function fireAction(g: GuestResource, action: SheetPowerAction): Promise<unknown> {
-  if (action === "start" || action === "shutdown" || action === "reboot" || action === "stop") {
-    return runPowerAction(g, action);
-  }
-  return runTask(`${SHEET_ACTIONS[action].label} ${guestName(g)}`, () => pve.post<string>(guestApi(g, "status", action)));
-}
-
 export interface GuestActionSheetProps {
   /** The guest to act on; undefined closes the sheet. Pass the LIVE object from
    *  useGuests() so the offered actions follow the current status. */
@@ -119,12 +111,8 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
     : undefined;
   const liveStatus = useGuestStatus(qemuRef).data;
   // Keep rendering the last guest while the sheet animates out.
-  const last = useRef<GuestResource | undefined>(guest);
-  if (guest) last.current = guest;
-  const g = guest ?? last.current;
-  const lastConfirm = useRef(confirm);
-  if (confirm) lastConfirm.current = confirm;
-  const c = confirm ?? lastConfirm.current;
+  const g = useLast(guest);
+  const c = useLast(confirm);
 
   if (!g) return <CloneSheet guest={clone} onClose={() => setClone(undefined)} />;
   const kind = GUEST_KIND[g.type];
@@ -152,7 +140,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
   const pick = (def: SheetPowerDef) => {
     onClose();
     if (def.confirm) setConfirm({ guest: g, def });
-    else void fireAction(g, def.action);
+    else void runPowerAction(g, def.action);
   };
 
   return (
@@ -258,7 +246,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
         <ConfirmSheet
           open={!!confirm}
           onClose={() => setConfirm(undefined)}
-          onConfirm={() => fireAction(c.guest, c.def.action)}
+          onConfirm={() => runPowerAction(c.guest, c.def.action)}
           title={`${c.def.label} this guest?`}
           subject={guestName(c.guest)}
           subjectDetail={`${GUEST_KIND[c.guest.type].short} ${c.guest.vmid} on ${c.guest.node}`}

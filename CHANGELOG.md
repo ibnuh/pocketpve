@@ -10,6 +10,13 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - Backup coverage opens faster when it was not read in the last minute: the host is asked for up to
   3 things at once (2 per node) instead of one after another.
+- Searching for an IP address answers at once with the addresses read in the last hour, instead of
+  waiting up to 4 seconds for silent guest agents, and goes on filling in the rest while it is open.
+  "No match" appears only once every guest has answered, or after a minute.
+- A host with SSH but without `lm-sensors` sees about one login every ten minutes from PocketPVE
+  instead of one almost every minute.
+- Agents: `task_log` gives the end of a long task log instead of its start, with the errors and
+  warnings before it, so an agent sees why a backup of many guests failed.
 - A reboot check that keeps failing is logged once, with the host, not every minute.
 - Saving the temperature history writes far less to the disk: about 2 MB a day for one host instead
   of 130 MB. New samples go to `temps.log` in the data directory, and `temps.json` is rewritten about
@@ -17,6 +24,8 @@ All notable changes to PocketPVE are listed here. The format follows
 - The first visit after the server starts no longer keeps a small server busy for seconds: the
   build compresses the app's files, instead of the server on that visit. Building takes a few
   seconds longer.
+- A long firewall log opens at once, with two reads instead of one for every 500 lines, and one of
+  more than 20,000 lines no longer opens on old lines.
 - A failing SMART or backup read is retried every 5 minutes instead of every minute, and logged
   once until the error changes or it works again.
 - Screens hardly move while they load: placeholders are as tall as what replaces them, and late
@@ -24,6 +33,10 @@ All notable changes to PocketPVE are listed here. The format follows
   the reason it stopped stands below it.
 - Fewer reads of the Proxmox host: a guest's Config tab no longer polls node status while the edit
   sheet is closed, and node tabs without live numbers read it every 15 seconds instead of every 5.
+- Home checks for cluster tasks every 15 seconds while nothing is running (every 5 seconds while a
+  task runs, and right away when you start one in the app), cutting idle Proxmox reads.
+- A task you follow for longer than a minute is read less often, at most 3 seconds apart instead of
+  every second, so its end can show up to 3 seconds late.
 - The app starts faster on a slow connection: the splash is part of the page, the first data is
   asked for while the scripts download, and those come in 5 files instead of 30.
 - Approvals moved so that it pushes nothing when it appears: left of the search button on Home, and
@@ -33,6 +46,8 @@ All notable changes to PocketPVE are listed here. The format follows
 - A shorter README and installation guide. The separate guide for installing with an AI agent is
   gone: the [website's guide](https://ibnuh.github.io/pocketpve/install/#agent) has a prompt that
   follows the normal one.
+- Tasks, Storage and Templates ask Proxmox for the guest list less often: a lost connection or a
+  renamed guest can take up to 15 seconds to show there, not 5.
 - **First upgrade of a container made by the Proxmox host script**: it asks you to confirm that
   the container is PocketPVE's, or needs `--adopt` when it cannot ask. The script then records an
   install id in the container's notes and in its API token, and later upgrades do not ask.
@@ -59,6 +74,16 @@ All notable changes to PocketPVE are listed here. The format follows
   job unless the request says `mode=snapshot`. Disk changes, migrations to another cluster, backup
   retention, every other delete and, unless the request says `remove=0`, creating or editing a
   backup job also wait when deleting does. Migrating all guests off a node counts as host power.
+- A guest's Backups tab lists storages by name, as the storage screens do, and refreshes them every
+  15 seconds. With no earlier backup to go by, "Back up now" preselects the first by name.
+- Back up now asks before it discards a changed mode, and no longer preselects an inactive storage.
+- A guest's screens read like the others: "1m" for a month on Metrics, "1.5 GiB" of memory on
+  Config, and the names of the Tasks page on Tasks.
+- With `OIDC_ONLY`, removing a passkey uses the same sheet as other sign-in changes.
+- The install guide's Docker steps download `docker-compose.yml` instead of having you copy it from
+  the page, and the guide links to the configuration reference instead of keeping its own table.
+- Demo: the activity log and the checks of alert settings work and read as on a real server. A demo
+  opened before starts afresh once.
 
 ### Added
 
@@ -66,6 +91,73 @@ All notable changes to PocketPVE are listed here. The format follows
   takes them off push notifications, and passkeys of OpenID Connect users then need one sign-in
   through the provider.
 - Settings > Notifications lists the devices that get push notifications, and removes them.
+
+### Fixed
+
+- Backups: a guest on an offline node is no longer reported as having no backup, a pool that cannot
+  be read no longer shows its guests as in no backup job, and a running job no longer shows the
+  current guest as failed. Your changes show at once, and "Read again" says when it fails.
+- Backup jobs: saving no longer does nothing because of a hidden retention field, and a job that
+  never prunes says so everywhere.
+- Alerts: a job that succeeds on one cluster node no longer clears the failed alert of another,
+  "SMART errors rising" stays open for a day after the latest rise, and the reboot check sees
+  backports kernels.
+- Alerts: acknowledging or snoozing two in a row gives each its own message and Undo.
+- Notifications: a group of resolves or reminders says "alert updates", a space before a trailing
+  slash in the app address no longer removes the links, one bad stored setting no longer resets the
+  others, and a removed channel no longer shows a late delivery result.
+- Notification settings: turning quiet hours off is saved even while both times are equal, saving a
+  port no longer leaves unsaved changes, and clearing the app address with Enter says the links are
+  off.
+- Storage: a storage no longer shows the backups or the "full in" forecast of another node's storage
+  with the same name.
+- Temperatures appear right after `lm-sensors` is installed.
+- Network: the interface sheet keeps what you typed when the list refreshes, typing an IPv6 address
+  or gateway no longer replaces the screen with an error, malformed IPv6 addresses are refused in
+  the form, and those with a dotted IPv4 tail (`::ffff:192.0.2.1`) are accepted.
+- Network: on Open vSwitch hosts every device under the management interface is shown as locked, New
+  bridge shows every field Proxmox refused, and watching an apply continues after you switch host
+  and back.
+- Firewall: saving a macro rule no longer removes a port set outside PocketPVE, the rule form shows
+  the ICMP type for `icmpv6` and says why Proxmox refused a rule, and the log no longer repeats or
+  skips lines after a failed load.
+- Consoles: another node's shell can switch to this node's shell, and VNC no longer shows Ctrl, Alt
+  or Super as held after a reconnect.
+- Terminal settings: the font hint goes away with the system font, and deleting the custom key being
+  edited no longer throws away the typed text.
+- New container and New VM no longer use a template or ISO that was deleted since you picked it.
+  "New container from it" works without the template download privilege when the template is already
+  there.
+- Memory written as `current=4096` shows on the Config tab and in the restore summary.
+- A filtered node log keeps its dates right, retrying a long service log no longer skips lines, and
+  closing a disk's SMART details no longer flashes the loading state.
+- Screens load when the browser's storage is full, when a page's address ends in a name with a dot
+  (a storage `nas.local`), and when the browser remembers a host that was removed.
+- A proxy's or sign-in portal's page is no longer taken for a successful action, and "Check for
+  update" says when it could not check.
+- Small wording and display fixes: a second right click on a row opens its menu again, Home names
+  tasks as the Tasks page does, the Ctrl+K Shutdown confirmation is no longer red, "Yesterday" is
+  right around a clock change, forecast rates no longer read "1024 MiB", and a host with one guest
+  reads "1 guest".
+- Activity log: a container backup is named as CT, a disk move says when it deletes the old copy,
+  and no event is lost after a line cut short.
+- Sign-in: a failed save while turning on two-factor codes no longer makes you scan the code again,
+  and unlocking with a passkey records that it is now backed up.
+- Container updates: an error while looking up the container is shown, instead of "not a running
+  container".
+- Agents: `list_backups` names the storages it could not read, `list_tasks` for a guest also finds
+  its restore and backup tasks, and the example bot no longer crashes while waiting for an approval.
+- `install.sh --uninstall` removes nothing when the service runs from another folder than `--dir`, a
+  Docker uninstall deletes nothing when `docker compose down` fails, and `pve-install.sh
+  --uninstall` no longer removes another user's token named only in hand-edited notes.
+- Running `pve-setup.sh` again keeps privileges you added to the role. To reset a widened role, run
+  it with `--remove` and then again.
+- The installer adds port 8006 to an IPv6 address in brackets given without a port, and
+  `pve-install.sh` says that `--gateway` without `--ip` is ignored.
+- Website: the copy button shows when copying failed, and the Docker instructions say when
+  `TRUSTED_PROXIES` is needed.
+- Demo: the schedule check, IPv6 firewall rules, stopping a task, storage figures, the log of a
+  backup of several guests, and Reset demo behave as they should.
 
 ### Security
 
