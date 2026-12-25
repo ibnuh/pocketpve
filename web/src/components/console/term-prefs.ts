@@ -15,8 +15,6 @@ import { SCHEME_IDS } from "./term-schemes.ts";
 import type { SchemeId } from "./term-schemes.ts";
 
 export const PREFS_KEY = "pp-term-prefs";
-/** Before v1 only the text size was stored, as a bare number. */
-export const LEGACY_FONT_KEY = "pp-term-font";
 export const PREFS_VERSION = 1;
 
 export type CursorStyle = "block" | "bar" | "underline";
@@ -169,18 +167,8 @@ export function parseKeyList(v: unknown, custom: readonly CustomKey[]): string[]
   return out;
 }
 
-/** Migrate an older stored shape to the current one (v0 = the bare text size). */
-function migrate(obj: Obj, legacyFont: string | null): Obj {
-  const v = typeof obj.v === "number" ? obj.v : 0;
-  if (v < 1) {
-    const size = legacyFont === null ? undefined : Number(legacyFont);
-    return { ...obj, v: 1, fontSize: obj.fontSize ?? size };
-  }
-  return obj;
-}
-
 /** Parse what is in storage. Never throws; anything odd falls back to defaults. */
-export function parsePrefs(raw: string | null, legacyFont: string | null = null): TermPrefs {
+export function parsePrefs(raw: string | null): TermPrefs {
   let obj: Obj = {};
   if (raw) {
     try {
@@ -190,7 +178,6 @@ export function parsePrefs(raw: string | null, legacyFont: string | null = null)
       // corrupt: defaults
     }
   }
-  obj = migrate(obj, legacyFont);
   const d = DEFAULT_PREFS;
   const L = LIMITS;
   const customKeys = parseCustomKeys(obj.customKeys);
@@ -230,7 +217,7 @@ export function snippetPayload(s: Pick<Snippet, "text" | "enter">): string {
 
 function readStored(): TermPrefs {
   try {
-    return parsePrefs(localStorage.getItem(PREFS_KEY), localStorage.getItem(LEGACY_FONT_KEY));
+    return parsePrefs(localStorage.getItem(PREFS_KEY));
   } catch {
     return parsePrefs(null);
   }
@@ -246,7 +233,6 @@ export function setTermPrefs(patch: Partial<TermPrefs> | ((prev: TermPrefs) => P
   store.set(next);
   try {
     localStorage.setItem(PREFS_KEY, serializePrefs(next));
-    localStorage.removeItem(LEGACY_FONT_KEY);
   } catch {
     // storage blocked or full: still applies for this session
   }

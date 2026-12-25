@@ -9,16 +9,6 @@ describe("parsePrefs", () => {
     for (const raw of [null, "", "{", "null", "42", '"x"', "[1,2]"]) expect(parsePrefs(raw)).toEqual(DEFAULT_PREFS);
   });
 
-  it("migrates the legacy text size (v0)", () => {
-    expect(parsePrefs(null, "17").fontSize).toBe(17);
-    expect(parsePrefs(null, "999").fontSize).toBe(LIMITS.fontSize.max);
-    expect(parsePrefs(null, "abc").fontSize).toBe(DEFAULT_PREFS.fontSize);
-    // A v1 entry wins over the legacy key.
-    expect(parsePrefs(stored({ v: 1, fontSize: 11 }), "17").fontSize).toBe(11);
-    // A v1 entry without a size does not pick up the legacy one.
-    expect(parsePrefs(stored({ v: 1 }), "17").fontSize).toBe(DEFAULT_PREFS.fontSize);
-  });
-
   it("round-trips its own output", () => {
     const p = { ...DEFAULT_PREFS, scheme: "glacier" as const, font: "jetbrains" as const, fontSize: 15, bell: "vibrate" as const };
     const s = serializePrefs(p);
