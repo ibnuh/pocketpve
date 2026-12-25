@@ -4,7 +4,7 @@
  * Unlock with a passkey (user verification), the password (and code), or OIDC.
  */
 import { ArrowLeft, KeyRound, Lock, LockKeyhole, LogIn, LogOut } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { forgetPush } from "../lib/alerts.ts";
 import { ApiError, errorMessage } from "../lib/api.ts";
@@ -21,7 +21,6 @@ export function LockScreen({ me }: { me: LockedMe }) {
   const [busy, setBusy] = useState<"password" | "passkey" | "oidc" | "out" | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [outError, setOutError] = useState<string>();
-  const mounted = useRef(true);
   const passkey = canUsePasskey(me);
   const { password: canPassword, oidc } = me.unlock;
 
@@ -31,12 +30,8 @@ export function LockScreen({ me }: { me: LockedMe }) {
   }, [passkey]);
 
   useEffect(() => {
-    mounted.current = true;
     const text = takeOidcError();
     if (text) setError(text);
-    return () => {
-      mounted.current = false;
-    };
   }, []);
 
   const withPasskey = async () => {
@@ -46,9 +41,9 @@ export function LockScreen({ me }: { me: LockedMe }) {
       await unlockWithPasskey();
     } catch (e) {
       const text = e instanceof ApiError ? unlockError(e, "password") : passkeyError(e);
-      if (text && mounted.current) setError(text);
+      if (text) setError(text);
     } finally {
-      if (mounted.current) setBusy(null);
+      setBusy(null);
     }
   };
 
@@ -61,9 +56,9 @@ export function LockScreen({ me }: { me: LockedMe }) {
       const res = await unlockWithPassword(password, step === "code" ? code.trim() : undefined);
       if (res.need === "totp") setStep("code");
     } catch (err) {
-      if (mounted.current) setError(unlockError(err, step));
+      setError(unlockError(err, step));
     } finally {
-      if (mounted.current) setBusy(null);
+      setBusy(null);
     }
   };
 
@@ -73,10 +68,8 @@ export function LockScreen({ me }: { me: LockedMe }) {
     try {
       await logout();
     } catch (e) {
-      if (mounted.current) {
-        setOutError(`Could not sign out. ${errorMessage(e)}`);
-        setBusy(null);
-      }
+      setOutError(`Could not sign out. ${errorMessage(e)}`);
+      setBusy(null);
       return;
     }
     void forgetPush().catch(() => {});

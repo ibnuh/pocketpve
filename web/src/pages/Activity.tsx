@@ -47,6 +47,7 @@ import { openAlertUrl } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
 import { useNow } from "../lib/hooks.ts";
 import { useHostId } from "../lib/host.ts";
+import { saveBlob } from "../lib/save-blob.ts";
 import { useSession } from "../lib/queries.ts";
 import { toast } from "../lib/toast.ts";
 
@@ -62,14 +63,7 @@ async function downloadExport(): Promise<void> {
     }
     const blob = await res.blob();
     const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "pocketpve-activity.jsonl";
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    saveBlob(blob, name);
   } catch (e) {
     toast("Could not download the activity log", { tone: "error", detail: errorMessage(e) });
   }

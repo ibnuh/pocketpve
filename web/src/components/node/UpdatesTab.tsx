@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, PackageCheck, RefreshCw, ScrollText, SquareT
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
-import { changelogView, hasKernelUpdate, upgradeSummary, useAptChangelog, useAptUpdates, useAptVersions } from "../../lib/node-queries.ts";
+import { changelogView, upgradeSummary, useAptChangelog, useAptUpdates, useAptVersions } from "../../lib/node-queries.ts";
 import { nodeQuery } from "../../lib/cluster.ts";
 import { useCtList } from "../../lib/ct-updates.ts";
 import { useLocalNode } from "../../lib/cluster-queries.ts";
@@ -150,7 +150,6 @@ export function UpdatesTab({ node }: { node: string }) {
     () => (updates.data ? [...updates.data].sort((a, b) => a.Package.localeCompare(b.Package)) : undefined),
     [updates.data],
   );
-  const kernel = list ? hasKernelUpdate(list) : false;
   const summary = list ? upgradeSummary(list) : undefined;
   // The upgrade terminal runs over SSH, which reaches only the node PVE_URL points at.
   const local = useLocalNode();
@@ -204,7 +203,7 @@ export function UpdatesTab({ node }: { node: string }) {
                 </div>
               )}
               {isLocal && reboot.data?.required && <RebootBanner status={reboot.data} className="mt-3" />}
-              {kernel && (
+              {summary?.kernel && (
                 <p className="mt-3 flex gap-2 rounded-control bg-warn-soft p-3 text-13 leading-snug text-warn">
                   <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
                   <span>Includes a new kernel: the node has to reboot after upgrading to run it.</span>

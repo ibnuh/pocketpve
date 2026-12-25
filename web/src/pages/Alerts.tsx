@@ -1,12 +1,12 @@
 import { AlarmClock, AlarmClockOff, BellOff, BellRing, Check, CheckCheck, ChevronDown, ChevronLeft, CircleCheck, EllipsisVertical, ExternalLink, OctagonAlert, Settings as SettingsIcon, TriangleAlert, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { SNOOZE_OPTIONS, openAlertUrl, useAlertAction, useAlerts, type Alert, type AlertAction } from "../lib/alerts.ts";
 import { errorMessage } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
 import { formatRelative, formatTimeLeft } from "../lib/format.ts";
-import { useLongPress, useNow } from "../lib/hooks.ts";
+import { useLongPress, useNow, useLast } from "../lib/hooks.ts";
 import { useSession } from "../lib/queries.ts";
 import { rememberCount, rememberedCount } from "../lib/remembered.ts";
 import { toast } from "../lib/toast.ts";
@@ -280,9 +280,7 @@ function AlertActionSheet({
   const navigate = useNavigate();
   const [view, setView] = useState<"menu" | "snooze">("menu");
   // Keep rendering the last alert while the sheet animates out.
-  const last = useRef(alert);
-  if (alert) last.current = alert;
-  const a = alert ?? last.current;
+  const a = useLast(alert);
   if (!a) return null;
 
   const snoozed = a.snoozedUntil !== null && a.snoozedUntil > now;

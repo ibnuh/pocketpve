@@ -18,7 +18,6 @@ interface ChartDef {
   fields: { key: string; label: string; limit?: boolean }[];
   format: (v: number) => string;
   yUnit?: "bytes" | "bytes/s";
-  yMax?: number;
   height?: number;
   fill?: boolean;
 }
@@ -152,7 +151,6 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
                 series={series}
                 format={def.format}
                 height={def.height ?? 160}
-                {...(def.yMax !== undefined ? { yMax: def.yMax } : {})}
                 {...(def.yUnit ? { yUnit: def.yUnit } : {})}
               />
             </Card>

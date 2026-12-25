@@ -1,9 +1,10 @@
 import { ChevronRight, HardDrive, LoaderCircle, RotateCw, TriangleAlert, Usb } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatPercent, ratio } from "../../lib/format.ts";
+import { useLast } from "../../lib/hooks.ts";
 import {
   diskKind,
   flattenLvm,
@@ -225,9 +226,7 @@ function SmartBody({ disk, smart }: { disk: Disk; smart: Smart }) {
 }
 
 function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefined; onClose: () => void }) {
-  const last = useRef(disk);
-  if (disk) last.current = disk;
-  const d = disk ?? last.current;
+  const d = useLast(disk);
   // The last disk's key while the sheet closes, or its content turns into the skeleton.
   const smart = useSmart(node, d?.devpath);
   if (!d) return null;
@@ -387,13 +386,11 @@ export function DisksTab({ node }: { node: string }) {
         ) : list.length === 0 ? (
           <EmptyState icon={<HardDrive size={22} aria-hidden />} title="No disks reported" />
         ) : (
-          <>
-            <Card pad="none">
-              {list.map((d) => (
-                <DiskRow key={d.devpath} d={d} warnings={warnings.get(d.devpath)} onOpen={setOpen} />
-              ))}
-            </Card>
-          </>
+          <Card pad="none">
+            {list.map((d) => (
+              <DiskRow key={d.devpath} d={d} warnings={warnings.get(d.devpath)} onOpen={setOpen} />
+            ))}
+          </Card>
         )}
       </Section>
       <After ready={(!!list && rowsSettled) || disks.isError}>
