@@ -47,9 +47,6 @@ export interface StoreData {
   held: HeldState;
 }
 
-/** Engine state from before multi-host support; the service hands it to the first host. */
-export const LEGACY_ENGINE = "*";
-
 export const STORE_FILE = "alerts.json";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -75,7 +72,6 @@ function normalize(raw: Record<string, unknown>, file: string): StoreData {
     : [];
   const engines: Record<string, EngineState> = {};
   if (isRecord(raw.engines)) for (const [id, e] of Object.entries(raw.engines)) if (isRecord(e)) engines[id] = normalizeEngine(e);
-  if (isRecord(raw.engine) && !Object.keys(engines).length) engines[LEGACY_ENGINE] = normalizeEngine(raw.engine);
   return {
     version: 1,
     vapid: { publicKey: vapid.publicKey, privateKey: vapid.privateKey },

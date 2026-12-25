@@ -20,7 +20,7 @@ import { announced, breaksThrough, hold, inQuietHours, morningItems, morningMess
 import { summarizeHost } from "./channels/summary.ts";
 import { createPusher, parseSubscription, type Send } from "./push.ts";
 import { addMute, applySettingsPatch } from "./settings.ts";
-import { LEGACY_ENGINE, type AlertStore } from "./store.ts";
+import type { AlertStore } from "./store.ts";
 import { emptyState } from "./types.ts";
 import type { Alert, AlertSettings, BackupsInfo, JobRunInfo, Mute, DiskInfo, EngineState, ForecastInfo, RebootInfo, GuestInfo, Notification, SmartCounters, Snapshot, StorageInfo, TaskInfo } from "./types.ts";
 
@@ -184,13 +184,6 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
   let stopped = false;
   const multi = hosts.length > 1;
 
-  // State saved before multi-host support belongs to the first host.
-  const legacy = store.data.engines[LEGACY_ENGINE];
-  if (legacy) {
-    const first = hosts[0];
-    if (first && !store.data.engines[first.id]) store.data.engines[first.id] = legacy;
-    delete store.data.engines[LEGACY_ENGINE];
-  }
   const engine = (id: string): EngineState => (store.data.engines[id] ??= emptyState());
 
   /** A lasting failed read is logged when it starts or changes, and once more when it is over. */

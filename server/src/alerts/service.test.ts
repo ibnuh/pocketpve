@@ -13,7 +13,7 @@ import { signSession } from "../session.ts";
 import { parseSubscription, pushHostAllowed, type Send } from "./push.ts";
 import { BACKUPS_MS, createAlerts, mapResources, RETRY_MS, smartCounters, SMART_MS, withHostParam, type AlertHost } from "./service.ts";
 import { applySettingsPatch, normalizeSettings } from "./settings.ts";
-import { AlertStore, LEGACY_ENGINE, STORE_FILE } from "./store.ts";
+import { AlertStore, STORE_FILE } from "./store.ts";
 import { DEFAULT_SETTINGS } from "./types.ts";
 import { pveStub, TEST_ENV } from "../test-support.ts";
 
@@ -362,13 +362,7 @@ describe("service and routes", () => {
     expect(sent.map((p) => JSON.parse(p).url)).toEqual(["/approvals?id=x"]);
   });
 
-  it("hands state saved before multi-host support to the first host", async () => {
-    await writeFile(join(dir, STORE_FILE), JSON.stringify({ vapid: { publicKey: "p", privateKey: "k" }, engine: { pveFailures: 2, alerts: [] } }));
-    const store = await AlertStore.open(dir, keys);
-    expect(Object.keys(store.data.engines)).toEqual([LEGACY_ENGINE]);
-    createAlerts({ hosts: [{ id: "home", name: "Home", pve: fakePve(() => []), sensors: async () => ({ available: false, readings: [] }), rebootRequired: noReboot }], store, vapidSubject: "https://x.test" });
-    expect(store.data.engines.home?.pveFailures).toBe(2);
-    expect(store.data.engines[LEGACY_ENGINE]).toBeUndefined();
+  it("adds the host before the fragment of a path", () => {
     expect(withHostParam("/x?tab=a#h", "lab")).toBe("/x?tab=a&host=lab#h");
   });
 
