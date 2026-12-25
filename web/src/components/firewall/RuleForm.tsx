@@ -214,7 +214,8 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
         }
       }
       setServerErrors(fieldErrors);
-      setMessage(Object.keys(fieldErrors).length ? "Proxmox refused some fields." : errorMessage(e));
+      // Every reason, also of controls and hidden fields that show no error of their own.
+      setMessage(errorMessage(e));
     } finally {
       setBusy(false);
     }
