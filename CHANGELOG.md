@@ -42,6 +42,8 @@ All notable changes to PocketPVE are listed here. The format follows
 - A shorter README and installation guide. The separate guide for installing with an AI agent is
   gone: the [website's guide](https://ibnuh.github.io/pocketpve/install/#agent) has a prompt that
   follows the normal one.
+- Tasks, Storage and Templates ask Proxmox for the guest list less often: a lost connection or a
+  renamed guest can take up to 15 seconds to show there, not 5.
 - **First upgrade of a container made by the Proxmox host script**: it asks you to confirm that
   the container is PocketPVE's, or needs `--adopt` when it cannot ask. The script then records an
   install id in the container's notes and in its API token, and later upgrades do not ask.

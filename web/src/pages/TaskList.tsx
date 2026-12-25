@@ -8,7 +8,7 @@ import { dayLabel } from "../lib/activity.ts";
 import { useNow, useSetParam } from "../lib/hooks.ts";
 import type { PveTask } from "../lib/pve-types.ts";
 import type { PageReads } from "../lib/ahead.ts";
-import { isConsoleTask, isRunningTask, selectedNodeName, useGuests, useNodeName, useSession } from "../lib/queries.ts";
+import { isConsoleTask, isRunningTask, selectGuests, selectedNodeName, useNodeName, useResources, useSession } from "../lib/queries.ts";
 import { taskInfo } from "../lib/task-names.ts";
 import { taskListReads, useTaskHistory } from "../lib/task-queries.ts";
 import type { TaskFilter, TaskHistoryParams } from "../lib/task-queries.ts";
@@ -59,7 +59,8 @@ export const reads: PageReads = ({ search }) => {
 export default function TaskList() {
   const node = useNodeName();
   const ownUser = useSession()?.pve.tokenId;
-  const guests = useGuests().data;
+  // For guest names only: the shell's poll keeps them recent.
+  const guests = useResources(selectGuests, { interval: false }).data;
   const [params, setParams] = useSearchParams();
 
   const { filter, vmid, typefilter } = historyParams(params);

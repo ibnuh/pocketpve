@@ -105,8 +105,8 @@ const UNREACHABLE_AFTER_MS = 2500;
 /** Says who does not answer. Data on screen stays; this says how old it is. */
 function ConnectionPill() {
   const online = useOnline();
-  // Screens that show resources poll them every POLL_MS; elsewhere (all-hosts Home, Settings)
-  // the pill checks the server every SLOW_POLL_MS on its own.
+  // Screens with live figures from the resources poll them every POLL_MS; elsewhere (Tasks,
+  // Storage, all-hosts Home, Settings) the pill checks the server every SLOW_POLL_MS on its own.
   const res = useResources(undefined, { interval: false });
   useShellPoll(qk.resources, SLOW_POLL_MS);
   // Whatever the all-hosts Home last fetched; never fetched from here.
