@@ -4,8 +4,8 @@ import { useNavigationType } from "react-router";
 /** No guest row is lower than this, on a phone or in the desktop table. */
 const MIN_ROW = 48;
 
-/** Most rows added in one go. A step that a poll or a key interrupts starts over, and React forces
- *  it through in one long task when that goes on for too long: small ones get done in between. */
+/** Most rows added in one go: the list grows steadily, and a step that a poll or a key interrupts
+ *  has little to do over. */
 const MAX_STEP = 100;
 
 /** Rows that cover a screen of this height, and a few more. */
