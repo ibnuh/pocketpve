@@ -124,10 +124,8 @@ export interface ShellRun {
   onEnd?: () => void;
 }
 
-export interface ShellOptions {
-  /** The command to run on the terminal, as an argv (no shell involved). Left out when every
-   *  `attach` brings its own. */
-  command?: string[];
+/** Without a `command`, every `attach` brings its own. */
+export interface ShellOptions extends Partial<ShellRun> {
   /** Concurrent sessions; further ones are answered with an `error` frame. */
   max?: number;
   python?: string;
@@ -135,10 +133,6 @@ export interface ShellOptions {
   sizeWaitMs?: number;
   /** Names the session in messages ("Node shell", "Upgrade"). */
   name?: string;
-  /** For a command (not a shell): printed with its exit status on the terminal before closing. */
-  reportExit?: string;
-  /** Called when a session that got ready has ended. */
-  onEnd?: () => void;
 }
 
 export interface Shells {
@@ -215,7 +209,7 @@ export function createShells(options: ShellOptions): Shells {
       clearTimeout(sizeTimer);
       const { cols, rows } = size ?? DEFAULT_SIZE;
       // An argv array and no shell: nothing in `argv` is ever interpreted here.
-      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--stderr-pipe", "--", ...argv], {
+      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--", ...argv], {
         stdio: ["pipe", "pipe", "pipe", "pipe"],
         env: shellEnv(),
       });

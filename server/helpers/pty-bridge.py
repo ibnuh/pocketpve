@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Run a command on a real pseudo terminal and relay it over plain pipes.
 
-    pty-bridge.py [--size COLSxROWS] [--stderr-pipe] -- command [arg...]
+    pty-bridge.py [--size COLSxROWS] -- command [arg...]
 
   stdin  -> terminal input, raw bytes
   stdout <- terminal output, raw bytes
+  stderr <- the command's stderr, not the terminal's
   fd 3   -> resize commands, one per line: "<cols> <rows>\\n" (optional)
 
---size sets the window size before the command starts. --stderr-pipe keeps the command's
-stderr on this process's stderr instead of the terminal, so a caller can tell the command's
-own diagnostics (ssh: "Permission denied") from what the session prints.
+--size sets the window size before the command starts. The command's stderr stays on this
+process's stderr instead of the terminal, so a caller can tell the command's own diagnostics
+(ssh: "Permission denied") from what the session prints.
 
 The helper exits with the command's status (128+N when signal N killed it). The command gets
 its own session; its process group is killed when stdin closes or on SIGTERM/SIGHUP/SIGINT,
@@ -57,19 +58,16 @@ def set_size(fd, size):
 
 
 def usage():
-    sys.stderr.write("usage: pty-bridge.py [--size COLSxROWS] [--stderr-pipe] -- command [arg...]\n")
+    sys.stderr.write("usage: pty-bridge.py [--size COLSxROWS] -- command [arg...]\n")
     sys.exit(64)
 
 
 def parse_args(argv):
     size = None
-    stderr_pipe = False
     i = 0
     while i < len(argv) and argv[i] != "--":
         arg = argv[i]
-        if arg == "--stderr-pipe":
-            stderr_pipe = True
-        elif arg == "--size" and i + 1 < len(argv):
+        if arg == "--size" and i + 1 < len(argv):
             i += 1
             size = parse_size(*argv[i].partition("x")[::2])
             if size is None:
@@ -80,7 +78,7 @@ def parse_args(argv):
     command = argv[i + 1:]
     if i >= len(argv) or not command:
         usage()
-    return size, stderr_pipe, command
+    return size, command
 
 
 def has_fd(fd):
@@ -98,9 +96,9 @@ def exit_code(status):
 
 
 def main():
-    size, stderr_pipe, command = parse_args(sys.argv[1:])
+    size, command = parse_args(sys.argv[1:])
     control = CONTROL_FD if has_fd(CONTROL_FD) else None
-    saved_stderr = os.dup(2) if stderr_pipe else None
+    saved_stderr = os.dup(2)
 
     pid, master = pty.fork()
     if pid == 0:
@@ -108,8 +106,7 @@ def main():
         try:
             if size:
                 set_size(0, size)
-            if saved_stderr is not None:
-                os.dup2(saved_stderr, 2)
+            os.dup2(saved_stderr, 2)
             # Nothing but the terminal (and stderr) leaks into the command.
             os.closerange(3, 256)
             signal.signal(signal.SIGPIPE, signal.SIG_DFL)
@@ -118,8 +115,7 @@ def main():
             os.write(2, ("pty-bridge: cannot run %s: %s\n" % (command[0], e.strerror)).encode())
         os._exit(127)
 
-    if saved_stderr is not None:
-        os.close(saved_stderr)
+    os.close(saved_stderr)
 
     # Signals wake the select loop through a pipe; SIGPIPE becomes an EPIPE error instead.
     wake_r, wake_w = os.pipe()

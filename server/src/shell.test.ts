@@ -86,11 +86,8 @@ describe.skipIf(!python)("pty helper", () => {
     expect((await exit(run(["--bogus"]))).code).toBe(64);
   });
 
-  it("keeps stderr apart only when asked to", async () => {
-    const script = ["--", "/bin/sh", "-c", "echo on-terminal; echo on-stderr >&2"];
-    const merged = await exit(run(script));
-    expect([merged.out.includes("on-stderr"), merged.err]).toEqual([true, ""]);
-    const split = await exit(run(["--stderr-pipe", ...script]));
+  it("keeps the command's stderr apart from the terminal", async () => {
+    const split = await exit(run(["--", "/bin/sh", "-c", "echo on-terminal; echo on-stderr >&2"]));
     expect([split.out.trim(), split.err.trim()]).toEqual(["on-terminal", "on-stderr"]);
   });
 
