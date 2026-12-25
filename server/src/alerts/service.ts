@@ -354,9 +354,10 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       url: withHostParam(note.url, host.id),
       severity: note.severity,
     }));
+    const title = `${shaped.length} ${notes.every((t) => t.note.kind === "open") ? "new alerts" : "alert updates"}`;
     const batch =
       shaped.length > MAX_PUSHES_PER_CHECK
-        ? [{ title: `${shaped.length} new alerts`, body: shaped.slice(0, 3).map((n) => n.title).join(" · "), url: "/alerts", severity: shaped.some((n) => n.severity === "critical") ? "critical" : "warning" }]
+        ? [{ title, body: shaped.slice(0, 3).map((n) => n.title).join(" · "), url: "/alerts", severity: shaped.some((n) => n.severity === "critical") ? "critical" : "warning" }]
         : shaped;
     for (const n of batch) push({ title: n.title, body: n.body, url: n.url }, n.severity === "critical");
   }

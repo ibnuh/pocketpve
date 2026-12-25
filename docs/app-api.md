@@ -673,7 +673,8 @@ When `DATA_DIR` is not usable every route below answers `503 { message }`.
 | `DELETE /api/alerts/push/devices` | Removes all. `{ removed: number }` |
 | `POST /api/alerts/test` | Body `{ endpoint? }`: a test push to that device, or to all. `{ sent, failed, removed }`; `409` when no device (or not that one) is subscribed |
 
-A push payload is JSON `{ title, body, url }` and nothing else; with several hosts the title
+More than 3 from one check go out as one push, "4 new alerts", or "4 alert updates" when any of
+them is not a newly opened alert. A push payload is JSON `{ title, body, url }` and nothing else; with several hosts the title
 starts with the host's name, and `url` always carries `?host=<id>`. Subscriptions the push
 service reports as gone (`404`/`410`) are removed, and all of them at the first start after
 `APP_PASSWORD`, `SESSION_SECRET` or a sign-in setting changed. These routes are app state, not Proxmox
