@@ -42,6 +42,7 @@ import { useFavourites } from "../lib/favourites.ts";
 import { openOnHost, unsearchedNote, useGuestFind } from "../lib/guest-find.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, parseTags, runPowerAction } from "../lib/guests.ts";
 import type { PowerAction, PowerActionDef } from "../lib/guests.ts";
+import { useLast } from "../lib/hooks.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
 import { useFinePointer } from "../lib/media.ts";
 import { isGuest, isNode, isStorage } from "../lib/pve-types.ts";
@@ -591,9 +592,7 @@ function QuickSwitcherDialog({
 export default function QuickSwitcher({ open = true, onClose }: { open?: boolean; onClose: () => void }) {
   const me = useSession();
   const [confirm, setConfirm] = useState<{ guest: GuestResource; def: PowerActionDef } | undefined>();
-  const lastConfirm = useRef(confirm);
-  if (confirm) lastConfirm.current = confirm;
-  const c = confirm ?? lastConfirm.current;
+  const c = useLast(confirm);
 
   return (
     <>

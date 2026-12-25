@@ -2,7 +2,7 @@
  *  detail sheet and security groups (read-only views; the guest screen adds its edit
  *  actions around them). */
 import { ChevronDown } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import {
@@ -20,6 +20,7 @@ import type { FirewallRule } from "../../lib/firewall.ts";
 import { useSecurityGroupRules } from "../../lib/firewall-queries.ts";
 import { BottomSheet, Card, KeyValue, ListRow, Meta, Skeleton, StatusBadge, TONE_SOFT } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
+import { useLast } from "../../lib/hooks.ts";
 
 /** ACCEPT / DROP / REJECT (or a group name) as a coloured word: never colour alone. */
 export function ActionBadge({ action, muted, className }: { action: string; /** Grey: a rule that is off. */ muted?: boolean; className?: string }) {
@@ -106,9 +107,7 @@ export function RuleSheet({
   children?: ReactNode;
 }) {
   // Keep the last rule while the sheet animates out.
-  const last = useRef(rule);
-  if (rule) last.current = rule;
-  const r = rule ?? last.current;
+  const r = useLast(rule);
   if (!r) return null;
   const group = isGroupRule(r);
   return (

@@ -1,5 +1,5 @@
 import { ArrowRightLeft, Copy, FileText, Pause, Play, Power, RotateCw, Shield, Square, SquareTerminal, Zap } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { pve } from "../lib/api.ts";
@@ -7,6 +7,7 @@ import { formatUptime } from "../lib/format.ts";
 import { guestApi, useGuestStatus } from "../lib/guest-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, runPowerAction } from "../lib/guests.ts";
 import type { PowerAction } from "../lib/guests.ts";
+import { useLast } from "../lib/hooks.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
 import { mutationBlock, useNodeOffline, useSession } from "../lib/queries.ts";
 import { runTask } from "../lib/tasks.ts";
@@ -119,12 +120,8 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
     : undefined;
   const liveStatus = useGuestStatus(qemuRef).data;
   // Keep rendering the last guest while the sheet animates out.
-  const last = useRef<GuestResource | undefined>(guest);
-  if (guest) last.current = guest;
-  const g = guest ?? last.current;
-  const lastConfirm = useRef(confirm);
-  if (confirm) lastConfirm.current = confirm;
-  const c = confirm ?? lastConfirm.current;
+  const g = useLast(guest);
+  const c = useLast(confirm);
 
   if (!g) return <CloneSheet guest={clone} onClose={() => setClone(undefined)} />;
   const kind = GUEST_KIND[g.type];

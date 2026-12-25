@@ -6,7 +6,7 @@
  * A passkey works only on the address (host name) it was made on.
  */
 import { Copy, KeyRound, LogIn, LogOut, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { renderSVG } from "uqr";
@@ -30,6 +30,7 @@ import {
   type SecurityState,
 } from "../../lib/auth.ts";
 import { formatRelative } from "../../lib/format.ts";
+import { useLast } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../guest/shared.tsx";
 import { AppLockSettings, VerifySheet, needsVerify } from "./AppLock.tsx";
@@ -298,9 +299,7 @@ function PasskeySheet({
   /** OIDC_ONLY: the server asked for a fresh check before removing this passkey. */
   const [verify, setVerify] = useState<Passkey | null>(null);
   // Kept while the sheets animate out.
-  const lastConfirm = useRef<Passkey | null>(null);
-  if (confirm) lastConfirm.current = confirm;
-  const shown = confirm ?? lastConfirm.current;
+  const shown = useLast(confirm);
   const oidcOnly = !!state.oidc?.only;
   useEffect(() => {
     if (passkey) setName(passkey.name);
