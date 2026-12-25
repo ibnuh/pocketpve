@@ -344,6 +344,20 @@ describe("SMART", () => {
     expect(h.state.smart.ZA1B).toEqual({ reallocated: 1290, pending: 2 });
   });
 
+  it("keeps the rising alert open a day past the latest rise", () => {
+    const at = (reallocated: number) => [disk({ counters: { reallocated } })];
+    const h = harness({ disks: at(0) });
+    h.check();
+    h.w.disks = at(1);
+    h.check();
+    h.w.disks = at(2);
+    expect(h.check(EVENT_TTL_MS - 2 * MIN)).toEqual([]);
+    h.check(EVENT_TTL_MS - 2 * MIN);
+    expect(h.open()).toHaveLength(1);
+    h.check(5 * MIN);
+    expect(h.open()).toHaveLength(0);
+  });
+
   it("alerts on bad health, never on UNKNOWN, and skips checks without disk data", () => {
     const usb = disk({ devpath: "/dev/sdc", serial: "USB", health: "UNKNOWN", counters: {} });
     const h = harness({ disks: [disk(), usb] });

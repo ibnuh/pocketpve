@@ -609,13 +609,16 @@ function checkSmart(run: Run, s: EngineState, disks: DiskInfo[], enabled: boolea
     if (enabled && rises.length) {
       // One open "rising" alert per disk: later rises update it without another push.
       const incKey = `smartinc:${id}`;
-      run.raise(
-        "smart",
-        incKey,
-        "warning",
-        { title: `Disk ${name}: SMART errors rising`, body: `${d.model ?? "Disk"} ${name}: ${rises.join(", ")}.`, url: "/node?tab=disks" },
-        { expiresAt: now + EVENT_TTL_MS },
-      );
+      const alert = run.raise("smart", incKey, "warning", {
+        title: `Disk ${name}: SMART errors rising`,
+        body: `${d.model ?? "Disk"} ${name}: ${rises.join(", ")}.`,
+        url: "/node?tab=disks",
+      }, { expiresAt: now + EVENT_TTL_MS });
+      if (alert) {
+        // Another rise: the window starts again.
+        alert.expiresAt = now + EVENT_TTL_MS;
+        run.changed = true;
+      }
     }
     const merged = { ...prev };
     for (const [field, v] of Object.entries(d.counters)) if (typeof v === "number") merged[field as keyof typeof merged] = v;
