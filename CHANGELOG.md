@@ -8,6 +8,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Fresh data about 2 seconds after coming back to the app, instead of 20, when its connections
+  died unnoticed (the phone slept, or went from Wi-Fi to mobile data). Only reads that never
+  reached the server are sent again, so a slow Proxmox host gets no extra work. Over HTTP/2
+  (HTTPS behind a reverse proxy) it still takes as long as the browser needs to notice.
 - A reboot check that keeps failing is logged once, with the host, not every minute.
 - A failing SMART or backup read is retried every 5 minutes instead of every minute, and logged
   once until the error changes or it works again.

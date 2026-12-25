@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EARLY_MS, request, takeEarly } from "./api.ts";
 import { overviewQuery } from "./overview.ts";
 import { resourcesQuery } from "./queries.ts";
+import { REQUEST_HEADER } from "./stuck.ts";
 
 const src = readFileSync(new URL("../../public/theme.js", import.meta.url), "utf8");
 
@@ -47,7 +48,9 @@ describe("theme.js asks ahead", () => {
     const one = run({ "pocketpve.hosts": "one" }, { pathname: "/guests" }).sent;
     for (const ours of [...many, ...one]) {
       const same = theirs.find((t) => t.url === ours.url)!;
-      expect(ours.init.headers).toEqual(same.init.headers);
+      // The app also names its requests, to ask about them later; these are not asked about.
+      const { [REQUEST_HEADER]: _name, ...headers } = same.init.headers as Record<string, string>;
+      expect(ours.init.headers).toEqual(headers);
       expect(ours.init.credentials).toBe(same.init.credentials);
     }
     expect([...many, ...one].map((s) => s.url)).toEqual(["/api/auth/me", "/api/overview", "/api/auth/me", "/api/pve/cluster/resources"]);

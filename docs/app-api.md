@@ -1201,3 +1201,13 @@ the background and kept in memory (at most 24 MB).
 
 `GET /api/health` returns `{ ok: true }` without a session (but is subject to
 `APP_ALLOWED_HOSTS`, so probe it with a listed `Host`).
+
+`GET /api/health?requests=<id>,<id>` also says which requests arrived: `{ ok: true, requests:
+{ [id]: "running" | "answered" } }`, without those that never did (and with `Connection: close`).
+An id is 16 hex digits, chosen at random by the client and sent with any `/api` request as
+`X-PocketPVE-Request`; the answer to that request carries the header too, which tells the client
+that asking works. The server remembers running ones and the last 2000 answered ones, in memory,
+and answers about 50 at a time. The app asks when a read has had no answer for 1.5 s, on a
+connection without the cookie: a read that never arrived (its connection died without a word) or
+whose answer got lost is sent again, at most 6 times and within its normal time limit. One that is
+running is left alone, and a write is never sent again.

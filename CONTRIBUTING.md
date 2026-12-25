@@ -70,6 +70,8 @@ a slow link, with a local bash and no host: opening, typing, Ctrl+C in a flood, 
 program, a flood of output and scrolling. `--root=<other checkout>` measures another build, to
 compare before and after. `node web/scripts/perf.mjs` does the same for the other screens, with
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
+`node scripts/bench/net-drop.ts` measures how soon the app has fresh data after its connections
+died without a word, and what it sends to a server that is only slow.
 
 ## Project layout
 
