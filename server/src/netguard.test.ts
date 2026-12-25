@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
-import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, netWriteDecision, prefixOf } from "./netguard.ts";
+import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, netWriteDecision } from "./netguard.ts";
 import type { NetIfaceConfig } from "./netguard.ts";
 import type { Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
@@ -37,8 +37,6 @@ describe("helpers", () => {
     expect(canonicalIp("10.20.0.179/24")).toBe("10.20.0.179");
     expect(canonicalIp("2001:DB8:0:0::1/64")).toBe("2001:db8::1");
     expect(canonicalIp("vmbr0")).toBeUndefined();
-    expect(prefixOf("255.255.255.0")).toBe("24");
-    expect(prefixOf("24")).toBe("24");
   });
   it("picks the interface writes the guard looks at", () => {
     expect(isNetIfaceWrite("DELETE", ["nodes", "pve", "network", "vmbr0"])).toBe(true);

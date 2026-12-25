@@ -375,7 +375,7 @@ describe("/api/host/updates", () => {
 describe.skipIf(!hasPython())("the update terminal", () => {
   let server: Server;
   let url: string;
-  let ctx: ReturnType<typeof setup>;
+  const config = loadConfig({ ...env, SSH_TARGET: "root@pve.test" });
   let consoles: ReturnType<typeof createConsoles>;
   let readOnly: ReturnType<typeof createConsoles>;
   let roServer: Server;
@@ -389,10 +389,8 @@ describe.skipIf(!hasPython())("the update terminal", () => {
   const wsUrl = (s: Server) => `ws://127.0.0.1:${(s.address() as AddressInfo).port}/api/console/term?`;
 
   beforeAll(async () => {
-    const config = loadConfig({ ...env, SSH_TARGET: "root@pve.test" });
     const ctUpgrades = createShells({ max: 1, name: "Update", sizeWaitMs: 50 });
     const hosts = createHostRegistry([makeHost(config.hosts[0]!, { pve, ctUpgrades })]);
-    ctx = { config } as ReturnType<typeof setup>;
     consoles = createConsoles(config, hosts, {}, { record: (e) => void recorded.push(e) });
     server = await listen(consoles);
     url = wsUrl(server);
@@ -408,7 +406,7 @@ describe.skipIf(!hasPython())("the update terminal", () => {
 
   function open(query: string, base = url, headers: Record<string, string> = {}) {
     const ws = new WebSocket(base + query, {
-      headers: { cookie: `pp_session=${signSession(ctx.config.sessionKey)}`, ...headers },
+      headers: { cookie: `pp_session=${signSession(config.sessionKey)}`, ...headers },
       origin: base.replace("ws:", "http:").split("/api")[0]!,
     });
     return new Promise<{ control: { type: string; message?: string }[]; output: string; status?: number }>((resolve) => {
@@ -450,8 +448,8 @@ describe.skipIf(!hasPython())("the update terminal", () => {
   });
   it("says why when the container cannot be looked up", async () => {
     const down: Pve = { ...pve, request: async () => Promise.reject(new PveError(502, "connect ECONNREFUSED")) };
-    const hosts = createHostRegistry([makeHost(ctx.config.hosts[0]!, { pve: down, ctUpgrades: createShells({ max: 1, name: "Update" }) })]);
-    const broken = createConsoles(ctx.config, hosts);
+    const hosts = createHostRegistry([makeHost(config.hosts[0]!, { pve: down, ctUpgrades: createShells({ max: 1, name: "Update" }) })]);
+    const broken = createConsoles(config, hosts);
     const s = await listen(broken);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {

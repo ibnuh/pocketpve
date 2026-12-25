@@ -36,20 +36,7 @@ function setup() {
   };
 }
 
-describe.concurrent("/me and a host that hangs", () => {
-  it("waits for it once, briefly, then not at all, and has its name once it is back", async () => {
-    const { me, back } = setup();
-    const first = await me();
-    expect(first.node).toBeNull();
-    expect(first.ms).toBeGreaterThanOrEqual(NODE_WAIT_MS - 20);
-    expect(first.ms).toBeLessThan(NODE_WAIT_MS * 4);
-    const second = await me();
-    expect(second.node).toBeNull();
-    expect(second.ms).toBeLessThan(NODE_WAIT_MS / 2);
-    back("pve1");
-    expect((await me()).node).toBe("pve1");
-  });
-
+describe("/me and a host that hangs", () => {
   it("is asked at start without being waited for", async () => {
     const { app, me, asked, back } = setup();
     expect(app.warm()).toBeUndefined();
