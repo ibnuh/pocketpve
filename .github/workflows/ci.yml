@@ -75,7 +75,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
-      - run: pnpm build:demo
       # Not a job of their own: each job is billed as at least a minute, and this takes 3 seconds.
       # Also after a failure above, to see both results in one run.
       - name: Shell scripts
