@@ -15,7 +15,7 @@ import type { AppEnv, Ctx } from "../http.ts";
 import { clientIp } from "../http.ts";
 import type { Sessions } from "../auth/sessions.ts";
 import { COOKIE_NAME, readCookie } from "../session.ts";
-import { whoFromHeaders, whoFromSetCookie } from "./device.ts";
+import { whoFromHeaders } from "./device.ts";
 import type { Activity } from "./log.ts";
 import { capError, capValue, changedKeys, logSafe, pickFields } from "./redact.ts";
 import { RefusalBudget } from "./refusals.ts";
@@ -91,7 +91,7 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
       const token = setCookie ? readCookie(setCookie.split(";")[0], COOKIE_NAME) : undefined;
       const session = sessions.verify(token);
       if (session) {
-        return { kind: "auth", action: "signin", ...base, ip: ipOf(c), ...whoFromSetCookie(config.sessionKey, setCookie, ua), fields: { method: session.method } };
+        return { kind: "auth", action: "signin", ...base, ip: ipOf(c), ...whoFromHeaders(config.sessionKey, setCookie?.split(";")[0], ua), fields: { method: session.method } };
       }
       if (status !== 400 && status !== 401 && status !== 403) return null;
       const body = passkey ? null : await jsonBody(c);
