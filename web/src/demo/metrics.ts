@@ -35,9 +35,9 @@ export function sampleTimes(timeframe: string, nowMs: number): { times: number[]
 
 /** What a `cf=MAX` row has over the average one: bursts inside the row's step. A minute holds
  *  one sample, so there the two are the same. */
-function peaked(row: RrdPoint, step: number, seed: number, caps: Record<string, number>): RrdPoint {
+function peaked(row: RrdPoint, step: number, seed: number, caps: Record<string, number>, scale = 1): RrdPoint {
   if (step <= 60) return row;
-  const burst = Math.abs(wave(seed, row.time / step / 3)) ** 3;
+  const burst = scale * Math.abs(wave(seed, row.time / step / 3)) ** 3;
   const out: RrdPoint = { ...row };
   for (const [key, weight] of Object.entries(PEAKS)) {
     const v = out[key];
@@ -232,7 +232,7 @@ export function nodeRrd(host: DemoHost, n: DemoNode, timeframe: string, nowMs: n
       pressurememoryfull: 0,
     };
   });
-  return cf === "MAX" ? rows.map((r) => peaked(r, step, n.node.length, { cpu: 1, memused: n.memTotal })) : rows;
+  return cf === "MAX" ? rows.map((r) => peaked(r, step, n.node.length, { cpu: 1, memused: n.memTotal }, 0.3)) : rows; // many guests rarely burst at once
 }
 
 // --- storage ------------------------------------------------------------------------------
