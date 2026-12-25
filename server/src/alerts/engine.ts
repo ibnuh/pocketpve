@@ -247,7 +247,7 @@ class Run {
     key: string,
     severity: Severity,
     text: { title: string; body: string; url: string },
-    extra: Pick<Alert, "expiresAt" | "task"> = {},
+    extra: Pick<Alert, "expiresAt"> = {},
   ): Alert | undefined {
     this.touched.add(key);
     if (isMuted(this.mutes, { rule, key })) return undefined;
