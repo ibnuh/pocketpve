@@ -188,9 +188,10 @@ function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => 
 function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null; onClose: () => void; c: Coverage; tested: TestResult | undefined; onTest: (t: TestTarget) => void }) {
   const me = useSession();
   if (!g) return <BottomSheet open={false} onClose={onClose} desktopMode="drawer" />;
-  const failing = g.storages.flatMap((s) =>
-    (c.storages.find((x) => x.storage === s)?.device?.disks ?? []).filter((d) => d.problems.length).map((d) => `${d.devpath.replace(/^\/dev\//, "")} (${s})`),
-  );
+  const failing = g.storages.flatMap((s) => {
+    const disks = c.storages.filter((x) => x.storage === s).flatMap((x) => x.device?.disks ?? []);
+    return [...new Set(disks.filter((d) => d.problems.length).map((d) => `${d.devpath.replace(/^\/dev\//, "")} (${s})`))];
+  });
   return (
     <BottomSheet open onClose={onClose} title={label(g)} subtitle={`${kind(g)} on ${g.node}`} pad="none" desktopMode="drawer">
       <KeyValue

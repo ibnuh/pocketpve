@@ -72,7 +72,8 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
     void rereadCoverage(client);
   };
   const list = jobs.data;
-  const failing = (s: string | undefined) => storages?.find((c) => c.storage === s)?.degraded;
+  // A job runs on several nodes: any node's storage of that name counts.
+  const failing = (s: string | undefined) => storages?.some((c) => c.storage === s && c.degraded);
 
   return (
     <Section

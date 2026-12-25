@@ -149,9 +149,10 @@ export function JobSheet({
     }
   };
 
-  const sameDisk = (s: string) => coverage?.find((c) => c.storage === s)?.sameDeviceAs ?? [];
+  // One row per node for a storage that is not shared: any of them may carry the warning.
+  const sameDisk = (s: string) => coverage?.find((c) => c.storage === s && c.sameDeviceAs.length)?.sameDeviceAs ?? [];
   const failing = (s: string) => {
-    const d = coverage?.find((c) => c.storage === s)?.device?.disks.find((x) => x.problems.length);
+    const d = coverage?.filter((c) => c.storage === s).flatMap((c) => c.device?.disks ?? []).find((x) => x.problems.length);
     return d ? d.devpath.replace(/^\/dev\//, "") : undefined;
   };
   const guestList = (guests ?? []).filter((g) => !g.template).sort((a, b) => a.vmid - b.vmid);
