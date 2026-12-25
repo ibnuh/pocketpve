@@ -276,12 +276,8 @@ REST answer: a refusal is a tool error with the server's message, and a held act
 
 - **Least privilege.** Make one token per agent, with the smallest scope that works, an
   expiry, and host and guest limits where you can. A read token cannot change anything.
-- **The same guards.** Tokens go through the same checks as the app: `READ_ONLY`,
-  `PROTECTED_VMIDS`, the management-interface guard, no Proxmox `access/*` writes, no
-  `nodes/<node>/execute`. An admin token cannot do anything your phone could not.
 - **A human in control.** Risky actions wait for you on your phone, and run only as they
   were asked for, once.
-- **No shell, ever.** See [above](#ai-agents-and-bots). The MCP server has no command tool.
 - **Audit.** Everything an agent changes is in the activity log (Settings > Activity log),
   with the token's name ("Rebooted CT 112 jellyfin on proxmox (agent “hermes”)"), as are
   approval requests, approvals, denials, expiries, and tokens made, changed and revoked.

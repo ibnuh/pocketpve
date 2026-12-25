@@ -829,8 +829,7 @@ User=$SVC_USER
 Group=$SVC_USER
 WorkingDirectory=$DIR/app
 Environment=NODE_ENV=production
-# Alerts: push subscriptions, VAPID keys and alert settings (alerts.json). Outside app/,
-# which an upgrade replaces.
+# The server's state. Outside app/, which an upgrade replaces.
 Environment=DATA_DIR=$DIR/data
 Environment=PATH=$(dirname "$NODE_BIN"):/usr/local/bin:/usr/bin:/bin
 ExecStart=$NODE_BIN --env-file=$DIR/.env server/src/index.ts
@@ -1021,8 +1020,7 @@ install_native() {
   ensure_user
   build_app
 
-  # Runtime data: optional CA file, the SSH key for the SSH features, and alerts.json
-  # (push subscriptions, VAPID keys, alert settings), which the service writes.
+  # Runtime data: optional CA file, the SSH key for the SSH features, and the server's state.
   mkdir -p "$DIR/data"
 
   if [ "$FRESH" -eq 1 ]; then
@@ -1107,7 +1105,7 @@ services:
     ports:
       - "\${POCKETPVE_BIND:-127.0.0.1}:\${POCKETPVE_PORT:-8600}:8600"
     volumes:
-      # Writable: the server keeps alerts.json (push subscriptions, VAPID keys) here.
+      # Writable: the server keeps its state here.
       - ./data:/data
     read_only: true
     tmpfs:

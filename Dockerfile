@@ -72,12 +72,11 @@ ENV NODE_ENV=production \
     PORT=8600 \
     DATA_DIR=/data
 
-# /data is DATA_DIR: alerts.json (alerts, push subscriptions, VAPID keys), channels.json
-# (notification channels), auth.json (passkeys, TOTP), agents.json (agent API tokens),
-# temps.json and temps.log (temperature history) and activity.jsonl (the activity log), written by the
-# server, so the volume must be writable by uid 1000. Optional files: hosts.json (HOSTS_FILE), the PVE CA
+# /data is DATA_DIR, the server's state (docs/configuration.md#data-directory), so the volume
+# must be writable by uid 1000. Optional files: hosts.json (HOSTS_FILE), the PVE CA
 # certificate (PVE_CA_FILE=/data/pve-root-ca.pem) and ssh/id_ed25519 + ssh/known_hosts
-# for the SSH features. Mounted read-only, alerts, passkeys, TOTP and the activity log are off.
+# for the SSH features. Mounted read-only, alerts and the activity log are off and nothing
+# else can be saved.
 VOLUME /data
 EXPOSE 8600
 USER node
