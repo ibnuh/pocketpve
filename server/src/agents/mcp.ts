@@ -218,11 +218,16 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
     async (a) => {
       const h = await hostOf(a.host);
       const g = await locate(h, a.vmid);
-      const rows = ((await read(`/api/pve/nodes/${enc(g.node)}/${g.type}/${a.vmid}/rrddata?timeframe=${a.timeframe}&cf=AVERAGE`, h)) as Json[]).filter(isRecord);
+      const rrd = async (cf: "AVERAGE" | "MAX") =>
+        ((await read(`/api/pve/nodes/${enc(g.node)}/${g.type}/${a.vmid}/rrddata?timeframe=${a.timeframe}&cf=${cf}`, h)) as Json[]).filter(isRecord);
+      // A week's rows each average half an hour, which hides the peaks: those come from the MAX
+      // rows. Without them the answer still holds, with the peaks of the averages.
+      const [rows, maxRows] = await Promise.all([rrd("AVERAGE"), a.timeframe === "week" ? rrd("MAX").catch(() => []) : []]);
+      const values = (from: Json[], key: string) => from.map((r) => num(r[key])).filter((x): x is number => x !== null);
       const stat = (key: string, scale = 1) => {
-        const xs = rows.map((r) => num(r[key])).filter((x): x is number => x !== null);
+        const xs = values(rows, key);
         if (!xs.length) return null;
-        return { avg: round((xs.reduce((s, x) => s + x, 0) / xs.length) * scale, 2), max: round(Math.max(...xs) * scale, 2) };
+        return { avg: round((xs.reduce((s, x) => s + x, 0) / xs.length) * scale, 2), max: round(Math.max(...xs, ...values(maxRows, key)) * scale, 2) };
       };
       const maxmem = rows.map((r) => num(r.maxmem)).find((x) => x !== null) ?? null;
       return text({
