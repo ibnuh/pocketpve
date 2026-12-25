@@ -221,7 +221,8 @@ async function clusterSuite(view) {
     await shot(page, view, "home-nodes");
     await scrollToHeading(page, "Storage");
     const text = await page.locator("main").innerText();
-    assert((text.match(/ceph-vm/g) ?? []).length === 1, "shared storage listed once");
+    // Home shows only the fullest few storages, so the shared one may be left out.
+    assert((text.match(/ceph-vm/g) ?? []).length <= 1, "shared storage not repeated on Home");
     assert((text.match(/\blocal-lvm\b/g) ?? []).length === 3, "local-lvm listed per node");
     assert(!state.requests.some((r) => r.includes("cluster/ha/")), "Home does not ask HA");
   });
@@ -293,8 +294,7 @@ async function clusterSuite(view) {
   });
 
   await run("guest-ha", view, "/guests/qemu/104", async (page) => {
-    const header = await page.locator("header").innerText();
-    assert(/pve2/.test(header), "detail subtitle names the node");
+    assert((await page.getByRole("link", { name: "pve2", exact: true }).count()) === 1, "detail names the node");
     assert(await page.getByText("HA started").isVisible(), "HA badge");
     await scrollToHeading(page, "High availability");
     const text = await page.locator("main").innerText();
