@@ -1081,7 +1081,7 @@ describe("approvals", () => {
       }),
     );
     setTimeout(() => ac.abort(), 20);
-    expect(await poll.then((r) => r.status).catch(() => "aborted")).toBeDefined();
+    await poll.catch(() => {}); // an answer or an abort: either ends the wait
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 

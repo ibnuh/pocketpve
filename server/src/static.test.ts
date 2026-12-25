@@ -7,7 +7,10 @@ import { compress } from "hono/compress";
 import { afterAll, describe, expect, it } from "vitest";
 import { serveSpa } from "./static.ts";
 
-const dist = mkdtempSync(join(tmpdir(), "pocketpve-dist-"));
+// In a folder of its own: the file outside dist must not be shared with another test run.
+const dir = mkdtempSync(join(tmpdir(), "pocketpve-static-"));
+const dist = join(dir, "dist");
+mkdirSync(dist);
 mkdirSync(join(dist, "assets"));
 writeFileSync(join(dist, "index.html"), "<!doctype html><title>app</title>");
 writeFileSync(join(dist, "sw.js"), "// sw");
@@ -15,11 +18,8 @@ writeFileSync(join(dist, "manifest.webmanifest"), "{}");
 writeFileSync(join(dist, "assets", "index-abc123.js"), "console.log(1)");
 const BIG = `export const words = ${JSON.stringify(Array.from({ length: 2000 }, (_, i) => `word${i % 50}`))};\n`;
 writeFileSync(join(dist, "assets", "big-def456.js"), BIG);
-writeFileSync(join(dist, "..", "pocketpve-outside.txt"), "secret");
-afterAll(() => {
-  rmSync(dist, { recursive: true });
-  rmSync(join(dist, "..", "pocketpve-outside.txt"));
-});
+writeFileSync(join(dir, "outside.txt"), "secret");
+afterAll(() => rmSync(dir, { recursive: true }));
 
 const app = new Hono().all("*", serveSpa(dist));
 const get = (path: string, method = "GET") => app.request(path, { method });
@@ -52,7 +52,7 @@ describe("serveSpa", () => {
   });
 
   it("does not leave the dist directory", async () => {
-    for (const path of ["/%2e%2e/pocketpve-outside.txt", "/..%2fpocketpve-outside.txt", "/assets/%2e%2e/%2e%2e/pocketpve-outside.txt"]) {
+    for (const path of ["/%2e%2e/outside.txt", "/..%2foutside.txt", "/assets/%2e%2e/%2e%2e/outside.txt"]) {
       const res = await get(path);
       expect(await res.text()).not.toContain("secret");
     }

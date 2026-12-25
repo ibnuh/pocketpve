@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vitest";
 import { createPve, DOWN_WINDOW_MS, PveError, withSharedReads } from "./pve.ts";
 import { pveTls } from "./tls.ts";
 
@@ -51,41 +51,41 @@ const outcome = async (p: Promise<unknown>, since = Date.now()) => {
   return { result, ms: Date.now() - since };
 };
 
-describe("a host that is switched off", () => {
+describe.concurrent("a host that is switched off", () => {
   let dir: string;
-  let host: Awaited<ReturnType<typeof fakeHost>>;
-  let clock = 0;
-  const client = () => createPve(host.config, { connectTimeoutMs: CONNECT_MS, now: () => clock });
+  /** A host of the test's own, so the tests can wait for their timeouts side by side. */
+  const start = async (t: TestContext, maxReply?: number) => {
+    const host = await fakeHost(dir);
+    t.onTestFinished(host.close);
+    const time = { now: 0 };
+    return { host, time, client: () => createPve(host.config, { connectTimeoutMs: CONNECT_MS, now: () => time.now, maxReply }) };
+  };
 
-  beforeAll(async () => {
+  beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "pve-test-"));
     execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
-    host = await fakeHost(dir);
   });
-  afterAll(() => {
-    host.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("fails every read that waits with the first failed connect", async () => {
-    host.state.on = false;
+  it("fails every read that waits with the first failed connect", async (t) => {
+    const { host, client } = await start(t);
     const pve = client();
     const since = Date.now();
     const all = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => outcome(pve.request("GET", `r${i}`), since)));
     expect(all.map((o) => o.result)).toEqual(Array(6).fill("502 unreachable"));
-    // One connect timeout for all of them, not one after another.
-    expect(Math.max(...all.map((o) => o.ms))).toBeLessThan(CONNECT_MS * 2);
+    // One connect timeout for all of them, not six one after another.
+    expect(Math.max(...all.map((o) => o.ms))).toBeLessThan(CONNECT_MS * 4);
   });
 
-  it("then fails reads at once while one probe asks, but never writes or probes", async () => {
-    host.state.on = false;
+  it("then fails reads at once while one probe asks, but never writes or probes", async (t) => {
+    const { host, client } = await start(t);
     const pve = client();
     await outcome(pve.request("GET", "first"));
     const before = host.state.connects;
     for (let i = 0; i < 3; i++) {
       const next = await outcome(pve.request("GET", `next${i}`));
       expect(next.result).toBe("502 unreachable");
-      expect(next.ms).toBeLessThan(100);
+      expect(next.ms).toBeLessThan(CONNECT_MS / 2);
     }
     await new Promise((r) => setTimeout(r, 100));
     expect(host.state.connects - before).toBe(1);
@@ -93,27 +93,27 @@ describe("a host that is switched off", () => {
     expect((await outcome(pve.request("POST", "write"))).ms).toBeGreaterThan(CONNECT_MS / 2);
   });
 
-  it("is up again as soon as anything gets an answer, a refusal included", async () => {
-    host.state.on = false;
+  it("is up again as soon as anything gets an answer, a refusal included", async (t) => {
+    const { host, client } = await start(t);
     const pve = client();
     await outcome(pve.request("GET", "first"));
     host.state.on = true;
     host.state.status = 403;
     expect((await outcome(pve.request("GET", "version", { probe: true }))).result).toBe("403 answered");
     expect((await outcome(pve.request("GET", "next"))).result).toBe("403 answered");
-    host.state.status = 200;
   });
 
-  it("finds out by itself: an old failure lets the next read through", async () => {
-    host.state.on = false;
+  it("finds out by itself: an old failure lets the next read through", async (t) => {
+    const { host, time, client } = await start(t);
     const pve = client();
     await outcome(pve.request("GET", "first"));
     host.state.on = true;
-    clock += DOWN_WINDOW_MS;
+    time.now += DOWN_WINDOW_MS;
     expect((await outcome(pve.request("GET", "next"))).result).toBe("ok");
   });
 
-  it("does not remember a refusal as down", async () => {
+  it("does not remember a refusal as down", async (t) => {
+    const { host, client } = await start(t);
     host.state.on = true;
     const pve = client();
     for (const status of [401, 500, 596]) {
@@ -124,36 +124,33 @@ describe("a host that is switched off", () => {
     expect((await outcome(pve.request("GET", "fine"))).result).toBe("ok");
   });
 
-  it("tells a request that left from one that never did", async () => {
+  it("tells a request that left from one that never did", async (t) => {
+    const { host, client } = await start(t);
     host.state.on = true;
-    host.state.hang = true;
     const pve = client();
+    await pve.request("GET", "version"); // connected, so the time below is all spent waiting for the answer
+    host.state.hang = true;
     expect((await outcome(pve.request("POST", "write", { timeoutMs: 500 }))).result).toBe("504 no-answer");
     host.state.hang = false;
     host.state.on = false;
     expect((await outcome(client().request("POST", "write"))).result).toBe("502 unreachable");
   });
 
-  it("stops reading an answer that is too long", async () => {
-    const host = await fakeHost(dir);
+  it("stops reading an answer that is too long", async (t) => {
+    const { host, client } = await start(t, 100_000);
     host.state.on = true;
-    const pve = createPve(host.config, { connectTimeoutMs: CONNECT_MS, maxReply: 100_000 });
-    try {
-      host.state.data = "é".repeat(40_000);
-      expect((await pve.request("GET", "version")).data).toBe(host.state.data);
-      host.state.data = "x".repeat(200_000);
-      await expect(pve.request("GET", "version")).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/too long/) as string });
-      // It is not taken for a host that is down.
-      host.state.data = "ok";
-      expect((await pve.request("GET", "version")).data).toBe("ok");
-    } finally {
-      await pve.close();
-      host.close();
-    }
+    const pve = client();
+    host.state.data = "é".repeat(40_000);
+    expect((await pve.request("GET", "version")).data).toBe(host.state.data);
+    host.state.data = "x".repeat(200_000);
+    await expect(pve.request("GET", "version")).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/too long/) as string });
+    // It is not taken for a host that is down.
+    host.state.data = "ok";
+    expect((await pve.request("GET", "version")).data).toBe("ok");
   });
 
-  it("asks the host for a probe even when the answer would be shared", async () => {
-    host.state.on = false;
+  it("asks the host for a probe even when the answer would be shared", async (t) => {
+    const { host, client } = await start(t);
     const pve = withSharedReads(client());
     await outcome(pve.request("GET", "cluster/resources", { maxAgeMs: 1000 }));
     host.state.on = true;

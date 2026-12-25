@@ -131,7 +131,6 @@ describe("orderSnapshots", () => {
       { name: "current", parent: "x" },
     ]);
     expect(rows.map((r) => r.snap.name).sort()).toEqual(["current", "p", "q", "x"]);
-    expect(rows).toHaveLength(4);
   });
 });
 

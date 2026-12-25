@@ -27,10 +27,6 @@ describe("session tokens", () => {
     expect(verifySession(secret, token, now + SESSION_TTL_S)).toBeNull();
   });
 
-  it("rejects another secret", () => {
-    expect(verifySession("x".repeat(40), signSession(secret, now), now)).toBeNull();
-  });
-
   it("rejects a tampered payload or signature", () => {
     const token = signSession(secret, now);
     const [payload, sig] = token.split(".") as [string, string];

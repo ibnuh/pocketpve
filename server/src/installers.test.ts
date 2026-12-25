@@ -79,19 +79,21 @@ describe("install.sh", () => {
       await new Promise<void>((done) => server.listen(0, host, done));
       return server;
     };
-    const listens = (server: Server, probe: string, pid = String(process.pid)) => {
-      const url = `http://${probe}:${(server.address() as AddressInfo).port}`;
-      return bash("install.sh", `SERVICE=x; systemctl() { echo ${pid}; }; service_listens '${url}' && echo yes || echo no`).out;
-    };
     const [own, any, other, any6] = await Promise.all(["127.0.0.1", "0.0.0.0", "127.0.0.2", "::"].map(open));
-    expect(listens(own!, "127.0.0.1")).toBe("yes\n");
-    expect(listens(any!, "127.0.0.1")).toBe("yes\n");
-    expect(listens(any6!, "[::1]")).toBe("yes\n");
-    expect(listens(other!, "127.0.0.2")).toBe("yes\n");
-    expect(listens(other!, "127.0.0.1")).toBe("no\n"); // only on another address
-    expect(listens(own!, "[::1]")).toBe("no\n");
-    expect(listens(own!, "127.0.0.1", "$$")).toBe("no\n"); // another process
-    expect(listens(own!, "127.0.0.1", "0")).toBe("no\n"); // not running
+    const me = String(process.pid);
+    const probes: [server: Server, probe: string, pid: string, listens: string][] = [
+      [own!, "127.0.0.1", me, "yes"],
+      [any!, "127.0.0.1", me, "yes"],
+      [any6!, "[::1]", me, "yes"],
+      [other!, "127.0.0.2", me, "yes"],
+      [other!, "127.0.0.1", me, "no"], // only on another address
+      [own!, "[::1]", me, "no"],
+      [own!, "127.0.0.1", "$$", "no"], // another process
+      [own!, "127.0.0.1", "0", "no"], // not running
+    ];
+    // One bash for all of them: starting it is what takes the time.
+    const run = probes.map(([server, probe, pid]) => `systemctl() { echo ${pid}; }; service_listens 'http://${probe}:${(server.address() as AddressInfo).port}' && echo yes || echo no`);
+    expect(bash("install.sh", `SERVICE=x\n${run.join("\n")}`).out.trim().split("\n")).toEqual(probes.map(([, , , listens]) => listens));
     for (const server of [own, any, other, any6]) await new Promise((done) => server!.close(done));
   });
 
@@ -104,26 +106,18 @@ describe("install.sh", () => {
   });
 
   it("sends the password only to a container that runs, never restarted and publishes the port", () => {
-    const publishes = (inspect: string) =>
-      bash("install.sh", `docker() { ${inspect}; }; container_publishes 8600 && echo yes || echo no`).out;
-    expect(publishes("echo 'true 0 8600'")).toBe("yes\n");
-    expect(publishes("echo 'true 0 8600 8600'")).toBe("yes\n"); // IPv4 and IPv6
-    expect(publishes("echo 'false 0 8600'")).toBe("no\n");
-    expect(publishes("echo 'true 1 8600'")).toBe("no\n");
-    expect(publishes("echo 'true 0'")).toBe("no\n");
-    expect(publishes("echo 'true 0 18600'")).toBe("no\n");
-    expect(publishes("return 1")).toBe("no\n"); // no such container
+    const publishes = (inspects: string[]) =>
+      bash("install.sh", inspects.map((inspect) => `docker() { ${inspect}; }; container_publishes 8600 && echo yes || echo no`).join("\n")).out.trim().split("\n");
+    expect(publishes(["echo 'true 0 8600'", "echo 'true 0 8600 8600'"])).toEqual(["yes", "yes"]); // also on IPv4 and IPv6
+    expect(publishes(["echo 'false 0 8600'", "echo 'true 1 8600'", "echo 'true 0'", "echo 'true 0 18600'"])).toEqual(["no", "no", "no", "no"]);
+    expect(publishes(["return 1"])).toEqual(["no"]); // no such container
   });
 
   it("probes the address the service is told to listen on", () => {
-    const url = (listen: string) => bash("install.sh", `health_url "$(first_address '${listen}')" 8600`).out;
-    expect(url("0.0.0.0")).toBe("http://127.0.0.1:8600");
-    expect(url("127.0.0.1")).toBe("http://127.0.0.1:8600");
-    expect(url("127.0.0.2")).toBe("http://127.0.0.2:8600");
-    expect(url("::")).toBe("http://[::1]:8600");
-    expect(url("::1")).toBe("http://[::1]:8600");
-    expect(url("192.0.2.7")).toBe("http://192.0.2.7:8600");
-    expect(url("localhost")).toMatch(/^http:\/\/(127\.0\.0\.1|\[::1\]):8600$/);
+    const urls = (...listen: string[]) => bash("install.sh", listen.map((at) => `health_url "$(first_address '${at}')" 8600; echo`).join("\n")).out.trim().split("\n");
+    expect(urls("0.0.0.0", "127.0.0.1", "127.0.0.2")).toEqual(["http://127.0.0.1:8600", "http://127.0.0.1:8600", "http://127.0.0.2:8600"]);
+    expect(urls("::", "::1", "192.0.2.7")).toEqual(["http://[::1]:8600", "http://[::1]:8600", "http://192.0.2.7:8600"]);
+    expect(urls("localhost")[0]).toMatch(/^http:\/\/(127\.0\.0\.1|\[::1\]):8600$/);
   });
 
   it("starts the old version again when an upgrade fails after stopping it", () => {
@@ -148,7 +142,7 @@ describe("install.sh", () => {
     proc(14, 990, "Z");
     proc(15, 990, "S", "docker", "0::/system.slice/docker-1.scope"); // a container that uses the same number
     proc(16, 990, "S", "own", run); // left by the build, in a namespace of its own
-    const r = bash("install.sh", 'id() { echo 990; }; kill() { echo "kill $2"; rm -r "$T/proc/$2"; }; stop_svc_processes "$T/proc"');
+    const r = bash("install.sh", 'id() { echo 990; }; sleep() { :; }; kill() { echo "kill $2"; rm -r "$T/proc/$2"; }; stop_svc_processes "$T/proc"');
     expect(r.code, r.err).toBe(0);
     expect(r.out).toBe("kill 11\nkill 16\n");
   });

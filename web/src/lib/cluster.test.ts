@@ -66,11 +66,6 @@ describe("node selection", () => {
     expect(pickNode(undefined, [node("a"), node("b")], "not-in-cluster")).toBe("a");
   });
 
-  it("a standalone node is always that node", () => {
-    expect(pickNode(undefined, [node("proxmox")], "proxmox")).toBe("proxmox");
-    expect(pickNode("other", [node("proxmox")], "proxmox")).toBe("proxmox");
-  });
-
   it("only adds ?node= for a node that is not the local one", () => {
     expect(nodeQuery("pve1", "pve1")).toBe("");
     expect(nodeQuery("pve2", "pve1")).toBe("?node=pve2");

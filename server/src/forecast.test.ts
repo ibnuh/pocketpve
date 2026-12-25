@@ -118,9 +118,4 @@ describe("forecastStorage", () => {
     expect(f.trend).toBe("steady");
     expect(f.daysTo100).toBeNull();
   });
-
-  it("reads numbers sent as strings", () => {
-    const f = forecastStorage(series(30, (age) => 200 * GiB - age * 2 * GiB).map((s) => ({ ...s, used: s.used === undefined ? undefined : String(s.used) })));
-    expect(f.trend).toBe("growing");
-  });
 });

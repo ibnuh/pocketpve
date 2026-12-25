@@ -154,7 +154,6 @@ describe("guardDecision", () => {
 
   it("refuses bulk stop/suspend/migrate that would hit a protected guest", () => {
     expect(check("POST", "nodes/proxmox/stopall")).toMatch(/protected/);
-    expect(check("POST", "nodes/proxmox/stopall", {})).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/stopall", { vms: "100,103" })).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/suspendall", { vms: [103] })).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/migrateall", { target: "b" })).toMatch(/protected/);

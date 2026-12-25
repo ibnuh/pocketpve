@@ -186,8 +186,23 @@ describe("sessions ended early", () => {
   });
 });
 
-describe("app lock timeout and sign-out", () => {
-  // Not much shorter than 200 ms: a busy machine would miss a pong, and the socket is dropped (1006).
+/** Sends the frame over and over in a session that locks 400 ms after the console opened. Gives the
+ *  close code, or for a console that `stays`: "open" when it still is after a second. */
+async function keepSending(ws: WebSocket, lock: AppLock, sid: string, frame: string | Buffer, stays: boolean) {
+  const done = collect(ws).then(({ code }) => code);
+  await new Promise((r) => ws.once("open", r));
+  lock.verify(sid, Date.now() - 60_000 + 400); // not before: opening can take that long on a busy machine
+  const busy = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(frame), 40);
+  const code = await (stays ? Promise.race([done, new Promise((r) => setTimeout(() => r("open"), 1000))]) : done);
+  clearInterval(busy);
+  ws.close();
+  return code;
+}
+
+// Side by side: each test has a server and a lock of its own, and most of its time is waiting.
+describe.concurrent("app lock timeout and sign-out", () => {
+  // Not much shorter: a busy machine would miss a pong, and the socket is dropped (1006).
+  const BEAT_MS = 600;
   async function serve(heartbeatMs: number) {
     const lock = new AppLock();
     const consoles = createConsoles(config, mainHosts, { heartbeatMs }, null, lock);
@@ -200,14 +215,14 @@ describe("app lock timeout and sign-out", () => {
   }
 
   it("closes an idle console once the app lock's time runs out, without waiting for input", async () => {
-    const s = await serve(200);
+    const s = await serve(BEAT_MS);
     try {
       const sessionCookie = `pp_session=${signSession(config.sessionKey, undefined, "password", "sidIdle", { lock: 1 })}`;
-      // Last active almost a minute ago: unlocked at the upgrade, locked a second later.
-      s.lock.verify("sidIdle", Date.now() - 60_000 + 1000);
+      s.lock.verify("sidIdle");
       const ws = s.open(sessionCookie);
       const done = collect(ws);
       await new Promise((r) => ws.once("open", r));
+      s.lock.verify("sidIdle", Date.now() - 60_000 + 500); // last active almost a minute ago
       const started = Date.now();
       const { code } = await done;
       expect(code).toBe(1008);
@@ -218,9 +233,9 @@ describe("app lock timeout and sign-out", () => {
   });
 
   it("closes a console when its session's 30 days are over", async () => {
-    const s = await serve(200);
+    const s = await serve(BEAT_MS);
     try {
-      const almost = Math.floor(Date.now() / 1000) - SESSION_TTL_S + 2;
+      const almost = Math.floor(Date.now() / 1000) - SESSION_TTL_S + 3;
       const ws = s.open(`pp_session=${signSession(config.sessionKey, almost, "password", "sidOld")}`);
       const done = collect(ws);
       await new Promise((r) => ws.once("open", r));
@@ -231,40 +246,26 @@ describe("app lock timeout and sign-out", () => {
   });
 
   it("counts typing as activity, but not the page reporting what it has drawn", async () => {
-    const s = await serve(200);
+    const s = await serve(BEAT_MS);
     try {
-      const run = async (sid: string, frame: string) => {
-        s.lock.verify(sid, Date.now() - 60_000 + 400);
-        const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`);
-        const done = collect(ws).then(({ code }) => code);
-        await new Promise((r) => ws.once("open", r));
-        const busy = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(frame), 40);
-        const code = await Promise.race([done, new Promise((r) => setTimeout(() => r("open"), 1000))]);
-        clearInterval(busy);
-        ws.close();
-        return code;
+      const run = (sid: string, frame: string, stays = false) => {
+        s.lock.verify(sid);
+        return keepSending(s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`), s.lock, sid, frame, stays);
       };
       // A log that keeps running on an unattended phone does not keep it unlocked.
-      expect(await Promise.all([run("sidWatch", "2:4096:"), run("sidAway", "4:"), run("sidType", "0:1:x")])).toEqual([1008, 1008, "open"]);
+      expect(await Promise.all([run("sidWatch", "2:4096:"), run("sidAway", "4:"), run("sidType", "0:1:x", true)])).toEqual([1008, 1008, "open"]);
     } finally {
       s.close();
     }
   });
 
   it("does not count a resize or what the terminal answers by itself", async () => {
-    const s = await serve(200);
+    const s = await serve(BEAT_MS);
     const input = (data: string) => `0:${Buffer.byteLength(data)}:${data}`;
     try {
-      const run = async (sid: string, frame: string) => {
-        s.lock.verify(sid, Date.now() - 60_000 + 400);
-        const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`);
-        const done = collect(ws).then(({ code }) => code);
-        await new Promise((r) => ws.once("open", r));
-        const busy = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(frame), 40);
-        const code = await Promise.race([done, new Promise((r) => setTimeout(() => r("open"), 1000))]);
-        clearInterval(busy);
-        ws.close();
-        return code;
+      const run = (sid: string, frame: string, stays = false) => {
+        s.lock.verify(sid);
+        return keepSending(s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`), s.lock, sid, frame, stays);
       };
       const replies = [
         "\x1b[24;80R",
@@ -280,7 +281,7 @@ describe("app lock timeout and sign-out", () => {
       const frames = [...replies.map(input), "1:80:24:"];
       expect(await Promise.all(frames.map((frame, i) => run(`sidReply${i}`, frame)))).toEqual(frames.map(() => 1008));
       // Keys that look nearly the same do count: an arrow, and Alt+].
-      expect(await Promise.all([run("sidArrow", input("\x1b[A")), run("sidAlt", input("\x1b]"))])).toEqual(["open", "open"]);
+      expect(await Promise.all([run("sidArrow", input("\x1b[A"), true), run("sidAlt", input("\x1b]"), true)])).toEqual(["open", "open"]);
     } finally {
       s.close();
     }
@@ -288,7 +289,7 @@ describe("app lock timeout and sign-out", () => {
 
   it("counts VNC keys, pointer and paste as activity, not what the viewer sends by itself", async () => {
     const lock = new AppLock();
-    const consoles = createConsoles(config, mainHosts, { heartbeatMs: 200 }, null, lock);
+    const consoles = createConsoles(config, mainHosts, { heartbeatMs: BEAT_MS }, null, lock);
     const srv = createServer().on("upgrade", consoles.handleUpgrade);
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
     const at = `127.0.0.1:${(srv.address() as AddressInfo).port}`;
@@ -304,18 +305,11 @@ describe("app lock timeout and sign-out", () => {
       return b;
     };
     try {
-      const run = async (sid: string, frame: Buffer) => {
-        lock.verify(sid, Date.now() - 60_000 + 400);
+      const run = async (sid: string, frame: Buffer, stays = false) => {
+        lock.verify(sid);
         const { id } = await consoles.vnc(mainHosts.list[0]!, "proxmox", 100);
         const cookie = `pp_session=${signSession(config.sessionKey, undefined, "password", sid, { lock: 1 })}`;
-        const ws = new WebSocket(`ws://${at}/api/console/vnc/${id}`, { headers: { cookie }, origin: `http://${at}` });
-        const done = collect(ws).then(({ code }) => code);
-        await new Promise((r) => ws.once("open", r));
-        const busy = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(frame), 40);
-        const code = await Promise.race([done, new Promise((r) => setTimeout(() => r("open"), 1000))]);
-        clearInterval(busy);
-        ws.close();
-        return code;
+        return keepSending(new WebSocket(`ws://${at}/api/console/vnc/${id}`, { headers: { cookie }, origin: `http://${at}` }), lock, sid, frame, stays);
       };
       const machine = [update, fence, encodings, msg(20, 0), msg(10, 150, 1), Buffer.concat([fence, update]), cutText(-4, 0x02), cutText(-4, 0x11)];
       expect(await Promise.all(machine.map((frame, i) => run(`sidAuto${i}`, frame)))).toEqual(machine.map(() => 1008));
@@ -328,7 +322,7 @@ describe("app lock timeout and sign-out", () => {
         cutText(-4, 0x08),
         Buffer.concat([update, fence, encodings, key]),
       ];
-      expect(await Promise.all(person.map((frame, i) => run(`sidPerson${i}`, frame)))).toEqual(person.map(() => "open"));
+      expect(await Promise.all(person.map((frame, i) => run(`sidPerson${i}`, frame, true)))).toEqual(person.map(() => "open"));
     } finally {
       consoles.closeAll();
       srv.close();
@@ -336,7 +330,7 @@ describe("app lock timeout and sign-out", () => {
   });
 
   it("closes a console opened before the app lock was turned on, without waiting for input", async () => {
-    const s = await serve(200);
+    const s = await serve(BEAT_MS);
     try {
       const ws = s.open(`pp_session=${signSession(config.sessionKey, undefined, "password", "sidLater")}`);
       const done = collect(ws);

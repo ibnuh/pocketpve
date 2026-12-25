@@ -130,7 +130,7 @@ describe("startEarlyData", () => {
 
   it("drops a request still in flight when `me` fails, so a retry asks afresh", async () => {
     store.set("pocketpve.hosts", "one");
-    serve({ [RESOURCES]: () => new Promise<Response>(() => {}), "/api/auth/me": json({}, 500) });
+    serve({ [RESOURCES]: () => new Promise<Response>(() => {}), "/api/auth/me": json({}, 400) }); // a 500 would be tried again first, 800 ms later
     const me = prefetchMe(client);
     startEarlyData(client, "/");
     await me;

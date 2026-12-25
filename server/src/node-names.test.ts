@@ -46,7 +46,7 @@ function setup() {
   };
 }
 
-describe("/me and a host that hangs", () => {
+describe.concurrent("/me and a host that hangs", () => {
   it("waits for it once, briefly, then not at all, and has its name once it is back", async () => {
     const { me, back } = setup();
     const first = await me();

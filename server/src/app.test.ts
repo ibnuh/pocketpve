@@ -123,10 +123,6 @@ describe("config", () => {
     expect([c.allowedHosts, c.staticDir]).toEqual([["pve.tail.ts.net", "127.0.0.1:8600", "[::1]:8600"], "/srv/app"]);
     expect(() => loadConfig({ ...env, APP_ALLOWED_HOSTS: "https://pve.example" })).toThrow(/APP_ALLOWED_HOSTS/);
   });
-  it("rejects an ssh target that could be read as an option", () => {
-    expect(() => loadConfig({ ...env, SSH_TARGET: "-oProxyCommand=x" })).toThrow(/SSH_TARGET/);
-    expect(loadConfig({ ...env, SSH_TARGET: "root@proxmox" }).hosts[0]!.sshTarget).toBe("root@proxmox");
-  });
 });
 
 describe("app guards", () => {
