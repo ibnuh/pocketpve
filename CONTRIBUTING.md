@@ -81,6 +81,9 @@ and 1,000 guests; `--check` tests that every guest stays reachable while the lis
 `node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
 start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a
 small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.
+
+`node scripts/bench/backups.ts` measures a cold read of backup coverage against an invented cluster,
+`--roots=<old>,<new>` two checkouts in turns, `--silent` with a node that never answers.
 `node scripts/bench/address-search.mjs` (after `pnpm build`) does the same for searching an IP address
 while some guest agents are silent (`--guests=20 --silent=2`).
 `node scripts/bench/slow-reads.mjs` (no build needed) measures Home's poll and a Start tap while a
