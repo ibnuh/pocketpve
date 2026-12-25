@@ -601,7 +601,7 @@ export function registerGuest(r: Router): void {
     for (const g of c.host.guests) if (g.node === n.node && g.status === "running") g.since = c.now + 25_000;
     return null;
   });
-  r.get("pve/nodes/:node/rrddata", (c) => nodeRrd(c.host, nodeOf(c), c.q.get("timeframe") ?? "hour", c.now));
+  r.get("pve/nodes/:node/rrddata", (c) => nodeRrd(c.host, nodeOf(c), c.q.get("timeframe") ?? "hour", c.now, c.q.get("cf") ?? "AVERAGE"));
   // --- tasks ---
   r.get("pve/nodes/:node/tasks", nodeTasks);
   r.get("pve/nodes/:node/tasks/:upid/status", (c) => {
@@ -867,7 +867,7 @@ export function registerGuest(r: Router): void {
       effect: { k: "rollback", type: g.type, vmid: g.vmid, name: c.p.snap!, start },
     });
   });
-  r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/rrddata", (c) => guestRrd(guestAt(c), c.q.get("timeframe") ?? "hour", c.now));
+  r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/rrddata", (c) => guestRrd(guestAt(c), c.q.get("timeframe") ?? "hour", c.now, c.q.get("cf") ?? "AVERAGE"));
   r.post("pve/nodes/:node/:type(qemu|lxc)/:vmid/clone", cloneGuest);
   r.post("pve/nodes/:node/:type(qemu|lxc)/:vmid/migrate", (c) => {
     const g = guestAt(c);

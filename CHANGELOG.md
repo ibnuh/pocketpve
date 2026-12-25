@@ -123,6 +123,9 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- Peaks beside the Metrics charts are the true ones: they were taken from averaged points, so
+  short bursts were missing (on a week, CPU could read 3% where it had reached 26%). Agents get
+  the same from `guest_metrics` for a week.
 - Every button, tab, switch and link now shows that a tap landed; many showed nothing on a phone.
 - Easier to tap: a backup storage opens from its whole row, "Start after creating" from its whole
   card, and the host name under a page title, the address on a guest, the alert buttons, removing a

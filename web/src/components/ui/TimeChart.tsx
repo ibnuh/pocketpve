@@ -42,7 +42,9 @@ export interface TimeChartProps {
   /** What the title leaves out, e.g. "1 min". */
   note?: string | undefined;
   /** True peaks per series, where the plotted rows are averages that hide them. */
-  peaks?: (number | null)[];
+  peaks?: (number | null)[] | undefined;
+  /** Averages per series, where the plotted points are not the samples themselves. */
+  averages?: (number | null)[] | undefined;
 }
 
 let Loaded: ComponentType<TimeChartProps> | null = null;
