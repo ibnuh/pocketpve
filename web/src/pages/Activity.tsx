@@ -45,7 +45,7 @@ import {
 import { apiFetch, errorMessage } from "../lib/api.ts";
 import { openAlertUrl } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
-import { useNow } from "../lib/hooks.ts";
+import { useNow, useSetParam } from "../lib/hooks.ts";
 import { useHostId } from "../lib/host.ts";
 import { saveBlob } from "../lib/save-blob.ts";
 import { useSession } from "../lib/queries.ts";
@@ -132,11 +132,10 @@ function ActivityRow({ event, eager, onOpen }: { event: ActivityEvent; eager: bo
   );
 }
 
-function ActivitySheet({ event, open, onClose }: { event: ActivityEvent | null; open: boolean; onClose: () => void }) {
+function ActivitySheet({ event: e, open, onClose }: { event: ActivityEvent | null; open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
   const hostId = useHostId();
   const me = useSession();
-  const e = event;
   const sameHost = !e?.host || e.host === (hostId ?? me?.hosts?.[0]?.id);
   const openTask = () => {
     if (!e?.upid) return;
@@ -216,19 +215,7 @@ export default function Activity() {
   }, []);
   const nowMs = useNow(60_000);
 
-  const setParam = useCallback(
-    (key: string, value: string | undefined) =>
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (value) next.set(key, value);
-          else next.delete(key);
-          return next;
-        },
-        { replace: true, preventScrollReset: true },
-      ),
-    [setParams],
-  );
+  const setParam = useSetParam();
 
   const query = useActivity({ host: host || undefined, kind, q: q || undefined });
   const pages = query.data?.pages;

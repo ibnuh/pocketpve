@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 
 /** Run `fn` every `ms` while the tab is looked at, and at once when it comes back into view. */
 export function useVisibleInterval(fn: () => void, ms: number, enabled = true): void {
@@ -43,6 +44,25 @@ export function useOnOpen(open: boolean, reset: () => void): void {
     if (open && !was.current) fn.current();
     was.current = open;
   }, [open]);
+}
+
+/** Sets one search parameter of the address, or removes it when the value is empty. Replaces the
+ *  history entry and keeps the scroll position: for filters. */
+export function useSetParam(): (key: string, value: string | undefined) => void {
+  const [, setParams] = useSearchParams();
+  return useCallback(
+    (key: string, value: string | undefined) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          return next;
+        },
+        { replace: true, preventScrollReset: true },
+      ),
+    [setParams],
+  );
 }
 
 export function useOnline(): boolean {
