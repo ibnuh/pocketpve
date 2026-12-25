@@ -9,6 +9,7 @@ import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, ConfirmSheet, Gap, KeyValue, Segmented, Select, Skeleton, Switch, TextField } from "../ui/index.ts";
+import { dnsNameError, storagesFor } from "./create.ts";
 import { parseDisk } from "./parse.ts";
 import {
   defaultStorage,
@@ -18,9 +19,7 @@ import {
   parseBackupConfig,
   restoreBody,
   restoreFormBlock,
-  restoreNameError,
   restoreNeed,
-  restoreStorages,
   suggestVmid,
   vmidError,
 } from "./restore.ts";
@@ -90,7 +89,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
   const summary = useMemo(() => (config.data !== undefined ? parseBackupConfig(config.data, type) : undefined), [config.data, type]);
   const nextId = useNextVmid(open && effMode === "new");
   const storagesQ = useNodeStorages(open ? node : undefined);
-  const targets = restoreStorages(storagesQ.data, type);
+  const targets = storagesFor(storagesQ.data, diskContent(type));
   const current = useGuestConfig(open && existing ? existing : undefined);
   const currentRootfs = existing && type === "lxc" ? parseDisk("rootfs", current.data?.rootfs).storage : undefined;
   const backupFirstStorage = summary?.disks[0]?.storage;
@@ -152,7 +151,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
 
   const vmid = effMode === "replace" ? existing?.vmid : /^\d+$/.test(vmidText.trim()) ? Number(vmidText.trim()) : undefined;
   const vErr = effMode === "new" ? vmidError(vmidText, used) : undefined;
-  const nErr = effMode === "new" ? restoreNameError(name) : undefined;
+  const nErr = effMode === "new" ? dnsNameError(name, false) : undefined;
   // Read-only blocks everything; a protected TARGET blocks too. The source guest being
   // protected does not matter for a new VMID: only the archive names it.
   const block = mutationBlock(me, effMode === "replace" ? existing?.vmid : vErr ? undefined : vmid);
