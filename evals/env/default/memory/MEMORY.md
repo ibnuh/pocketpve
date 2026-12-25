@@ -1,0 +1,3 @@
+- [Subagent model preference](subagent-model-preference.md): sonnet/medium for subagents, not Opus xhigh
+- [`ss` is git stash](unexplained-git-stash.md): zsh function `ss` runs `git stash`; use /usr/bin/ss for sockets
+- [No pnpm with a shared node_modules](no-pnpm-with-shared-node-modules.md): a symlinked node_modules in a temp worktree broke the main checkout; install there instead

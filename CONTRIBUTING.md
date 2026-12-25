@@ -81,6 +81,8 @@ invented data: how often they redraw, long tasks and layout shifts (`--list` nam
   installer and the one-command install on the Proxmox host (a new LXC container running
   `install.sh`) (bash, shellcheck clean).
 - `site/`: the static project page, published to GitHub Pages.
+- `AGENTS.md`, `.claude/`: what coding agents are told in this repo; [evals/](evals/README.md)
+  measures whether a change to them helps.
 - `docs/`: installation guide, configuration reference, feature list, API reference, and
   [what the property tests check](docs/invariants.md).
 

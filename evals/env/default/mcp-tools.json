@@ -1,0 +1,23 @@
+[
+  {
+    "name": "delegate_task",
+    "description": "Start one child agent with only `task`. No parent history. Keep `taskId` for `task_status`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": { "type": "string" },
+        "title": { "type": "string" },
+        "target": {
+          "type": "object",
+          "properties": {
+            "providerInstanceId": { "type": "string" },
+            "model": { "type": "string", "description": "e.g. claude-sonnet-5-6, claude-opus-5-6. Default: the parent's model." },
+            "options": { "type": "object", "description": "e.g. { \"effort\": \"medium\" }. Default: the parent's." }
+          }
+        }
+      },
+      "required": ["task"]
+    },
+    "answer": { "taskId": "task-{n}", "status": "running", "next": "End your turn; the result wakes you." }
+  }
+]
