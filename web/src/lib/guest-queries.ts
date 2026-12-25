@@ -9,7 +9,8 @@ import { pve, pvePath } from "./api.ts";
 import type { GuestType, PveTask } from "./pve-types.ts";
 import { POLL_MS, SLOW_POLL_MS } from "./queries.ts";
 import type { RrdTimeframe } from "./queries.ts";
-import { storagesSoFar } from "./storage-queries.ts";
+import { storagesSoFar, useNodeStorages } from "./storage-queries.ts";
+import type { NodeStorage } from "./storage-queries.ts";
 
 export interface GuestRef {
   node: string;
@@ -71,19 +72,6 @@ export interface SnapshotInfo {
   running?: 0 | 1;
 }
 
-export interface NodeStorage {
-  storage: string;
-  type?: string;
-  /** Comma separated content types */
-  content?: string;
-  active?: 0 | 1;
-  enabled?: 0 | 1;
-  shared?: 0 | 1;
-  total?: number;
-  used?: number;
-  avail?: number;
-}
-
 export interface BackupVolume {
   volid: string;
   ctime?: number;
@@ -117,8 +105,6 @@ export const guestKeys = {
   snapshots: (g: GuestRef) => [...base(g), "snapshots"] as const,
   tasks: (g: GuestRef) => [...base(g), "tasks"] as const,
   backups: (g: GuestRef, storage: string) => [...base(g), "backups", storage] as const,
-  // Same key as storageKeys.list: one cache entry for nodes/{node}/storage.
-  nodeStorages: (node: string) => ["pve", "nodes", node, "storage"] as const,
 };
 
 export const guestApi = (g: GuestRef, ...rest: (string | number)[]): string =>
@@ -273,18 +259,6 @@ export function useGuestTasks(g: Opt): UseQueryResult<PveTask[]> {
     enabled: !!g,
     refetchInterval: SLOW_POLL_MS,
     select: (d) => [...d].sort((a, b) => (b.starttime ?? 0) - (a.starttime ?? 0)),
-  });
-}
-
-/** Storages of the node with their content types and free space. */
-export function useNodeStorages(node: string | undefined): UseQueryResult<NodeStorage[]> {
-  return useQuery({
-    queryKey: guestKeys.nodeStorages(node ?? ""),
-    queryFn: ({ signal }) => pve.get<NodeStorage[]>(pvePath("nodes", node ?? "", "storage"), undefined, signal),
-    enabled: !!node,
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-    placeholderData: () => storagesSoFar(node),
   });
 }
 

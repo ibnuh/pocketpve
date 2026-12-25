@@ -53,7 +53,6 @@ const LIST_CARD = "rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:ro
 const ROW_HEIGHT = 65;
 
 type Filter = "all" | "running" | "stopped" | "qemu" | "lxc";
-type Sort = GuestSort;
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "running", label: "Running" },
@@ -61,14 +60,14 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "qemu", label: "VMs" },
   { value: "lxc", label: "CTs" },
 ];
-const SORTS: { value: Sort; label: string }[] = [
+const SORTS: { value: GuestSort; label: string }[] = [
   { value: "name", label: "Name" },
   { value: "vmid", label: "ID" },
   { value: "cpu", label: "CPU" },
   { value: "mem", label: "Memory" },
 ];
 const isFilter = (v: string | null): v is Filter => FILTERS.some((f) => f.value === v);
-const isSort = (v: string | null): v is Sort => SORTS.some((s) => s.value === v);
+const isSort = (v: string | null): v is GuestSort => SORTS.some((s) => s.value === v);
 
 function matches(g: Pick<GuestResource, "type" | "status">, f: Filter): boolean {
   switch (f) {
@@ -237,7 +236,7 @@ export default function GuestList() {
   const fParam = params.get("f");
   const f: Filter = isFilter(fParam) ? fParam : "all";
   const sParam = params.get("sort");
-  const sort: Sort = isSort(sParam) ? sParam : "name";
+  const sort: GuestSort = isSort(sParam) ? sParam : "name";
   const dirParam = params.get("dir");
   const dir: SortDir = dirParam === "asc" || dirParam === "desc" ? dirParam : DEFAULT_DIR[sort];
   const tag = params.get("tag") ?? "";
@@ -262,7 +261,7 @@ export default function GuestList() {
 
   // A new column starts in its own direction; the current one flips.
   const setSort = useCallback(
-    (next: Sort, flip: boolean) => {
+    (next: GuestSort, flip: boolean) => {
       setParams(
         () => {
           const p = latestParams();
@@ -388,7 +387,6 @@ export default function GuestList() {
   const [bulk, setBulk] = useState(false);
   if (!bulk && selected.size > 0) setBulk(true);
 
-  const onMore = useCallback((id: string) => setSheetId(id), []);
   const sheetGuest = useMemo(() => all?.find((g) => g.id === sheetId), [all, sheetId]);
   const filtered = q !== "" || f !== "all" || tag !== "";
 
@@ -533,7 +531,7 @@ export default function GuestList() {
           sort={sort}
           dir={dir}
           onSort={(s) => setSort(s, true)}
-          onMore={onMore}
+          onMore={setSheetId}
           tagStyle={tagStyle}
           selected={selected}
           onSelect={onSelect}
@@ -548,7 +546,7 @@ export default function GuestList() {
               isProtected={protectedSet.has(g.vmid)}
               noConsole={noConsole}
               noStart={!!mutationBlock(me, g.vmid)}
-              onMore={onMore}
+              onMore={setSheetId}
               showNode={cluster}
               tagStyle={tagStyle}
               selecting={selecting}

@@ -55,8 +55,6 @@ interface Answer {
 const memory = new Map<string, Map<string, Answer>>();
 /** Changes when everything is forgotten: a read started before that must not be kept after it. */
 let generation = 0;
-export const memoryGeneration = (): number => generation;
-
 /** Taken before a request: says afterwards whether its answer may still go in the cache, which
  *  it may not once the app was locked or signed out meanwhile. */
 export function sameSession(): () => boolean {

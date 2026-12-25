@@ -10,6 +10,7 @@ import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
 import { closeTopSheet, sheetOpen } from "../lib/sheets.ts";
 import { useDesk } from "../lib/media.ts";
+import { useStore } from "../lib/store.ts";
 import { keepHostsWarm } from "../lib/warm-host.ts";
 import {
   closeQuickSwitcher,
@@ -19,8 +20,6 @@ import {
   shortcutsOpen,
   toggleQuickSwitcher,
   toggleShortcuts,
-  useQuickSwitcherOpen,
-  useShortcutsOpen,
 } from "../lib/quick-open.ts";
 import { toast } from "../lib/toast.ts";
 import { BottomNav, SidebarFrame } from "./BottomNav.tsx";
@@ -123,7 +122,7 @@ const KBD = "rounded-[4px] border border-line-strong bg-surface-2 px-1.5 py-0.5 
  *  work: signed in, unlocked, and not on a console, where Ctrl+K belongs to the shell.
  *  The dialog's code loads on first use. */
 function QuickSwitch() {
-  const open = useQuickSwitcherOpen();
+  const open = useStore(quickSwitcherOpen);
   const [Switcher, setSwitcher] = useState<ComponentType<{ open?: boolean; onClose: () => void }>>();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -168,7 +167,7 @@ const SHORTCUTS: { keys: string[]; label: string; detail: string }[] = [
 
 /** Global `?` shortcut and keyboard shortcuts reference dialog. */
 function KeyboardShortcuts() {
-  const open = useShortcutsOpen();
+  const open = useStore(shortcutsOpen);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;

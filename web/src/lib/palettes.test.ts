@@ -38,7 +38,7 @@ describe("palettes", () => {
   });
 
   it.each(variants)("$id: text meets WCAG AA", ({ id, t }) => {
-    const opaque: (keyof Tokens)[] = ["bg", "surface", "surface-2", "surface-3", "fg", "fg-2", "fg-3", "accent", "accent-fg", "ok", "warn", "serious", "err", "err-solid", "paused", "off"];
+    const opaque: (keyof Tokens)[] = ["bg", "surface", "surface-2", "surface-3", "fg", "fg-2", "fg-3", "accent", "accent-fg", "ok", "warn", "err", "err-solid", "paused", "off"];
     for (const k of opaque) expect(parseColor(t[k]).a, `${id} ${k} must be opaque`).toBe(1);
     for (const fg of ["fg", "fg-2"] as const)
       for (const bg of ["bg", "surface", "surface-2"] as const)
@@ -53,7 +53,7 @@ describe("palettes", () => {
   });
 
   it.each(variants)("$id: status colours are legible and recognisable", ({ id, t }) => {
-    for (const s of ["ok", "warn", "serious", "err", "paused", "off"] as const) {
+    for (const s of ["ok", "warn", "err", "paused", "off"] as const) {
       // StatusBadge: coloured text on its 14-15 % tint over a card
       expect(contrast(t[s], t.surface), `${id} ${s} on surface`).toBeGreaterThanOrEqual(AA);
       expect(contrast(t[s], flatten(t[s], t.surface, 0.15)), `${id} ${s} on its soft tint`).toBeGreaterThanOrEqual(AA);

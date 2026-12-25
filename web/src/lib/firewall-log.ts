@@ -17,8 +17,6 @@ export interface FwLogLine {
   n: number;
   raw: string;
   vmid: number | undefined;
-  /** syslog level of the rule's log setting (0 emerg .. 7 debug). */
-  level: number | undefined;
   chain: string | undefined;
   /** Epoch ms, or undefined when the timestamp does not parse. */
   time: number | undefined;
@@ -34,8 +32,6 @@ export interface FwLogLine {
   dpt: number | undefined;
   /** ICMP TYPE= value. */
   icmpType: number | undefined;
-  inIf: string | undefined;
-  outIf: string | undefined;
   /** Text after the timestamp for lines that are not packets ("starting pvefw logger"). */
   message: string | undefined;
 }
@@ -78,7 +74,6 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
     n: row.n,
     raw: row.t,
     vmid: undefined,
-    level: undefined,
     chain: undefined,
     time: undefined,
     action: undefined,
@@ -90,8 +85,6 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
     spt: undefined,
     dpt: undefined,
     icmpType: undefined,
-    inIf: undefined,
-    outIf: undefined,
     message: undefined,
   };
   const h = HEAD.exec(row.t);
@@ -100,7 +93,6 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
     return line;
   }
   line.vmid = Number(h[1]);
-  line.level = num(h[2]);
   line.chain = h[3] === "-" ? undefined : h[3];
   line.time = parseFwTime(h[4]!, h[5]!);
   line.direction = chainDirection(line.chain);
@@ -128,14 +120,7 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
   line.spt = num(get("SPT"));
   line.dpt = num(get("DPT"));
   if (line.proto === "icmp" || line.proto === "icmpv6") line.icmpType = num(get("TYPE"));
-  line.inIf = get("IN");
-  line.outIf = get("OUT");
   return line;
-}
-
-/** Rows as lines, without the "no content" placeholder. */
-export function parseFwLog(rows: readonly FwLogRow[] | undefined): FwLogLine[] {
-  return (rows ?? []).filter(isRealRow).map(parseFwLogLine);
 }
 
 export const isRealRow = (r: FwLogRow): boolean => typeof r?.t === "string" && typeof r.n === "number" && r.t !== "no content";

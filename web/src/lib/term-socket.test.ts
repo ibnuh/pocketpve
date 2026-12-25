@@ -26,10 +26,6 @@ describe("encodeInput", () => {
     const frames = encodeInput("ab😀cd", 5);
     // "ab" (2) + emoji (4) would be 6 > 5: the emoji starts a new frame, never cut in half.
     expect(frames).toEqual(["0:2:ab", "0:5:😀c", "0:1:d"]);
-    for (const f of frames) {
-      const [, len, ...rest] = f.split(":");
-      expect(utf8Length(rest.join(":"))).toBe(Number(len));
-    }
   });
   it("keeps colons and control characters in the payload", () => {
     expect(encodeInput("a:b\x03")).toEqual(["0:4:a:b\x03"]);
@@ -143,7 +139,6 @@ function setup(timeout?: number, canSkip?: () => boolean) {
       drawn.push(done);
     },
     ...(canSkip ? { canSkip } : {}),
-    ...(timeout ? { connectTimeoutMs: timeout } : {}),
   });
   return { term, sockets, states, data, drawn, last: () => sockets[sockets.length - 1]! };
 }
@@ -320,10 +315,10 @@ describe("TermSocket", () => {
   it("times out when the server never gets ready", () => {
     vi.useFakeTimers();
     try {
-      const t = setup(5000);
+      const t = setup();
       t.term.connect();
       t.last().open();
-      vi.advanceTimersByTime(5001);
+      vi.advanceTimersByTime(20_001);
       expect(t.last().closed).toBe(true);
       expect(t.term.state).toEqual({ status: "closed", reason: "Timed out waiting for the console", wasConnected: false });
     } finally {

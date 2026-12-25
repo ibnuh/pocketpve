@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { downloadAccessBlock } from "./downloads.ts";
 import {
   OCI_PRESETS,
-  PVE_REFERENCE_PATTERN,
   defaultOciName,
   isOciTemplate,
   ociTemplateName,
@@ -10,8 +9,8 @@ import {
   validateOciFilename,
 } from "./oci.ts";
 
-const full = (s: string, opts?: { defaultTag?: string }) => {
-  const r = parseOciReference(s, opts);
+const full = (s: string) => {
+  const r = parseOciReference(s);
   return r.ok ? r.ref.full : `error: ${r.error}`;
 };
 const error = (s: string) => {
@@ -34,6 +33,9 @@ describe("parseOciReference", () => {
     expect(full("nginx:alpine")).toBe("docker.io/library/nginx:alpine");
     expect(full("grafana/grafana:latest")).toBe("docker.io/grafana/grafana:latest");
     expect(full("  docker://alpine:latest  ")).toBe("docker.io/library/alpine:latest");
+    expect(full("alpine:1")).toBe("docker.io/library/alpine:1");
+    expect(full("a/b/c/d:x")).toBe("docker.io/a/b/c/d:x");
+    expect(full("my-reg.io:443/a__b/c.d:v_1.0-rc")).toBe("my-reg.io:443/a__b/c.d:v_1.0-rc");
   });
 
   it("splits registry, repository and tag", () => {
@@ -41,10 +43,9 @@ describe("parseOciReference", () => {
     expect(r).toEqual({ ok: true, ref: { registry: "ghcr.io", repository: "owner/image", tag: "tag", full: "ghcr.io/owner/image:tag" } });
   });
 
-  it("needs a tag unless a default is given", () => {
+  it("needs a tag", () => {
     expect(error("alpine")).toMatch(/Add a tag/);
     expect(error("ghcr.io/owner/image")).toMatch(/Add a tag/);
-    expect(full("alpine", { defaultTag: "latest" })).toBe("docker.io/library/alpine:latest");
     expect(error("alpine:")).toMatch(/Empty tag/);
   });
 
@@ -62,14 +63,6 @@ describe("parseOciReference", () => {
     expect(error("-bad-.example/app:1")).toBeDefined();
     expect(error("docker.io/library/_alpine:latest")).toMatch(/not a valid name/);
     expect(error("docker.io/library/alp:ine:latest")).toMatch(/one tag/);
-  });
-
-  it("every accepted reference matches PVE's own pattern", () => {
-    for (const s of ["alpine:1", "a/b/c/d:x", "my-reg.io:443/a__b/c.d:v_1.0-rc", ...OCI_PRESETS.map((p) => p.reference)]) {
-      const r = parseOciReference(s);
-      expect(r.ok, s).toBe(true);
-      if (r.ok) expect(PVE_REFERENCE_PATTERN.test(r.ref.full)).toBe(true);
-    }
   });
 
   it("presets are fully qualified and unchanged by parsing", () => {

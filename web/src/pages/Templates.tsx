@@ -140,7 +140,6 @@ export default function Templates() {
   const access = useDownloadAccess("template", node, storage || undefined);
   const block = mutationBlock(me) ?? access;
   const total = apl.data?.length ?? 0;
-  const target = targets.find((s) => s.storage === storage);
 
   return (
     <Page
@@ -176,7 +175,7 @@ export default function Templates() {
               ? "\u00a0"
               : storages.data && targets.length === 0
               ? `No active storage on ${node} holds container templates.`
-              : target
+              : storage
                 ? `${present.size} ${present.size === 1 ? "template" : "templates"} on ${storage}`
                 : undefined
           }

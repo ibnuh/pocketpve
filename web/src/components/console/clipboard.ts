@@ -34,11 +34,7 @@ function legacyCopy(text: string): boolean {
     ok = false;
   }
   ta.remove();
-  try {
-    active?.focus({ preventScroll: true });
-  } catch {
-    // element gone
-  }
+  active?.focus({ preventScroll: true });
   return ok;
 }
 

@@ -1,19 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 
-/** Re-render on an interval (for "updated 12 s ago" labels). Paused while the tab is hidden. */
-export function useNow(intervalMs = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
+/** Run `fn` every `ms` while the tab is looked at, and at once when it comes back into view. */
+export function useVisibleInterval(fn: () => void, ms: number, enabled = true): void {
+  const latest = useRef(fn);
+  latest.current = fn;
   useEffect(() => {
+    if (!enabled) return;
     const tick = () => {
-      if (document.visibilityState === "visible") setNow(Date.now());
+      if (document.visibilityState === "visible") latest.current();
     };
-    const id = setInterval(tick, intervalMs);
+    const id = setInterval(tick, ms);
     document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [intervalMs]);
+  }, [ms, enabled]);
+}
+
+/** Re-render on an interval (for "updated 12 s ago" labels). Paused while the tab is hidden. */
+export function useNow(intervalMs = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useVisibleInterval(() => setNow(Date.now()), intervalMs);
   return now;
 }
 
@@ -35,6 +44,25 @@ export function useOnOpen(open: boolean, reset: () => void): void {
     if (open && !was.current) fn.current();
     was.current = open;
   }, [open]);
+}
+
+/** Sets one search parameter of the address, or removes it when the value is empty. Replaces the
+ *  history entry and keeps the scroll position: for filters. */
+export function useSetParam(): (key: string, value: string | undefined) => void {
+  const [, setParams] = useSearchParams();
+  return useCallback(
+    (key: string, value: string | undefined) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          return next;
+        },
+        { replace: true, preventScrollReset: true },
+      ),
+    [setParams],
+  );
 }
 
 export function useOnline(): boolean {

@@ -195,8 +195,6 @@ export function validateRuleForm(
   opts: { macros?: readonly string[] | undefined; nics?: readonly string[] | undefined; original?: FirewallRule | undefined } = {},
 ): RuleFormErrors {
   const e: RuleFormErrors = {};
-  if (f.type !== "in" && f.type !== "out") e.type = "Pick a direction";
-  if (!(RULE_ACTIONS as readonly string[]).includes(f.action)) e.action = "Pick an action";
   if (f.mode === "macro") {
     if (!f.macro) e.macro = "Pick a macro";
     else if (opts.macros && opts.macros.length && !opts.macros.includes(f.macro)) e.macro = `Unknown macro ${f.macro}`;

@@ -18,7 +18,7 @@ import {
   type Skipped,
 } from "../../lib/bulk.ts";
 import { formatBytes } from "../../lib/format.ts";
-import { guestKeys, type NodeStorage } from "../../lib/guest-queries.ts";
+import { storageKeys, type NodeStorage } from "../../lib/storage-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import { useLast } from "../../lib/hooks.ts";
 import { getHostId } from "../../lib/host.ts";
@@ -201,7 +201,7 @@ function BulkDialog({
   const nodes = backup ? [...new Set(plan?.act.map((g) => g.node))].sort() : [];
   const lists = useQueries({
     queries: nodes.map((node) => ({
-      queryKey: guestKeys.nodeStorages(node),
+      queryKey: storageKeys.list(node),
       queryFn: ({ signal }: { signal: AbortSignal }) => pve.get<NodeStorage[]>(pvePath("nodes", node, "storage"), undefined, signal),
       enabled: !!pending,
       staleTime: 30_000,

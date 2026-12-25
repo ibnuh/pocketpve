@@ -1,24 +1,15 @@
 // Renders web/public/icons/icon.svg (and badge.svg) into the PNG icons the manifest,
 // iOS and push notifications need.
 //   node web/scripts/icons.mjs
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { chromePath } from "./lib.mjs";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "icons");
 const svg = readFileSync(join(dir, "icon.svg"), "utf8");
 const badge = readFileSync(join(dir, "badge.svg"), "utf8");
-const cache = join(homedir(), ".cache", "ms-playwright");
-const executablePath =
-  process.env.CHROME_PATH ??
-  readdirSync(cache)
-    .filter((d) => /^chromium-\d+$/.test(d))
-    .sort()
-    .reverse()
-    .map((d) => join(cache, d, "chrome-linux64", "chrome"))
-    .find(existsSync);
 
 // "any" icons keep the rounded tile on a transparent canvas. Maskable and apple-touch
 // icons are full-bleed squares with the artwork scaled into the 80 % safe zone.
@@ -37,7 +28,7 @@ const targets = [
   { file: "badge-96.png", size: 96, svg: badge },
 ];
 
-const browser = await chromium.launch({ executablePath });
+const browser = await chromium.launch({ executablePath: chromePath() });
 for (const t of targets) {
   const page = await browser.newPage({ viewport: { width: t.size, height: t.size } });
   await page.setContent(

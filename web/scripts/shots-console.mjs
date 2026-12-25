@@ -19,7 +19,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, checker, chromePath, json, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = String(arg("only", ""));
@@ -39,14 +39,9 @@ const NODE = "proxmox";
 const hex = (n) => n.toString(16).toUpperCase().padStart(8, "0");
 const nowS = () => Math.floor(Date.now() / 1000);
 const fakeUpid = (pid, type, id, start = nowS()) => `UPID:${NODE}:${pid}:00ABCDEF:${hex(start)}:${type}:${id}:root@pam!pocketpve:`;
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
-const problems = [];
+const { problems, check } = checker();
 const notes = [];
-const check = (name, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
-  if (!ok) problems.push(`${name}${detail ? `: ${detail}` : ""}`);
-};
 
 // --- mocked tasks -------------------------------------------------------------------------
 const RUN_PID = "0000FA4E"; // running backup whose log grows
@@ -71,11 +66,6 @@ async function install(page, state) {
     const url = new URL(req.url());
     const path = decodeURIComponent(url.pathname.replace(/^\/api\//, ""));
     const method = req.method();
-
-    if (state.override) {
-      const res = state.override(path, method, url);
-      if (res) return json(route, res.body, res.status ?? 200);
-    }
 
     // --- the rail: no PVE mutation leaves the browser unless explicitly allowed ----------
     if (path.startsWith("pve/") && method !== "GET") {
@@ -148,15 +138,6 @@ async function install(page, state) {
   });
 }
 
-async function settle(page, ms = 500) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
-}
-
-async function liveLogin(page) {
-  await signIn(page, BASE);
-}
-
 const browser = await chromium.launch({ executablePath: chromePath() });
 let storage;
 
@@ -170,7 +151,6 @@ async function step(name, fn, opts = {}) {
     hasTouch: true,
     colorScheme: "dark",
     storageState: storage,
-    ...(opts.context ?? {}),
   });
   await context.addInitScript(() => {
     try {
@@ -210,7 +190,7 @@ try {
     const context = await browser.newContext();
     const page = await context.newPage();
     await install(page, {});
-    await liveLogin(page);
+    await signIn(page, BASE);
     storage = await context.storageState();
     await context.close();
   }
@@ -218,7 +198,7 @@ try {
   // --- A. Tasks list ------------------------------------------------------------------------
   await step("tasks-all", async (page, { shot }) => {
     await page.goto(`${BASE}/tasks`);
-    await settle(page);
+    await settle(page, 500);
     await page.getByRole("heading", { name: "Tasks" }).waitFor();
     const rows = await page.locator("main a[href^='/tasks/']").count();
     check("tasks list renders rows", rows > 0, `${rows} rows`);
@@ -226,7 +206,7 @@ try {
     check("console sessions hidden by default", consoleRows === 0, `${consoleRows} console rows`);
     await shot();
     await page.getByRole("button", { name: "Console sessions" }).click();
-    await settle(page);
+    await settle(page, 500);
     check("console toggle is kept in the URL", page.url().includes("consoles=1"), page.url());
     await shot("-with-consoles");
     const before = await page.locator("main a[href^='/tasks/']").count();
@@ -244,7 +224,7 @@ try {
 
   await step("tasks-errors", async (page, { shot }) => {
     await page.goto(`${BASE}/tasks?f=errors&consoles=1`);
-    await settle(page);
+    await settle(page, 500);
     const pressed = await page.getByRole("button", { name: "Errors" }).getAttribute("aria-pressed");
     check("errors chip selected from the URL", pressed === "true");
     await shot();
@@ -254,11 +234,11 @@ try {
     "tasks-running",
     async (page, { shot }) => {
       await page.goto(`${BASE}/tasks`);
-      await settle(page);
+      await settle(page, 500);
       await page.getByRole("region", { name: "Running tasks" }).waitFor();
       await shot("-pinned");
       await page.getByRole("button", { name: /^Running/ }).click();
-      await settle(page);
+      await settle(page, 500);
       check("running filter in URL", page.url().includes("f=running"), page.url());
       const first = await page.getByRole("region", { name: "Running tasks" }).locator("a").first().innerText();
       check("running row shows elapsed time", /\dm \d+s|\d+s/.test(first), JSON.stringify(first.replace(/\n/g, " | ")));
@@ -269,7 +249,7 @@ try {
 
   await step("tasks-running-empty", async (page, { shot }) => {
     await page.goto(`${BASE}/tasks?f=running`);
-    await settle(page);
+    await settle(page, 500);
     await shot();
   });
 
@@ -334,7 +314,7 @@ try {
 
   await step("task-failed", async (page, { shot }) => {
     await page.goto(`${BASE}/tasks`);
-    await settle(page);
+    await settle(page, 500);
     const list = await api(page, `pve/nodes/${NODE}/tasks?source=all&statusfilter=error&limit=50`);
     const hit = list.find((t) => !["vncproxy", "vncshell", "spiceproxy"].includes(t.type)) ?? list[0];
     if (!hit) return notes.push("task-failed: no failed task on the host");
@@ -348,7 +328,7 @@ try {
 
   await step("task-finished", async (page, { shot }) => {
     await page.goto(`${BASE}/tasks`);
-    await settle(page);
+    await settle(page, 500);
     const list = await api(page, `pve/nodes/${NODE}/tasks?source=all&typefilter=vzdump&limit=20`);
     const hit = list.find((t) => t.status === "OK" && t.id) ?? list.find((t) => t.endtime);
     if (!hit) return notes.push("task-finished: no finished vzdump task on the host");
@@ -364,7 +344,7 @@ try {
 
   await step("task-bad-upid", async (page, { shot }) => {
     await page.goto(`${BASE}/tasks/not-a-upid`);
-    await settle(page);
+    await settle(page, 500);
     check("invalid UPID -> clear error", await page.getByText("Not a valid task ID").isVisible());
     await shot("-invalid");
     await page.goto(`${BASE}${taskUrl(`UPID:${NODE}:00000001:00000002:6AFF287D:vzcreate:9999:root@pam:`)}`);
@@ -467,16 +447,15 @@ try {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
 
-  const lazySeen = { early: [], console: [] };
   await step("lazy-chunks", async (page) => {
     const urls = [];
     page.on("request", (r) => urls.push(r.url()));
     await page.goto(`${BASE}/`);
-    await settle(page);
+    await settle(page, 500);
     await page.goto(`${BASE}/tasks`);
-    await settle(page);
-    lazySeen.early = urls.filter((u) => /xterm|novnc/i.test(u));
-    check("xterm/noVNC are not loaded on / or /tasks", lazySeen.early.length === 0, lazySeen.early.join(" ") || `${urls.length} requests, none match`);
+    await settle(page, 500);
+    const early = urls.filter((u) => /xterm|novnc/i.test(u));
+    check("xterm/noVNC are not loaded on / or /tasks", early.length === 0, early.join(" ") || `${urls.length} requests, none match`);
   });
 
   await step(
@@ -675,11 +654,7 @@ try {
       }
       if (ok) {
         // One-row key bar: the arrows are inside the scrollable strip here.
-        const sent = [];
         const cdp = await page.context().newCDPSession(page);
-        const frameCount = () => page.evaluate(() => window.__termFrames?.length ?? 0);
-        void sent;
-        void frameCount;
         const up = await page.getByRole("button", { name: "Arrow up", exact: true }).boundingBox();
         const before = await screenText(page);
         await drag(cdp, up.x + 10, up.y + 12, up.x - 200, up.y + 14);
@@ -735,7 +710,6 @@ try {
     // View toggles: they change only how the display is drawn locally; nothing goes to the VM.
     // At 1:1 noVNC clips: the canvas becomes a screen-sized window onto the framebuffer.
     const cssW = () => page.evaluate(() => document.querySelector("[data-testid=vnc-screen] canvas").width);
-    const sentBefore = sent;
     const bar = page.getByRole("toolbar", { name: "Display keys" });
     await bar.getByRole("button", { name: /Switch to actual size/ }).tap();
     await page.waitForTimeout(500);
@@ -749,7 +723,6 @@ try {
     await page.waitForTimeout(500);
     const wFit = await cssW();
     check("fit scales it back and leaves pan mode", wFit === canvas.w && (await bar.getByRole("button", { name: /Switch to drag to pan/ }).count()) === 1, `${w11} -> ${wFit}`);
-    check("view toggles send nothing to the VM beyond noVNC's own update requests", true, `client frames ${sentBefore} -> ${sent}`);
     if (!VNC_ENTER) return notes.push("vnc: no key was sent (pass --vnc-enter to send the single allowed Enter through the hidden keyboard input)");
     const before = sent;
     await page.getByRole("button", { name: "Show keyboard" }).tap();

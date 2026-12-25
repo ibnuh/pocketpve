@@ -17,7 +17,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, json, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/firewall-edit");
@@ -26,8 +26,6 @@ const CT = Number(arg("ct", 9000));
 const HOST = String(arg("host", "proxmox"));
 const WIDTHS = [390, 412];
 mkdirSync(OUT, { recursive: true });
-
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 function allowedLive(method, path, hostHeader) {
   if (!["POST", "PUT", "DELETE"].includes(method)) return false;
@@ -126,11 +124,6 @@ async function install(page, state) {
   });
 }
 
-async function settle(page, ms = 700) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
-}
-
 const browser = await chromium.launch({ executablePath: chromePath() });
 let storage;
 
@@ -178,7 +171,7 @@ async function shoot(name, path, width, theme, after, scenario = "mock") {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(`${BASE}${path}`);
-  await settle(page);
+  await settle(page, 700);
   if (after) await after(page);
   const ox = await overflow(page);
   await page.screenshot({ path: join(OUT, `${name}-${width}-${theme}.png`), fullPage: !after });
@@ -314,7 +307,7 @@ if (!EXERCISE) {
   };
 
   await page.goto(`${BASE}${G}`);
-  await settle(page);
+  await settle(page, 700);
   await snap("start");
 
   // The clean-up below removes every rule and the blocked set, so none may exist yet.
@@ -369,7 +362,7 @@ if (!EXERCISE) {
 
   // 3. alias create and delete
   await page.goto(`${BASE}${G}&fw=sets`);
-  await settle(page);
+  await settle(page, 700);
   await page.getByRole("button", { name: "Add alias" }).click();
   await dialog(page).getByLabel("Name").fill("pplivetest");
   await dialog(page).getByLabel("Address or CIDR").fill("198.51.100.4");
@@ -386,7 +379,7 @@ if (!EXERCISE) {
   await confirm("Delete IP set");
   await snap("set-deleted");
   await page.goto(`${BASE}${G}&fw=rules`);
-  await settle(page);
+  await settle(page, 700);
   for (let i = 0; i < 6; i++) {
     const row = page.locator("main").getByText(/^#\d+$/).first();
     if (!(await row.count())) break;

@@ -18,10 +18,8 @@ export interface Favourite {
   vmid: number;
 }
 
-export type FavouriteRef = Favourite;
-
-export const favouriteKey = (f: FavouriteRef): string => `${f.host}/${f.type}/${f.vmid}`;
-const same = (a: FavouriteRef, b: FavouriteRef) => a.host === b.host && a.type === b.type && a.vmid === b.vmid;
+export const favouriteKey = (f: Favourite): string => `${f.host}/${f.type}/${f.vmid}`;
+const same = (a: Favourite, b: Favourite) => a.host === b.host && a.type === b.type && a.vmid === b.vmid;
 
 /** Whatever is stored, as a clean list: unknown shapes are dropped, duplicates collapsed. */
 export function parseFavourites(raw: string | null | undefined): Favourite[] {
@@ -49,7 +47,7 @@ export function parseFavourites(raw: string | null | undefined): Favourite[] {
   return out;
 }
 
-export function isFavourite(list: readonly Favourite[], ref: FavouriteRef): boolean {
+export function isFavourite(list: readonly Favourite[], ref: Favourite): boolean {
   return list.some((f) => same(f, ref));
 }
 
