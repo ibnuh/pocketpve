@@ -702,9 +702,6 @@ Keys `backupage:<type>/<vmid>` and `backupdisk:<serial>`. A failed job run (vzdu
 guest) stays a `taskFailed` alert, titled "Backup job failed on <node>" and, when the job runs
 before it on that node failed too, ", 3 runs in a row".
 
-`alerts.json` written before acknowledge and snooze existed loads as is: each alert gets
-`ackedAt: null` and `snoozedUntil: null`, settings get `muted: []`, and no field is dropped.
-
 `POST /api/host/sensors/install` installs lm-sensors on the selected host over SSH with a fixed
 command (`DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends lm-sensors`;
 nothing from the request reaches the command). Concurrent requests share one run. Answers the fresh
@@ -1180,11 +1177,7 @@ Approval keys: `start`, `stop` (also suspend; stop, suspend and reset need the a
 `firewall`, `nodePower` (host reboot/shutdown, start/stop all, Wake-on-LAN), `alerts`
 (acknowledge, snooze, dismiss) and `config` (anything else). By default all but `start`,
 `snapshot`, `backup` and `alerts` wait.
-Some actions wait when any of several keys does (the list is in [agents.md](agents.md#approvals)):
-a `remote_migrate` when `config`, `stop` or `delete` does, and a backup job write (`POST` or `PUT
-cluster/backup`) also when `stop` does, unless it says `mode=snapshot`, and when `delete` does,
-unless it says `remove=0` and sets no `prune-backups` or `maxfiles` (naming `mode` or `remove` in a
-`delete=` list does not count as saying it).
+Some actions wait when any of several keys does (the list is in [agents.md](agents.md#approvals)).
 
 **The agent's routes** (a token only; `403` to a session):
 

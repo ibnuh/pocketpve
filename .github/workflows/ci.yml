@@ -75,14 +75,11 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
-      - run: pnpm build:demo
-      # Not a job of their own: each job is billed as at least a minute, and these take 3 seconds.
+      # Not a job of their own: each job is billed as at least a minute, and this takes 3 seconds.
       # Also after a failure above, to see both results in one run.
       - name: Shell scripts
         if: ${{ !cancelled() && matrix.node == 24 }}
-        run: |
-          shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh
-          bash -n install.sh && bash -n scripts/pve-setup.sh && bash -n scripts/pve-install.sh
+        run: shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh
 
   browser:
     name: Browser tests

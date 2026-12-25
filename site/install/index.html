@@ -218,37 +218,8 @@ docker compose up -d</code></pre></div>
 
     <section id="configuration" aria-labelledby="h-configuration">
       <h2 id="h-configuration">Configuration</h2>
-      <p>Every setting is an environment variable, read from <code>.env</code>. The most common ones are below; every one, with the details, is in <a href="https://github.com/ibnuh/pocketpve/blob/main/docs/configuration.md">docs/configuration.md</a>.</p>
-      <div class="table" role="region" aria-label="Configuration variables" tabindex="0">
-        <table>
-          <thead><tr><th scope="col">Variable</th><th scope="col">Required</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
-          <tbody>
-            <tr><td><code>PVE_URL</code></td><td data-l="Required">yes</td><td data-l="Default"></td><td data-l="Meaning">Address of the Proxmox API: scheme, host and port only, and it must be <code>https</code>, such as <code>https://pve.example.lan:8006</code></td></tr>
-            <tr><td><code>PVE_TOKEN_ID</code></td><td data-l="Required">yes</td><td data-l="Default"></td><td data-l="Meaning"><code>user@realm!tokenname</code></td></tr>
-            <tr><td><code>PVE_TOKEN_SECRET</code></td><td data-l="Required">yes</td><td data-l="Default"></td><td data-l="Meaning">The token secret from step 1</td></tr>
-            <tr><td><code>PVE_FINGERPRINT</code></td><td data-l="Required">one of these</td><td data-l="Default"></td><td data-l="Meaning">SHA-256 fingerprint of the Proxmox certificate. Any address works in <code>PVE_URL</code>. Wins over the CA file, and has to be updated when the certificate is renewed</td></tr>
-            <tr><td><code>PVE_CA_FILE</code></td><td data-l="Required">one of these</td><td data-l="Default"></td><td data-l="Meaning">PEM file of the CA that signed it (a copy of <code>/etc/pve/pve-root-ca.pem</code>). Survives renewals. The host in <code>PVE_URL</code> must then be a name or address the certificate is issued for</td></tr>
-            <tr><td><code>PVE_INSECURE</code></td><td data-l="Required"></td><td data-l="Default">off</td><td data-l="Meaning"><code>1</code> turns certificate verification off. A last resort: anyone on the network path could then read the token</td></tr>
-            <tr><td><code>APP_PASSWORD</code></td><td data-l="Required">yes</td><td data-l="Default"></td><td data-l="Meaning">The password you sign in with</td></tr>
-            <tr><td><code>SESSION_SECRET</code></td><td data-l="Required">yes</td><td data-l="Default"></td><td data-l="Meaning">At least 32 characters. Changing it signs everyone out</td></tr>
-            <tr><td><code>PORT</code></td><td data-l="Required"></td><td data-l="Default"><code>8600</code></td><td data-l="Meaning">Port to listen on</td></tr>
-            <tr><td><code>HOST</code></td><td data-l="Required"></td><td data-l="Default"><code>127.0.0.1</code></td><td data-l="Meaning">Address to listen on. The install script and the container image set <code>0.0.0.0</code></td></tr>
-            <tr><td><code>PROTECTED_VMIDS</code></td><td data-l="Required"></td><td data-l="Default">none</td><td data-l="Meaning">Comma-separated guests the server must never stop or change, such as the one running PocketPVE. Taking a snapshot and opening a console stay allowed</td></tr>
-            <tr><td><code>READ_ONLY</code></td><td data-l="Required"></td><td data-l="Default">off</td><td data-l="Meaning"><code>1</code> refuses every write and every console</td></tr>
-            <tr><td><code>APP_ALLOWED_HOSTS</code></td><td data-l="Required"></td><td data-l="Default">any</td><td data-l="Meaning">Comma-separated <code>host</code> or <code>host:port</code> values the app answers to. Other <code>Host</code> headers get <code>421</code></td></tr>
-            <tr><td><code>SSH_TARGET</code></td><td data-l="Required"></td><td data-l="Default">none</td><td data-l="Meaning"><code>user@host</code> for temperatures, the root shell and the upgrade terminal</td></tr>
-            <tr><td><code>SSH_PORT</code></td><td data-l="Required"></td><td data-l="Default"><code>22</code></td><td data-l="Meaning">SSH port for <code>SSH_TARGET</code></td></tr>
-            <tr><td><code>TRUSTED_PROXIES</code></td><td data-l="Required"></td><td data-l="Default">none</td><td data-l="Meaning">IP addresses of a reverse proxy on another machine, or the Docker gateway for one on the same machine as the container, whose <code>X-Forwarded-For</code> is believed. Loopback always is</td></tr>
-            <tr><td><code>HOSTS_FILE</code></td><td data-l="Required"></td><td data-l="Default">none</td><td data-l="Meaning">JSON file listing several Proxmox hosts; replaces the <code>PVE_*</code>, <code>SSH_*</code>, <code>PROTECTED_VMIDS</code> and <code>WOL_*</code> settings. See <a href="#hosts">Several hosts</a></td></tr>
-            <tr><td><code>DATA_DIR</code></td><td data-l="Required"></td><td data-l="Default"><code>./data</code></td><td data-l="Meaning">Where alerts, push subscriptions, notification channels, passkeys, TOTP, agent API tokens, the activity log and the temperature history are kept (<code>/data</code> in the container). Back it up</td></tr>
-            <tr><td><code>AUTH_REQUIRE_2FA</code></td><td data-l="Required"></td><td data-l="Default">off</td><td data-l="Meaning"><code>1</code>: once a passkey or authenticator code exists, the password alone no longer signs in</td></tr>
-            <tr><td><code>OIDC_*</code></td><td data-l="Required"></td><td data-l="Default">off</td><td data-l="Meaning">Sign in through your identity provider: <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code> and at least one of <code>OIDC_ALLOWED_SUBJECTS</code>, <code>OIDC_ALLOWED_EMAILS</code>, <code>OIDC_ALLOWED_GROUPS</code></td></tr>
-            <tr><td><code>WOL_*</code></td><td data-l="Required"></td><td data-l="Default">off</td><td data-l="Meaning">Wake-on-LAN for a powered-off host: <code>WOL_MAC</code>, and <code>WOL_BROADCAST</code> or an SSH relay in <code>WOL_VIA</code></td></tr>
-            <tr><td><code>ACTIVITY_LOG</code></td><td data-l="Required"></td><td data-l="Default">on</td><td data-l="Meaning"><code>0</code> turns the activity log off</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p><code>1</code>, <code>true</code>, <code>yes</code> and <code>on</code> all count as on. If none of the three certificate settings is given, the certificate is checked against the system trust store, which is what you want when Proxmox has a certificate from a public CA.</p>
+      <p>Every setting is an environment variable, read from <code>.env</code>; <a href="https://github.com/ibnuh/pocketpve/blob/main/.env.example">.env.example</a> is a commented template.</p>
+      <p>Each variable, its default and the details are in <a href="https://github.com/ibnuh/pocketpve/blob/main/docs/configuration.md">docs/configuration.md</a>.</p>
     </section>
 
     <section id="hosts" aria-labelledby="h-hosts">

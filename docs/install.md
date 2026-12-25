@@ -161,31 +161,11 @@ Pick one of the three. All three read the same settings from a `.env` file; see 
 
 ### Option A: Docker Compose
 
-In a checkout of this repository, or in an empty directory with this file as
-`docker-compose.yml`:
+In a checkout of this repository, use its [docker-compose.yml](../docker-compose.yml); in an
+empty directory, fetch it:
 
-```yaml
-services:
-  pocketpve:
-    image: ghcr.io/ibnuh/pocketpve:latest
-    container_name: pocketpve
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      HOST: 0.0.0.0
-      PORT: "8600"
-      DATA_DIR: /data
-    ports:
-      - "127.0.0.1:8600:8600"   # this machine only; "8600:8600" exposes it to the network
-    volumes:
-      - ./data:/data          # writable by uid 1000: alerts, passkeys, activity log
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+```sh
+curl -fsSLO https://raw.githubusercontent.com/ibnuh/pocketpve/main/docker-compose.yml
 ```
 
 Next to it, a `.env` (`chmod 600 .env`):
@@ -204,9 +184,8 @@ docker compose up -d
 docker compose logs -f      # "PocketPVE on http://0.0.0.0:8600 -> https://..."
 ```
 
-The repository's [docker-compose.yml](../docker-compose.yml) is the same service with
-more comments; there the published address and port come from `POCKETPVE_BIND` and
-`POCKETPVE_PORT`.
+The port is published on `127.0.0.1:8600`; `POCKETPVE_BIND` and `POCKETPVE_PORT` in `.env`
+change that.
 
 - **Image tags.** `latest` is the newest release, `1.2.3` and `1.2` are fixed versions, and
   `edge` follows `main`. To build it yourself: `docker build -t ghcr.io/ibnuh/pocketpve:latest .`

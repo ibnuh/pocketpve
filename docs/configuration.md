@@ -44,9 +44,6 @@ Beyond the four `PVE_*` lines, `APP_PASSWORD` and `SESSION_SECRET`:
 | `PVE_CA_FILE` | | | Path to a PEM file with the CA that signed the Proxmox certificate, e.g. a copy of `/etc/pve/pve-root-ca.pem` |
 | `PVE_INSECURE` | | off | Turns certificate verification off when neither of the two above is set. A last resort: anyone on the network path could read the token. The server prints a warning at start |
 
-With `HOSTS_FILE` these, the SSH settings, `PROTECTED_VMIDS` and `WOL_*` move into the
-hosts file and must be empty in `.env`.
-
 ### Certificate trust
 
 In order of preference for a default Proxmox install:

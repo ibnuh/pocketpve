@@ -141,7 +141,7 @@
     if (!block || block.classList.contains("prompt") || block.hasAttribute("data-plain")) return;
     var src = code.textContent;
     var lang = block.getAttribute("data-lang") || (/^\s*[\[{]/.test(src) ? "json" : "sh");
-    // Segments with their existing class (.c comments, .p prompts are kept as written).
+    // Segments with their existing class (.c comments are kept as written).
     var segs = [];
     Array.prototype.forEach.call(code.childNodes, function (n) {
       if (n.nodeType === 3) segs.push([null, n.nodeValue, false]);
@@ -196,11 +196,8 @@
   var COPY_ICON =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
   function commandText(code) {
-    // Comment-only lines and the "$ " prompt are for reading, not for pasting.
-    var clone = code.cloneNode(true);
-    var drop = clone.querySelectorAll(".p");
-    for (var i = 0; i < drop.length; i++) drop[i].remove();
-    return clone.textContent
+    // Comments are for reading, not for pasting.
+    return code.textContent
       .split("\n")
       .map(function (l) {
         return l.replace(/\s+#\s.*$/, "").replace(/\s+$/, "");
