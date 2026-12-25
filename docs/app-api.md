@@ -535,7 +535,8 @@ history PocketPVE samples itself (Proxmox keeps none): `{ available, step, serie
 per bucket; a row with only `time` is a gap. The server reads each SSH host's sensors once a
 minute (backing off up to 15 min while a host does not answer), reduces them to one series
 per CPU and drive and the hottest of each other kind, and keeps fixed rings (1 min for a day,
-30 min for a week, 2 h for a month, 1 day for a year) in `DATA_DIR/temps.json`.
+30 min for a week, 2 h for a month, 1 day for a year) in `DATA_DIR/temps.json`, with the samples
+since its last rewrite in `DATA_DIR/temps.log`.
 
 `GET /api/host/sensors` returns
 `{ available: boolean, readings: { chip: string, label: string, temp: number, high?: number, crit?: number }[], reason?: "no-ssh" | "not-installed" | "unreachable" | "error" }`.

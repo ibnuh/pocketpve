@@ -36,7 +36,7 @@ services:
       # Writable by uid 1000 (the user the container runs as): the server keeps
       # alerts.json (alerts, push subscriptions, VAPID keys), channels.json (notification
       # channels and their tokens), auth.json (passkeys, TOTP), agents.json (agent API
-      # tokens, hashed), temps.json (temperature history) and activity.jsonl (the
+      # tokens, hashed), temps.json and temps.log (temperature history) and activity.jsonl (the
       # activity log) there, mode 600. Back it up with .env.
       #   mkdir -p data && sudo chown 1000:1000 data
       # Optional files in it:

@@ -9,6 +9,9 @@ All notable changes to PocketPVE are listed here. The format follows
 ### Changed
 
 - A reboot check that keeps failing is logged once, with the host, not every minute.
+- Saving the temperature history writes far less to the disk: about 2 MB a day for one host instead
+  of 130 MB. New samples go to `temps.log` in the data directory, and `temps.json` is rewritten about
+  once a day. An older version ignores `temps.log`: after a downgrade, up to a day of samples is missing.
 - A failing SMART or backup read is retried every 5 minutes instead of every minute, and logged
   once until the error changes or it works again.
 - Screens hardly move while they load: placeholders are as tall as what replaces them, and late
