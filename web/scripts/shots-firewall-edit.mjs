@@ -12,7 +12,8 @@
 // - --exercise mode: fail-closed allow-list. Only POST/PUT/DELETE under
 //   `nodes/<host>/lxc/<ct>/firewall/(rules|ipset|aliases)` with `X-PocketPVE-Host: <host>`
 //   pass; `firewall/options` and everything else is answered 403 locally. The run removes
-//   every rule, set and alias it made; the caller compares /etc/pve/firewall/<ct>.fw.
+//   every rule, set and alias it made (it stops before writing if the CT already has rules or
+//   a blocked IP set); the caller compares /etc/pve/firewall/<ct>.fw.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -315,6 +316,20 @@ if (!EXERCISE) {
   await page.goto(`${BASE}${G}`);
   await settle(page);
   await snap("start");
+
+  // The clean-up below removes every rule and the blocked set, so none may exist yet.
+  const existing = await page.evaluate(
+    async ([base, host]) => {
+      const get = async (path) => {
+        const res = await fetch(`/api/pve/${base}/${path}`, { headers: { "X-PocketPVE-Host": host } });
+        if (!res.ok) throw new Error(`cannot read firewall ${path}: ${res.status}`);
+        return res.json();
+      };
+      return { rules: (await get("rules")).length, blocked: (await get("ipset")).some((s) => s.name === "blocked") };
+    },
+    [`nodes/${HOST}/lxc/${CT}/firewall`, HOST],
+  );
+  if (existing.rules || existing.blocked) throw new Error(`CT ${CT} already has firewall rules or a blocked IP set: use a CT without them`);
 
   // 1. add, edit, move, delete a rule
   await page.getByRole("button", { name: "Add rule", exact: true }).first().click();
