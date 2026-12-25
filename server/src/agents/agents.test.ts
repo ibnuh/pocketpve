@@ -1250,6 +1250,85 @@ describe("MCP", () => {
     expect(short).not.toHaveProperty("omittedLines");
   });
 
+  describe("task_log and the errors before the last lines", () => {
+    /** The answer for a log, as Proxmox pages it; `grow` is what a running task adds after each read. */
+    async function taskLog(lines: string[], args: { limit?: number } = {}, grow: string[] = []) {
+      const reads: string[] = [];
+      const data = await readTool("task_log", { upid: UPID, ...args }, (path) => {
+        if (!path.includes("/log?")) return undefined;
+        const query = path.split("?")[1]!;
+        reads.push(query);
+        const q = new URLSearchParams(query);
+        const start = Number(q.get("start"));
+        const rows = lines.length ? lines.map((t, i) => ({ n: i + 1, t })).slice(start, start + Number(q.get("limit"))) : [{ n: 1, t: "no content" }];
+        lines = [...lines, ...grow];
+        return rows;
+      });
+      return { data, reads };
+    }
+    const info = (n: number) => Array.from({ length: n }, () => "INFO: fine");
+
+    /** A backup job of 10 guests, about 110 lines each, where guest number `failed` (0 to 9) stops at 34%. */
+    function backupJob(failed: number): string[] {
+      const out = ["INFO: starting new backup job: vzdump --all 1 --mode snapshot --storage backup"];
+      for (let g = 0; g < 10; g++) {
+        const id = 201 + g;
+        out.push(`INFO: Starting Backup of VM ${id} (qemu)`, "INFO: Backup started at 2026-12-20 02:00:00", "INFO: status = running", `INFO: VM Name: guest-${id}`, "INFO: include disk 'scsi0' 'local-lvm:vm-disk-0' 32G", "INFO: backup mode: snapshot", "INFO: started backup task");
+        for (let pct = 0; pct <= (g === failed ? 34 : 100); pct++) out.push(`INFO: ${String(pct).padStart(3)}% (${(pct * 0.32).toFixed(1)} GiB of 32.0 GiB) in ${pct * 3}s, read: 109.2 MiB/s, write: 98.7 MiB/s`);
+        if (g === failed) out.push(`ERROR: Backup of VM ${id} failed - job failed with err -5 - Input/output error`, "INFO: Failed at 2026-12-20 02:05:00");
+        else out.push("INFO: backup is sparse: 4.1 GiB (12%) total zero data", `INFO: Finished Backup of VM ${id} (00:05:03)`, "INFO: Backup finished at 2026-12-20 02:05:03");
+      }
+      return [...out, "INFO: Backup job finished with errors", "TASK ERROR: job errors"];
+    }
+
+    it("shows why a backup job failed, wherever the failed guest was, in one read", async () => {
+      const seen = { lastLines: 0, answer: 0 };
+      for (let failed = 0; failed < 10; failed++) {
+        const job = backupJob(failed);
+        const at = job.findIndex((l) => l.startsWith("ERROR: Backup of VM"));
+        const { data, reads } = await taskLog(job);
+        expect(data).toMatchObject({ lines: job.slice(-200), omittedLines: job.length - 200 });
+        const inLines = data.lines.includes(job[at]);
+        if (inLines) seen.lastLines++;
+        if (inLines || data.earlierProblems?.includes(`${at + 1}: ${job[at]}`)) seen.answer++;
+        // Never twice.
+        expect(inLines && data.earlierProblems !== undefined).toBe(false);
+        expect(reads).toEqual(["start=0&limit=5000"]);
+      }
+      expect(seen).toEqual({ lastLines: 2, answer: 10 });
+    });
+
+    it("adds nothing when no line was left out, or the log is empty", async () => {
+      for (const n of [3, 200]) {
+        const { data } = await taskLog(["ERROR: one", ...info(n - 1)]);
+        expect(data.lines).toHaveLength(n);
+        expect(data).not.toHaveProperty("earlierProblems");
+      }
+      expect((await taskLog(["ERROR: one", ...info(200)])).data.earlierProblems).toEqual(["1: ERROR: one"]);
+      expect((await taskLog([])).data).not.toHaveProperty("earlierProblems");
+    });
+
+    it("finds them on every page, also while the log grows", async () => {
+      const lines = [...info(4_999), "ERROR: a", "WARN: b", ...info(5_000)];
+      const { data, reads } = await taskLog(lines, { limit: 2 }, ["ERROR: new", "INFO: new"]);
+      expect(reads).toEqual(["start=0&limit=5000", "start=5000&limit=5000", "start=10000&limit=5000"]);
+      expect(data).toMatchObject({ totalLines: 10_005, lines: ["ERROR: new", "INFO: new"], earlierProblems: ["5000: ERROR: a", "5001: WARN: b", "10002: ERROR: new"] });
+      expect(data).not.toHaveProperty("moreEarlierProblems");
+    });
+
+    it("lists 50, errors before warnings, and says when there are more", async () => {
+      const warnings = Array.from({ length: 60 }, (_, i) => `WARN: w${i + 1}`);
+      const { data } = await taskLog([...warnings, "ERROR: late", "INFO: ERROR inside", ...info(200)]);
+      expect(data.earlierProblems).toEqual([...warnings.slice(0, 49).map((w, i) => `${i + 1}: ${w}`), "61: ERROR: late"]);
+      expect(data.moreEarlierProblems).toBe(true);
+      const exact = await taskLog([...warnings.slice(0, 50), ...info(200)]);
+      expect(exact.data.earlierProblems).toHaveLength(50);
+      expect(exact.data).not.toHaveProperty("moreEarlierProblems");
+      // More of them, but in the last lines: nothing is missing.
+      expect((await taskLog([...warnings.slice(0, 50), ...warnings], { limit: 60 })).data).not.toHaveProperty("moreEarlierProblems");
+    });
+  });
+
   it("list_backups names a storage it could not read, and tries a shared one on the next node", async () => {
     const archive = { volid: "pbs:backup/vm/113/x", vmid: 113, size: 1, ctime: 2 };
     const data = await readTool("list_backups", { vmid: 113 }, (path) => {
