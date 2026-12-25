@@ -6,6 +6,12 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Peaks beside the Metrics charts are the true ones: they were taken from averaged points, so
+  short bursts were missing (on a week, CPU could read 3% where it had reached 26%). Agents get
+  the same from `guest_metrics` for a week.
+
 ### Changed
 
 - Backup coverage opens faster when it was not read in the last minute: the host is asked for up to
