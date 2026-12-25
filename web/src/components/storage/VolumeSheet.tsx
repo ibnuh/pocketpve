@@ -24,38 +24,12 @@ import {
 import type { GuestLabel, StorageVolume } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
+import { copyText } from "../console/clipboard.ts";
 import { TestBackupSheet } from "../backup/TestBackup.tsx";
 import type { TestTarget } from "../backup/TestSheet.tsx";
 import { RestoreSheet } from "../guest/RestoreSheet.tsx";
 import { backupGuestType } from "../guest/restore.ts";
 import { BottomSheet, ConfirmSheet, KeyValue, SheetAction, StatusBadge } from "../ui/index.ts";
-
-/** navigator.clipboard needs a secure context; the app is often opened over plain http
- *  on the LAN, so fall back to the old selection trick. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through
-  }
-  try {
-    const el = document.createElement("textarea");
-    el.value = text;
-    el.setAttribute("readonly", "");
-    el.style.position = "fixed";
-    el.style.opacity = "0";
-    document.body.appendChild(el);
-    el.select();
-    const ok = document.execCommand("copy");
-    el.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 export interface VolumeSheetProps {
   /** The LIVE row out of the content query; undefined closes the sheet. */
