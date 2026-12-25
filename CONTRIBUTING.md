@@ -77,6 +77,9 @@ start: time to Home, processor time of the server and bytes sent. `--quota=25%` 
 small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.
 `node scripts/bench/address-search.mjs` (after `pnpm build`) does the same for searching an IP address
 while some guest agents are silent (`--guests=20 --silent=2`).
+`node scripts/bench/slow-reads.mjs` (no build needed) measures Home's poll and a Start tap while a
+silent guest agent or a dead NAS holds up other reads of the same host, and how many connections
+screens open on a healthy one. `--only=home|sweep|healthy` runs one part, `--root=<other checkout>` compares.
 `node scripts/bench/ssh-connections.ts` counts the SSH connections of an idle server to an sshd of its
 own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 

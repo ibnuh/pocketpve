@@ -5,7 +5,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vitest";
-import { createPve, DOWN_WINDOW_MS, PveError, withSharedReads } from "./pve.ts";
+import { createGuestFind } from "./guest-find.ts";
+import { CONNECTIONS, createPve, DOWN_WINDOW_MS, PveError, READS, readLane, withSharedReads } from "./pve.ts";
 import { pveTls } from "./tls.ts";
 
 /** Long enough for a TLS handshake on a busy machine: the tests wait for it side by side. */
@@ -13,13 +14,27 @@ const CONNECT_MS = 2000;
 
 /** A Proxmox that is switched off (TCP accepts, TLS never answers), or on. */
 async function fakeHost(dir: string) {
-  const state = { on: false, status: 200, hang: false, connects: 0, data: "ok", total: undefined as unknown };
+  const state = {
+    on: false, status: 200, hang: false, connects: 0, data: "ok" as unknown, total: undefined as unknown,
+    /** Every path asked for, and the answers held back (`hold`) until `release` or `drop`. */
+    asked: [] as string[],
+    open: [] as { path: string; answer: () => void; drop: () => void }[],
+    hold: (_path: string): boolean => false,
+    release: () => state.open.splice(0).forEach((o) => o.answer()),
+    drop: () => state.open.splice(0).forEach((o) => o.drop()),
+  };
   const held = new Set<Socket>();
-  const https = createHttps({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, (_req, res) => {
+  const https = createHttps({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, (req, res) => {
+    const path = req.url!.replace("/api2/json/", "");
+    state.asked.push(path);
     if (state.hang) return;
-    res.statusCode = state.status;
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ data: state.data, total: state.total }));
+    const answer = () => {
+      res.statusCode = state.status;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ data: state.data, total: state.total }));
+    };
+    if (state.hold(path)) state.open.push({ path, answer, drop: () => req.socket.destroy() });
+    else answer();
   });
   await new Promise<void>((r) => https.listen(0, "127.0.0.1", r));
   const front = createServer((socket) => {
@@ -183,5 +198,131 @@ describe("the pinned websocket agent", () => {
       for (const s of held) s.destroy();
       silent.close();
     }
+  });
+});
+
+describe.concurrent("the turns of reads", () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "pve-turns-"));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** A host that answers nothing until told to: `open` holds the paths it was asked for. */
+  async function holding(t: TestContext) {
+    const host = await fakeHost(dir);
+    t.onTestFinished(host.close);
+    host.state.on = true;
+    host.state.hold = () => true;
+    return { host, open: host.state.open, pve: createPve(host.config, { connectTimeoutMs: CONNECT_MS }) };
+  }
+  const agent = (vmid: number) => `nodes/pve/qemu/${vmid}/agent/network-get-interfaces`;
+  const paths = (open: { path: string }[]) => open.map((o) => o.path);
+
+  it("tells slow reads, Home's reads and others apart", () => {
+    const slow = [agent(100), "nodes/a/storage", "nodes/a/storage?format=1", "nodes/a/storage/nas/content?content=backup", "nodes/a/storage/nas/content/nas:backup/x.zst", "nodes/a/storage/nas/status", "nodes/a/disks/list", "nodes/a/disks/smart?disk=/dev/sda", "nodes/a/scan/nfs?server=192.0.2.1", "nodes/a/apt/changelog?name=x"];
+    expect(slow.map(readLane)).toEqual(slow.map(() => "slow"));
+    const home = ["version", "cluster/resources", "cluster/resources?type=vm", "cluster/tasks", "nodes/a/status"];
+    expect(home.map(readLane)).toEqual(home.map(() => "home"));
+    const other = ["nodes/a/qemu/100/status/current", "nodes/a/qemu/100/config", "nodes/a/lxc/101/interfaces", "nodes/a/storage/nas/rrddata?timeframe=month", "nodes/a/storage/nas", "nodes/a/disks/zfs", "storage", "cluster/status", "nodes/storage/qemu/100/config?x=/agent/"];
+    expect(other.map(readLane)).toEqual(other.map(() => "other"));
+  });
+
+  it("lets a write and a probe through whatever reads hang, and no more reads than there are turns", async (t) => {
+    const { host, open, pve } = await holding(t);
+    const hanging = Array.from({ length: 12 }, (_, i) => [agent(i), `nodes/n${i}/status`, `nodes/pve/qemu/${i}/config`]).flat().map((p) => outcome(pve.request("GET", p)));
+    await expect.poll(() => open.length).toBe(READS.slow + READS.home + READS.other);
+    host.state.hold = (path) => !/start|version/.test(path);
+    expect((await outcome(pve.request("POST", "nodes/pve/qemu/100/status/start"))).result).toBe("ok");
+    expect((await outcome(pve.request("GET", "version", { probe: true }))).result).toBe("ok");
+    expect(open.length).toBe(READS.slow + READS.home + READS.other);
+    expect(paths(open).filter((p) => p.includes("/agent/"))).toEqual([agent(0), agent(1)]);
+    expect(host.state.connects).toBeLessThanOrEqual(CONNECTIONS);
+    // Every turn comes back: all of them are answered in the end.
+    host.state.hold = () => false;
+    host.state.release();
+    expect((await Promise.all(hanging)).map((o) => o.result)).toEqual(hanging.map(() => "ok"));
+  });
+
+  it("lets Home's reads pass when slow and unknown reads hang", async (t) => {
+    const { host, open, pve } = await holding(t);
+    const hanging = Array.from({ length: 8 }, (_, i) => [agent(i), `nodes/pve/unknown${i}`]).flat().map((p) => outcome(pve.request("GET", p)));
+    await expect.poll(() => open.length).toBe(READS.slow + READS.other);
+    host.state.hold = () => false;
+    const home = await Promise.all(["cluster/resources", "nodes/pve/status", "cluster/tasks"].map((p) => outcome(pve.request("GET", p))));
+    expect(home.map((o) => o.result)).toEqual(["ok", "ok", "ok"]);
+    host.state.release();
+    await Promise.all(hanging);
+  });
+
+  it("counts the wait for a turn, and never sends what timed out waiting", async (t) => {
+    const { host, open, pve } = await holding(t);
+    const hanging = [0, 1].map((i) => outcome(pve.request("GET", agent(i))));
+    await expect.poll(() => open.length).toBe(2);
+    expect((await outcome(pve.request("GET", agent(2), { timeoutMs: 200 }))).result).toBe("504 unreachable");
+    host.state.hold = () => false;
+    host.state.release();
+    await Promise.all(hanging);
+    expect((await outcome(pve.request("GET", agent(3)))).result).toBe("ok");
+    expect(host.state.asked).not.toContain(agent(2));
+  });
+
+  it("keeps the turn of a slow read whose caller gave up until Proxmox is done with it", async (t) => {
+    const { host, open, pve } = await holding(t);
+    const gaveUp = await Promise.all([0, 1].map((i) => outcome(pve.request("GET", agent(i), { timeoutMs: 700 }))));
+    expect(gaveUp.map((o) => o.result)).toEqual(["504 no-answer", "504 no-answer"]);
+    const next = outcome(pve.request("GET", agent(2)));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(paths(open)).toEqual([agent(0), agent(1)]);
+    host.state.hold = () => false;
+    host.state.release();
+    expect((await next).result).toBe("ok");
+  });
+
+  it("gives turns back after refusals, dropped connections and time outs", async (t) => {
+    const { host, open, pve } = await holding(t);
+    for (const kind of ["agent/a", "config"]) {
+      const path = (i: number) => `nodes/pve/qemu/${i}/${kind}`;
+      host.state.hold = () => false;
+      host.state.status = 500;
+      const refused = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => outcome(pve.request("GET", path(i)))));
+      expect(refused.map((o) => o.result)).toEqual(refused.map(() => "500 answered"));
+      host.state.status = 200;
+      host.state.hold = () => true;
+      const turns = kind === "config" ? READS.other : READS.slow;
+      const dropped = Array.from({ length: turns }, (_, i) => outcome(pve.request("GET", path(i))));
+      await expect.poll(() => open.length).toBe(turns);
+      host.state.hold = () => false;
+      host.state.drop();
+      expect((await Promise.all(dropped)).map((o) => o.result)).toEqual(dropped.map(() => "502 no-answer"));
+      expect((await Promise.all([0, 1, 2, 3, 4, 5].map((i) => outcome(pve.request("GET", path(i)))))).every((o) => o.result === "ok")).toBe(true);
+    }
+    host.state.hold = () => true;
+    const late = await Promise.all([0, 1, 2, 3].map((i) => outcome(pve.request("GET", `late${i}`, { timeoutMs: 700 }))));
+    expect(late.map((o) => o.result)).toEqual(late.map(() => "504 no-answer"));
+    host.state.hold = () => false;
+    expect((await outcome(pve.request("GET", "after"))).result).toBe("ok");
+  });
+
+  it("fails reads that wait for a turn with the first failed connect, and asks for none of them", async (t) => {
+    const { host, pve } = await holding(t);
+    host.state.on = false;
+    const since = Date.now();
+    const all = await Promise.all(Array.from({ length: 12 }, (_, i) => outcome(pve.request("GET", agent(i)), since)));
+    expect(all.map((o) => o.result)).toEqual(all.map(() => "502 unreachable"));
+    expect(Math.max(...all.map((o) => o.ms))).toBeLessThan(CONNECT_MS * 2);
+    expect(host.state.connects).toBe(READS.slow);
+  });
+
+  it("goes with the limit of the address search: all guests are read, none twice", async (t) => {
+    const { host, pve } = await holding(t);
+    host.state.hold = () => false;
+    const guests = Array.from({ length: 12 }, (_, i) => ({ type: "qemu", vmid: 100 + i, node: "pve", status: "running" }));
+    host.state.data = guests;
+    const find = createGuestFind({ hosts: [{ id: "h", pve: withSharedReads(pve) }] });
+    const [found] = await Promise.all([find.read(true), find.read(true), ...[1, 2, 3].map((i) => pve.request("GET", `nodes/pve/storage/s${i}/content`))]);
+    expect(found.partial).toBeUndefined();
+    expect(host.state.asked.filter((p) => p.includes("/agent/")).sort()).toEqual(guests.map((g) => agent(g.vmid)).sort());
   });
 });

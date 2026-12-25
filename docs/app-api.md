@@ -210,8 +210,14 @@ its id already belongs to the host the ticket was made on. `/api/hosts/:id/*`
 ([Wake-on-LAN](#wake-on-lan)) acts on the host in its path instead.
 
 Each host has its own PVE client and certificate trust (connections kept alive, 5 s connect
-timeout), its own read cache and request dedupe, its own SSH shells and sensors, and its own protected VMIDs. Server code
+timeout), at most 10 connections, its own read cache and request dedupe, its own SSH shells and sensors, and its own protected VMIDs. Server code
 reads the request's host as `c.var.host` (`{ id, name, config, pve, sensors, shells, nodeShell, wake }`).
+
+Reads of one host stand in three lines, so that slow ones hold up nothing else (`READS` in
+`server/src/pve.ts`): two at a time for those that wait for a guest agent, a storage, a disk's SMART
+data or another server, three for what Home polls (`cluster/resources`, `cluster/tasks`, node
+`status`), four for the rest. A write never waits for a read. Time spent in line counts towards the
+15 s a read may take, after which it is answered `504`.
 
 ## Proxmox passthrough
 

@@ -1,6 +1,7 @@
 import { Agent, fetch } from "undici";
 import { WebSocket } from "ws";
 import type { HostConfig } from "./config.ts";
+import { createLimit } from "./limit.ts";
 import { createReadCache } from "./readcache.ts";
 import { pveTls, WS_HANDSHAKE_TIMEOUT_MS } from "./tls.ts";
 
@@ -31,7 +32,7 @@ export interface PveResult {
 export interface RequestOptions {
   /** Already form-encoded body. */
   form?: string;
-  /** How long this caller waits (15 s for a GET, 60 s otherwise). */
+  /** How long this caller waits (15 s for a GET, 60 s otherwise), its wait for a turn included. */
   timeoutMs?: number;
   /**
    * GET only: share the read with every other caller of the same path. A cached answer up to
@@ -55,6 +56,31 @@ export const DOWN_WINDOW_MS = 5_000;
 /** Shared reads per host: nothing older than SHARED_TTL_MS, at most SHARED_MAX entries. */
 export const SHARED_TTL_MS = 30_000;
 export const SHARED_MAX = 32;
+
+/**
+ * Reads under way at a time per host, so that slow ones hold up nothing else. pveproxy serves
+ * hundreds of connections in its three workers, but passes most calls on to pvedaemon, whose three
+ * workers do one call at a time: two slow reads leave one of those free, for a Start tap. Slow reads
+ * that SLOW does not know can fill `other`, and still neither Home nor a write waits for them.
+ */
+export const READS = { slow: 2, other: 4, home: 3 };
+/** One more than all reads can hold: a write or a probe never waits for a read. */
+export const CONNECTIONS = READS.slow + READS.other + READS.home + 1;
+
+/**
+ * Reads that wait for something outside Proxmox: a guest agent (3 s when it is silent), a storage
+ * (10 s and more when its server is gone), a disk's SMART data, another server on the network.
+ */
+const SLOW =
+  /^nodes\/[^/]+\/(qemu\/[^/]+\/agent\/.+|storage(\/[^/]+\/(status|content|import-metadata|identity|file-restore)(\/.+)?)?|disks\/(list|smart)|scan\/.+|apt\/changelog|query-url-metadata|query-oci-repo-tags)$/;
+/** What Home polls, and what finds out that a host is back. pveproxy answers these itself. */
+const HOME = /^(version|cluster\/(resources|tasks)|nodes\/[^/]+\/status)$/;
+
+/** Which limit a read counts towards. */
+export function readLane(path: string): keyof typeof READS {
+  const bare = path.split("?", 1)[0]!;
+  return SLOW.test(bare) ? "slow" : HOME.test(bare) ? "home" : "other";
+}
 
 export interface Pve {
   /** `path` is relative to `/api2/json/`, already encoded, and may carry a query string. */
@@ -116,9 +142,9 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
   const authorization = `PVEAPIToken=${config.tokenId}=${config.tokenSecret}`;
   const base = `${config.pveUrl.origin}/api2/json/`;
 
-  // pveproxy runs only three workers, so a handful of reused connections is plenty.
+  const lanes = { slow: createLimit(READS.slow), other: createLimit(READS.other), home: createLimit(READS.home) };
   const dispatcher = new Agent({
-    connections: 4,
+    connections: CONNECTIONS,
     pipelining: 1,
     // pveproxy speaks HTTP/1.1 only. With HTTP/2 on offer, undici connects for one queued
     // request at a time until it knows: six reads to a dead host took six connect timeouts.
@@ -170,40 +196,21 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     const headers: Record<string, string> = { authorization, accept: "application/json" };
     if (options.form !== undefined) headers["content-type"] = "application/x-www-form-urlencoded";
 
-    let status: number;
-    let statusText: string;
-    let text: string;
+    let status = 0;
+    let statusText = "";
+    let text = "";
     let sent = false;
     const cancel = new AbortController();
-    if (isGet && !options.probe) waiting.add(cancel);
-    try {
-      const res = await fetch(base + path, {
-        method,
-        headers,
-        body: options.form,
-        dispatcher: dispatcher.compose((dispatch) => (opts, handler) => {
-          // Called when the request is about to be written to a connection.
-          const start = handler.onRequestStart;
-          handler.onRequestStart = function (controller, context) {
-            sent = true;
-            waiting.delete(cancel);
-            start?.call(this, controller, context);
-          };
-          return dispatch(opts, handler);
-        }),
-        redirect: "manual",
-        signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(options.timeoutMs ?? (isGet ? GET_TIMEOUT_MS : WRITE_TIMEOUT_MS))]),
-      });
-      down = null;
-      status = res.status;
-      statusText = res.statusText;
-      text = await readBody(res);
-    } catch (e) {
-      if (e instanceof PveError) throw e;
-      if (cancel.signal.aborted) throw cancel.signal.reason;
+    // Runs from here on: the time a read waits for its turn counts.
+    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(options.timeoutMs ?? (isGet ? GET_TIMEOUT_MS : WRITE_TIMEOUT_MS))]);
+
+    /** The error for the caller. A failed connect marks the host as down and fails every waiting read. */
+    function failure(e: unknown): unknown {
+      if (e instanceof PveError) return e;
+      if (cancel.signal.aborted) return cancel.signal.reason;
       const err = e as Error & { cause?: Error & { code?: string } };
       const code = sent ? "no-answer" : "unreachable";
-      if (err.name === "TimeoutError" || err.name === "AbortError") throw new PveError(504, "Proxmox did not answer in time", undefined, code);
+      if (err.name === "TimeoutError" || err.name === "AbortError") return new PveError(504, "Proxmox did not answer in time", undefined, code);
       const detail = err.cause?.code ?? err.cause?.message ?? err.message;
       const error = new PveError(502, `Proxmox is unreachable (${detail})`, undefined, code);
       if (!sent) {
@@ -211,7 +218,62 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
         for (const read of waiting) read.abort(error);
         waiting.clear();
       }
-      throw error;
+      return error;
+    }
+
+    async function exchange(signal: AbortSignal): Promise<void> {
+      try {
+        const res = await fetch(base + path, {
+          method,
+          headers,
+          body: options.form,
+          dispatcher: dispatcher.compose((dispatch) => (opts, handler) => {
+            // Called when the request is about to be written to a connection.
+            const start = handler.onRequestStart;
+            handler.onRequestStart = function (controller, context) {
+              sent = true;
+              waiting.delete(cancel);
+              start?.call(this, controller, context);
+            };
+            return dispatch(opts, handler);
+          }),
+          redirect: "manual",
+          signal,
+        });
+        down = null;
+        status = res.status;
+        statusText = res.statusText;
+        text = await readBody(res);
+      } catch (e) {
+        // Before the turn passes on: a host that is down is not asked again by the next in line.
+        throw failure(e);
+      }
+    }
+
+    /**
+     * Proxmox goes on with a call whose caller gave up. So a slow read that was sent keeps its turn
+     * until the answer, or the full GET time out: else the next would take one more worker there.
+     */
+    function slowly(): Promise<void> {
+      const unsent = new AbortController();
+      const gaveUp = new Promise<never>((_, reject) => {
+        const leave = () => {
+          if (!sent) unsent.abort(signal.reason);
+          reject(signal.reason as Error);
+        };
+        signal.addEventListener("abort", leave, { once: true });
+      });
+      const turn = lanes.slow(() => exchange(AbortSignal.any([unsent.signal, AbortSignal.timeout(GET_TIMEOUT_MS)])), signal);
+      return Promise.race([turn, gaveUp]);
+    }
+
+    const waits = isGet && !options.probe;
+    const lane = waits ? readLane(path) : null;
+    if (waits) waiting.add(cancel);
+    try {
+      await (lane === "slow" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
+    } catch (e) {
+      throw failure(e);
     } finally {
       waiting.delete(cancel);
     }
