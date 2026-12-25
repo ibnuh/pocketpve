@@ -24,19 +24,14 @@
 //   jsKB    compressed bytes of JavaScript fetched by `ready`, and how many files
 //   api     /api requests made by `ready` (--real only; the demo answers in the page)
 // and, once per scenario, whether the console chunks (xterm, noVNC's rfb) were fetched.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants as zlib } from "node:zlib";
 import { chromium } from "playwright-core";
+import { arg, chromePath } from "../../web/scripts/lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-  if (!hit) return fallback;
-  return hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true;
-};
 const REAL = !!arg("real", false);
 const RUNS = Number(arg("runs", 7));
 const PROFILE = String(arg("profile", "all"));
@@ -47,16 +42,6 @@ const IDLE = Number(arg("idle", 0)); // --real: seconds to sit on Home after it 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DIR = arg("dir", false) ? resolve(String(arg("dir", ""))) : REAL ? join(ROOT, "dist") : join(ROOT, "site", "demo");
 if (!existsSync(join(DIR, "index.html"))) throw new Error(`${DIR}/index.html is missing: run pnpm ${REAL ? "build" : "build:demo"} first`);
-
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  for (const d of readdirSync(cache).filter((x) => /^chromium-\d+$/.test(x)).sort().reverse()) {
-    const p = join(cache, d, "chrome-linux64", "chrome");
-    if (existsSync(p)) return p;
-  }
-  throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
-}
 
 // --- static server, production-like -------------------------------------------------------
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
@@ -77,7 +62,9 @@ let backend = null;
 if (REAL) backend = (await import("./fixtures-web.mjs")).createBackend({ delayMs: Number(arg("api-delay", 20)) });
 
 const server = createServer((req, res) => {
-  const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  // The demo build has a relative base, so it works under /demo/ like on the site.
+  if (!REAL && path.startsWith("/demo/")) path = path.slice("/demo".length);
   if (backend && path.startsWith("/api/")) return void backend.handle(req, res);
   let file = normalize(join(DIR, path));
   if (!file.startsWith(DIR)) return void res.writeHead(403).end();
@@ -92,16 +79,6 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const BASE = REAL ? `${ORIGIN}/` : `${ORIGIN}/demo/`;
-// The demo build has a relative base, so it works under /demo/ like on the site.
-if (!REAL) {
-  const prefix = "/demo";
-  const inner = server.listeners("request")[0];
-  server.removeAllListeners("request");
-  server.on("request", (req, res) => {
-    if (req.url.startsWith(prefix + "/")) req.url = req.url.slice(prefix.length);
-    inner(req, res);
-  });
-}
 
 // --- scenarios ----------------------------------------------------------------------------
 // `ready` runs in the page every animation frame until it returns true.

@@ -11,32 +11,25 @@ const LOAD_MS = 15_000;
 /** Notes remembered, so going back to a tab does not show the placeholder again. */
 const KEPT = 8;
 
-let hooked = false;
-function purifier() {
-  if (!hooked) {
-    DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-      if (node.tagName === "A") {
-        const href = node.getAttribute("href") ?? "";
-        if (!noteLink(href, window.location.origin)) node.removeAttribute("href");
-        else if (!href.startsWith("#")) {
-          node.setAttribute("target", "_blank");
-          node.setAttribute("rel", "noopener noreferrer");
-        }
-      }
-      const src = node.getAttribute("src");
-      if (src !== null && !noteResource(src)) node.removeAttribute("src");
-      if (node.tagName === "IMG") {
-        node.setAttribute("loading", "lazy");
-        node.setAttribute("referrerpolicy", "no-referrer");
-      }
-    });
-    hooked = true;
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") {
+    const href = node.getAttribute("href") ?? "";
+    if (!noteLink(href, window.location.origin)) node.removeAttribute("href");
+    else if (!href.startsWith("#")) {
+      node.setAttribute("target", "_blank");
+      node.setAttribute("rel", "noopener noreferrer");
+    }
   }
-  return DOMPurify;
-}
+  const src = node.getAttribute("src");
+  if (src !== null && !noteResource(src)) node.removeAttribute("src");
+  if (node.tagName === "IMG") {
+    node.setAttribute("loading", "lazy");
+    node.setAttribute("referrerpolicy", "no-referrer");
+  }
+});
 
 export function sanitizeNote(html: string): string {
-  return purifier().sanitize(html, {
+  return DOMPurify.sanitize(html, {
     // Also everything else that loads or links by URL: see lib/note-urls.ts.
     // `id` and `name` would let a note stand in for a global of the page (window.CloseWatcher).
     // A note stays text inside its card: nothing that floats over the app (dialog, popover), poses
@@ -111,7 +104,7 @@ export function parseNote(text: string, done: (html: string) => void): () => voi
 /** Sanitised Markdown (loaded on demand through `Markdown.tsx`, with DOMPurify; marked loads
  *  in the worker).
  *  `collapsedHeight` (px) clips long text behind a "Show all" toggle. */
-export default function MarkdownImpl({ text, className, collapsedHeight }: { text: string; className?: string; collapsedHeight?: number }) {
+export default function MarkdownImpl({ text, collapsedHeight }: { text: string; collapsedHeight?: number }) {
   // The last result stays while a changed text is parsed, so nothing flickers.
   const [last, setLast] = useState<string>();
   const html = recalled(text) ?? last;
@@ -137,7 +130,7 @@ export default function MarkdownImpl({ text, className, collapsedHeight }: { tex
       <div
         ref={ref}
         tabIndex={-1}
-        className={cx("md", clipped && "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]", className)}
+        className={cx("md", clipped && "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]")}
         style={clipped ? { maxHeight: collapsedHeight } : undefined}
         dangerouslySetInnerHTML={{ __html: html }}
       />

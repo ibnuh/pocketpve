@@ -7,7 +7,8 @@ import {
   column,
   daysUntil,
   downsample,
-  filterLines,
+  filterTerms,
+  matchesTerms,
   flattenLvm,
   groupIfaces,
   hasKernelUpdate,
@@ -306,10 +307,11 @@ describe("logs", () => {
   });
   it("filters case-insensitively with AND terms", () => {
     const lines = [{ text: "Nov 20 pveproxy[1]: worker exit" }, { text: "Nov 20 sshd[2]: Accepted publickey" }, { text: "Nov 20 pveproxy[3]: starting 1 worker(s)" }];
-    expect(filterLines(lines, "PVEPROXY")).toHaveLength(2);
-    expect(filterLines(lines, "pveproxy exit")).toHaveLength(1);
-    expect(filterLines(lines, "   ")).toBe(lines);
-    expect(filterLines(lines, "nothing")).toEqual([]);
+    const hits = (q: string) => lines.filter((l) => matchesTerms(l.text, filterTerms(q)));
+    expect(hits("PVEPROXY")).toHaveLength(2);
+    expect(hits("pveproxy exit")).toHaveLength(1);
+    expect(hits("   ")).toHaveLength(3);
+    expect(hits("nothing")).toEqual([]);
   });
   it("appends in blocks, leaving full blocks untouched", () => {
     const text = (n: number) => Array.from({ length: n }, (_, i) => `l${i}`);

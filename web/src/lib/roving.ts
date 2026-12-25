@@ -12,7 +12,6 @@ export function rovingStop(selected: number, disabled: readonly boolean[]): numb
  *  else is enabled). */
 export function rovingMove(key: string, from: number, disabled: readonly boolean[]): number | undefined {
   const n = disabled.length;
-  if (n === 0) return undefined;
   const scan = (start: number, step: 1 | -1): number | undefined => {
     for (let i = 0, at = start; i < n; i++, at = (at + step + n) % n) if (!disabled[at]) return at;
     return undefined;

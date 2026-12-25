@@ -1,11 +1,12 @@
 import { ArrowRightLeft, Check, Shield, TriangleAlert } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { pve, pvePath } from "../../lib/api.ts";
 import { copiedBytes, isOnline, migrateBlockers, migrateParams, targetStorages } from "../../lib/cluster.ts";
 import { useMigratePrecheck, useNodes } from "../../lib/cluster-queries.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
+import { useLast } from "../../lib/hooks.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession, useStorages } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
@@ -19,9 +20,7 @@ import { BottomSheet, Button, Gap, Select, SheetFooter, Skeleton, StatusDot, Tex
  */
 export function MigrateSheet({ guest, onClose }: { guest: GuestResource | undefined; onClose: () => void }) {
   const me = useSession();
-  const last = useRef(guest);
-  if (guest) last.current = guest;
-  const g = guest ?? last.current;
+  const g = useLast(guest);
   const open = !!guest;
   const nodes = useNodes() ?? [];
   const storages = useStorages().data ?? [];

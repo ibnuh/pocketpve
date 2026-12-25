@@ -53,7 +53,6 @@ import {
   SkeletonRows,
   StatusBadge,
 } from "../ui/index.ts";
-import type { UsageLevel } from "../ui/index.ts";
 import { tempLevel, threshold } from "../../lib/temp-level.ts";
 import { sameSession } from "../../lib/host-memory.ts";
 
@@ -150,7 +149,7 @@ function Live({ node }: { node: string }) {
           />
         </div>
         <div className={cx("grid divide-x divide-line", s.ksm?.shared ? "grid-cols-[3fr_2fr]" : "grid-cols-1")}>
-          <Mini label="Load average 1 · 5 · 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} level={loadHigh ? "warn" : "normal"} />
+          <Mini label="Load average 1 · 5 · 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} warn={!!loadHigh} />
           {/* Nothing shared (the usual case): not worth a cell. */}
           {!!s.ksm?.shared && <Mini label="KSM shared" value={formatBytes(s.ksm.shared)} />}
         </div>
@@ -159,11 +158,11 @@ function Live({ node }: { node: string }) {
   );
 }
 
-function Mini({ label, value, level = "normal" }: { label: string; value: ReactNode; level?: UsageLevel }) {
+function Mini({ label, value, warn }: { label: string; value: ReactNode; warn?: boolean }) {
   return (
     <div className="min-w-0 px-2 py-3 text-center">
-      <div className={cx("num truncate text-15 font-semibold", level === "crit" ? "text-err" : level === "warn" ? "text-warn" : "")}>
-        {level !== "normal" && <TriangleAlert size={13} className="mr-1 inline align-[-1px]" aria-label={level === "crit" ? "critical" : "warning"} />}
+      <div className={cx("num truncate text-15 font-semibold", warn && "text-warn")}>
+        {warn && <TriangleAlert size={13} className="mr-1 inline align-[-1px]" aria-label="warning" />}
         {value}
       </div>
       <div className="mt-0.5 truncate text-2xs text-fg-2">{label}</div>
@@ -491,7 +490,7 @@ function AttentionAbove({ node, isLocal, children }: { node: string; isLocal: bo
 }
 
 // ---------------------------------------------------------------------------------------
-// System, backups, subscription, cluster
+// System, backups, subscription
 // ---------------------------------------------------------------------------------------
 
 function System({ node }: { node: string }) {

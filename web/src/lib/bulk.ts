@@ -1,6 +1,6 @@
 /** Multi-select in the desktop guest table: which rows are selected, and what a bulk action
  *  may do with them. Pure, so the rules that decide what touches a real server are tested. */
-import type { NodeStorage } from "./guest-queries.ts";
+import type { NodeStorage } from "./storage-queries.ts";
 import { supportsBackup } from "./guest-queries.ts";
 import { POWER_ACTIONS, guestName } from "./guests.ts";
 import type { PowerAction } from "./guests.ts";

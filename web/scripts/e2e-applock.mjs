@@ -14,12 +14,8 @@
 // --quick skips the two waits of a minute (idle lock, background lock). Secrets are never printed.
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { chromePath } from "./lib.mjs";
+import { arg, chromePath, pageApi, virtualAuthenticator } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
-  return hit ? hit.slice(name.length + 3) : fallback;
-};
 const BASE = arg("base", "http://localhost:5225");
 const OUT = arg("shots", "");
 const QUICK = process.argv.includes("--quick");
@@ -50,24 +46,9 @@ async function shots(name) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
-const cdp = await context.newCDPSession(page);
-await cdp.send("WebAuthn.enable", { enableUI: false });
-await cdp.send("WebAuthn.addVirtualAuthenticator", {
-  options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-});
+const { cdp } = await virtualAuthenticator(context, page);
 
-const api = (path, body) =>
-  page.evaluate(
-    async ([path, body]) => {
-      const res = await fetch(`/api/${path}`, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { "X-Requested-With": "pocketpve", "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      return { status: res.status, body: await res.json().catch(() => null) };
-    },
-    [path, body],
-  );
+const api = pageApi(page);
 const me = async () => (await api("auth/me")).body;
 async function until(what, fn, timeout = 15_000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(250)) if (await fn().catch(() => false)) return;

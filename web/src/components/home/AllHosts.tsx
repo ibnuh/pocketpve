@@ -11,7 +11,7 @@ import { warmHost } from "../../lib/warm-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
 import { Card, EmptyState, ErrorState, Gap, ListRow, Meta, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
 
-function Gauge({ label, value, detail }: { label: string; value: number | undefined; detail?: string }) {
+function Gauge({ label, value }: { label: string; value: number | undefined }) {
   return (
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-1">
@@ -19,7 +19,6 @@ function Gauge({ label, value, detail }: { label: string; value: number | undefi
         <span className="num text-13 font-semibold">{formatPercent(value, 0)}</span>
       </div>
       <Meter value={value} label={label} className="mt-1" />
-      {detail && <span className="num mt-1 block truncate text-2xs text-fg-3">{detail}</span>}
     </div>
   );
 }

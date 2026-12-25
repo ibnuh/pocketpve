@@ -16,7 +16,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, readOnly, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = String(arg("only", "") || "");
@@ -26,12 +26,6 @@ const REAL_APT = !!arg("apt-update-once", false);
 const BACKUP_STORAGE = String(arg("backup-storage", "local"));
 const SEARCH = String(arg("search", "web"));
 mkdirSync(OUT, { recursive: true });
-
-const FAKE_PID = "0000FA4E";
-const fakeUpid = (node, type, id = "") =>
-  `UPID:${node}:${FAKE_PID}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
-const json = (route, body, status = 200) =>
-  route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 const allMutations = [];
 let realAptLeft = REAL_APT ? 1 : 0;
@@ -72,20 +66,11 @@ async function install(page, state) {
     }
     if (method !== "GET" && !path.startsWith("auth/")) return json(route, { message: "blocked by shots-node.mjs" }, 403);
     if (state.override) {
-      const res = await state.override(path, route);
+      const res = await state.override(path);
       if (res) return json(route, res.body, res.status ?? 200);
     }
     return route.fallback();
   });
-}
-
-async function settle(page, ms = 600) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
-}
-
-async function liveLogin(page) {
-  await signIn(page, BASE);
 }
 
 const bottom = (page) => page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -104,9 +89,6 @@ async function followCheck(page, state, endpoint, incremental) {
   const polls = [];
   page.on("request", (r) => {
     if (r.url().includes(`/${endpoint}?`)) polls.push(r.url());
-  });
-  page.on("response", async (r) => {
-    if (process.env.DEBUG_FOLLOW && r.url().includes(`/${endpoint}?`)) console.log("   poll ->", r.status(), (await r.text().catch(() => "")).length, "bytes", r.url().slice(-60));
   });
   const before = await lines();
   // A harmless GET that makes the host log something (the server reads the sensors over
@@ -399,24 +381,14 @@ const SCENARIOS = [
     name: "storage-readonly-sheet",
     path: `/storage/${BACKUP_STORAGE}?q=${SEARCH}`,
     wait: 1500,
-    setup: (s) =>
-      (s.override = async (p, route) => {
-        if (p !== "auth/me") return null;
-        const res = await route.fetch();
-        return { body: { ...(await res.json()), readOnly: true } };
-      }),
+    readOnly: true,
     act: (p) => p.locator("button.row-cv").first().click(),
   },
   {
     name: "node-readonly-power",
     path: "/node",
     wait: 1200,
-    setup: (s) =>
-      (s.override = async (p, route) => {
-        if (p !== "auth/me") return null;
-        const res = await route.fetch();
-        return { body: { ...(await res.json()), readOnly: true } };
-      }),
+    readOnly: true,
     act: bottom,
   },
 ];
@@ -455,7 +427,7 @@ async function shoot(view, sc) {
   const me = await context.request.get(`${BASE}/api/auth/me`).then((r) => r.json()).catch(() => ({}));
   if (!me.authenticated) {
     if (++logins > 4) throw new Error("session keeps getting lost; giving up");
-    await liveLogin(page);
+    await signIn(page, BASE);
     storage = await context.storageState();
   }
   page.on("pageerror", (e) => problems.push(`${name}: pageerror ${e.message}`));
@@ -463,6 +435,7 @@ async function shoot(view, sc) {
     if (m.type() === "error" && !/Failed to load resource|net::ERR/.test(m.text())) problems.push(`${name}: console ${m.text()}`);
   });
   sc.setup?.(state);
+  if (sc.readOnly) await readOnly(page);
 
   await page.goto(`${BASE}${sc.path}`);
   await settle(page, sc.wait ?? 600);

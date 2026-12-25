@@ -7,6 +7,7 @@ import { formatDateTime } from "../../lib/format.ts";
 import { blockableSource, DEFAULT_FILTER, describePacket, holdNewer, matchesFilter } from "../../lib/firewall-log.ts";
 import type { FwLogFilter, FwLogLine } from "../../lib/firewall-log.ts";
 import { useFirewallLog } from "../../lib/firewall-log-queries.ts";
+import { useLast } from "../../lib/hooks.ts";
 import { useTrackedTasks } from "../../lib/tasks.ts";
 import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, Gap, KeyValue, ListRow, SearchInput, SheetAction, SkeletonRows } from "../ui/index.ts";
 import { ActionBadge } from "./parts.tsx";
@@ -106,9 +107,7 @@ export function FirewallLog({
   const [f, setF] = useState<FwLogFilter>(DEFAULT_FILTER);
   const [show, setShow] = useState(SHOW_STEP);
   const [picked, setPicked] = useState<FwLogLine | undefined>();
-  const last = useRef<FwLogLine | undefined>(undefined);
-  if (picked) last.current = picked;
-  const sheetLine = picked ?? last.current;
+  const sheetLine = useLast(picked);
   const today = new Date().toDateString();
 
   const filtered = useMemo(() => log.lines.filter((l) => matchesFilter(l, f)).reverse(), [log.lines, f]);

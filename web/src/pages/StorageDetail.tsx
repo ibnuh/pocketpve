@@ -137,7 +137,6 @@ export default function StorageDetail() {
   const block = mutationBlock(me);
   const forecasts = useStorageForecasts();
   const forecast = findForecast(forecasts.data, node, storage);
-  const titleText = storage || "Storage";
 
   return (
     <Page
@@ -148,15 +147,15 @@ export default function StorageDetail() {
           <button
             type="button"
             onClick={() => setSwitching(true)}
-            aria-label={`${titleText}. Switch storage`}
+            aria-label={`${storage}. Switch storage`}
             aria-haspopup="dialog"
             className="pressable tap-area -my-1 inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-control py-1 text-left"
           >
-            <span className="truncate">{titleText}</span>
+            <span className="truncate">{storage}</span>
             <ChevronDown size={18} strokeWidth={2.5} className="-ml-0.5 shrink-0 text-fg-2" aria-hidden />
           </button>
         ) : (
-          titleText
+          storage
         )
       }
       subtitle={

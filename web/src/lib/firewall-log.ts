@@ -17,8 +17,6 @@ export interface FwLogLine {
   n: number;
   raw: string;
   vmid: number | undefined;
-  /** syslog level of the rule's log setting (0 emerg .. 7 debug). */
-  level: number | undefined;
   chain: string | undefined;
   /** Epoch ms, or undefined when the timestamp does not parse. */
   time: number | undefined;
@@ -34,8 +32,6 @@ export interface FwLogLine {
   dpt: number | undefined;
   /** ICMP TYPE= value. */
   icmpType: number | undefined;
-  inIf: string | undefined;
-  outIf: string | undefined;
   /** Text after the timestamp for lines that are not packets ("starting pvefw logger"). */
   message: string | undefined;
 }
@@ -78,7 +74,6 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
     n: row.n,
     raw: row.t,
     vmid: undefined,
-    level: undefined,
     chain: undefined,
     time: undefined,
     action: undefined,
@@ -90,8 +85,6 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
     spt: undefined,
     dpt: undefined,
     icmpType: undefined,
-    inIf: undefined,
-    outIf: undefined,
     message: undefined,
   };
   const h = HEAD.exec(row.t);
@@ -100,7 +93,6 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
     return line;
   }
   line.vmid = Number(h[1]);
-  line.level = num(h[2]);
   line.chain = h[3] === "-" ? undefined : h[3];
   line.time = parseFwTime(h[4]!, h[5]!);
   line.direction = chainDirection(line.chain);
@@ -128,14 +120,7 @@ export function parseFwLogLine(row: FwLogRow): FwLogLine {
   line.spt = num(get("SPT"));
   line.dpt = num(get("DPT"));
   if (line.proto === "icmp" || line.proto === "icmpv6") line.icmpType = num(get("TYPE"));
-  line.inIf = get("IN");
-  line.outIf = get("OUT");
   return line;
-}
-
-/** Rows as lines, without the "no content" placeholder. */
-export function parseFwLog(rows: readonly FwLogRow[] | undefined): FwLogLine[] {
-  return (rows ?? []).filter(isRealRow).map(parseFwLogLine);
 }
 
 export const isRealRow = (r: FwLogRow): boolean => typeof r?.t === "string" && typeof r.n === "number" && r.t !== "no content";
@@ -222,4 +207,66 @@ export function advanceTail(c: TailCursor, rows: readonly FwLogRow[]): { reset: 
   }
   const last = real[real.length - 1];
   return { reset: false, fresh: real, cursor: last ? { lastN: last.n, lastText: last.t } : c };
+}
+
+/** Lines kept on screen. */
+export const LOG_CAP = 1500;
+/** The first read: all of a short log, or what a follow poll finds. */
+const FIRST_PAGE = 500;
+/** More than LOG_CAP, so lines logged between two reads still fit in the last one. */
+const PAGE = 2000;
+/** Without a `total` to skip by, about 20,000 lines are read. */
+const MAX_PAGES = 11;
+
+export type ReadLogPage = (start: number, limit: number) => Promise<{ data: unknown; total: number | undefined }>;
+
+export interface TailRead {
+  /** The lines after the cursor, or the end of the log with `replace`. At most LOG_CAP. */
+  fresh: FwLogRow[];
+  cursor: TailCursor;
+  /** `fresh` does not continue the lines read before: it replaces them. */
+  replace: boolean;
+}
+
+/** Reads from the cursor to the end of the log. When `total` says that more than LOG_CAP lines
+ *  are left it skips to the last ones, otherwise it pages through them. */
+export async function readTail(read: ReadLogPage, from: TailCursor): Promise<TailRead> {
+  let cursor = from;
+  let replace = from.lastN === 0;
+  let fresh: FwLogRow[] = [];
+  let start = pollStart(cursor);
+  let limit = FIRST_PAGE;
+  let skipped = false;
+  let restarted = false;
+  for (let pages = 1; ; pages++) {
+    const { data, total } = await read(start, limit);
+    const rows = Array.isArray(data) ? (data as FwLogRow[]) : [];
+    const step = advanceTail(cursor, rows);
+    const full = rows.length >= limit;
+    limit = PAGE;
+    // Rotated: start over from line 0. After a skip there is no line to compare, but the new
+    // log ends before the place skipped to; that start does not skip again.
+    const pastEnd = rows.length === 0 && start > 0 && cursor.lastN === 0;
+    if (pastEnd || (step.reset && !restarted)) {
+      restarted = replace = true;
+      cursor = START_CURSOR;
+      fresh = [];
+      start = 0;
+      pages = 0;
+      continue;
+    }
+    if (step.reset) break;
+    cursor = step.cursor;
+    fresh = [...fresh, ...step.fresh].slice(-LOG_CAP);
+    if (!full || pages >= MAX_PAGES) break;
+    if (!skipped && total !== undefined && total - LOG_CAP > cursor.lastN) {
+      skipped = replace = true;
+      cursor = START_CURSOR;
+      fresh = [];
+      start = total - LOG_CAP;
+    } else {
+      start = pollStart(cursor);
+    }
+  }
+  return { fresh, cursor, replace };
 }

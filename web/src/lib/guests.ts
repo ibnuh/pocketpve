@@ -43,7 +43,6 @@ export function parseTags(tags: string | undefined): string[] {
   if (!tags) return [];
   return tags
     .split(/[;,\s]+/)
-    .map((t) => t.trim())
     .filter(Boolean);
 }
 
@@ -92,10 +91,12 @@ export const POWER_ACTIONS: PowerActionDef[] = [
   },
 ];
 
+const QEMU_ACTION_LABEL = { reset: "Reset", suspend: "Pause", resume: "Resume" } as const;
+
 /** Fire a power action and follow its task in the pill. */
-export function runPowerAction(g: GuestResource, action: PowerAction): Promise<string | undefined> {
-  const def = POWER_ACTIONS.find((a) => a.action === action);
-  return runTask(`${def?.label ?? action} ${guestName(g)}`, () =>
+export function runPowerAction(g: GuestResource, action: PowerAction | keyof typeof QEMU_ACTION_LABEL): Promise<string | undefined> {
+  const label = POWER_ACTIONS.find((a) => a.action === action)?.label ?? QEMU_ACTION_LABEL[action as keyof typeof QEMU_ACTION_LABEL];
+  return runTask(`${label} ${guestName(g)}`, () =>
     pve.post<string>(pvePath("nodes", g.node, g.type, g.vmid, "status", action)),
   );
 }

@@ -9,7 +9,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, serveDemoSite } from "./lib.mjs";
+import { arg, checker, chromePath, serveDemoSite } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-desktop");
 mkdirSync(OUT, { recursive: true });
@@ -18,11 +18,7 @@ const { origin: ORIGIN, close } = await serveDemoSite();
 const BASE = `${ORIGIN}/demo/`;
 
 // --- checks -------------------------------------------------------------------------------
-const problems = [];
-const check = (name, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
-  if (!ok) problems.push(name);
-};
+const { problems, check } = checker();
 const step = async (page, name, fn) => {
   try {
     await fn();

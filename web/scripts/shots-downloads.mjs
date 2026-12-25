@@ -19,7 +19,8 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, postBody, settle } from "./lib.mjs";
+import { storageShots } from "./storage-shots.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/downloads");
@@ -31,12 +32,6 @@ const ISO_URL = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alp
 const ISO_NAME = "alpine-virt-3.24.4-x86_64.iso";
 const ISO_VOLID = `${STORAGE}:iso/${ISO_NAME}`;
 mkdirSync(OUT, { recursive: true });
-
-const FAKE_PID = "0000FA4E";
-const fakeUpid = (id) =>
-  `UPID:${NODE}:${FAKE_PID}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:download:${id}:root@pam!pocketpve:`;
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-const fail = (route, message, status) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ message }) });
 
 function allowedLive(state, method, path, body, host) {
   if (host !== HOST) return false;
@@ -62,7 +57,7 @@ async function install(page, state) {
     const method = req.method();
     if (state.override && method === "GET") {
       const res = state.override(path, url);
-      if (res) return res.status && res.status >= 400 ? fail(route, res.body, res.status) : json(route, res.body);
+      if (res) return json(route, res.body);
     }
     if (path.includes(`:${FAKE_PID}:`)) {
       if (path.endsWith("/status")) return json(route, state.taskRunning ? { status: "running" } : { status: "stopped", exitstatus: "OK" });
@@ -74,14 +69,9 @@ async function install(page, state) {
       return json(route, []);
     }
     if (state.refuse && path.startsWith("pve/") && method !== "GET")
-      return fail(route, "Permission check failed (/storage/local, Datastore.AllocateTemplate)", 403);
+      return json(route, { message: "Permission check failed (/storage/local, Datastore.AllocateTemplate)" }, 403);
     if (path.startsWith("pve/") && method !== "GET") {
-      let body;
-      try {
-        body = req.postDataJSON();
-      } catch {
-        body = undefined;
-      }
+      const body = postBody(req);
       const host = (await req.allHeaders())["x-pocketpve-host"];
       const line = `${method} ${path} ${JSON.stringify(body ?? {})}`;
       if (state.live && allowedLive(state, method, path, body, host)) {
@@ -91,52 +81,18 @@ async function install(page, state) {
       state.mutations.push(line);
       if (state.live) {
         console.log(`  BLOCKED ${line} (host ${host})`);
-        return fail(route, "blocked by shots-downloads.mjs (not on the allow-list)", 403);
+        return json(route, { message: "blocked by shots-downloads.mjs (not on the allow-list)" }, 403);
       }
-      return json(route, fakeUpid(body?.filename ?? body?.template ?? "x"));
+      return json(route, fakeUpid(NODE, "download", body?.filename ?? body?.template ?? "x"));
     }
-    if (method !== "GET" && !path.startsWith("auth/")) return fail(route, "blocked by shots-downloads.mjs", 403);
+    if (method !== "GET" && !path.startsWith("auth/")) return json(route, { message: "blocked by shots-downloads.mjs" }, 403);
     return route.fallback();
   });
 }
 
-async function settle(page, ms = 600) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
-}
-
 const browser = await chromium.launch({ executablePath: chromePath() });
 const problems = [];
-
-async function newPage(view, state) {
-  const context = await browser.newContext({
-    viewport: view.viewport,
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-    colorScheme: view.theme,
-  });
-  await context.addInitScript(
-    ([theme, host]) => {
-      try {
-        localStorage.setItem("pp-theme", theme);
-        localStorage.setItem("pocketpve.host", host);
-      } catch {}
-    },
-    [view.theme, HOST],
-  );
-  const page = await context.newPage();
-  await install(page, state);
-  page.on("pageerror", (e) => problems.push(`pageerror ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && problems.push(`console ${m.text()}`));
-  return { context, page };
-}
-
-async function login(page) {
-  await signIn(page, BASE);
-  const pinned = await page.evaluate(() => localStorage.getItem("pocketpve.host"));
-  if (pinned !== HOST) throw new Error(`host is not pinned to ${HOST}`);
-}
+const { newPage, login, shoot } = storageShots({ browser, base: BASE, out: OUT, host: HOST, install, problems });
 
 const dialog = (page) => page.getByRole("dialog").last();
 
@@ -218,7 +174,6 @@ const SCENES = [
   {
     name: "read-only",
     path: "/storage/library/iso",
-    override: (p) => undefined,
     readOnly: true,
   },
   {
@@ -233,27 +188,6 @@ const SCENES = [
     },
   },
 ];
-
-async function shoot(view, scene) {
-  const state = { mutations: [], taskRunning: !!scene.taskRunning, override: scene.override, refuse: !!scene.refuse };
-  const { context, page } = await newPage(view, state);
-  if (scene.readOnly)
-    await page.route("**/api/auth/me", async (route) => {
-      const res = await route.fetch();
-      const body = await res.json();
-      await route.fulfill({ response: res, json: { ...body, readOnly: true } });
-    });
-  await login(page);
-  await page.goto(`${BASE}${scene.path}`);
-  await settle(page, 1200);
-  if (scene.act) await scene.act(page);
-  await settle(page, 700);
-  await page.screenshot({ path: join(OUT, `${scene.name}-${view.suffix}.png`), fullPage: !!scene.full });
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-  if (overflow) problems.push(`${scene.name}-${view.suffix}: horizontal overflow`);
-  if (state.mutations.length) console.log(`  ${scene.name}: intercepted ${state.mutations.join(" | ")}`);
-  await context.close();
-}
 
 // ---------------------------------------------------------------------------------------
 // Live run

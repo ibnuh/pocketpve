@@ -83,31 +83,27 @@ const unlocked = () => {
   return queryClient.invalidateQueries({ queryKey: qk.me });
 };
 
-export async function unlockWithPassword(password: string, code?: string): Promise<UnlockResult> {
-  const res = await app.post<UnlockResult>("lock/unlock", code ? { password, code } : { password });
-  if (res.ok) await unlocked();
-  return res;
-}
-
-/** Passkey with user verification (Face ID, fingerprint, device PIN). */
-export async function unlockWithPasskey(): Promise<void> {
-  const [optionsJSON, { startAuthentication }] = await Promise.all([
-    app.post<PublicKeyCredentialRequestOptionsJSON>("lock/passkey/options"),
-    loadWebAuthn(),
-  ]);
-  const response = await startAuthentication({ optionsJSON });
-  await app.post("lock/unlock", { response });
-  await unlocked();
-}
-
 /** Verifies without being locked (before turning the lock off or making it longer). */
 export const verifyWithPassword = (password: string, code?: string) => app.post<UnlockResult>("lock/unlock", code ? { password, code } : { password });
+
+/** Passkey with user verification (Face ID, fingerprint, device PIN). */
 export async function verifyWithPasskey(): Promise<void> {
   const [optionsJSON, { startAuthentication }] = await Promise.all([
     app.post<PublicKeyCredentialRequestOptionsJSON>("lock/passkey/options"),
     loadWebAuthn(),
   ]);
   await app.post("lock/unlock", { response: await startAuthentication({ optionsJSON }) });
+}
+
+export async function unlockWithPassword(password: string, code?: string): Promise<UnlockResult> {
+  const res = await verifyWithPassword(password, code);
+  if (res.ok) await unlocked();
+  return res;
+}
+
+export async function unlockWithPasskey(): Promise<void> {
+  await verifyWithPasskey();
+  await unlocked();
 }
 
 /** Sets this device's timeout (0 = off). Throws ApiError 403 `need: verify` for a weaker one. */
@@ -206,10 +202,13 @@ export function watchIdle(minutes: number): () => void {
   const check = () => {
     if (document.visibilityState === "visible" && idle() >= limit) void lockNow();
   };
+  const hide = () => {
+    cover(true);
+    save();
+  };
   const visibility = () => {
     if (document.visibilityState === "hidden") {
-      cover(true);
-      save();
+      hide();
       return;
     }
     // Timers are throttled in the background, so the time is measured, not counted. Coming back
@@ -224,10 +223,6 @@ export function watchIdle(minutes: number): () => void {
   const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
   for (const e of events) window.addEventListener(e, input, { passive: e === "wheel" || e === "touchstart", capture: true });
   document.addEventListener("visibilitychange", visibility);
-  const hide = () => {
-    cover(true);
-    save();
-  };
   window.addEventListener("pagehide", hide);
   const timer = setInterval(check, 10_000);
   // Reloaded, or started again, after the limit: at once.

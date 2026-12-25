@@ -80,11 +80,11 @@ export function buildNtfy(cfg: StoredChannel<"ntfy">, m: Message, link: string |
 const TELEGRAM_ICON: Record<string, string> = { critical: "\u{1F6A8}", warning: "⚠️", resolve: "✅", test: "\u{1F514}", summary: "\u{1F4CB}" };
 
 /** Telegram: plain text (no parse_mode), so nothing in a title needs escaping. */
-export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: string | null, api = "https://api.telegram.org"): PostRequest {
+export function buildTelegram(cfg: StoredChannel<"telegram">, m: Message, link: string | null): PostRequest {
   const icon = m.kind === "resolve" || m.kind === "test" ? TELEGRAM_ICON[m.kind] : m.kind === "summary" || m.kind === "quiet" ? TELEGRAM_ICON.summary : TELEGRAM_ICON[m.severity];
   const text = [`${icon} ${m.title}`, m.body, link].filter(Boolean).join("\n\n").slice(0, 4000);
   return {
-    url: `${api}/bot${cfg.secrets.botToken ?? ""}/sendMessage`,
+    url: `https://api.telegram.org/bot${cfg.secrets.botToken ?? ""}/sendMessage`,
     method: "POST",
     headers: { "Content-Type": "application/json", "User-Agent": USER_AGENT },
     body: JSON.stringify({ chat_id: cfg.chatId, text, disable_web_page_preview: true }),
@@ -302,8 +302,6 @@ export interface SendDeps {
   sendMail: SendMail;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
-  /** Telegram API base (tests). */
-  telegramApi?: string;
 }
 
 export const realSendDeps = (): SendDeps => ({
@@ -322,7 +320,7 @@ export async function sendOnce(kind: ChannelKind, cfg: StoredChannel, m: Message
       req = buildNtfy(cfg as StoredChannel<"ntfy">, m, link);
       break;
     case "telegram":
-      req = buildTelegram(cfg as StoredChannel<"telegram">, m, link, deps.telegramApi);
+      req = buildTelegram(cfg as StoredChannel<"telegram">, m, link);
       break;
     case "gotify":
       req = buildGotify(cfg as StoredChannel<"gotify">, m, link);

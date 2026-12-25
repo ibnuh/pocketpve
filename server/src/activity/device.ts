@@ -3,7 +3,7 @@
  * The raw User-Agent and the cookie itself are never stored.
  */
 import { createHmac } from "node:crypto";
-import { COOKIE_NAME, readCookie, readCookies, verifySession, type Session } from "../session.ts";
+import { COOKIE_NAME, readCookies, verifySession, type Session } from "../session.ts";
 
 /** "Android Chrome", "iPhone Safari", "Windows Firefox"…; "Unknown device" when nothing matches. */
 export function uaFamily(ua: string | undefined): string {
@@ -62,13 +62,6 @@ export function whoFromHeaders(key: string, cookieHeader: string | undefined, us
   // A name, not access: the signature is enough, so a sign-out is still named by its session.
   // The first cookie with a good one, since a planted one can come first.
   const token = readCookies(cookieHeader, COOKIE_NAME).find((value) => verifySession(key, value));
-  const tag = sessionTag(key, verifySession(key, token));
-  return { device: uaFamily(userAgent), ...(tag ? { session: tag } : {}) };
-}
-
-/** The session a response just started, from its Set-Cookie (sign-in). */
-export function whoFromSetCookie(key: string, setCookie: string | null, userAgent: string | undefined): Who {
-  const token = setCookie ? readCookie(setCookie.split(";")[0], COOKIE_NAME) : undefined;
   const tag = sessionTag(key, verifySession(key, token));
   return { device: uaFamily(userAgent), ...(tag ? { session: tag } : {}) };
 }

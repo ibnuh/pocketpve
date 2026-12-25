@@ -31,5 +31,4 @@ it("forgets the remembered counts, and nothing else", () => {
   vi.stubGlobal("localStorage", store);
   forgetCounts();
   expect(Object.keys(store)).toEqual(["pocketpve.height.attention.390.home", "pocketpve.host"]);
-  vi.unstubAllGlobals();
 });

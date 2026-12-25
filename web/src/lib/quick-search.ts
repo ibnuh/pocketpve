@@ -105,7 +105,7 @@ export const nameOrder = new Intl.Collator(undefined, { numeric: true });
 const byName = (a: Searchable, b: Searchable): number => nameOrder.compare(a.names[0] ?? "", b.names[0] ?? "");
 
 /** The matches, best first. Pages and hosts keep the order they were given in on a tie. */
-export function searchEntries<T extends Searchable>(entries: readonly T[], query: string, limit = MAX_RESULTS): T[] {
+export function searchEntries<T extends Searchable>(entries: readonly T[], query: string): T[] {
   const hits: { entry: T; rank: number }[] = [];
   for (const entry of entries) {
     const rank = rankEntry(entry, query);
@@ -118,14 +118,13 @@ export function searchEntries<T extends Searchable>(entries: readonly T[], query
       Number(!!b.entry.running) - Number(!!a.entry.running) ||
       (a.entry.group === "guest" || a.entry.group === "storage" ? byName(a.entry, b.entry) : 0),
   );
-  return hits.slice(0, limit).map((h) => h.entry);
+  return hits.slice(0, MAX_RESULTS).map((h) => h.entry);
 }
 
 /** Before anything is typed: the favourite guests (or else running ones), the other hosts to
  *  switch to, then the main pages. */
 export function defaultEntries<T extends Searchable & { favourite?: boolean; main?: boolean }>(
   entries: readonly T[],
-  limit = MAX_DEFAULTS,
 ): { guests: "favourites" | "running"; list: T[] } {
   const guests = entries.filter((e) => e.group === "guest");
   const favourites = guests.filter((e) => e.favourite);
@@ -134,7 +133,7 @@ export function defaultEntries<T extends Searchable & { favourite?: boolean; mai
     .slice(0, DEFAULT_GUESTS);
   return {
     guests: favourites.length ? "favourites" : "running",
-    list: [...picked, ...entries.filter((e) => e.group === "host"), ...entries.filter((e) => e.main)].slice(0, limit),
+    list: [...picked, ...entries.filter((e) => e.group === "host"), ...entries.filter((e) => e.main)].slice(0, MAX_DEFAULTS),
   };
 }
 

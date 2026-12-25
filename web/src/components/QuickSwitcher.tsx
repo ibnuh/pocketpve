@@ -44,6 +44,7 @@ import { openOnHost, unsearchedNote, useGuestFind } from "../lib/guest-find.ts";
 import type { FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, guestPath, isRunning, parseTags, runPowerAction } from "../lib/guests.ts";
 import type { PowerAction, PowerActionDef } from "../lib/guests.ts";
+import { useLast } from "../lib/hooks.ts";
 import { useFinePointer } from "../lib/media.ts";
 import { isGuest, isNode, isStorage } from "../lib/pve-types.ts";
 import type { AuthedMe, ClusterResource, GuestResource, StorageResource } from "../lib/pve-types.ts";
@@ -321,43 +322,22 @@ function useEntries(
     });
 
   // Global commands: theme, refresh, keyboard shortcuts.
+  const themeEntry = (mode: Parameters<typeof setTheme>[0], label: string, names: string[], Icon: LucideIcon, done: string): Entry => ({
+    key: `action:theme-${mode}`,
+    group: "action",
+    label,
+    names: [label, ...names],
+    detail: appearance.mode === mode ? "Current" : "Theme",
+    icon: icon(Icon),
+    run: () => {
+      setTheme(mode);
+      toast(done, { tone: "ok" });
+    },
+  });
   const globalActions: Entry[] = [
-    {
-      key: "action:theme-dark",
-      group: "action",
-      label: "Switch to dark mode",
-      names: ["Switch to dark mode", "Dark mode", "Dark theme", "Theme dark"],
-      detail: appearance.mode === "dark" ? "Current" : "Theme",
-      icon: icon(Moon),
-      run: () => {
-        setTheme("dark");
-        toast("Switched to dark mode", { tone: "ok" });
-      },
-    },
-    {
-      key: "action:theme-light",
-      group: "action",
-      label: "Switch to light mode",
-      names: ["Switch to light mode", "Light mode", "Light theme", "Theme light"],
-      detail: appearance.mode === "light" ? "Current" : "Theme",
-      icon: icon(Sun),
-      run: () => {
-        setTheme("light");
-        toast("Switched to light mode", { tone: "ok" });
-      },
-    },
-    {
-      key: "action:theme-system",
-      group: "action",
-      label: "Use system theme",
-      names: ["Use system theme", "System theme", "Auto theme", "Theme system"],
-      detail: appearance.mode === "system" ? "Current" : "Theme",
-      icon: icon(Monitor),
-      run: () => {
-        setTheme("system");
-        toast("Using system theme", { tone: "ok" });
-      },
-    },
+    themeEntry("dark", "Switch to dark mode", ["Dark mode", "Dark theme", "Theme dark"], Moon, "Switched to dark mode"),
+    themeEntry("light", "Switch to light mode", ["Light mode", "Light theme", "Theme light"], Sun, "Switched to light mode"),
+    themeEntry("system", "Use system theme", ["System theme", "Auto theme", "Theme system"], Monitor, "Using system theme"),
     {
       key: "action:refresh",
       group: "action",
@@ -613,9 +593,7 @@ function QuickSwitcherDialog({
 export default function QuickSwitcher({ open = true, onClose }: { open?: boolean; onClose: () => void }) {
   const me = useSession();
   const [confirm, setConfirm] = useState<{ guest: GuestResource; def: PowerActionDef } | undefined>();
-  const lastConfirm = useRef(confirm);
-  if (confirm) lastConfirm.current = confirm;
-  const c = confirm ?? lastConfirm.current;
+  const c = useLast(confirm);
 
   return (
     <>

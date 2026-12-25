@@ -262,11 +262,7 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath,
     if (!ta) return;
     ta.value = FILLER;
     last.current = FILLER;
-    try {
-      ta.setSelectionRange(FILLER.length, FILLER.length);
-    } catch {
-      // not focusable right now
-    }
+    ta.setSelectionRange(FILLER.length, FILLER.length);
   };
   const onInput = () => {
     const ta = input.current;

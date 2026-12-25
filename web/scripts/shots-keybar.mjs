@@ -15,12 +15,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as fx from "./fixtures.mjs";
-import { chromePath } from "./lib.mjs";
+import { arg, checker, chromePath, json } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
-  return hit ? hit.slice(hit.indexOf("=") + 1) : fallback;
-};
 const BASE = arg("base", "http://localhost:5199");
 const OUT = arg("out", "shots/keybar");
 const ONLY = arg("only", "");
@@ -31,13 +27,7 @@ const FIXED = ["esc", "tab", "shift", "ctrl", "alt", "left", "up", "down", "righ
 const PORTRAIT = { width: 390, height: 844 };
 const LANDSCAPE = { width: 844, height: 390 };
 
-const problems = [];
-const check = (name, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
-  if (!ok) problems.push(`${name}${detail ? `: ${detail}` : ""}`);
-};
-
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+const { problems, check } = checker();
 
 const browser = await chromium.launch({ executablePath: chromePath() });
 

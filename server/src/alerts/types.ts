@@ -1,17 +1,6 @@
 /** Shared shapes of the alert engine, its settings and the data one check collects. */
 
 export type Severity = "warning" | "critical";
-export type RuleId =
-  | "guestStopped"
-  | "taskFailed"
-  | "storage"
-  | "smart"
-  | "temperature"
-  | "rebootRequired"
-  | "unreachable"
-  | "storageForecast"
-  | "backupAge"
-  | "backupDegraded";
 export const RULES = [
   "guestStopped",
   "taskFailed",
@@ -23,7 +12,8 @@ export const RULES = [
   "storageForecast",
   "backupAge",
   "backupDegraded",
-] as const satisfies readonly RuleId[];
+] as const;
+export type RuleId = (typeof RULES)[number];
 
 export interface Alert {
   /** Unique per occurrence: `<key>@<firstSeen in base 36>`. */
@@ -185,7 +175,6 @@ export interface TaskInfo {
   type: string;
   id: string;
   node: string;
-  user?: string;
   starttime: number;
   endtime?: number;
   status?: string;

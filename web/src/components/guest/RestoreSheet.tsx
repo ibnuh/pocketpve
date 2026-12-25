@@ -1,11 +1,11 @@
 import { Power } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { useBackupConfig, useGuestConfig, useNextVmid } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
-import { useOnOpen } from "../../lib/hooks.ts";
+import { useOnOpen, useLast } from "../../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
@@ -62,9 +62,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
   const me = useSession();
   const guests = useGuests();
   // Keep the last backup while the sheet animates out.
-  const lastBackup = useRef(backup);
-  if (backup) lastBackup.current = backup;
-  const b = backup ?? lastBackup.current;
+  const b = useLast(backup);
 
   const used = useMemo(() => (guests.data ?? []).map((g) => g.vmid), [guests.data]);
   const sameId = sourceVmid !== undefined ? guests.data?.find((g) => g.vmid === sourceVmid) : undefined;

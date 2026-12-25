@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { formatBytes } from "../../lib/format.ts";
 import { useGuestConfig, useNextVmid } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
-import { useOnOpen } from "../../lib/hooks.ts";
+import { useOnOpen, useLast } from "../../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { waitForTask } from "../../lib/task-wait.ts";
@@ -32,9 +32,7 @@ async function startWhenDone(upid: string, node: string, type: GuestResource["ty
 export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefined; onClose: () => void }) {
   const me = useSession();
   const guests = useGuests();
-  const last = useRef(guest);
-  if (guest) last.current = guest;
-  const g = guest ?? last.current;
+  const g = useLast(guest);
   const open = !!guest;
 
   const used = useMemo(() => (guests.data ?? []).map((x) => x.vmid), [guests.data]);

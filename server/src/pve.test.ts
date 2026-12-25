@@ -13,13 +13,13 @@ const CONNECT_MS = 2000;
 
 /** A Proxmox that is switched off (TCP accepts, TLS never answers), or on. */
 async function fakeHost(dir: string) {
-  const state = { on: false, status: 200, hang: false, connects: 0, data: "ok" };
+  const state = { on: false, status: 200, hang: false, connects: 0, data: "ok", total: undefined as unknown };
   const held = new Set<Socket>();
   const https = createHttps({ key: readFileSync(join(dir, "k.pem")), cert: readFileSync(join(dir, "c.pem")) }, (_req, res) => {
     if (state.hang) return;
     res.statusCode = state.status;
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ data: state.data }));
+    res.end(JSON.stringify({ data: state.data, total: state.total }));
   });
   await new Promise<void>((r) => https.listen(0, "127.0.0.1", r));
   const front = createServer((socket) => {
@@ -148,6 +148,15 @@ describe.concurrent("a host that is switched off", () => {
     // It is not taken for a host that is down.
     host.state.data = "ok";
     expect((await pve.request("GET", "version")).data).toBe("ok");
+  });
+
+  it("keeps a total that is a whole number, also as text, and no other", async (t) => {
+    const { host, client } = await start(t);
+    host.state.on = true;
+    const pve = client();
+    const totals = [];
+    for (host.state.total of [20_000, "20000", 0, undefined, null, -1, 1.5, "", "1e3", true, [5]]) totals.push((await pve.request("GET", "log")).total);
+    expect(totals).toEqual([20_000, 20_000, 0, ...Array(8).fill(undefined)]);
   });
 
   it("asks the host for a probe even when the answer would be shared", async (t) => {

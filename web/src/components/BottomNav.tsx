@@ -22,8 +22,8 @@ const DESTS: Dest[] = [
   { to: "/node", label: "Node", icon: <Server size={22} aria-hidden /> },
 ];
 
-/** Running tasks for the nav badge. The badge alone polls slowly; screens that show tasks
- *  poll them every POLL_MS anyway. */
+/** Running tasks for the nav badge, and the shared poll for `cluster/tasks` (used by Home
+ *  too): every POLL_MS while a non-console task runs, every SLOW_POLL_MS otherwise. */
 export function useRunningTaskCount(): number {
   const running = useClusterTasks({ interval: false }).data?.filter((t) => isRunningTask(t) && !isConsoleTask(t)).length ?? 0;
   useShellPoll(qk.clusterTasks, running > 0 ? POLL_MS : SLOW_POLL_MS);

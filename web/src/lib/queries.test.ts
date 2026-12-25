@@ -108,14 +108,6 @@ describe("prefetchMe", () => {
   });
 });
 
-describe("one cache entry per Proxmox read", () => {
-  it("node storages: the guest sheets and the storage screens share nodes/{node}/storage", async () => {
-    const { guestKeys } = await import("./guest-queries.ts");
-    const { storageKeys } = await import("./storage-queries.ts");
-    expect(guestKeys.nodeStorages("pve1")).toEqual(storageKeys.list("pve1"));
-  });
-});
-
 describe("nodeHeadline", () => {
   it("formats the header text and keeps it equal across CPU/memory-only changes", () => {
     const a = nodeHeadline({

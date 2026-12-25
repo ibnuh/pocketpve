@@ -76,6 +76,10 @@ invented data: how often they redraw, long tasks and layout shifts (`--list` nam
 `node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
 start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a
 small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.
+`node scripts/bench/address-search.mjs` (after `pnpm build`) does the same for searching an IP address
+while some guest agents are silent (`--guests=20 --silent=2`).
+`node scripts/bench/ssh-connections.ts` counts the SSH connections of an idle server to an sshd of its
+own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 
 ## Project layout
 

@@ -1,6 +1,6 @@
 import { useQueries } from "@tanstack/react-query";
 import { DatabaseBackup, Play, Power, RotateCw, Square, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import {
@@ -18,8 +18,9 @@ import {
   type Skipped,
 } from "../../lib/bulk.ts";
 import { formatBytes } from "../../lib/format.ts";
-import { guestKeys, type NodeStorage } from "../../lib/guest-queries.ts";
+import { storageKeys, type NodeStorage } from "../../lib/storage-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
+import { useLast } from "../../lib/hooks.ts";
 import { getHostId } from "../../lib/host.ts";
 import { isGuest, type AuthedMe, type ClusterResource, type GuestResource } from "../../lib/pve-types.ts";
 import { qk, queryClient } from "../../lib/queries.ts";
@@ -183,9 +184,7 @@ function BulkDialog({
   onDone,
 }: Pick<BulkActionsProps, "guests" | "visible" | "me" | "showNode" | "onDone"> & { pending: Pending | undefined; onClose: () => void }) {
   // Keep the content while the sheet animates out.
-  const last = useRef(pending);
-  if (pending) last.current = pending;
-  const p = pending ?? last.current;
+  const p = useLast(pending);
 
   /** The plan being carried out: frozen, so the lists do not move while requests go out. */
   const [running, setRunning] = useState<BulkPlan | undefined>();
@@ -202,7 +201,7 @@ function BulkDialog({
   const nodes = backup ? [...new Set(plan?.act.map((g) => g.node))].sort() : [];
   const lists = useQueries({
     queries: nodes.map((node) => ({
-      queryKey: guestKeys.nodeStorages(node),
+      queryKey: storageKeys.list(node),
       queryFn: ({ signal }: { signal: AbortSignal }) => pve.get<NodeStorage[]>(pvePath("nodes", node, "storage"), undefined, signal),
       enabled: !!pending,
       staleTime: 30_000,
