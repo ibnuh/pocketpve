@@ -108,6 +108,16 @@ function normalizeEngine(e: Record<string, unknown>): EngineState {
   };
 }
 
+/** The text of `file`, or null when there is none; any other failure names the file. */
+export async function readIfThere(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`${file} cannot be read: ${(e as Error).message}`);
+  }
+}
+
 /** Writes `text` to `file` atomically with mode 600. */
 export async function writeAtomic(file: string, text: string): Promise<void> {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
@@ -158,12 +168,7 @@ export class AlertStore {
   static async open(dir: string, generateKeys: () => VapidKeys, sessionKey?: string): Promise<AlertStore> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, STORE_FILE);
-    let text: string | null = null;
-    try {
-      text = await readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
+    const text = await readIfThere(file);
     if (text === null) {
       const store = new AlertStore(file, {
         version: 1,

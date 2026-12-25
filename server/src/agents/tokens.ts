@@ -10,9 +10,9 @@
  * credential, but it would silently forget revocations. Missing means "no tokens".
  */
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomic } from "../alerts/store.ts";
+import { readIfThere, writeAtomic } from "../alerts/store.ts";
 import { parseIdentity, type OidcIdentity } from "../session.ts";
 import { APPROVAL_KEYS, DEFAULT_APPROVAL, SCOPES, scopeAllows, type ApprovalKey, type Scope } from "./policy.ts";
 
@@ -282,13 +282,8 @@ export class AgentStore {
   /** Reads `<dir>/agents.json`. Missing is fine; unreadable or damaged throws. Writes nothing. */
   static async open(dir: string): Promise<AgentStore> {
     const file = join(dir, AGENTS_FILE);
-    let text: string;
-    try {
-      text = await readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return new AgentStore(file, emptyAgentsData());
-      throw new Error(`${file} cannot be read: ${(e as Error).message}`);
-    }
+    const text = await readIfThere(file);
+    if (text === null) return new AgentStore(file, emptyAgentsData());
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
