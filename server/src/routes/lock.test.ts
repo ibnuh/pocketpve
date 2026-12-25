@@ -265,7 +265,7 @@ describe("app lock", () => {
     const line = out.headers.getSetCookie().find((l) => l.startsWith(`${LOCK_COOKIE}=`))!;
     expect(line).toMatch(/; Path=\/api\/auth; HttpOnly; SameSite=Lax; Max-Age=2592000/);
     const value = readCookie(line.split(";")[0], LOCK_COOKIE)!;
-    expect(verifyLockCookie(s.config.sessionKey, value)).toEqual({ lock: 5, forcedFresh: true });
+    expect(verifyLockCookie(s.config.sessionKey, value)).toEqual({ lock: 5 });
     // Signed in again on this browser (no session cookie, only pp_lock): the lock is back.
     const login = await s.app.request("/api/auth/login", {
       method: "POST",

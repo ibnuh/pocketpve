@@ -1,5 +1,4 @@
 /** Node tabs: services, disks, network, DNS/time, updates, certificates, logs, notes. */
-import { registerExtEffect } from "./effects.ts";
 import type { DemoIface } from "./extras-model.ts";
 import { GiB, base64Utf8, hashUnit, nodeOf, nodeX, pick, syslogDate } from "./extras-util.ts";
 import { storageUsed } from "./metrics.ts";
@@ -59,7 +58,6 @@ interface DiskSpec {
   used: string;
   wearout: number | string;
   rpm?: number;
-  health?: string;
 }
 
 function disksFor(c: Ctx): DiskSpec[] {
@@ -74,7 +72,7 @@ function disksFor(c: Ctx): DiskSpec[] {
   if (c.host.id === "home" || c.host.id === "offsite")
     list.push(
       { devpath: "/dev/sdb", model: "WDC WD80EFZZ-68BTXN0", serial: sn("WD-CA0", 3), size: 8001.6 * 1000 ** 3, type: "hdd", used: "ZFS", wearout: "N/A", rpm: 5400 },
-      { devpath: "/dev/sdc", model: "WDC WD80EFZZ-68BTXN0", serial: sn("WD-CA0", 4), size: 8001.6 * 1000 ** 3, type: "hdd", used: "ZFS", wearout: "N/A", rpm: 5400, health: c.host.id === "home" ? "PASSED" : "PASSED" },
+      { devpath: "/dev/sdc", model: "WDC WD80EFZZ-68BTXN0", serial: sn("WD-CA0", 4), size: 8001.6 * 1000 ** 3, type: "hdd", used: "ZFS", wearout: "N/A", rpm: 5400 },
     );
   return list;
 }
@@ -166,7 +164,7 @@ function networkDiff(live: DemoIface[], staged: DemoIface[]): string {
 
 function ifaceOut(live: DemoIface | undefined, staged: DemoIface | undefined): Record<string, unknown> {
   const base = live ?? staged!;
-  const o: Record<string, unknown> = { ...base, active: live ? 1 : 0, exists: live && live.type === "eth" ? 1 : live ? 1 : 0, families: ["inet"], priority: 3 };
+  const o: Record<string, unknown> = { ...base, active: live ? 1 : 0, exists: live ? 1 : 0, families: ["inet"], priority: 3 };
   if (base.cidr) {
     const [address, bits] = base.cidr.split("/");
     o.address = address;
@@ -233,7 +231,7 @@ function aptVersions(c: Ctx) {
     v("pve-manager", "9.2.3", "The Proxmox Virtual Environment"),
     v("proxmox-kernel-helper", "9.0.4", "Function for various kernel maintenance tasks"),
     v("proxmox-kernel-6.17.2-1-pve-signed", "6.17.2-1", "Proxmox Kernel Image (signed)"),
-    v("ceph-fuse", c.host.id === "lab" ? "19.2.3-pve2" : "19.2.3-pve2", "FUSE-based client for the Ceph distributed file system"),
+    v("ceph-fuse", "19.2.3-pve2", "FUSE-based client for the Ceph distributed file system"),
     v("corosync", "3.1.9-pve2", "cluster engine daemon and utilities"),
     v("libpve-storage-perl", "9.2.2", "Proxmox VE storage management library"),
     v("lxc-pve", "6.0.5-1", "Linux containers userspace tools"),
@@ -328,23 +326,6 @@ function syslog(c: Ctx) {
 // --- register -------------------------------------------------------------------------------
 
 export function registerNode(r: Router): void {
-  registerExtEffect("service", (_s, host, data, _at) => {
-    const d = data as { node: string; service: string; running: boolean };
-    const x = host.x.nodes[d.node];
-    if (x && d.service in x.services) x.services[d.service] = d.running;
-  });
-  registerExtEffect("apt-update", (_s, host, data, at) => {
-    const x = host.x.nodes[(data as { node: string }).node];
-    if (x) x.aptUpdated = at;
-  });
-  registerExtEffect("network-apply", (_s, host, data) => {
-    const x = host.x.nodes[(data as { node: string }).node];
-    if (x?.net.staged) {
-      x.net.live = x.net.staged;
-      x.net.staged = null;
-    }
-  });
-
   r.get("pve/nodes/:node/subscription", (c) => {
     nodeOf(c);
     return {
@@ -355,7 +336,6 @@ export function registerNode(r: Router): void {
   });
 
   r.get("pve/nodes/:node/services", (c) => services(c));
-  r.get("pve/nodes/:node/services/:service/state", (c) => services(c).find((s) => s.service === c.p.service) ?? {});
   r.post("pve/nodes/:node/services/:service/:cmd", (c) => {
     const n = nodeOf(c);
     const x = nodeX(c);
@@ -369,7 +349,7 @@ export function registerNode(r: Router): void {
       id: svc,
       duration: 1200 + Math.floor(c.server.random() * 1300),
       log: [],
-      effect: { k: "ext", name: "service", data: { node: n.node, service: svc, running: cmd !== "stop" } },
+      effect: { k: "service", node: n.node, service: svc, running: cmd !== "stop" },
     });
   });
 
@@ -379,7 +359,7 @@ export function registerNode(r: Router): void {
       model: d.model,
       serial: d.serial,
       size: d.size,
-      health: d.health ?? "PASSED",
+      health: "PASSED",
       used: d.used,
       wearout: d.wearout,
       type: d.type,
@@ -444,12 +424,6 @@ export function registerNode(r: Router): void {
     const diff = staged ? networkDiff(live, staged) : "";
     return new Reply(data, 200, diff ? { "X-PVE-Changes": base64Utf8(diff) } : {});
   });
-  r.get("pve/nodes/:node/network/:iface", (c) => {
-    const x = nodeX(c);
-    const i = (x.net.staged ?? x.net.live).find((y) => y.iface === c.p.iface);
-    if (!i) throw new HttpError(500, `interface does not exist`);
-    return { ...i, active: 1 };
-  });
   r.post("pve/nodes/:node/network", (c) => {
     const x = nodeX(c);
     const name = str(c.body.iface) ?? "";
@@ -490,7 +464,7 @@ export function registerNode(r: Router): void {
       id: "networking",
       duration: 2500,
       log: ["ifreload -a", "info: requesting link dump", "info: requesting address dump", "info: loading builtin modules", "info: executing ifup on vmbr0"],
-      effect: { k: "ext", name: "network-apply", data: { node: n.node } },
+      effect: { k: "network-apply", node: n.node },
     });
   });
   r.del("pve/nodes/:node/network", (c) => {
@@ -529,7 +503,6 @@ export function registerNode(r: Router): void {
         "Fetched 90.7 kB in 1s (102 kB/s)",
         "Reading package lists...",
       ],
-      effect: { k: "ext", name: "apt-update", data: { node: n.node } },
     });
   });
   r.get("pve/nodes/:node/apt/versions", (c) => aptVersions(c));
@@ -537,11 +510,6 @@ export function registerNode(r: Router): void {
     nodeOf(c);
     return changelog(c.q.get("name") ?? "", c.q.get("version") ?? undefined);
   });
-  r.get("pve/nodes/:node/apt/repositories", (c) => {
-    nodeOf(c);
-    return { files: [], errors: [], digest: "0", infos: [], "standard-repos": [] };
-  });
-
   r.get("pve/nodes/:node/certificates/info", (c) => {
     const n = nodeOf(c);
     const day = 86_400;
@@ -584,10 +552,5 @@ export function registerNode(r: Router): void {
     const d = str(c.body.description);
     if (d !== undefined) n.description = d;
     return null;
-  });
-
-  r.get("pve/nodes/:node/hosts", (c) => {
-    const n = nodeOf(c);
-    return { data: `127.0.0.1 localhost.localdomain localhost\n${n.ip} ${n.node}.home.arpa ${n.node}\n`, digest: "0" };
   });
 }

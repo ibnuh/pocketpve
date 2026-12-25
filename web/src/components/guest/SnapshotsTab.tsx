@@ -1,7 +1,6 @@
 import { Camera, CornerDownRight, History, MapPin, MemoryStick, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, errorMessage, pve } from "../../lib/api.ts";
-import { cx } from "../../lib/cx.ts";
+import { pve } from "../../lib/api.ts";
 import { formatDateTime, formatRelative } from "../../lib/format.ts";
 import { guestApi, useGuestSnapshots } from "../../lib/guest-queries.ts";
 import type { SnapshotInfo } from "../../lib/guest-queries.ts";
@@ -9,7 +8,8 @@ import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField, SheetFooter } from "../ui/index.ts";
+import { useSave } from "./EditSheets.tsx";
 import { defaultSnapshotName, orderSnapshots, snapshotNameError } from "./parse.ts";
 import { Notice } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -25,19 +25,14 @@ function CreateSheet({
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [ram, setRam] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
-  const [serverError, setServerError] = useState<string | undefined>();
-  const [failed, setFailed] = useState<string | undefined>();
+  const { busy, error: serverError, failed, save, setError: setServerError } = useSave(open);
   useEffect(() => {
     if (open) {
       setName(defaultSnapshotName());
       setDesc("");
       setRam(false);
-      setBusy(false);
       setTouched(false);
-      setServerError(undefined);
-      setFailed(undefined);
     }
   }, [open]);
 
@@ -45,31 +40,24 @@ function CreateSheet({
   const invalid = snapshotNameError(name, existing);
   const canRam = g.type === "qemu" && isRunning(g);
 
-  const submit = async () => {
+  const submit = () => {
     setTouched(true);
     if (invalid || block || busy) return;
-    setBusy(true);
-    setServerError(undefined);
-    setFailed(undefined);
-    try {
-      await runTask(
-        `Snapshot ${guestName(g)}`,
-        () =>
-          pve.post<string>(guestApi(gref, "snapshot"), {
-            snapname: name,
-            description: desc.trim() || undefined,
-            ...(canRam && ram ? { vmstate: 1 } : {}),
-          }),
-        { rethrow: true },
-      );
-      onClose();
-    } catch (e) {
-      const refused = e instanceof ApiError ? e.errors?.snapname?.trim() : undefined;
-      if (refused) setServerError(refused);
-      else setFailed(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    void save(
+      () =>
+        runTask(
+          `Snapshot ${guestName(g)}`,
+          () =>
+            pve.post<string>(guestApi(gref, "snapshot"), {
+              snapname: name,
+              description: desc.trim() || undefined,
+              ...(canRam && ram ? { vmstate: 1 } : {}),
+            }),
+          { rethrow: true },
+        ),
+      "snapname",
+      onClose,
+    );
   };
 
   return (
@@ -82,14 +70,11 @@ function CreateSheet({
       footer={
         <div className="space-y-3">
           {failed && <Notice tone="warn" copyable>{failed}</Notice>}
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button variant="primary" full loading={busy} disabled={!!block || (touched && !!invalid)} onClick={() => void submit()}>
+          <SheetFooter onClose={onClose} busy={busy}>
+            <Button variant="primary" full loading={busy} disabled={!!block || (touched && !!invalid)} onClick={submit}>
               Take snapshot
             </Button>
-          </div>
+          </SheetFooter>
         </div>
       }
     >
@@ -103,7 +88,7 @@ function CreateSheet({
             setTouched(true);
             setServerError(undefined);
           }}
-          onEnter={() => void submit()}
+          onEnter={submit}
           error={serverError ?? (touched ? invalid : undefined)}
           hint="Starts with a letter; letters, digits, _ and -; at most 40."
           mono
@@ -224,7 +209,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
                   className="pressable flex min-h-14 w-full items-center gap-3 py-2.5 pr-gutter text-left"
                   style={{ paddingLeft: 16 + indent }}
                 >
-                  <span className={cx("flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-2")}>
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-2">
                     {r.depth > 0 ? <CornerDownRight size={16} aria-hidden /> : <Camera size={16} aria-hidden />}
                   </span>
                   <span className="min-w-0 flex-1">

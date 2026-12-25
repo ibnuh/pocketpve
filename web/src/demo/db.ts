@@ -4,7 +4,6 @@
 export interface StateStore {
   load(): Promise<unknown>;
   save(value: unknown): Promise<void>;
-  clear(): Promise<void>;
   /** "indexeddb" or "memory" (shown in Settings). */
   readonly kind: string;
 }
@@ -21,9 +20,6 @@ export function memoryStore(): StateStore {
     save: async (v) => {
       value = structuredClone(v);
     },
-    clear: async () => {
-      value = undefined;
-    },
   };
 }
 
@@ -37,14 +33,7 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 function open(timeoutMs: number): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("IndexedDB open timed out")), timeoutMs);
-    let r: IDBOpenDBRequest;
-    try {
-      r = indexedDB.open(DB, 1);
-    } catch (e) {
-      clearTimeout(timer);
-      reject(e instanceof Error ? e : new Error("IndexedDB unavailable"));
-      return;
-    }
+    const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => r.result.createObjectStore(STORE);
     r.onsuccess = () => {
       clearTimeout(timer);
@@ -102,15 +91,6 @@ export async function openStore(timeoutMs = 1500): Promise<StateStore> {
       } catch {
         broken = true;
         await fallback.save(value);
-      }
-    },
-    async clear() {
-      await fallback.clear();
-      if (broken) return;
-      try {
-        await run("readwrite", (s) => s.delete(KEY));
-      } catch {
-        broken = true;
       }
     },
   };

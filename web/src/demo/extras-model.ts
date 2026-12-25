@@ -30,8 +30,6 @@ export interface DemoNodeX {
   /** service -> running? */
   services: Record<string, boolean>;
   net: { live: DemoIface[]; staged: DemoIface[] | null };
-  /** Epoch ms of the last `apt update`. */
-  aptUpdated: number;
 }
 
 export interface DemoFwRule {
@@ -141,12 +139,12 @@ function guestFw(vmid: number, name: string): DemoFw | undefined {
 }
 
 /** Seeded once per host, after its nodes, guests and storages exist. */
-export function seedExtras(host: Omit<DemoHost, "x">, now: number): HostExtras {
+export function seedExtras(host: Omit<DemoHost, "x">): HostExtras {
   const nodes: Record<string, DemoNodeX> = {};
   host.nodes.forEach((n, i) => {
     const services: Record<string, boolean> = {};
     for (const s of SERVICE_NAMES) services[s] = !(host.nodes.length === 1 && SERVICES_DOWN_STANDALONE.includes(s)) && s !== "systemd-timesyncd" && s !== "proxmox-firewall";
-    nodes[n.node] = { services, net: { live: nodeNet(n.ip, i), staged: null }, aptUpdated: now - 30_000_000 };
+    nodes[n.node] = { services, net: { live: nodeNet(n.ip, i), staged: null } };
   });
   const fw: Record<string, DemoFw> = {};
   for (const g of host.guests) {

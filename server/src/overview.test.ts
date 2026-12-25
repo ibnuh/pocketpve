@@ -208,16 +208,6 @@ describe("createOverview", () => {
     await overview.read(); // 101 is back: its config is read again, not taken from before
     expect(a.pve.calls.filter((p) => p.endsWith("/101/config"))).toHaveLength(2);
   });
-
-  it("answers without alerts when the alerts service is off or throws", async () => {
-    const { hosts } = await createOverview({
-      hosts: [host("a", healthy)],
-      openAlerts: () => {
-        throw new Error("boom");
-      },
-    }).read();
-    expect((hosts[0] as OverviewHostOk).alerts).toBeNull();
-  });
 });
 
 describe("createOverview with a host that is down", () => {

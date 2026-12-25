@@ -5,7 +5,7 @@
  * and `GET /api/forecast/storage` all read from here.
  */
 import { forecastStorage, type Forecast } from "./forecast.ts";
-import type { Pve } from "./pve.ts";
+import { isRecord, type Pve } from "./pve.ts";
 
 export const FORECAST_TTL_MS = 3600_000;
 export const FORECAST_RETRY_MS = 5 * 60_000;
@@ -26,8 +26,6 @@ export interface StorageForecast extends Forecast {
   /** When the RRD was read (epoch ms). */
   checkedAt: number;
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Active storages of a `cluster/resources` answer. */
 export function activeStorages(resources: unknown): StorageRef[] {
@@ -51,7 +49,6 @@ export function createStorageForecasts({ now = Date.now, ttlMs = FORECAST_TTL_MS
     if (running) return running;
     const path = `nodes/${encodeURIComponent(r.node)}/storage/${encodeURIComponent(r.storage)}/rrddata?timeframe=month&cf=AVERAGE`;
     const job = (tails.get(host.id) ?? Promise.resolve())
-      .catch(() => undefined)
       .then(() => host.pve.request("GET", path))
       .then(({ data }) => {
         const rows = Array.isArray(data) ? data.filter(isRecord) : [];

@@ -10,7 +10,6 @@ export interface CovGuest {
   type: "qemu" | "lxc";
   name?: string;
   node: string;
-  status?: string;
   template?: boolean;
 }
 
@@ -47,12 +46,7 @@ export interface CovJob {
   vmid: number[];
   exclude: number[];
   pool?: string;
-  storage?: string;
-  schedule?: string;
   node?: string;
-  mode?: string;
-  nextRun?: number;
-  comment?: string;
 }
 
 export interface CovTask {

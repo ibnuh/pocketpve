@@ -5,6 +5,7 @@ import {
   firewallEnabled,
   firewallPolicy,
   isGroupRule,
+  netKeys,
   nicLabel,
   nicsWithoutFirewall,
   referencedGroups,
@@ -82,11 +83,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
   const policyIn = firewallPolicy(options.data, "in");
   const policyOut = firewallPolicy(options.data, "out");
   const nics = nicsWithoutFirewall(configNow.data);
-  const nicKeys = config.data
-    ? Object.keys(config.data)
-        .filter((k) => /^net\d+$/.test(k))
-        .sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))
-    : undefined;
+  const nicKeys = config.data ? netKeys(config.data) : undefined;
   const list = sortRules(rules.data ?? []);
   const rule = picked === undefined ? undefined : list.find((r) => r.pos === picked);
   const used = referencedGroups(list);

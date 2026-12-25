@@ -15,7 +15,7 @@ describe("following a task", () => {
     const fetched = vi.fn(async (_url: string) => new Response(JSON.stringify({ data: { status: "running" } })));
     vi.stubGlobal("fetch", fetched);
 
-    trackTask("UPID:proxmox:0001:0002:0003:qmstart:100:root@pam:");
+    trackTask("UPID:proxmox:0001:0002:0003:qmstart:100:root@pam:", "Start VM 100");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fetched).not.toHaveBeenCalled();
 

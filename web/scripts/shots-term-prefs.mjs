@@ -53,8 +53,7 @@ await signIn(page, BASE);
 
 // Start from defaults plus one custom key and one snippet, written the way the app stores them.
 await page.evaluate(() => {
-  localStorage.removeItem("pp-term-prefs");
-  localStorage.setItem("pp-term-font", "14"); // legacy size, must be migrated
+  localStorage.setItem("pp-term-prefs", JSON.stringify({ v: 1, fontSize: 14 }));
 });
 
 // --- Settings entry ------------------------------------------------------------------------
@@ -63,8 +62,8 @@ await page.getByRole("button", { name: /Terminal settings/ }).click();
 await page.getByRole("dialog", { name: "Terminal settings" }).waitFor();
 await page.waitForTimeout(400);
 await page.screenshot({ path: `${OUT}/01-settings-look.png` });
-const migrated = await page.evaluate(() => document.querySelector('[data-testid="term-preview"]')?.style.fontSize);
-check("legacy text size migrated", migrated === "14px", migrated);
+const applied = await page.evaluate(() => document.querySelector('[data-testid="term-preview"]')?.style.fontSize);
+check("stored text size applied", applied === "14px", applied);
 
 // --- console ---------------------------------------------------------------------------------
 await page.goto(`${BASE}/console/node`);

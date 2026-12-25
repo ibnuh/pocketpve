@@ -2,8 +2,9 @@
  *  `ipconfigN` value is kept as its ordered parts, so saving rewrites only what the user
  *  changed: unknown keys, their order and the MAC address stay as they were. Tested in
  *  netconfig.test.ts. */
+import { netKeys } from "../../lib/firewall.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
-import { cidrError, gatewayError } from "./create.ts";
+import { cidrError, gatewayError, staticIpErrors } from "./create.ts";
 import { parseDisk } from "./parse.ts";
 
 export interface Part {
@@ -55,8 +56,7 @@ export function macOf(type: GuestType, raw: string): string | undefined {
   const parts = splitParts(raw);
   if (type === "lxc") return get(parts, "hwaddr");
   const m = modelPart(parts);
-  const v = m && parts[m.index]!.key !== "model" ? parts[m.index]!.value : get(parts, "macaddr");
-  return v;
+  return m && parts[m.index]!.key !== "model" ? parts[m.index]!.value : get(parts, "macaddr");
 }
 
 // --- the form ------------------------------------------------------------------------
@@ -195,8 +195,6 @@ export function freeNetIndex(keys: Iterable<string>): number {
   return i;
 }
 
-const netKeys = (cfg: Record<string, unknown>) => Object.keys(cfg).filter((k) => /^net\d+$/.test(k));
-
 /** Interface names a container already uses. */
 export function usedNames(cfg: Record<string, unknown>, except?: string): Set<string> {
   return new Set(netKeys(cfg).filter((k) => k !== except).map((k) => get(splitParts(String(cfg[k])), "name") ?? ""));
@@ -230,21 +228,20 @@ export function nicErrors(type: GuestType, f: NicForm, opts: { ip: boolean; isNe
     if (!/^[A-Za-z][A-Za-z0-9_.-]{0,14}$/.test(name)) out.name = "Up to 15 letters and digits, like eth1.";
     else if (opts.names?.has(name)) out.name = `${name} is already used.`;
   }
-  if (opts.ip) {
-    for (const family of [4, 6] as const) {
-      if (f[`ip${family}`] !== "static") continue;
-      const a = cidrError(f[`address${family}`], family);
-      const g = gatewayError(f[`gateway${family}`], family);
-      if (a) out[`address${family}`] = a;
-      if (g) out[`gateway${family}`] = g;
-    }
-  }
+  if (opts.ip) Object.assign(out, staticIpErrors(f));
   return out;
 }
 
-/** An address as a number: dotted IPv4, or IPv6 with `::`. Expects a valid one. */
+/** An address as a number: dotted IPv4, or IPv6 with `::` and maybe a dotted IPv4 tail.
+ *  Expects a valid one. */
 function addressBits(ip: string, family: 4 | 6): bigint {
   if (family === 4) return ip.split(".").reduce((n, o) => (n << 8n) | BigInt(o), 0n);
+  const tail4 = /[^:]*\.[^:]*$/.exec(ip)?.[0];
+  // The IPv4 tail stands for the last two groups.
+  if (tail4) {
+    const v4 = addressBits(tail4, 4);
+    return addressBits(`${ip.slice(0, -tail4.length)}${(v4 >> 16n).toString(16)}:${(v4 & 0xffffn).toString(16)}`, 6);
+  }
   const [head = "", tail] = ip.split("::");
   const groups = (s: string) => (s ? s.split(":") : []);
   const h = groups(head);
@@ -272,7 +269,8 @@ export interface FieldChange {
   to: string;
 }
 
-function ipText(f: IpForm, family: 4 | 6): string {
+/** "DHCP", "192.168.1.20/24 via 192.168.1.1", "SLAAC", "none". */
+export function ipText(f: IpForm, family: 4 | 6): string {
   const mode = f[`ip${family}`];
   if (mode === "dhcp") return "DHCP";
   if (mode === "auto") return "SLAAC";

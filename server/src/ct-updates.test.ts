@@ -16,13 +16,13 @@ import {
   CT_CONCURRENCY,
   LIST_SCRIPT,
   createCtUpdates,
-  createLimit,
   parseCtReport,
   pctCommand,
   runCt,
   shellQuote,
   type CtRun,
 } from "./ct-updates.ts";
+import { createLimit } from "./limit.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
 import { PveError, type Pve } from "./pve.ts";
 import { signSession } from "./session.ts";

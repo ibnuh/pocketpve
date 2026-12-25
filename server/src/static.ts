@@ -35,7 +35,7 @@ const fileStat = (path: string) => stat(path).then((s) => (s.isFile() ? s : null
 /** A weak validator from size and modification time: a rebuild changes it. */
 const etagOf = (s: Stats) => `W/"${s.size.toString(16)}-${Math.floor(s.mtimeMs).toString(16)}"`;
 
-function acceptsEncoding(header: string | undefined, encoding: string): boolean {
+export function acceptsEncoding(header: string | undefined, encoding: string): boolean {
   if (!header) return false;
   return header.split(",").some((part) => {
     const [name, ...params] = part.toLowerCase().split(";").map((p) => p.trim());

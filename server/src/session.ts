@@ -69,8 +69,21 @@ export const newSid = (): string => randomBytes(9).toString("base64url");
 
 const nowS = () => Math.floor(Date.now() / 1000);
 
-function mac(secret: string, payload: string): Buffer {
+function mac(secret: string | Buffer, payload: string): Buffer {
   return createHmac("sha256", secret).update(payload).digest();
+}
+
+/** The JSON text of a `payload.signature` token, when the signature is ours; else null. */
+export function openSigned(key: string | Buffer, token: string): string | null {
+  const [payload, sig, extra] = token.split(".");
+  if (!payload || !sig || extra !== undefined) return null;
+  const given = Buffer.from(sig, "base64url");
+  // Decoding skips characters outside the alphabet and the unused low bits of the last one:
+  // only the one spelling the server issued is accepted.
+  if (given.toString("base64url") !== sig) return null;
+  const expected = mac(key, payload);
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  return Buffer.from(payload, "base64url").toString("utf8");
 }
 
 /** Caps an OIDC subject, e-mail or group before it goes into a cookie. */
@@ -116,19 +129,10 @@ export const signClaims = (secret: string, claims: SessionClaims, now = nowS(), 
   signSession(secret, now, claims.method, claims.sid, { sub: claims.sub, email: claims.email, lock: claims.lock, owner: claims.owner, ownerAt: claims.ownerAt }, until);
 
 export function verifySession(secret: string, token: string | undefined, now = nowS()): Session | null {
-  if (!token) return null;
-  const dot = token.indexOf(".");
-  if (dot <= 0 || dot !== token.lastIndexOf(".")) return null;
-  const payload = token.slice(0, dot);
-  const sig = token.slice(dot + 1);
-  const given = Buffer.from(sig, "base64url");
-  // Decoding skips characters outside the alphabet and the unused low bits of the last one:
-  // only the one spelling the server issued is accepted.
-  if (given.toString("base64url") !== sig) return null;
-  const expected = mac(secret, payload);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  const json = token ? openSigned(secret, token) : null;
+  if (json === null) return null;
   try {
-    const s = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+    const s = JSON.parse(json) as {
       iat?: unknown;
       exp?: unknown;
       m?: unknown;
@@ -167,12 +171,7 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 export function readCookie(header: string | undefined, name: string): string | undefined {
-  if (!header) return undefined;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
-  }
-  return undefined;
+  return readCookies(header, name)[0];
 }
 
 /** Every value sent under this name: a sibling subdomain can put one of its own in front. */
@@ -205,8 +204,6 @@ export const LOCK_COOKIE_PATH = "/api/auth";
 export interface LockCookie {
   /** The app lock of the device (minutes). */
   lock: number;
-  /** The next sign-in must be a fresh one. */
-  forcedFresh: true;
 }
 
 /** A key of its own, so this cookie can never pass as a session or OIDC cookie (or back). */
@@ -218,18 +215,13 @@ export function signLockCookie(secret: string, lock: number, now = nowS()): stri
 }
 
 export function verifyLockCookie(secret: string, token: string | undefined, now = nowS()): LockCookie | null {
-  if (!token || token.length > 1024) return null;
-  const [payload, sig, extra] = token.split(".");
-  if (!payload || !sig || extra !== undefined) return null;
-  const given = Buffer.from(sig, "base64url");
-  if (given.toString("base64url") !== sig) return null; // one spelling only
-  const expected = createHmac("sha256", lockKey(secret)).update(payload).digest();
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  const json = token && token.length <= 1024 ? openSigned(lockKey(secret), token) : null;
+  if (json === null) return null;
   try {
-    const t = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { k?: unknown; lk?: unknown; iat?: unknown };
+    const t = JSON.parse(json) as { k?: unknown; lk?: unknown; iat?: unknown };
     if (t.k !== "lock" || typeof t.iat !== "number" || t.iat > now + 60 || now - t.iat > LOCK_COOKIE_TTL_S) return null;
     if (typeof t.lk !== "number" || !LOCK_MINUTES.includes(t.lk)) return null;
-    return { lock: t.lk, forcedFresh: true };
+    return { lock: t.lk };
   } catch {
     return null;
   }

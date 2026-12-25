@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import type { ActivityLog } from "../activity/log.ts";
-import type { AppEnv } from "../http.ts";
-import { fail } from "../http.ts";
+import { fail, type AppEnv } from "../http.ts";
 
 const intParam = (v: string | undefined): number | undefined => (v && /^\d{1,15}$/.test(v) ? Number(v) : undefined);
 

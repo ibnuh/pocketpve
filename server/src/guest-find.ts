@@ -8,7 +8,8 @@
  * ADDRESS_WAIT_MS goes out with what there is (the rest keeps arriving for the next one).
  */
 import { reachableAddresses } from "./addresses.ts";
-import { PveError, type Pve } from "./pve.ts";
+import { createLimit } from "./limit.ts";
+import { isRecord, PveError, type Pve } from "./pve.ts";
 
 export const HOST_WAIT_MS = 1500;
 export const ADDRESS_WAIT_MS = 4000;
@@ -54,10 +55,8 @@ export interface GuestFindDeps {
   addressWaitMs?: number;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
-
 /** Resolves with `p`, or with `fallback` after `ms`. `p` keeps running. */
-async function atMost<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+export async function atMost<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T | F> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<F>((resolve) => (timer = setTimeout(() => resolve(fallback), ms).unref()));
   try {
@@ -65,22 +64,6 @@ async function atMost<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T |
   } finally {
     clearTimeout(timer);
   }
-}
-
-function limiter(limit: number) {
-  let active = 0;
-  const queue: (() => void)[] = [];
-  return async <T>(work: () => Promise<T>): Promise<T> => {
-    if (active < limit) active++;
-    else await new Promise<void>((resolve) => queue.push(resolve));
-    try {
-      return await work();
-    } finally {
-      const next = queue.shift();
-      if (next) next();
-      else active--;
-    }
-  };
 }
 
 function guestsOf(host: string, data: unknown): FoundGuest[] {
@@ -104,7 +87,7 @@ function guestsOf(host: string, data: unknown): FoundGuest[] {
 export function createGuestFind({ hosts, downSince = () => undefined, now = Date.now, hostWaitMs = HOST_WAIT_MS, addressWaitMs = ADDRESS_WAIT_MS }: GuestFindDeps) {
   /** Host id -> whether it answered the last read here, and when. */
   const seen = new Map<string, { at: number; ok: boolean }>();
-  const limits = new Map(hosts.map((h) => [h.id, limiter(ADDRESS_CONCURRENCY)]));
+  const limits = new Map(hosts.map((h) => [h.id, createLimit(ADDRESS_CONCURRENCY)]));
   /** `<host>/<type>/<vmid>` -> the addresses (none after a failure) and when they were read. */
   const known = new Map<string, { at: number; addresses: string[] }>();
   const reading = new Map<string, Promise<void>>();

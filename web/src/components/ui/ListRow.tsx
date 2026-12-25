@@ -21,8 +21,6 @@ export interface ListRowProps {
   disabled?: boolean;
   /** Top-align leading/trailing for multi-line rows. */
   align?: "center" | "start";
-  /** Keep title stacked above subtitle on wide desktop containers instead of splitting horizontally. */
-  stackOnDesk?: boolean;
   /** Spread onto the tappable area (long-press handlers, aria). */
   pressProps?: HTMLAttributes<HTMLElement>;
   className?: string;
@@ -40,12 +38,11 @@ export function ListRow({
   action,
   disabled,
   align = "center",
-  stackOnDesk,
   pressProps,
   className,
 }: ListRowProps) {
   const interactive = !disabled && (to !== undefined || onClick !== undefined);
-  const stack = align === "start" || !!stackOnDesk;
+  const stack = align === "start";
   const inner = cx(
     "flex min-h-14 min-w-0 flex-1 gap-3 py-2.5 pl-gutter text-left",
     !stack && "desk:@3xl:min-h-12 desk:@3xl:py-2",

@@ -4,8 +4,8 @@ import { useGuestTasks } from "../../lib/guest-queries.ts";
 import { useNow } from "../../lib/hooks.ts";
 import type { PveTask } from "../../lib/pve-types.ts";
 import { isFailedTask, isRunningTask } from "../../lib/queries.ts";
+import { taskInfo } from "../../lib/task-names.ts";
 import { Card, EmptyState, ErrorState, Gap, ListRow, Section, SkeletonRows } from "../ui/index.ts";
-import { taskVerb } from "./parse.ts";
 import type { GuestTabProps } from "./shared.tsx";
 
 function TaskRow({ t, now }: { t: PveTask; now: number }) {
@@ -29,7 +29,7 @@ function TaskRow({ t, now }: { t: PveTask; now: number }) {
           <CircleCheck size={18} className="text-ok" aria-label="OK" />
         )
       }
-      title={taskVerb(t.type)}
+      title={taskInfo({ type: t.type }).action.replace(/ of$/, "")}
       subtitle={
         <>
           <span className="num block truncate">

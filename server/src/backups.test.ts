@@ -35,9 +35,9 @@ function input(over: Partial<CoverageInput> = {}): CoverageInput {
   return {
     now: NOW,
     guests: [
-      { vmid: 100, type: "lxc", name: "proxy", node: "proxmox", status: "running" },
-      { vmid: 103, type: "qemu", name: "work", node: "proxmox", status: "running" },
-      { vmid: 9000, type: "lxc", name: "test", node: "proxmox", status: "stopped" },
+      { vmid: 100, type: "lxc", name: "proxy", node: "proxmox" },
+      { vmid: 103, type: "qemu", name: "work", node: "proxmox" },
+      { vmid: 9000, type: "lxc", name: "test", node: "proxmox" },
       { vmid: 8000, type: "qemu", name: "tpl", node: "proxmox", template: true },
     ],
     storages: [
@@ -47,7 +47,7 @@ function input(over: Partial<CoverageInput> = {}): CoverageInput {
     ],
     volumes: [vol("usb-backups", 100, 1), vol("usb-backups", 100, 2), vol("media2", 100, 3), vol("usb-backups", 103, 0.5), vol("usb-backups", 129, 1, { protected: true })],
     unreadStorages: [],
-    jobs: [{ id: "weekly-usb", enabled: true, all: true, vmid: [], exclude: [9000], storage: "usb-backups", schedule: "02:00" }],
+    jobs: [{ id: "weekly-usb", enabled: true, all: true, vmid: [], exclude: [9000] }],
     pools: {},
     tasks: [],
     runLogs: {},
@@ -341,7 +341,6 @@ describe("backup coverage helpers", () => {
       all: true,
       enabled: true,
       exclude: [9000],
-      nextRun: 1795197600,
     });
     expect(mapVolumes("proxmox", "local", [{ volid: "local:backup/a.tar.zst", vmid: 100, ctime: 5, size: 7, protected: 1, content: "backup" }, { volid: "local:iso/x.iso", content: "iso" }])).toEqual([
       { node: "proxmox", storage: "local", volid: "local:backup/a.tar.zst", vmid: 100, ctime: 5, size: 7, protected: true },

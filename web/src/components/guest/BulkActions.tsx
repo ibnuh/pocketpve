@@ -1,10 +1,9 @@
 import { useQueries } from "@tanstack/react-query";
-import { Check, DatabaseBackup, Play, Power, RotateCw, Square, X } from "lucide-react";
+import { DatabaseBackup, Play, Power, RotateCw, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import {
-  BACKUP_MODES,
   backupRequests,
   backupStorages,
   hasProtected,
@@ -18,7 +17,6 @@ import {
   type Listed,
   type Skipped,
 } from "../../lib/bulk.ts";
-import { cx } from "../../lib/cx.ts";
 import { formatBytes } from "../../lib/format.ts";
 import { guestKeys, type NodeStorage } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
@@ -27,8 +25,9 @@ import { isGuest, type AuthedMe, type ClusterResource, type GuestResource } from
 import { qk, queryClient } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
-import { setBarInset } from "../console/bar-inset.ts";
+import { useMeasuredBar } from "../console/bar-inset.ts";
 import { BottomSheet, Button, IconButton, Select } from "../ui/index.ts";
+import { BackupModeList } from "./BackupModeList.tsx";
 import { Notice } from "./shared.tsx";
 
 const ACTIONS: { action: BulkAction; label: string; icon: ReactNode }[] = [
@@ -107,24 +106,7 @@ export default function BulkActions({ guests, selected, visible, me, showNode, o
   }, [n, onClear]);
 
   // The task dock and toasts float above the bar; the page gets the same room below the table.
-  const [bar, setBar] = useState<HTMLDivElement | null>(null);
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    if (!bar) return;
-    const report = () => {
-      setHeight(bar.offsetHeight);
-      // From the window's bottom: below desktop width the bar sits above the tab bar.
-      setBarInset(window.innerHeight - bar.getBoundingClientRect().top);
-    };
-    const ro = new ResizeObserver(report);
-    ro.observe(bar);
-    report();
-    return () => {
-      ro.disconnect();
-      setHeight(0);
-      setBarInset(0);
-    };
-  }, [bar]);
+  const [setBar, height] = useMeasuredBar();
 
   return (
     <>
@@ -390,48 +372,7 @@ function BulkDialog({
                 downtime.
               </Notice>
             )}
-            <fieldset disabled={!!running}>
-              <legend className="mb-1.5 text-13 font-medium text-fg-2">Mode</legend>
-              <div className="divide-y divide-line overflow-hidden rounded-control border border-line-strong bg-surface-2">
-                {BACKUP_MODES.map((x) => {
-                  const refused = locked && x.value !== "snapshot";
-                  const on = sendMode === x.value;
-                  return (
-                    <label
-                      key={x.value}
-                      className={cx(
-                        "relative flex min-h-13 cursor-pointer items-center gap-3 px-3 py-2 has-focus-visible:bg-surface-3",
-                        refused && "cursor-default opacity-45",
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="bulk-backup-mode"
-                        className="absolute opacity-0"
-                        checked={on}
-                        disabled={refused}
-                        onChange={() => setMode(x.value)}
-                      />
-                      <span
-                        className={cx(
-                          "flex size-5 shrink-0 items-center justify-center rounded-full border",
-                          on ? "border-accent bg-accent text-accent-fg" : "border-line-strong",
-                        )}
-                        aria-hidden
-                      >
-                        {on && <Check size={13} strokeWidth={3} />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-15 font-medium">{x.label}</span>
-                        <span className="block text-13 leading-snug text-fg-2">
-                          {refused ? "Not offered for a protected guest: it would interrupt it." : x.hint}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
+            <BackupModeList value={sendMode} onChange={setMode} locked={locked} disabled={!!running} />
             {interrupts && (
               <Notice tone="warn">
                 {up === 1 ? "1 running guest is" : `${up} running guests are each`}{" "}

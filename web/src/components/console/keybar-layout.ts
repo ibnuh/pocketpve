@@ -45,8 +45,7 @@ export type BarPlan<T> =
   /** `top` share the width of the first row (empty in compact mode); `strip` scrolls. */
   | { layout: "classic"; top: T[]; strip: T[] }
   /** Two strips (first half of the keys on row 1, second half on row 2). */
-  | { layout: "laptop"; strip1: T[]; strip2: T[] }
-  | { layout: "pad"; strip1: T[]; strip2: T[] }
+  | { layout: "laptop" | "pad"; strip1: T[]; strip2: T[] }
   | { layout: "compact"; strip: T[] }
   | { layout: "split"; strip: T[] };
 
@@ -60,7 +59,7 @@ export function planBar<T extends { id: string }>(layout: KeyLayout, keys: reado
   const rest = keys.filter((k) => !fixed.has(k.id));
   if (eff === "laptop" || eff === "pad") {
     const [strip1, strip2] = splitInHalf(rest);
-    return eff === "laptop" ? { layout: eff, strip1, strip2 } : { layout: eff, strip1, strip2 };
+    return { layout: eff, strip1, strip2 };
   }
   return eff === "split" ? { layout: eff, strip: rest } : { layout: eff, strip: rest };
 }

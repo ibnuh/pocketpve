@@ -2,7 +2,8 @@
  * Turning requests into activity events, and events into one line of plain text.
  * Pure functions: the unit tests drive them directly.
  */
-import { destroyedDisks } from "../diskguard.ts";
+import { destroyedDisks, words } from "../diskguard.ts";
+import { truthy } from "../pvepath.ts";
 import { capValue, changedKeys, PVE_ACTION_FIELDS, pickFields } from "./redact.ts";
 import type { ActivityEvent, ActivityGuest, ActivityKind, FieldValue } from "./types.ts";
 
@@ -18,9 +19,6 @@ const POWER = new Set(["start", "stop", "shutdown", "reboot", "suspend", "resume
 const NET_KEY = /^(net|ipconfig)\d+$/;
 /** The config keys a guest config write sets, removes or reverts. */
 const touchedKeys = (params: Record<string, string>) => [...Object.keys(params), ...`${params.delete ?? ""},${params.revert ?? ""}`.split(/[,;\s]+/)];
-const touchedDeletes = (params: Record<string, string>) => (params.delete ?? "").split(/[,;\s]+/).filter(Boolean);
-/** How Proxmox reads a boolean parameter that is there. */
-const truthy = (v: string | undefined) => !!v && !/^(0|false|no|off)$/i.test(v.trim());
 const isGuestType = (s: string | undefined): s is "qemu" | "lxc" => s === "qemu" || s === "lxc";
 const vmidOf = (v: unknown): number | undefined => {
   const s = typeof v === "number" ? String(v) : typeof v === "string" ? v : "";
@@ -84,7 +82,7 @@ function classify(method: string, segments: readonly string[], params: Record<st
         // else the same request changes is named too.
         const gone = destroyedDisks(m, segments, params);
         if (gone.length) {
-          const detached = touchedDeletes(params).filter((k) => !gone.includes(k));
+          const detached = words(params.delete).filter((k) => !gone.includes(k));
           const also = changedKeys({ ...params, delete: detached.join(",") }, ["force", "idlist"]);
           return withFields(base("config", "guest.delete-disk", at), { keys: gone.join(", "), also });
         }
