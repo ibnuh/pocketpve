@@ -1,7 +1,7 @@
 import { Archive } from "lucide-react";
 import { useState } from "react";
 import { useCoverage } from "../../lib/backups.ts";
-import { mutationBlock, useSession } from "../../lib/queries.ts";
+import { mutationBlock, useNodeName, useSession } from "../../lib/queries.ts";
 import { Button, Card, ListRow, Section } from "../ui/index.ts";
 import { AllowBackupSheet } from "./AllowBackupSheet.tsx";
 
@@ -11,7 +11,9 @@ export function StorageBackups({ storage, type, content }: { storage: string; ty
   const me = useSession();
   const allows = (content ?? "").split(",").includes("backup");
   const cov = useCoverage(2).data;
-  const st = cov?.storages.find((s) => s.storage === storage);
+  const node = useNodeName();
+  // A storage of the same name on another node is another storage.
+  const st = cov?.storages.find((s) => s.storage === storage && (s.shared || s.node === node));
   const [allow, setAllow] = useState(false);
   if (!allows && !["dir", "nfs", "cifs", "cephfs"].includes(type ?? "")) return null;
   const failing = st?.device?.disks.find((d) => d.problems.length);
@@ -21,13 +23,15 @@ export function StorageBackups({ storage, type, content }: { storage: string; ty
         {allows ? (
           <ListRow
             leading={<Archive size={20} className="text-fg-2" aria-hidden />}
-            title={st ? <span className="num">{st.backups} {st.backups === 1 ? "backup" : "backups"}</span> : "Backups"}
+            title={st?.readable ? <span className="num">{st.backups} {st.backups === 1 ? "backup" : "backups"}</span> : "Backups"}
             subtitle={
               failing
                 ? <span className="text-err">Disk {failing.devpath.replace(/^\/dev\//, "")}: {failing.problems.join(", ")}</span>
                 : st?.sameDeviceAs.length
                   ? `Same disk as ${st.sameDeviceAs.join(", ")}`
-                  : "Coverage of every guest, jobs and runs"
+                  : st && !st.readable
+                    ? "Its backups could not be read"
+                    : "Coverage of every guest, jobs and runs"
             }
             chevron
             to="/backups"

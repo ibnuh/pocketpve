@@ -630,7 +630,9 @@ alerts that can be dismissed (failed tasks, rising SMART errors); `mutable` and
 `unreachable`, `storageForecast`, `backupAge`, `backupDegraded`. Settings, push subscriptions and [notification channels](#notification-channels) are global, not per host. There is at most one open alert per subject; a push goes out
 when it opens, when it escalates to critical and, with `notifyResolved`, when it resolves
 (recovery from `unreachable` always, unless it was acknowledged or snoozed); [quiet hours](#quiet-hours) can delay delivery. Conditions resolve after 2 clear checks; a failed task
-resolves when the same job later succeeds, or after 24 h.
+resolves when the same job later succeeds (a guest's task on any node, since guests move; any
+other on the same node), or after 24 h. A "SMART errors rising" alert stays 24 h after the
+latest rise.
 
 **What counts.** An alert *counts* (nav badge, app icon, `open`, `hosts[].open`) when it is
 unresolved, not acknowledged and not snoozed (`needsAttention` in `server/src/alerts/engine.ts`;
@@ -671,7 +673,8 @@ When `DATA_DIR` is not usable every route below answers `503 { message }`.
 | `DELETE /api/alerts/push/devices` | Removes all. `{ removed: number }` |
 | `POST /api/alerts/test` | Body `{ endpoint? }`: a test push to that device, or to all. `{ sent, failed, removed }`; `409` when no device (or not that one) is subscribed |
 
-A push payload is JSON `{ title, body, url }` and nothing else; with several hosts the title
+More than 3 from one check go out as one push, "4 new alerts", or "4 alert updates" when any of
+them is not a newly opened alert. A push payload is JSON `{ title, body, url }` and nothing else; with several hosts the title
 starts with the host's name, and `url` always carries `?host=<id>`. Subscriptions the push
 service reports as gone (`404`/`410`) are removed, and all of them at the first start after
 `APP_PASSWORD`, `SESSION_SECRET` or a sign-in setting changed. These routes are app state, not Proxmox
@@ -693,7 +696,8 @@ backup"); templates never count. `backupDegraded` (default on) raises one alert 
 holds the only backups of some guests and has SMART trouble (any reallocated, pending or
 uncorrectable sector, media errors: warning; SMART health failing: critical): "Only backups of
 27 guests are on failing disk sda". Both clear after 2 clear checks; a backup storage that could
-not be read holds `backupAge`, and unknown disks (no SSH, no mapping) hold `backupDegraded`.
+not be read holds `backupAge` (as does, for a guest on an offline node with backup storage of
+its own, having no recent backup elsewhere), and unknown disks (no SSH, no mapping) hold `backupDegraded`.
 Keys `backupage:<type>/<vmid>` and `backupdisk:<serial>`. A failed job run (vzdump without a
 guest) stays a `taskFailed` alert, titled "Backup job failed on <node>" and, when the job runs
 before it on that node failed too, ", 3 runs in a row".
@@ -978,7 +982,9 @@ is the age after which a guest counts as `stale`; `fresh=1` skips the cache. The
 `pools/<id>` for pool jobs), the backup content of every enabled storage that allows `backup`
 on every online node (a shared storage once), and `nodes/<node>/tasks?typefilter=vzdump`; it
 reads the logs of the newest 4 job runs per node (a finished log is kept for good). The answer
-is cached for 60 s per host; concurrent callers share one read.
+is cached for 60 s per host; concurrent callers share one read. `fresh=1` starts a new read and
+drops everything cached for the host, whatever its `days`; a read that was already running is
+neither reused nor cached. The app asks for it after changing backups, jobs or storages.
 
 Disks: for the host's own node, a dir storage's `path` is mapped to its mount with a fixed
 `findmnt -rn -o SOURCE,TARGET` over SSH (`SSH_TARGET`; nothing from the request reaches the
@@ -988,9 +994,14 @@ map through their `vgname`. SMART comes from `disks/smart`. Read every 30 minute
 on other cluster nodes, or for ZFS and network storages the device is `null` (unknown, never
 "healthy") and `deviceNote` says why when nothing could be mapped.
 
-`{ checkedAt, staleDays, complete, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
+`{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
 
-- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, noJob, singleCopy, onDegradedOnly, ageDays }`.
+- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, unread, unknown, noJob, jobUnknown, singleCopy, onDegradedOnly, ageDays }`.
+  `unread`: its node is offline and has backup storage of its own (not shared), which was not
+  read. `unknown`: `unread` and no backup newer than `days` elsewhere; such a guest is neither
+  `stale` nor backed up, and an `unread` one is never `singleCopy`. `jobUnknown`: no job selects
+  it as far as could be read, but a pool job's pool could not be; it is then not `noJob`.
+  `summary.unknown` counts the `unknown` guests.
   `last` is the newest backup volume (`ctime`, epoch s); `lastAttempt` the newest outcome in
   the task history (a one-off backup, or the guest's line in a job log: "Finished Backup of
   VM n" / "ERROR: Backup of VM n failed - why", read only from the start of a line). `copies` counts distinct places: storages on
@@ -1006,8 +1017,10 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   pending or uncorrectable sector or media error.
 - `runs[]`: vzdump tasks, newest first: `{ upid, node, starttime, endtime?, status?, user?, ok, vmid, failed: { vmid, ok, error }[], guests }`;
   `vmid` is null for a job run, `guests` the number of guests its log mentions (null when not read).
+- `unreadPools`: pools of enabled jobs that could not be read (a pool that no longer exists
+  has no members and is not listed).
 - `failStreak`: job runs in a row, newest first, that ended with an error.
-- `complete`: false when a backup storage could not be read (then ages and copies may be understated).
+- `complete`: false when a backup storage on an online node could not be read (then ages and copies may be understated).
 
 ## Backup tests
 

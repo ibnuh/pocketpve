@@ -112,7 +112,9 @@ export interface CoverageInput {
   /** Storages whose content could not be read (`node/storage`): their backups are unknown. */
   unreadStorages: string[];
   jobs: CovJob[];
-  /** Pool id -> member vmids, for pool jobs. */
+  /** Cluster nodes that do not answer: nothing on their own storages was read. */
+  offlineNodes?: string[];
+  /** Pool id -> member vmids, for pool jobs. A job's pool that is missing could not be read. */
   pools: Record<string, number[]>;
   tasks: CovTask[];
   /** upid -> per-guest results of that job run's log (only the runs that were read). */
@@ -144,7 +146,13 @@ export interface GuestCoverage {
   excludedBy: string[];
   excludedVolumes: { id: string; name: string; reason: string }[];
   stale: boolean;
+  /** Its node is offline and has backup storage of its own: some backups may not have been seen. */
+  unread: boolean;
+  /** `unread`, and no recent backup among those that were seen: neither backed up nor not. */
+  unknown: boolean;
   noJob: boolean;
+  /** No job was seen to select it, but a pool job's pool could not be read. */
+  jobUnknown: boolean;
   singleCopy: boolean;
   /** Every backup of it sits on a disk with SMART trouble. */
   onDegradedOnly: boolean;
@@ -202,11 +210,14 @@ export interface Coverage {
   /** Consecutive failed job runs, newest first, per node (0 when the last one was fine). */
   failStreak: number;
   deviceNote: string | null;
-  /** Every backup storage was read: without that, ages and copies may be understated. */
+  /** Every backup storage on an online node was read: without that, ages and copies may be understated. */
   complete: boolean;
+  /** Pools of enabled jobs that could not be read. */
+  unreadPools: string[];
   summary: {
     guests: number;
     stale: number;
+    unknown: number;
     noJob: number;
     singleCopy: number;
     onDegradedOnly: number;
@@ -391,6 +402,13 @@ export function computeCoverage(input: CoverageInput): Coverage {
   const nowS = Math.floor(input.now / 1000);
   const unread = new Set(input.unreadStorages);
 
+  // An offline node's own backup storages cannot be listed. That is not `complete: false`,
+  // which would hold every guest's alert for as long as any node is off.
+  const offline = new Set(input.offlineNodes ?? []);
+  const unreadNodes = new Set(
+    [...offline].filter((node) => input.storages.some((s) => !s.shared && !s.disabled && s.content.includes("backup") && (!s.nodes.length || s.nodes.includes(node)))),
+  );
+
   // Storages, one entry per node they live on (shared ones once, on the node that was read).
   const devKey = (node: string, storage: string) => `${node}/${storage}`;
   const devices = new Map(input.devices.map((d) => [devKey(d.node, d.storage), d]));
@@ -416,7 +434,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
         device: dev ? { source: dev.source, disks } : null,
         degraded: disks.some((d) => d.problems.length > 0),
         sameDeviceAs: [],
-        readable: !unread.has(devKey(node, st.storage)),
+        readable: !unread.has(devKey(node, st.storage)) && (st.shared || !offline.has(node)),
       });
     }
   }
@@ -468,7 +486,8 @@ export function computeCoverage(input: CoverageInput): Coverage {
         ok,
         vmid,
         // PVE ends a run in an error when any guest failed: a "failed" line in a good run is forged.
-        failed: ok ? [] : (log ?? []).filter((r) => !r.ok),
+        // While it runs, the guest it is at has no result yet: that is not a failure.
+        failed: ok ? [] : (log ?? []).filter((r) => !r.ok && (done || r.error !== "did not finish")),
         guests: log ? log.length : null,
       };
     });
@@ -493,6 +512,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
   }
 
   const enabledJobs = input.jobs.filter((j) => j.enabled);
+  const unreadPoolJobs = enabledJobs.filter((j) => j.pool && !input.pools[j.pool]);
   const guests: GuestCoverage[] = input.guests
     .slice()
     .sort((a, b) => a.vmid - b.vmid)
@@ -512,6 +532,9 @@ export function computeCoverage(input: CoverageInput): Coverage {
       const ageDays = newest ? Math.max(0, (nowS - newest.ctime) / DAY_S) : null;
       const exVols = input.excludedVolumes.filter((x) => x.vmid === g.vmid);
       const uniqueEx = [...new Map(exVols.map((x) => [x.id, { id: x.id, name: x.name, reason: x.reason }])).values()];
+      const unread = !g.template && unreadNodes.has(g.node);
+      const old = !g.template && (ageDays === null || ageDays > input.staleDays);
+      const jobUnknown = !g.template && !jobs.length && unreadPoolJobs.some((j) => (!j.node || j.node === g.node) && !j.exclude.includes(g.vmid));
       return {
         vmid: g.vmid,
         type: g.type,
@@ -527,9 +550,12 @@ export function computeCoverage(input: CoverageInput): Coverage {
         jobs,
         excludedBy,
         excludedVolumes: uniqueEx,
-        stale: !g.template && (ageDays === null || ageDays > input.staleDays),
-        noJob: !g.template && jobs.length === 0,
-        singleCopy: !g.template && places.size === 1,
+        stale: old && !unread,
+        unread,
+        unknown: old && unread,
+        noJob: !g.template && jobs.length === 0 && !jobUnknown,
+        jobUnknown,
+        singleCopy: !g.template && !unread && places.size === 1,
         onDegradedOnly: !g.template && onDegradedOnly,
         ageDays,
       };
@@ -561,9 +587,11 @@ export function computeCoverage(input: CoverageInput): Coverage {
     failStreak,
     deviceNote: input.deviceNote,
     complete: unread.size === 0,
+    unreadPools: [...new Set(unreadPoolJobs.map((j) => j.pool!))],
     summary: {
       guests: real.length,
       stale: real.filter((g) => g.stale).length,
+      unknown: real.filter((g) => g.unknown).length,
       noJob: real.filter((g) => g.noJob).length,
       singleCopy: real.filter((g) => g.singleCopy).length,
       onDegradedOnly: real.filter((g) => g.onDegradedOnly).length,
@@ -576,7 +604,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
 /** What the alert rules need: guest ages, and the failing disks that hold some guests' only backups. */
 export function backupsAlertInfo(c: Coverage): {
   complete: boolean;
-  guests: { type: "qemu" | "lxc"; vmid: number; name?: string; template: boolean; lastAt: number | null; lastStorage: string | null }[];
+  guests: { type: "qemu" | "lxc"; vmid: number; name?: string; template: boolean; lastAt: number | null; lastStorage: string | null; unread: boolean }[];
   degradedDisks: { id: string; devpath: string; model?: string; problems: string[]; failing: boolean; storages: string[]; guests: number }[] | null;
 } {
   const guests = c.guests.map((g) => ({
@@ -586,6 +614,7 @@ export function backupsAlertInfo(c: Coverage): {
     template: g.template,
     lastAt: g.last?.at ?? null,
     lastStorage: g.last?.storage ?? null,
+    unread: g.unread,
   }));
   // Nothing mapped at all (no SSH, read failed): unknown, which must not clear an open alert.
   const mapped = c.storages.some((s) => s.device !== null);

@@ -44,7 +44,7 @@ export interface Alert {
   /** Internal: event alerts (failed task, SMART counter rise) close by themselves at this time. */
   expiresAt?: number;
   /** Internal, failed tasks: `type/id/endtime` so a later success of the same job resolves it. */
-  task?: { type: string; id: string; endtime: number; /** Failures folded into this alert. */ count?: number };
+  task?: { type: string; id: string; /** Absent in alerts stored by 0.1.x. */ node?: string; endtime: number; /** Failures folded into this alert. */ count?: number };
   /** Acknowledged at (epoch ms): still open and listed, but not counted and not pushed. */
   ackedAt: number | null;
   /** The severity when it was acknowledged; rising above it ends the acknowledgement. */
@@ -237,7 +237,7 @@ export interface JobRunInfo {
 export interface BackupsInfo {
   /** False when a backup storage could not be read: ages are not trusted, nothing opens or clears. */
   complete: boolean;
-  guests: { type: "qemu" | "lxc"; vmid: number; name?: string; template: boolean; lastAt: number | null; lastStorage: string | null }[];
+  guests: { type: "qemu" | "lxc"; vmid: number; name?: string; template: boolean; lastAt: number | null; lastStorage: string | null; /** Some of its backups could not be read (offline node). */ unread?: boolean }[];
   /** Disks holding the only backups of some guests; null when the disks are not known. */
   degradedDisks: DegradedBackupDisk[] | null;
 }

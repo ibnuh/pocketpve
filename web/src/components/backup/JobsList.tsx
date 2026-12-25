@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Pencil, Play, Plus, Power, PowerOff, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { pve, pvePath } from "../../lib/api.ts";
-import { describeSchedule, runPlan, type JobConfig, type StorageCoverage } from "../../lib/backups.ts";
+import { describeSchedule, rereadCoverage, runPlan, type JobConfig, type StorageCoverage } from "../../lib/backups.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { backupSelection, neverPrunes, pruneSummary } from "../../lib/node-queries.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
@@ -69,10 +69,11 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
   const block = mutationBlock(me);
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["pve", "cluster", "backup"] });
-    void client.invalidateQueries({ queryKey: ["host", "backups"] });
+    void rereadCoverage(client);
   };
   const list = jobs.data;
-  const failing = (s: string | undefined) => storages?.find((c) => c.storage === s)?.degraded;
+  // A job runs on several nodes: any node's storage of that name counts.
+  const failing = (s: string | undefined) => storages?.some((c) => c.storage === s && c.degraded);
 
   return (
     <Section

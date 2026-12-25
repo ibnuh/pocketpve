@@ -33,6 +33,13 @@ describe("kernel packages", () => {
     for (const other of ["proxmox-kernel-7.0", "proxmox-kernel-helper", "proxmox-headers-7.0.14-30-pve", "proxmox-ve", "pve-kernel-6.2"])
       expect([other, kernelOfPackage(other)]).toEqual([other, null]);
   });
+  it("counts a backports kernel, without ranking its Debian release as a version", () => {
+    expect(kernelOfPackage("proxmox-kernel-6.14.8-2-bpo12-pve-signed")).toBe("6.14.8-2-bpo12-pve");
+    expect(compareKernels("6.14.8-2-bpo12-pve", "6.8.12-10-pve")).toBeGreaterThan(0);
+    expect(compareKernels("6.14.8-2-bpo12-pve", "6.14.8-2-pve")).toBe(0);
+    expect(compareKernels("6.14.8-2-bpo12-pve", "6.14.8-3-pve")).toBeLessThan(0);
+  });
+
   it("compares releases numerically", () => {
     expect(compareKernels("6.8.12-10-pve", "6.8.12-9-pve")).toBeGreaterThan(0);
     expect(compareKernels("6.8.9-1-pve", "6.8.12-1-pve")).toBeLessThan(0);

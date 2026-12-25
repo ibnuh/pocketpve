@@ -1,10 +1,11 @@
 /** Backup coverage (`GET /api/backups`, docs/app-api.md#backup-coverage) and backup jobs
  *  (`cluster/backup`): the queries, the job form and what it sends, schedules in words. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import type { QueryClient, QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app, pve, pvePath } from "./api.ts";
 import type { Params } from "./api.ts";
 import type { BackupJob } from "./node-queries.ts";
+import { sameSession } from "./host-memory.ts";
 import { useSession } from "./queries.ts";
 import type { Coverage, GuestCoverage } from "../../../server/src/backups.ts";
 
@@ -35,6 +36,27 @@ export function useCoverage(days: number): UseQueryResult<Coverage> {
   });
 }
 
+/**
+ * After a change to backups, jobs or storages: has the server read anew (a plain refetch is
+ * answered from its cache) and shows that. Falls back to a refetch when it cannot.
+ */
+export async function rereadCoverage(client: QueryClient): Promise<void> {
+  const all = { queryKey: ["host", "backups"] };
+  const cached = client.getQueryCache().findAll(all);
+  const days = Number((cached.find((q) => q.getObserversCount() > 0) ?? cached[0])?.queryKey[2] ?? 2);
+  const current = sameSession();
+  // An answer from before the change must not land on top of the new one.
+  await client.cancelQueries(all);
+  try {
+    const fresh = await app.get<Coverage>(`backups?days=${days}&fresh=1`);
+    if (!current()) return;
+    client.setQueryData(coverageKey(days), fresh);
+    await client.invalidateQueries({ ...all, predicate: (q) => q.queryKey[2] !== days });
+  } catch {
+    await client.invalidateQueries(all);
+  }
+}
+
 /** What a mount point or disk left out of backups means, in words. */
 export function excludedReason(reason: string): string {
   if (reason === "disabled" || reason === "backup=no") return "backup=0: not in backups";
@@ -45,8 +67,8 @@ export function excludedReason(reason: string): string {
 /** "Guest needs attention" in one tone. */
 export function guestTone(g: GuestCoverage): "ok" | "warn" | "err" | "off" {
   if (g.template) return "off";
-  if (g.last === null || g.onDegradedOnly) return "err";
-  if (g.stale || g.noJob || g.singleCopy || g.lastAttempt?.ok === false) return "warn";
+  if (g.onDegradedOnly || (g.last === null && !g.unknown)) return "err";
+  if (g.stale || g.unknown || g.noJob || g.jobUnknown || g.singleCopy || g.lastAttempt?.ok === false) return "warn";
   return "ok";
 }
 
@@ -234,8 +256,10 @@ export function validateJob(f: JobForm): FormErrors {
   if (!f.schedule.trim()) e.schedule = "Enter a schedule";
   if (f.selection === "include" && !f.vmids.length) e.vmids = "Pick at least one guest";
   if (f.selection === "pool" && !f.pool.trim()) e.pool = "Enter a pool";
-  for (const k of ["keepLast", "keepDaily", "keepWeekly", "keepMonthly"] as const)
-    if (f[k].trim() && !/^\d+$/.test(f[k].trim())) e[k] = "A whole number";
+  // Only Keep shows these fields (and sends them): an error on a hidden one could not be seen.
+  if (f.retention === "keep")
+    for (const k of ["keepLast", "keepDaily", "keepWeekly", "keepMonthly"] as const)
+      if (f[k].trim() && !/^\d+$/.test(f[k].trim())) e[k] = "A whole number";
   if (f.retention === "keep" && !retentionString(f)) e.keepDaily = "Keep at least one backup, or use the storage's retention";
   if (f.notify === "legacy-sendmail" && !f.mailto.trim()) e.mailto = "Enter an e-mail address";
   return e;
