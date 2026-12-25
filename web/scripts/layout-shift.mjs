@@ -2,7 +2,8 @@
 //
 //   pnpm build:demo && node web/scripts/layout-shift.mjs
 //
-// Options: --only=<text in the scenario's name>  --seeds=2  --jobs=<cores, at most 16>  --json=<file>
+// Options: --only=<text in the scenario's name>  --seeds=2  --jobs=<3 per core, at most 32>  --json=<file>
+//          --shard=<i>/<n> (only every n-th scenario, to split a run over machines)
 //          --site=<dir containing demo/> (another build, to compare)  --verbose (what moved)
 //          --max=<score> (exit 1 when a scenario is above it, for CI)
 //
@@ -25,7 +26,11 @@ import { arg, chromePath, serveDemoSite } from "./lib.mjs";
 
 const ONLY = String(arg("only", ""));
 const SEEDS = Number(arg("seeds", 2));
-const JOBS = Number(arg("jobs", Math.min(16, availableParallelism())));
+// A page spends most of its time waiting for the slow answers. With more than three per core
+// they slow each other down: on a 2-core CI runner the text came twice as late at four.
+const JOBS = Number(arg("jobs", Math.min(32, 3 * availableParallelism())));
+const [SHARD, SHARDS] = String(arg("shard", "1/1")).split("/").map(Number);
+if (!(SHARD >= 1 && SHARD <= SHARDS)) throw new Error("--shard=<i>/<n>, with i from 1 to n");
 const VERBOSE = !!arg("verbose", false);
 const MAX = arg("max", undefined);
 const JSON_OUT = arg("json", "");
@@ -58,7 +63,9 @@ const SCENARIOS = [
   ...["Metrics", "Services", "Disks", "Network", "Firewall", "Updates", "Logs"].map((l) => tap(`node > ${l}`, "/node", tab(l))),
   tap("lab node > Cluster", "/node", tab("Cluster"), "lab"),
   ...["Notifications", "Security", "Connection"].map((l) => tap(`/settings > ${l}`, "/settings", tab(l))),
-].filter((s) => s.name.includes(ONLY));
+]
+  .filter((s) => s.name.includes(ONLY))
+  .filter((_, i) => i % SHARDS === SHARD - 1);
 
 const VIEWS = {
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true },
@@ -138,6 +145,8 @@ for (const s of SCENARIOS)
     rows.push(row);
     for (let seed = 1; seed <= SEEDS; seed++) jobs.push({ s, view, seed, row });
   }
+// The taps take twice as long: first, so that none is left running alone at the end.
+jobs.sort((a, b) => !!b.s.act - !!a.s.act);
 const failed = [];
 await Promise.all(
   Array.from({ length: JOBS }, async () => {
