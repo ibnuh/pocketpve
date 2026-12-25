@@ -96,7 +96,7 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
     <Card
       tone={tinted ? "err" : "default"}
       pad="none"
-      className={cx("divide-y-0 transition-[transform,border-color] duration-150 pressable-tile", tinted ? "hover:border-err/60" : "hover:border-line-strong")}
+      className={cx("flex flex-col divide-y-0 transition-[transform,border-color] duration-150 pressable-tile", tinted ? "hover:border-err/60" : "hover:border-line-strong")}
     >
       <button
         type="button"
@@ -104,7 +104,7 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
         onClick={() => openHost(h.id, navigate)}
         aria-label={`${h.name}: ${h.ok ? "reachable" : "down"}. Open this host`}
         aria-describedby={bodyId}
-        className="group pressable block w-full px-4 py-3 text-left"
+        className="group pressable flex w-full grow flex-col px-4 py-3 text-left"
       >
         <span className="flex items-center gap-2">
           <StatusDot tone={h.ok ? "ok" : "err"} status={h.ok ? "reachable" : "down"} />
