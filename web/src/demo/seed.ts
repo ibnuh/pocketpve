@@ -227,7 +227,7 @@ function homeHost(now: number): DemoHost {
     g("lxc", 117, "grafana", true, { cpu: 0.015, mem: 0.38, memGiB: 1, ip: "10.20.0.117", tags: "monitoring" }),
     g("lxc", 118, "prometheus", true, { cpu: 0.043, mem: 0.62, memGiB: 2, ip: "10.20.0.118", tags: "monitoring", diskGiB: 24 }),
     g("lxc", 119, "uptime-kuma", true, { cpu: 0.006, mem: 0.29, memGiB: 0.5, ip: "10.20.0.119", tags: "monitoring" }),
-    g("lxc", 120, "immich", false, { memGiB: 6, tags: "media", diskGiB: 64, onboot: true }),
+    g("lxc", 120, "immich", false, { memGiB: 6, tags: "media", diskGiB: 256, onboot: true }),
     g("lxc", 121, "minecraft", false, { memGiB: 8, cores: 4, onboot: false }),
     g("qemu", 9000, "debian-13-cloud", false, { template: true, memGiB: 2, tags: "template", description: "Cloud-init template. Clone it to make a new VM.", onboot: false, diskGiB: 8 }),
   ];
@@ -264,7 +264,7 @@ function homeHost(now: number): DemoHost {
         tmpl("local", "alpine-3.22-default_20250617_amd64.tar.xz", 3 * MiB, now - 60 * DAY),
       ],
     },
-    { storage: "local-lvm", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 794 * GiB, base: 680 * GiB, growth: 2.4 * GiB, growthT0: now, volumes: [] },
+    { storage: "local-lvm", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 794 * GiB, base: 676 * GiB, growth: 2.4 * GiB, growthT0: now, volumes: [] },
     { storage: "backup-nas", nodes: [N], plugintype: "nfs", content: "backup", shared: 1, total: 3.58 * 1024 * GiB, base: 1.1 * 1024 * GiB, growth: 6 * GiB, growthT0: now, volumes: [] },
     { storage: "sata-data", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 931 * GiB, base: 214 * GiB, growth: 0, growthT0: now, volumes: [] },
   ];

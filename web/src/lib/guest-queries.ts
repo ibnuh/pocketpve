@@ -11,6 +11,7 @@ import { POLL_MS, SLOW_POLL_MS } from "./queries.ts";
 import type { RrdTimeframe } from "./queries.ts";
 import { storagesSoFar, useNodeStorages } from "./storage-queries.ts";
 import type { NodeStorage } from "./storage-queries.ts";
+import { needsMaxRows } from "./rrd-stats.ts";
 
 export interface GuestRef {
   node: string;
@@ -103,6 +104,7 @@ export const guestKeys = {
   interfaces: (g: GuestRef) => [...base(g), "interfaces"] as const,
   filesystems: (g: GuestRef) => [...base(g), "filesystems"] as const,
   rrd: (g: GuestRef, timeframe: string) => [...base(g), "rrd", timeframe] as const,
+  rrdMax: (g: GuestRef, timeframe: string) => [...base(g), "rrd", timeframe, "max"] as const,
   snapshots: (g: GuestRef) => [...base(g), "snapshots"] as const,
   tasks: (g: GuestRef) => [...base(g), "tasks"] as const,
   backups: (g: GuestRef, storage: string) => [...base(g), "backups", storage] as const,
@@ -254,6 +256,19 @@ export function useGuestRrd(g: Opt, timeframe: RrdTimeframe): UseQueryResult<Gue
       const k = prevQuery?.queryKey;
       return k && g && k[2] === g.type && k[3] === g.vmid ? prev : undefined;
     },
+  });
+}
+
+/** The `cf=MAX` rows of a long timeframe, for the peaks beside the charts. No placeholder: the
+ *  peaks of another period or guest must not show. */
+export function useGuestRrdMax(g: Opt, timeframe: RrdTimeframe): UseQueryResult<GuestRrdPoint[]> {
+  const of = ref(g);
+  return useQuery({
+    queryKey: guestKeys.rrdMax(of, timeframe),
+    queryFn: ({ signal }: QueryFunctionContext) => pve.get<GuestRrdPoint[]>(guestApi(of, "rrddata"), { timeframe, cf: "MAX" }, signal),
+    enabled: !!g && needsMaxRows(timeframe),
+    staleTime: 30_000,
+    refetchInterval: 5 * 60_000,
   });
 }
 

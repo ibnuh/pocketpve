@@ -32,6 +32,7 @@ import { useBackupSkips } from "../../lib/backups.ts";
 import { isSkipped } from "../../../../server/src/backup-skips.ts";
 import { DismissSheet, type DismissGuest } from "../backup/DismissSheet.tsx";
 import { RebootBanner } from "./RebootBanner.tsx";
+import { GivenToGuests } from "./GivenToGuests.tsx";
 import { recallHeight, rememberHeight, useSettled } from "./layout-memory.ts";
 import { RemoteNodeNote } from "../cluster/RemoteNodeNote.tsx";
 import { nodeQuery } from "../../lib/cluster.ts";
@@ -786,6 +787,7 @@ export function OverviewTab({ node }: { node: string }) {
     <div className="grid grid-cols-2 items-start gap-x-6">
       <div>
         <Live node={node} />
+        <GivenToGuests node={node} />
         {temperatures}
       </div>
       <div>
@@ -801,6 +803,7 @@ export function OverviewTab({ node }: { node: string }) {
   ) : (
     <>
       <Live node={node} />
+      <GivenToGuests node={node} />
       {temperatures}
       <System node={node} />
       {notes}

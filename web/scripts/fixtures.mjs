@@ -45,7 +45,7 @@ export const guests = [
   g("qemu", 100, "opnsense", "running", { cpu: 0.034, mem: 0.52, maxmem: 4, tags: "10.20.0.1;network", uptime: 3_912_000 }),
   g("qemu", 101, "homeassistant", "running", { cpu: 0.071, mem: 0.78, maxmem: 4, tags: "10.20.0.120;home" }),
   g("qemu", 103, "devbox", "running", { cpu: 0.412, mem: 0.88, maxmem: 16, maxcpu: 8, tags: "10.20.0.146;dev", uptime: 86_400 * 3 + 4000 }),
-  g("qemu", 104, "windows-11-ltsc-gaming-passthrough-test", "stopped", { maxmem: 16, maxcpu: 8, tags: "gpu" }),
+  g("qemu", 104, "windows-11-ltsc-gaming-passthrough-test", "stopped", { maxmem: 16, maxcpu: 8, maxdisk: 512, tags: "gpu" }),
   g("qemu", 105, "truenas", "running", { cpu: 0.122, mem: 0.96, maxmem: 8, maxcpu: 4, tags: "10.20.0.10;storage" }),
   g("lxc", 110, "pihole", "running", { cpu: 0.004, mem: 0.21, maxmem: 0.5, tags: "10.20.0.53;network;dns" }),
   g("lxc", 111, "nginx-proxy-manager", "running", { cpu: 0.012, mem: 0.33, maxmem: 1, tags: "10.20.0.80;network" }),
@@ -57,7 +57,7 @@ export const guests = [
   g("lxc", 117, "grafana", "running", { cpu: 0.015, mem: 0.38, maxmem: 1, tags: "10.20.0.117;monitoring" }),
   g("lxc", 118, "prometheus", "running", { cpu: 0.043, mem: 0.62, maxmem: 2, tags: "10.20.0.118;monitoring" }),
   g("lxc", 119, "uptime-kuma", "running", { cpu: 0.006, mem: 0.29, maxmem: 0.5, tags: "10.20.0.119;monitoring" }),
-  g("lxc", 120, "photos", "stopped", { maxmem: 6, tags: "media" }),
+  g("lxc", 120, "photos", "stopped", { maxmem: 6, maxdisk: 384, tags: "media" }),
   g("lxc", 121, "minecraft", "stopped", { maxmem: 8 }),
   { id: "lxc/122", type: "lxc", node: NODE, vmid: 122, status: "stopped" }, // sparse row: no name, no numbers
 ];
@@ -67,6 +67,20 @@ export const storages = [
   { id: `storage/${NODE}/local-lvm`, type: "storage", node: NODE, storage: "local-lvm", status: "available", plugintype: "lvmthin", content: "images,rootdir", shared: 0, disk: 0.931 * 794 * GiB, maxdisk: 794 * GiB },
   { id: `storage/${NODE}/backup-nas`, type: "storage", node: NODE, storage: "backup-nas", status: "available", plugintype: "nfs", content: "backup", shared: 1, disk: 1.21 * 1024 * GiB, maxdisk: 3.58 * 1024 * GiB },
 ];
+
+export const nodeStorages = () =>
+  storages.map((s) => ({
+    storage: s.storage, type: s.plugintype, content: s.content, shared: s.shared, active: 1, enabled: 1,
+    used: s.disk, total: s.maxdisk, avail: s.maxdisk - s.disk, used_fraction: s.disk / s.maxdisk,
+  }));
+
+/** The guest disks of local-lvm, together larger than the thin pool they are on. */
+export const storageContent = (storage) =>
+  storage !== "local-lvm"
+    ? []
+    : guests
+        .filter((x) => x.maxdisk)
+        .map((x) => ({ volid: `local-lvm:vm-${x.vmid}-disk-0`, content: x.type === "lxc" ? "rootdir" : "images", format: "raw", vmid: x.vmid, size: x.maxdisk }));
 
 export const nodeResource = {
   id: `node/${NODE}`, type: "node", node: NODE, status: "online", level: "",

@@ -8,3 +8,6 @@ export const TIMEFRAMES: { value: RrdTimeframe; label: string; long: string }[] 
   { value: "year", label: "1y", long: "last year" },
 ];
 export const TF_VALUES = TIMEFRAMES.map((t) => t.value);
+
+/** Under the timeframe control of the Metrics tabs. One line at 360 px. */
+export const CAPTION = "Averaged points; peaks can be higher";

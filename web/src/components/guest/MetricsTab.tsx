@@ -2,12 +2,14 @@ import { ChartLine } from "lucide-react";
 import { useMemo } from "react";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatPercent, formatRate } from "../../lib/format.ts";
-import { useGuestRrd } from "../../lib/guest-queries.ts";
+import { useGuestRrd, useGuestRrdMax } from "../../lib/guest-queries.ts";
 import type { RrdTimeframe } from "../../lib/queries.ts";
 import { Card, EmptyState, ErrorState, Freshness, Segmented, Skeleton, TimeChart } from "../ui/index.ts";
 import type { TimeChartSeries } from "../ui/index.ts";
 import { column, downsample, hasMetric } from "../../lib/node-queries.ts";
-import { TIMEFRAMES } from "../node/timeframes.ts";
+import { seriesStats } from "../../lib/rrd-stats.ts";
+import { CAPTION, TIMEFRAMES } from "../node/timeframes.ts";
+import { TransferTotal } from "../node/TransferTotal.tsx";
 import { formatPressure } from "./parse.ts";
 import type { GuestTabProps } from "./shared.tsx";
 
@@ -20,6 +22,8 @@ interface ChartDef {
   yUnit?: "bytes" | "bytes/s";
   height?: number;
   fill?: boolean;
+  /** Both fields are rates: say what they add up to, in these words. */
+  total?: { keys: [string, string]; words: [string, string] };
 }
 
 const CHARTS: ChartDef[] = [
@@ -36,6 +40,7 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Network",
+    total: { keys: ["netin", "netout"], words: ["in", "out"] },
     fields: [
       { key: "netin", label: "In" },
       { key: "netout", label: "Out" },
@@ -45,6 +50,7 @@ const CHARTS: ChartDef[] = [
   },
   {
     title: "Disk IO",
+    total: { keys: ["diskread", "diskwrite"], words: ["read", "written"] },
     fields: [
       { key: "diskread", label: "Read" },
       { key: "diskwrite", label: "Write" },
@@ -84,6 +90,9 @@ const CHARTS: ChartDef[] = [
 export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { timeframe: RrdTimeframe; onTimeframe: (t: RrdTimeframe) => void }) {
   const q = useGuestRrd(gref, timeframe);
   const rows = q.data;
+  const max = useGuestRrdMax(gref, timeframe);
+  // Not while the rows on screen are still the previous timeframe's.
+  const maxRows = q.isPlaceholderData ? undefined : max.data;
   const long = TIMEFRAMES.find((t) => t.value === timeframe)?.long ?? "";
   const syncKey = `guest-metrics-${gref.type}-${gref.vmid}`;
 
@@ -103,9 +112,16 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         ...(def.fill && present.length === 1 ? { fill: true } : {}),
         ...(f.limit ? { limit: true } : {}),
       }));
-      return [{ def, x, y: present.map((f) => column(points, f.key)), series }];
+      const keys = present.map((f) => f.key);
+      return [{ def, keys, x, y: keys.map((k) => column(points, k)), series }];
     });
   }, [rows]);
+
+  // Apart from `charts`: the MAX rows arriving must not re-plot anything.
+  const stats = useMemo(
+    () => charts.map(({ keys }) => seriesStats(rows ?? [], keys, maxRows)),
+    [charts, rows, maxRows],
+  );
 
   return (
     <>
@@ -118,7 +134,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
           onChange={onTimeframe}
         />
         <div className="mt-1.5 flex justify-between px-1 text-xs text-fg-3">
-          <span>Averages over the {long}</span>
+          <span>{CAPTION}</span>
           <Freshness updatedAt={q.dataUpdatedAt} stale={q.isError} />
         </div>
       </div>
@@ -139,7 +155,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         />
       ) : (
         <div className={cx("space-y-3 transition-opacity desk:grid desk:grid-cols-2 desk:gap-4 desk:space-y-0", q.isPlaceholderData && "opacity-60")}>
-          {charts.map(({ def, x, y, series }) => (
+          {charts.map(({ def, x, y, series }, i) => (
             <Card key={def.title} pad="sm" className="pb-2">
               <TimeChart
                 title={def.title}
@@ -149,10 +165,13 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
                 x={x}
                 y={y}
                 series={series}
+                peaks={stats[i]?.peaks}
+                averages={stats[i]?.averages}
                 format={def.format}
                 height={def.height ?? 160}
                 {...(def.yUnit ? { yUnit: def.yUnit } : {})}
               />
+              {def.total && <TransferTotal rows={q.isPlaceholderData ? undefined : rows} timeframe={timeframe} {...def.total} />}
             </Card>
           ))}
         </div>

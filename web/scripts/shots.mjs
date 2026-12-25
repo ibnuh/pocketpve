@@ -65,6 +65,9 @@ async function install(page, state) {
     if (path === "pve/cluster/resources") return json(route, fx.resources(state.guests ?? fx.guests));
     if (path === `pve/nodes/${fx.NODE}/status`) return json(route, fx.nodeStatus);
     if (path === `pve/nodes/${fx.NODE}/rrddata`) return json(route, fx.rrd());
+    if (path === `pve/nodes/${fx.NODE}/storage`) return json(route, fx.nodeStorages());
+    const content = /^pve\/nodes\/[^/]+\/storage\/([^/]+)\/content$/.exec(path);
+    if (content) return json(route, fx.storageContent(content[1]));
     if (path === "pve/cluster/tasks") return json(route, fx.tasks());
     if (/^pve\/nodes\/[^/]+\/tasks\/[^/]+\/status$/.test(path)) return json(route, { status: "stopped", exitstatus: "OK" });
     if (path === "host/sensors") return json(route, fx.sensors);

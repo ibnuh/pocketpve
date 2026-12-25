@@ -1264,6 +1264,16 @@ describe("MCP", () => {
     expect(short).not.toHaveProperty("omittedLines");
   });
 
+  it("guest_metrics takes the peaks of a week from the MAX rows, and does without them", async () => {
+    const answer = (max: unknown) => (path: string) =>
+      !path.includes("/rrddata?") ? undefined : path.endsWith("cf=MAX") ? max : [{ time: 0, cpu: 0.01 }, { time: 1800, cpu: 0.03 }, { time: 3600 }];
+    const args = { vmid: 113, timeframe: "week" };
+    expect((await readTool("guest_metrics", args, answer([{ time: 0, cpu: 0.26 }]))).cpuPct).toEqual({ avg: 2, max: 26 });
+    expect((await readTool("guest_metrics", args, answer(new Error("no MAX")))).cpuPct).toEqual({ avg: 2, max: 3 });
+    // Over an hour the rows are a minute each: no second read.
+    expect((await readTool("guest_metrics", { vmid: 113 }, answer(new Error("not asked")))).cpuPct).toEqual({ avg: 2, max: 3 });
+  });
+
   describe("task_log and the errors before the last lines", () => {
     /** The answer for a log, as Proxmox pages it; `grow` is what a running task adds after each read. */
     async function taskLog(lines: string[], args: { limit?: number } = {}, grow: string[] = []) {

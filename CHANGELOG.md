@@ -11,6 +11,13 @@ All notable changes to PocketPVE are listed here. The format follows
 - A running VM with the guest agent shows how full each of its filesystems is, on its Summary tab,
   fullest first (Proxmox VE 9: `VM.GuestAgent.Audit`, which the setup script grants; Proxmox VE 8:
   `VM.Monitor`, its `--vm-monitor` option).
+- How much data moved in the chosen period: under the Network chart of a guest and of the node,
+  and under a guest's Disk IO chart.
+- Is there room for another guest? The Node screen shows the memory and vCPUs given to running
+  guests against what the node has, and what every guest started would need.
+- A thin storage's page (LVM-thin, Ceph RBD, Btrfs) shows the total size of its guest disks
+  against its capacity. The API token needs `VM.Config.Disk` to see them, which the default token
+  does not have.
 
 ### Changed
 
@@ -121,6 +128,9 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- Peaks beside the Metrics charts are the true ones: they were taken from averaged points, so
+  short bursts were missing (on a week, CPU could read 3% where it had reached 26%). Agents get
+  the same from `guest_metrics` for a week.
 - Every button, tab, switch and link now shows that a tap landed; many showed nothing on a phone.
 - Easier to tap: a backup storage opens from its whole row, "Start after creating" from its whole
   card, and the host name under a page title, the address on a guest, the alert buttons, removing a
