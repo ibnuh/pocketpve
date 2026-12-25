@@ -1,6 +1,7 @@
 /** Package updates inside containers (`/api/host/updates`). Nothing here polls: a list is
  *  read when a screen shows it, and refreshed only when asked. */
 import { useQuery } from "@tanstack/react-query";
+import type { Container as CtContainer, CtList, CtPackage, CtResult } from "../../../server/src/ct-updates.ts";
 import { createLimit } from "../../../server/src/limit.ts";
 import { app, errorMessage } from "./api.ts";
 import { getHostId } from "./host.ts";
@@ -9,39 +10,7 @@ import { queryClient } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
 import { toast } from "./toast.ts";
 
-export interface CtPackage {
-  name: string;
-  /** Null for a package the upgrade newly installs. */
-  from: string | null;
-  to: string;
-  security: boolean;
-}
-
-export interface CtResult {
-  status: "ok" | "unsupported" | "no-lists" | "error";
-  readAt: number;
-  listsAt: number | null;
-  packages: CtPackage[];
-  security: number;
-  held: string[];
-  removed: string[];
-  rebootRequired: boolean;
-  error?: string;
-  warning?: string;
-}
-
-export interface CtContainer {
-  vmid: number;
-  name: string;
-  protected: boolean;
-}
-
-export interface CtList {
-  available: boolean;
-  reason?: "no-ssh" | "no-node";
-  node: string | null;
-  containers: (CtContainer & { result: CtResult | null })[];
-}
+export type { CtContainer, CtList, CtPackage, CtResult };
 
 /** Under ["host"], so a host switch drops it all. */
 const KEY = ["host", "ct-updates"] as const;
