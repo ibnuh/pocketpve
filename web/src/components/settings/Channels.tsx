@@ -443,6 +443,10 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
       },
     });
 
+  const commitUrl = () => {
+    if (url.trim().replace(/\/+$/, "") !== appUrl) patch({ appUrl: url }, url ? "App address saved" : "Links turned off");
+  };
+
   const ready = channels.filter((c) => !c.missing.length);
   const toggleChannel = (k: ChannelKind) =>
     patch({ summary: { channels: summary.channels.includes(k) ? summary.channels.filter((x) => x !== k) : [...summary.channels, k] } });
@@ -467,8 +471,8 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
             setUrl(v);
             setUrlError(undefined);
           }}
-          onBlur={() => url.trim().replace(/\/+$/, "") !== appUrl && patch({ appUrl: url }, url ? "App address saved" : "Links turned off")}
-          onEnter={() => url.trim().replace(/\/+$/, "") !== appUrl && patch({ appUrl: url }, "App address saved")}
+          onBlur={commitUrl}
+          onEnter={commitUrl}
           placeholder="https://pve.example.com"
           error={urlError}
           hint="Messages link to the alert at this address. Empty: no links."
