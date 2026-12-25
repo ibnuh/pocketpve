@@ -24,17 +24,10 @@ import { guardedFetch } from "./channels/egress.ts";
 import type { Fetch } from "./channels/send.ts";
 import { createAlerts } from "./service.ts";
 import { AlertStore } from "./store.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const TOKEN = "S3CRET-ping-uuid-7f";
 const URL_WITH_TOKEN = `https://hc.example.com/ping/${TOKEN}?k=${TOKEN}`;
-
-const env = {
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
-};
 
 let reachable = true;
 const pve: Pve = {
@@ -43,11 +36,7 @@ const pve: Pve = {
     if (path === "cluster/resources" || path === "cluster/tasks") return { status: 200, data: [] };
     throw new PveError(404, "nope");
   },
-  websocket: () => {
-    throw new Error("unused");
-  },
-  localNode: async () => "pve",
-  close: async () => {},
+  ...pveStub("pve"),
 };
 
 let dir: string;
@@ -78,7 +67,7 @@ afterEach(async () => {
 });
 
 async function setup(fetchFn: Fetch = viaLocal) {
-  const config = loadConfig(env);
+  const config = loadConfig(TEST_ENV);
   const hosts = createHostRegistry(config.hosts.map((h) => makeHost(h, { pve, rebootRequired: { read: async () => unavailable(1), invalidate: () => {} } })));
   const store = await AlertStore.open(dir, () => ({ publicKey: "pub", privateKey: "priv" }));
   const logged: string[] = [];
@@ -127,7 +116,7 @@ describe("outage ping", () => {
     const t = await setup();
     await t.on();
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const broken = createAlerts({
       hosts: [{ id: "x", name: "x", pve, sensors: () => Promise.reject(new Error("bug")), rebootRequired: { read: async () => unavailable(1) } }],
       store: await AlertStore.open(dir, () => ({ publicKey: "pub", privateKey: "priv" })),

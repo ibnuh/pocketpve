@@ -11,6 +11,7 @@ import { unavailable } from "../reboot.ts";
 import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, type Scope } from "./policy.ts";
 import { DEFAULT_APPROVAL } from "./policy.ts";
 import { AgentStore, widens, type TokenSettings } from "./tokens.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 
@@ -132,24 +133,14 @@ describe("A1 end to end", () => {
   /** The full app with a mock Proxmox client; an admin token limited to guest 101 whose
    *  "config" actions do not wait for approval. Returns the writes Proxmox received. */
   async function run(method: string, path: string, body: unknown) {
-    const config = loadConfig({
-      PVE_URL: "https://pve.test:8006",
-      PVE_TOKEN_ID: "root@pam!test",
-      PVE_TOKEN_SECRET: "secret",
-      APP_PASSWORD: "correct horse battery",
-      SESSION_SECRET: "0123456789abcdef".repeat(3),
-    });
+    const config = loadConfig(TEST_ENV);
     const writes: string[] = [];
     const pve: Pve = {
       request: async (m, p, o) => {
         if (m !== "GET") writes.push(`${m} ${p} [${o?.form ?? ""}]`);
         return { status: 200, data: m === "GET" ? [] : "UPID:pve:0:0:0:qmmove:101:root@pam!test:" };
       },
-      websocket: () => {
-        throw new Error("not used");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     };
     const agentStore = AgentStore.memory();
     const made = await agentStore.create({

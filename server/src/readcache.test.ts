@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createReadCache } from "./readcache.ts";
 import { PveError, withSharedReads, type Pve, type PveResult } from "./pve.ts";
+import { pveStub } from "./test-support.ts";
 
 /** A fetch whose answers the test releases by hand. */
 function controlled() {
@@ -125,11 +126,7 @@ describe("withSharedReads", () => {
         if (method !== "GET") return Promise.resolve({ status: 200, data: "UPID:x" });
         return new Promise<PveResult>((resolve) => pending.set(path, [...(pending.get(path) ?? []), resolve]));
       },
-      websocket: () => {
-        throw new Error("unused");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     };
     return pve;
   }

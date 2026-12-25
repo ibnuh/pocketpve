@@ -20,13 +20,10 @@ import { Approvals } from "./approvals.ts";
 import { describePve } from "../activity/describe.ts";
 import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal, taskGuest } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const env = {
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
+  ...TEST_ENV,
   PROTECTED_VMIDS: "103",
 };
 
@@ -63,11 +60,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
       if (method === "GET") return { status: 200, data: { status: "running" } };
       return { status: 200, data: UPID };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "pve",
-    close: async () => {},
+    ...pveStub("pve"),
   };
   const events: ActivityInput[] = [];
   const pushes: { title: string; body: string; url: string }[] = [];

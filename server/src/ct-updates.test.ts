@@ -30,6 +30,7 @@ import { createShells, hasPython } from "./shell.ts";
 import type { ActivityInput } from "./activity/types.ts";
 import type { ActivityLog } from "./activity/log.ts";
 import { cpuTimer } from "./test-cpu.ts";
+import { pveStub } from "./test-support.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -215,11 +216,7 @@ const rows = [
 ];
 const pve: Pve = {
   request: async () => ({ status: 200, data: rows }),
-  websocket: () => {
-    throw new Error("not used");
-  },
-  localNode: async () => "pve",
-  close: async () => {},
+  ...pveStub("pve"),
 };
 
 const env = {

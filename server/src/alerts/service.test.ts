@@ -15,6 +15,7 @@ import { BACKUPS_MS, createAlerts, mapResources, RETRY_MS, smartCounters, SMART_
 import { applySettingsPatch, normalizeSettings } from "./settings.ts";
 import { AlertStore, LEGACY_ENGINE, STORE_FILE } from "./store.ts";
 import { DEFAULT_SETTINGS } from "./types.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const P256 = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 7)]).toString("base64url");
 const AUTH = Buffer.alloc(16, 9).toString("base64url");
@@ -111,13 +112,6 @@ describe("PVE mapping", () => {
 });
 
 describe("service and routes", () => {
-  const env = {
-    PVE_URL: "https://pve.test:8006",
-    PVE_TOKEN_ID: "root@pam!test",
-    PVE_TOKEN_SECRET: "secret",
-    APP_PASSWORD: "correct horse",
-    SESSION_SECRET: "0123456789abcdef".repeat(3),
-  };
 
   const fakePve = (resources: () => unknown): Pve => ({
       request: async (_m, path) => {
@@ -125,16 +119,12 @@ describe("service and routes", () => {
         if (path === "cluster/tasks") return { status: 200, data: [] };
         throw new PveError(404, "nope");
       },
-      websocket: () => {
-        throw new Error("unused");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     });
   const noReboot = { read: async () => unavailable(1), invalidate: () => {} };
 
   async function setup(resources: () => unknown, extraHosts: AlertHost[] = [], extraEnv: Record<string, string> = {}, clock?: () => number) {
-    const config = loadConfig({ ...env, ...extraEnv });
+    const config = loadConfig({ ...TEST_ENV, ...extraEnv });
     const pve = fakePve(resources);
     const sent: { endpoint: string; payload: unknown; urgency: string | undefined }[] = [];
     let reject: number | null = null;
@@ -207,7 +197,7 @@ describe("service and routes", () => {
 
   it("lists subscribed devices without endpoints or keys, and removes them by id", async () => {
     const { call, store } = await setup(() => []);
-    const cookie = { cookie: `pp_session=${signSession(loadConfig(env).sessionKey)}`, "x-requested-with": "pocketpve" };
+    const cookie = { cookie: `pp_session=${signSession(loadConfig(TEST_ENV).sessionKey)}`, "x-requested-with": "pocketpve" };
     const other = { ...SUB, endpoint: "https://fcm.googleapis.com/fcm/send/def" };
     await call("POST", "/api/alerts/push/subscription", SUB, { ...cookie, "user-agent": "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile Safari/537.36" });
     await call("POST", "/api/alerts/push/subscription", other);
@@ -234,7 +224,7 @@ describe("service and routes", () => {
 
   it("ends the other devices' notifications with their sessions", async () => {
     const { call, store } = await setup(() => [], [], { APP_PASSWORD: "correct horse battery" });
-    const config = loadConfig({ ...env, APP_PASSWORD: "correct horse battery" });
+    const config = loadConfig({ ...TEST_ENV, APP_PASSWORD: "correct horse battery" });
     const endpoints = () => store.data.subscriptions.map((s) => s.endpoint);
     const other = { ...SUB, endpoint: "https://fcm.googleapis.com/fcm/send/def" };
     const headers = () => ({ cookie: `pp_session=${signSession(config.sessionKey, Math.floor(Date.now() / 1000) + 1)}`, "x-requested-with": "pocketpve" });
@@ -271,7 +261,7 @@ describe("service and routes", () => {
   });
 
   it("answers 503 when the data directory is unusable", async () => {
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const hosts = createHostRegistry(config.hosts.map((h) => makeHost(h, { pve: {} as Pve, rebootRequired: noReboot })));
     const app = createApp({ config, hosts, vnc: async () => ({ id: "x", password: "y" }), distDir: "/nonexistent", alerts: { unavailable: "Alerts are off" } });
     const res = await app.request("/api/alerts", { headers: { cookie: `pp_session=${signSession(config.sessionKey)}` } });
@@ -333,7 +323,7 @@ describe("service and routes", () => {
   });
 
   it("reuses a cluster/resources answer the overview or a phone got moments ago", async () => {
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const calls: string[] = [];
     const pve: Pve = {
       ...fakePve(() => []),

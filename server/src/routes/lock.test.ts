@@ -6,6 +6,7 @@ import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
 import { COOKIE_NAME, LOCK_COOKIE, readCookie, signLockCookie, signSession, verifyLockCookie, verifySession } from "../session.ts";
+import { pveStub } from "../test-support.ts";
 
 const env = {
   PVE_URL: "https://pve.test:8006",
@@ -21,11 +22,7 @@ function setup(extra: Record<string, string> = {}, lock = new AppLock()) {
   const config = loadConfig({ ...env, ...extra });
   const pve: Pve = {
     request: async () => ({ status: 200, data: [] }),
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "proxmox",
-    close: async () => {},
+    ...pveStub("proxmox"),
   };
   const app = createApp({
     config,

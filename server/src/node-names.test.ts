@@ -5,31 +5,21 @@ import { createHostRegistry, makeHost } from "./hosts.ts";
 import type { Pve } from "./pve.ts";
 import { NODE_WAIT_MS } from "./routes/auth.ts";
 import { signSession } from "./session.ts";
-
-const env = {
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
-};
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 /** A host that answers nothing until `back()`. */
 function setup() {
-  const config = loadConfig(env);
+  const config = loadConfig(TEST_ENV);
   let asked = 0;
   let back: (node: string) => void = () => {};
   const node = new Promise<string>((resolve) => (back = resolve));
   const pve: Pve = {
     request: async () => ({ status: 200, data: null }),
-    websocket: () => {
-      throw new Error("not used");
-    },
+    ...pveStub("pve"),
     localNode: () => {
       asked++;
       return node;
     },
-    close: async () => {},
   };
   const app = createApp({ config, hosts: createHostRegistry(config.hosts.map((h) => makeHost(h, { pve }))), vnc: async () => ({ id: "0".repeat(32), password: "pw" }), distDir: "/nonexistent" });
   const cookie = `pp_session=${signSession(config.sessionKey)}`;
@@ -74,7 +64,7 @@ describe.concurrent("/me and a host that hangs", () => {
 describe("the overview at start", () => {
   it("is read for several hosts without being waited for", () => {
     const asked: string[] = [];
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const hosts = [config.hosts[0]!, { ...config.hosts[0]!, id: "other" }].map((h) =>
       makeHost(h, {
         pve: {
@@ -82,11 +72,8 @@ describe("the overview at start", () => {
             asked.push(`${h.id} ${path}`);
             return new Promise<never>(() => {});
           },
-          websocket: () => {
-            throw new Error("not used");
-          },
+          ...pveStub("pve"),
           localNode: () => new Promise<never>(() => {}),
-          close: async () => {},
         },
       }),
     );

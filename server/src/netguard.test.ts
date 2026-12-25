@@ -8,6 +8,7 @@ import type { NetIfaceConfig } from "./netguard.ts";
 import type { Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const VMBR0: NetIfaceConfig = {
   iface: "vmbr0",
@@ -207,11 +208,7 @@ function fakePve(over: { status?: () => unknown; network?: () => unknown } = {})
       if (path === "nodes/proxmox/network/vmbr0") return { status: 200, data: { ...VMBR0, iface: undefined } };
       return { status: 200, data: null };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "proxmox",
-    close: async () => {},
+    ...pveStub("proxmox"),
   };
   return { pve, calls };
 }
@@ -290,13 +287,7 @@ describe("SDN subnets", () => {
 
 describe("passthrough", () => {
   it("refuses at the API and never forwards the write", async () => {
-    const config = loadConfig({
-      PVE_URL: "https://pve.test:8006",
-      PVE_TOKEN_ID: "root@pam!test",
-      PVE_TOKEN_SECRET: "secret",
-      APP_PASSWORD: "correct horse",
-      SESSION_SECRET: "0123456789abcdef".repeat(3),
-    });
+    const config = loadConfig(TEST_ENV);
     const { pve, calls } = fakePve();
     const app = createApp({
       config,
