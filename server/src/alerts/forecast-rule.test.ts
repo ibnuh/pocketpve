@@ -11,6 +11,7 @@ import { applySettingsPatch, normalizeSettings } from "./settings.ts";
 import { AlertStore } from "./store.ts";
 import { DEFAULT_SETTINGS, emptyState } from "./types.ts";
 import type { AlertSettings, EngineState, ForecastInfo, Notification, Snapshot } from "./types.ts";
+import { pveStub } from "../test-support.ts";
 
 const GiB = 1024 ** 3;
 const T0 = Date.UTC(2026, 10, 20, 8, 0, 0);
@@ -30,9 +31,6 @@ function harness(settings: AlertSettings = DEFAULT_SETTINGS) {
   let state: EngineState = emptyState();
   let now = T0;
   return {
-    get state() {
-      return state;
-    },
     check(forecasts: ForecastInfo[] | null): Notification[] {
       now += MIN;
       const snap: Snapshot = { now, pve: { ok: true, guests: [], storages: [], tasks: null, disks: null }, temps: null, forecasts };
@@ -161,11 +159,7 @@ describe("storage filling up (checker and cache)", () => {
         if (path.includes("/rrddata?timeframe=month")) return { status: 200, data: rrd(Math.floor(clock / 1000), 95, 2.5) };
         throw new Error(`unexpected ${path}`);
       },
-      websocket: () => {
-        throw new Error("unused");
-      },
-      localNode: async () => "proxmox",
-      close: async () => {},
+      ...pveStub("proxmox"),
     };
     const store = await AlertStore.open(dir, () => ({ publicKey: "p", privateKey: "k" }));
     store.data.settings = { ...DEFAULT_SETTINGS, smart: { enabled: false }, temperature: { enabled: false, threshold: "crit" }, rebootRequired: { enabled: false } };

@@ -67,10 +67,7 @@ describe("session cookie", () => {
     );
   });
 
-  // S5: Buffer.from(x, "base64url") ignores the unused low bits of the last character and any
-  // character outside the alphabet, so the signature part has other spellings that verify.
-  // Malleability only: the payload is still authenticated (S4), nothing is forged.
-  // Shrunk input: append "!" to the cookie.
+  // Base64url decoding skips stray characters and unused low bits. Shrunk: "!" appended to the cookie.
   it("S5: exactly one spelling of a signed cookie verifies (was a counterexample)", () => {
     const token = signClaims(SECRET, { method: "password", sid: "abc" }, NOW);
     expect(verifySession(SECRET, token, NOW)).not.toBeNull();
@@ -104,9 +101,7 @@ describe("limiterKey", () => {
       { numRuns },
     );
   });
-  // S6c (fixed): the IPv4-mapped prefix used to be stripped by text (/^::ffff:/), so the
-  // non-canonical spelling "::ffff:0:0:0:0:0:0" of 0:ffff:: lost its first two groups. Now only
-  // a dotted-quad tail is treated as IPv4. Found by S6 (shrunk).
+  // Only a dotted-quad tail marks a mapped IPv4 address: stripping the "::ffff:" text would drop two groups here.
   it("S6c: '::ffff:0:0:0:0:0:0' and '0:ffff::' (one address) share a key", () => {
     expect(limiterKey("::ffff:0:0:0:0:0:0")).toBe(limiterKey("0:ffff::"));
   });
@@ -170,10 +165,8 @@ describe("LoginLimiter", () => {
     );
   });
 
-  // S7c (fixed): failures counted in the shared overflow bucket (table full) used to be
-  // forgotten for that client once the table drained (it was keyed by its own, empty entry
-  // again). A client with no failures of its own is now held to the overflow bucket. Shrunk:
-  // maxKeys 4, four clients fail at 0 s, X fails 3 times at 200 s, X is not blocked at 301 s.
+  // The overflow bucket still counts for a client with no failures of its own once the table drains.
+  // Shrunk: maxKeys 4, four clients fail at 0 s, X fails 3 times at 200 s, X must be blocked at 301 s.
   it("S7c: failures counted while the table was full still block the client afterwards", () => {
     const lim = new LoginLimiter(3, 300_000, 4);
     for (const ip of ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]) lim.fail(ip, 0);
