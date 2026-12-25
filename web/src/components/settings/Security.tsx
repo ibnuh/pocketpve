@@ -51,7 +51,7 @@ import {
   TextField,
 } from "../ui/index.ts";
 
-const Note = ({ tone = "plain", children }: { tone?: "warn" | "plain"; children: ReactNode }) => (
+export const Note = ({ tone = "plain", children }: { tone?: "warn" | "plain"; children: ReactNode }) => (
   <p className={tone === "warn" ? "rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed text-warn" : "text-sm leading-relaxed text-fg-2"}>{children}</p>
 );
 
@@ -61,7 +61,7 @@ function passwordError(e: unknown): string {
   return errorMessage(e);
 }
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+export const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const formatDate = (ms: number | null) => (ms ? dateFormat.format(ms) : "-");
 
 /** The password field every sensitive action starts with. */

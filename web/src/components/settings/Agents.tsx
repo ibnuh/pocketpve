@@ -30,6 +30,7 @@ import {
 import { formatRelative } from "../../lib/format.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../guest/shared.tsx";
+import { Note, dateFormat } from "./Security.tsx";
 import {
   BottomSheet,
   Button,
@@ -50,12 +51,6 @@ import { rememberCount, rememberedCount } from "../../lib/remembered.ts";
 
 const DAY = 86_400_000;
 type Expiry = "keep" | "never" | "7" | "30" | "90" | "365";
-
-const Note = ({ tone = "plain", children }: { tone?: "warn" | "plain"; children: ReactNode }) => (
-  <p className={tone === "warn" ? "rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed text-warn" : "text-sm leading-relaxed text-fg-2"}>{children}</p>
-);
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 /** An end date is worth a place on the row only when it is near. */
 const EXPIRES_SOON = 14 * DAY;
@@ -97,7 +92,6 @@ function TokenSheet({
   const [timeout, setTimeoutMin] = useState("");
   const [approval, setApproval] = useState<Record<ApprovalKey, boolean>>(state.defaults.approval);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -116,6 +110,7 @@ function TokenSheet({
   }, [open, token?.id]);
 
   const multiHost = state.hosts.length > 1;
+  const busy = create.isPending || update.isPending;
 
   const security = useSecurity();
   const [verify, setVerify] = useState(false);
@@ -138,7 +133,6 @@ function TokenSheet({
       approval,
       ...(expiry === "keep" ? {} : { expiresAt: expiry === "never" ? null : Date.now() + Number(expiry) * DAY }),
     };
-    setBusy(true);
     setErrors({});
     try {
       if (token) {
@@ -154,8 +148,6 @@ function TokenSheet({
       if (needsVerify(e) && security.data) setVerify(true);
       else if (e instanceof ApiError && e.errors) setErrors(e.errors);
       else toast(token ? "Could not save the token" : "Could not make the token", { tone: "error", detail: errorMessage(e) });
-    } finally {
-      setBusy(false);
     }
   };
 
