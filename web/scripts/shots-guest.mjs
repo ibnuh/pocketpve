@@ -494,7 +494,7 @@ async function exercise() {
     await open("backups");
     await page.getByRole("button", { name: "Back up now" }).click();
     await dialog().getByLabel("Storage").selectOption(BACKUP_STORAGE);
-    if ((await dialog().getByRole("radio", { name: /^Snapshot/ }).getAttribute("aria-checked")) !== "true") throw new Error("snapshot mode is not the default");
+    if (!(await dialog().getByRole("radio", { name: /^Snapshot/ }).isChecked())) throw new Error("snapshot mode is not the default");
     await shot("7-backup-sheet");
     await dialog().getByRole("button", { name: `Back up CT ${CT}` }).click();
     const p = await pill("Back up pocketpve-test", 300_000);

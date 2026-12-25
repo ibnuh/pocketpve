@@ -1,6 +1,6 @@
-import { Archive, ArchiveRestore, Check, DatabaseBackup, ShieldCheck, ShieldOff, TestTube, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, DatabaseBackup, ShieldCheck, ShieldOff, TestTube, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, errorMessage, pve, pvePath } from "../../lib/api.ts";
+import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { resultLine, resultShort, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts";
@@ -31,17 +31,14 @@ import {
 import { TestBackupSheet } from "../backup/TestBackup.tsx";
 import type { TestTarget } from "../backup/TestSheet.tsx";
 import { RestoreSheet } from "./RestoreSheet.tsx";
+import { BackupModeList } from "./BackupModeList.tsx";
+import { useSettled } from "../node/layout-memory.ts";
+import { BACKUP_MODES, type BackupMode } from "../../lib/bulk.ts";
 import { Notice } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
 
-type Mode = "snapshot" | "suspend" | "stop";
 type Compress = "zstd" | "gzip" | "lzo" | "0";
 
-const MODES: { value: Mode; label: string; hint: string; interrupts: boolean }[] = [
-  { value: "snapshot", label: "Snapshot", hint: "No downtime: copies a point-in-time view while the guest keeps running.", interrupts: false },
-  { value: "suspend", label: "Suspend", hint: "Pauses the guest during the copy for a more consistent result.", interrupts: true },
-  { value: "stop", label: "Stop", hint: "Shuts the guest down, backs it up, then starts it again. Most consistent, longest downtime.", interrupts: true },
-];
 const COMPRESS: { value: Compress; label: string }[] = [
   { value: "zstd", label: "ZSTD (fast and good)" },
   { value: "gzip", label: "GZIP (smaller, slow)" },
@@ -68,7 +65,7 @@ function BackupSheet({
   guestProtected: boolean;
 }) {
   const [storage, setStorage] = useState("");
-  const [mode, setMode] = useState<Mode>("snapshot");
+  const [mode, setMode] = useState<BackupMode>("snapshot");
   const [compress, setCompress] = useState<Compress>("zstd");
   const [notes, setNotes] = useState("{{guestname}}");
   const [protect, setProtect] = useState(false);
@@ -104,8 +101,8 @@ function BackupSheet({
   const idLabel = `${kind.short} ${g.vmid}`;
   const running = isRunning(g);
   // Locked for a protected guest whatever the state says: the server refuses anything else.
-  const sendMode: Mode = guestProtected ? "snapshot" : mode;
-  const m = MODES.find((x) => x.value === sendMode);
+  const sendMode: BackupMode = guestProtected ? "snapshot" : mode;
+  const m = BACKUP_MODES.find((x) => x.value === sendMode);
 
   const start = async () => {
     setBusy(true);
@@ -129,7 +126,7 @@ function BackupSheet({
       );
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError && e.errors ? errorMessage(e) : errorMessage(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -178,44 +175,7 @@ function BackupSheet({
               disabled: s.active === 0,
             }))}
           />
-          <div>
-            <div id="backup-mode" className="mb-1.5 text-13 font-medium text-fg-2">
-              Mode
-            </div>
-            <div role="radiogroup" aria-labelledby="backup-mode" className="divide-y divide-line overflow-hidden rounded-control border border-line-strong bg-surface-2">
-              {MODES.map((x) => {
-                const refused = guestProtected && x.value !== "snapshot";
-                const on = sendMode === x.value;
-                return (
-                  <button
-                    key={x.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    disabled={refused}
-                    onClick={() => setMode(x.value)}
-                    className="flex min-h-13 w-full items-center gap-3 px-3 py-2 text-left disabled:opacity-45"
-                  >
-                    <span
-                      className={cx(
-                        "flex size-5 shrink-0 items-center justify-center rounded-full border",
-                        on ? "border-accent bg-accent text-accent-fg" : "border-line-strong",
-                      )}
-                      aria-hidden
-                    >
-                      {on && <Check size={13} strokeWidth={3} />}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-15 font-medium">{x.label}</span>
-                      <span className="block text-13 leading-snug text-fg-2">
-                        {refused ? "Not offered for a protected guest: it would interrupt it." : x.hint}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <BackupModeList value={sendMode} onChange={setMode} locked={guestProtected} />
           <Select label="Compression" value={compress} onChange={setCompress} options={COMPRESS} />
           <TextField
             label="Notes (optional)"
@@ -278,13 +238,8 @@ export function BackupsTab({ g }: GuestTabProps) {
   // the rows already on screen down. So the first rows wait for the others, but not for long:
   // a storage that hangs must not hold back what has arrived.
   const partial = backups.isLoading && list.length > 0;
-  const [waitedEnough, setWaitedEnough] = useState(false);
-  useEffect(() => {
-    if (!partial) return;
-    const t = setTimeout(() => setWaitedEnough(true), 1000);
-    return () => clearTimeout(t);
-  }, [partial]);
-  const holding = backups.isLoading && (list.length === 0 || !waitedEnough);
+  const settled = useSettled(!partial, 1000);
+  const holding = backups.isLoading && (list.length === 0 || !settled);
   const p = list.find((b) => b.volid === picked);
   const lastP = useRef(p);
   if (p) lastP.current = p;

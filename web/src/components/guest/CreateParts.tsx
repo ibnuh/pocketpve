@@ -12,7 +12,7 @@ import { mutationBlock, useGuests, useNodeStatus, useSession } from "../../lib/q
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { setBarInset } from "../console/bar-inset.ts";
+import { useMeasuredBar } from "../console/bar-inset.ts";
 import { BottomSheet, Button, Card, Gap, KeyValue, Meta, Section, Select, StatusDot, TextField } from "../ui/index.ts";
 import type { KeyValueItem, UsageLevel } from "../ui/index.ts";
 import { diskSizeError, fitsGiB } from "./create.ts";
@@ -585,25 +585,7 @@ export function ReviewSheet({
  */
 export function CreateBar({ summary, invalid, disabled, onReview }: { summary: ReactNode; invalid: boolean; disabled: boolean; onReview: () => void }) {
   const desk = useDesk();
-  const [bar, setBar] = useState<HTMLDivElement | null>(null);
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    if (!bar) return;
-    // Toasts and the task pill float above the bar (and the tab bar under it).
-    const report = () => {
-      setHeight(bar.offsetHeight);
-      setBarInset(window.innerHeight - bar.getBoundingClientRect().top);
-    };
-    const ro = new ResizeObserver(report);
-    ro.observe(bar);
-    window.addEventListener("resize", report);
-    report();
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", report);
-      setBarInset(0);
-    };
-  }, [bar]);
+  const [setBar, height] = useMeasuredBar();
 
   const problem = invalid && (
     <span role="alert" className="text-err">
