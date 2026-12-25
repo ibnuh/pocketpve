@@ -2,7 +2,7 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { FastLink } from "./FastLink.tsx";
 
-export type CardTone = "default" | "warn" | "err" | "ok" | "accent";
+export type CardTone = "default" | "warn" | "err";
 
 export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   /** Inner padding. Lists use "none" and let rows pad themselves. */
@@ -17,8 +17,6 @@ const TONE: Record<CardTone, string> = {
   default: "border-line bg-surface",
   warn: "border-warn/35 bg-[color-mix(in_srgb,var(--warn)_5%,var(--surface))]",
   err: "border-err/35 bg-[color-mix(in_srgb,var(--err)_5%,var(--surface))]",
-  ok: "border-ok/35 bg-[color-mix(in_srgb,var(--ok)_5%,var(--surface))]",
-  accent: "border-accent/35 bg-[color-mix(in_srgb,var(--accent)_5%,var(--surface))]",
 };
 
 /** Surface container. Put ListRows inside with pad="none" + the `divide-y divide-line` it adds. */
