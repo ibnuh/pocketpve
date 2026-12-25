@@ -57,7 +57,7 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 const ExtLink = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-accent underline-offset-2 hover:underline">
+  <a href={href} target="_blank" rel="noopener noreferrer" className="tap-area inline-flex items-center gap-1 font-medium text-accent underline-offset-2 hover:underline">
     {children}
     <ExternalLink size={12} aria-hidden />
   </a>

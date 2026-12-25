@@ -56,7 +56,7 @@ export const reads: PageReads = ({ params, search }) => {
 };
 
 const CHIP =
-  "pressable relative inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 font-mono text-xs text-fg-2 hover:border-line-strong hover:text-fg before:absolute before:-inset-y-2.5 before:inset-x-0";
+  "pressable tap-area inline-flex h-6 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 font-mono text-xs text-fg-2 hover:border-line-strong hover:text-fg";
 
 /** Concise inline metadata bar: main address (tap to copy), node jump in a cluster,
  *  template/lock/HA badges, and tags. Status and protection already live in the header. */

@@ -411,7 +411,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
       </FormSection>
 
       <FormSection id="ct-finish" title="Finish">
-        <Switch label="Start after creating" checked={start} onChange={setStart} />
+        {/* Alone in its card: the padding around it answers too. */}
+        <Switch className="relative before:absolute before:-inset-4" label="Start after creating" checked={start} onChange={setStart} />
       </FormSection>
 
       <CreateBar

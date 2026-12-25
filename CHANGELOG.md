@@ -115,6 +115,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- Every button, tab, switch and link now shows that a tap landed; many showed nothing on a phone.
+- Easier to tap: a backup storage opens from its whole row, "Start after creating" from its whole
+  card, and the host name under a page title, the address on a guest, the alert buttons, removing a
+  tag and links inside text have larger touch areas.
 - All hosts: pointing at a host fills its whole card, also when a card beside it is taller.
 - Node charts say so when the temperature history cannot be read, with a Retry button, instead of
   showing a loading placeholder for ever, which also kept the phone busy.
