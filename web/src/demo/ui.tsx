@@ -37,7 +37,13 @@ export function DemoStrip() {
 export async function resetDemo(): Promise<void> {
   await demoServer().reset();
   try {
-    for (const key of Object.keys(localStorage)) if (key.startsWith("pocketpve.") || key === "pp.alerts.collapsed" || key === "pp-term-prefs") localStorage.removeItem(key);
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("pocketpve.") && key !== "pp.alerts.collapsed" && key !== "pp-term-prefs") continue;
+      localStorage.removeItem(key);
+      // Favourites and terminal settings are also held in memory, and a tab does not hear its
+      // own changes: tell them what another tab would.
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    }
   } catch {
     // storage blocked: nothing to clear
   }
