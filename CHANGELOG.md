@@ -31,6 +31,8 @@ All notable changes to PocketPVE are listed here. The format follows
   the reason it stopped stands below it.
 - Fewer reads of the Proxmox host: a guest's Config tab no longer polls node status while the edit
   sheet is closed, and node tabs without live numbers read it every 15 seconds instead of every 5.
+- Home checks for cluster tasks every 15 seconds while nothing is running (every 5 seconds while a
+  task runs, and right away when you start one in the app), cutting idle Proxmox reads.
 - The app starts faster on a slow connection: the splash is part of the page, the first data is
   asked for while the scripts download, and those come in 5 files instead of 30.
 - Approvals moved so that it pushes nothing when it appears: left of the search button on Home, and
