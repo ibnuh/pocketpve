@@ -51,6 +51,8 @@ export interface TrackedTask {
   upid: string;
   label: string;
   state: "running" | "ok" | "error";
+  /** When following began, on this device's clock: its age sets how often it is read. */
+  startedAt: number;
   /** PVE exit status text when finished ("OK" or the error). */
   exit?: string;
   /** 0-100 while a download runs, read from the wget lines in the task log. */
@@ -60,6 +62,10 @@ export interface TrackedTask {
 const store = createStore<TrackedTask[]>([]);
 const POLL = 1000;
 const OK_LINGER = 4000;
+
+/** The wait before the next status read: 1 s in a task's first minute, then a sixtieth of its
+ *  age, at most 3 s. A clock that moved back gives a negative age, and 1 s. */
+export const pollDelay = (ageMs: number): number => Math.min(3 * POLL, Math.max(POLL, ageMs / 60));
 
 function patch(upid: string, change: Partial<TrackedTask>): void {
   store.set((list) => list.map((t) => (t.upid === upid ? { ...t, ...change } : t)));
@@ -96,8 +102,9 @@ async function readProgress(upid: string, node: string): Promise<void> {
 async function poll(upid: string, node: string, failures = 0): Promise<void> {
   await pageVisible();
   // Asked after the wait: a lock or sign-out meanwhile drops the followed tasks.
-  if (!store.get().some((t) => t.upid === upid && t.state === "running")) return;
-  let delay = POLL;
+  const task = store.get().find((t) => t.upid === upid && t.state === "running");
+  if (!task) return;
+  let delay = pollDelay(Date.now() - task.startedAt);
   try {
     const s = await pve.get<TaskStatus>(pvePath("nodes", node, "tasks", upid, "status"));
     if (s.status === "stopped") {
@@ -134,7 +141,7 @@ export function trackTask(upid: string, label: string): void {
   const parsed = parseUpid(upid);
   if (!parsed) return;
   if (store.get().some((t) => t.upid === upid)) return;
-  const item: TrackedTask = { upid, label, state: "running" };
+  const item: TrackedTask = { upid, label, state: "running", startedAt: Date.now() };
   // Keep at most five pills, dropping finished ones first: evicting a running task would
   // stop its poll, and with it the refresh when it ends.
   store.set((list) => {
