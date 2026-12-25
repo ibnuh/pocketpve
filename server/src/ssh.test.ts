@@ -51,7 +51,7 @@ describe("sshArgs", () => {
       "-o", "ConnectTimeout=5",
       "-o", "ControlMaster=auto",
       "-o", "ControlPath=/run/user/1000/pocketpve-ssh-1000/%Cb",
-      "-o", "ControlPersist=60s",
+      "-o", "ControlPersist=90s",
       "-o", "ServerAliveInterval=15",
       "-o", "ServerAliveCountMax=2",
       "-p", "2222",
