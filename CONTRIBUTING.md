@@ -57,6 +57,7 @@ Before you open a pull request, run what CI runs:
 ```sh
 pnpm typecheck && pnpm test && pnpm build && pnpm build:demo
 pnpm e2e:demo && pnpm e2e:desktop
+pnpm bench:shift --seeds=1 --max=0.025
 shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh   # if you changed a shell script
 ```
 
