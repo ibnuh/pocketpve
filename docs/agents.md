@@ -134,10 +134,13 @@ def reboot(name, say):
     g = guest(name)
     r = requests.post(f"{PP}/api/pve/nodes/{g['node']}/{g['type']}/{g['vmid']}/status/reboot", headers=H)
     if r.status_code == 202:
-        a = r.json()
+        approval = r.json()["approvalId"]
         say(f"Asked the owner to approve rebooting {name}…")
         while True:
-            a = requests.get(f"{PP}/api/agent/approvals/{a['approvalId']}?wait=60", headers=H).json()
+            res = requests.get(f"{PP}/api/agent/approvals/{approval}?wait=60", headers=H)
+            if not res.ok:  # the server restarted, or the token was revoked
+                return say(f"Not rebooted: {res.json()['message']}")
+            a = res.json()
             if a["status"] not in ("pending", "approved"):
                 break
         if a["status"] != "executed":
