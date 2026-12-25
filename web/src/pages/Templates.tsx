@@ -7,11 +7,10 @@ import { OciImagePanel } from "../components/storage/OciImagePanel.tsx";
 import { pve, pvePath } from "../lib/api.ts";
 import type { PageReads } from "../lib/ahead.ts";
 import { libraryReads, useAplinfo, useDownloadAccess, useStorageContentOf } from "../lib/download-queries.ts";
-import { applianceTitle, downloadTargets, groupAppliances, safeInfoPage, sectionLabel, templatesOnStorage } from "../lib/downloads.ts";
+import { applianceTitle, downloadTargets, groupAppliances, safeInfoPage, sectionLabel, storageOptions, templatesOnStorage } from "../lib/downloads.ts";
 import type { Appliance } from "../lib/downloads.ts";
-import { formatBytes } from "../lib/format.ts";
 import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
-import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
+import { storageReads, useNodeStorages } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
 import {
   BottomSheet,
@@ -141,7 +140,6 @@ export default function Templates() {
   const access = useDownloadAccess("template", node, storage || undefined);
   const block = mutationBlock(me) ?? access;
   const total = apl.data?.length ?? 0;
-  const target = targets.find((s) => s.storage === storage);
 
   return (
     <Page
@@ -169,10 +167,7 @@ export default function Templates() {
           label="Download to"
           value={storage}
           onChange={(v) => setStorageParam(v)}
-          options={targets.map((s) => ({
-            value: s.storage,
-            label: `${s.storage}${toNum(s.avail) !== undefined ? ` (${formatBytes(toNum(s.avail))} free)` : ""}`,
-          }))}
+          options={storageOptions(targets)}
           disabled={targets.length === 0}
           hint={
             // A blank line while the storages load: the hint would push the list down.
@@ -180,7 +175,7 @@ export default function Templates() {
               ? "\u00a0"
               : storages.data && targets.length === 0
               ? `No active storage on ${node} holds container templates.`
-              : target
+              : storage
                 ? `${present.size} ${present.size === 1 ? "template" : "templates"} on ${storage}`
                 : undefined
           }

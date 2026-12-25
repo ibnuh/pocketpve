@@ -3,7 +3,6 @@ import { Skeleton } from "./Skeleton.tsx";
 
 export interface MarkdownProps {
   text: string;
-  className?: string;
   /** Clips long text (px) behind a "Show all" toggle. */
   collapsedHeight?: number;
 }

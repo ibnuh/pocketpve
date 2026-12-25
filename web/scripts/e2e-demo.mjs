@@ -12,7 +12,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, serveDemoSite } from "./lib.mjs";
+import { arg, checker, chromePath, serveDemoSite } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-demo");
 mkdirSync(OUT, { recursive: true });
@@ -20,11 +20,7 @@ mkdirSync(OUT, { recursive: true });
 const { origin: ORIGIN, close } = await serveDemoSite();
 
 // --- checks -------------------------------------------------------------------------------
-const problems = [];
-const check = (name, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
-  if (!ok) problems.push(name);
-};
+const { problems, check } = checker();
 
 const browser = await chromium.launch({ executablePath: chromePath(), headless: !arg("headed", false) });
 const foreign = [];
@@ -73,7 +69,6 @@ async function phone() {
 /** The first load, then the screens opened from it. */
 async function start() {
   const { context, page, shot, step } = await phone();
-  // 1. Load.
   await step("1 loads the demo with its badge", async () => {
     await page.goto(BASE);
     await page.getByRole("navigation", { name: "Main" }).waitFor({ timeout: 15_000 });
@@ -121,7 +116,6 @@ async function start() {
     return seen;
   };
 
-  // 1b. Opening a host and switching between hosts: one change on screen, no placeholders.
   await step("1b switching hosts shows no placeholders and keeps the tab bar", async () => {
     const cards = page.getByRole("button", { name: /Open this host/ });
     const strip = page.getByRole("navigation", { name: "Hosts" });
@@ -132,7 +126,6 @@ async function start() {
     await filledIn(() => strip.getByRole("button", { name: /home/ }).click(), /home/);
   });
 
-  // 1c. The other screens, opened for the first time: filled in, and nothing jumps.
   await step("1c screens open filled in the first time", async () => {
     const nav = page.getByRole("navigation", { name: "Main" });
     await page.waitForTimeout(3000); // the nav bar's screens are loaded ahead once Home is quiet
@@ -153,7 +146,6 @@ async function start() {
 /** What is changed is kept until the demo is reset: the steps build on each other. */
 async function changes() {
   const { context, page, go, shot, dialog, step } = await phone();
-  // 2. Stop a running guest; the task runs, finishes, and the status flips.
   let memBefore;
   await step("2 stops CT 112 through a task and the status flips", async () => {
     await go("/guests/lxc/112");
@@ -168,7 +160,6 @@ async function changes() {
     await shot("2-stopped");
   });
 
-  // 3. Snapshot.
   await step("3 takes a snapshot", async () => {
     await go("/guests/lxc/112?tab=snapshots");
     await page.getByRole("button", { name: "Take snapshot" }).first().click();
@@ -178,7 +169,6 @@ async function changes() {
     await shot("3-snapshot");
   });
 
-  // 4. Memory.
   let memAfter;
   await step("4 edits memory", async () => {
     await go("/guests/lxc/112?tab=config");
@@ -194,7 +184,6 @@ async function changes() {
     await shot("4-memory");
   });
 
-  // 5. Terminal.
   await step("5 runs qm list in the terminal", async () => {
     await go("/console/node");
     await page.getByText("connected").first().waitFor({ timeout: 15_000 });
@@ -205,7 +194,6 @@ async function changes() {
     await shot("5-terminal");
   });
 
-  // 6. Reload: everything is still there.
   await step("6 keeps the state across a reload", async () => {
     await go("/guests/lxc/112?tab=snapshots");
     await page.reload();
@@ -217,7 +205,6 @@ async function changes() {
     await page.getByText("Stopped CT 112 jellyfin on home").first().waitFor({ timeout: 10_000 });
   });
 
-  // 7. Reset: back to the seed.
   await step("7 reset brings back the initial state", async () => {
     await go("/settings");
     await page.getByRole("button", { name: "Reset demo" }).click();

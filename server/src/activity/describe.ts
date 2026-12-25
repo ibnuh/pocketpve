@@ -3,7 +3,7 @@
  * Pure functions: the unit tests drive them directly.
  */
 import { destroyedDisks, words } from "../diskguard.ts";
-import { truthy } from "../pvepath.ts";
+import { parseVmid, truthy } from "../pvepath.ts";
 import { capValue, changedKeys, PVE_ACTION_FIELDS, pickFields } from "./redact.ts";
 import type { ActivityEvent, ActivityGuest, ActivityKind, FieldValue } from "./types.ts";
 
@@ -20,10 +20,6 @@ const NET_KEY = /^(net|ipconfig)\d+$/;
 /** The config keys a guest config write sets, removes or reverts. */
 const touchedKeys = (params: Record<string, string>) => [...Object.keys(params), ...`${params.delete ?? ""},${params.revert ?? ""}`.split(/[,;\s]+/)];
 const isGuestType = (s: string | undefined): s is "qemu" | "lxc" => s === "qemu" || s === "lxc";
-const vmidOf = (v: unknown): number | undefined => {
-  const s = typeof v === "number" ? String(v) : typeof v === "string" ? v : "";
-  return /^[1-9]\d{2,8}$/.test(s) ? Number(s) : undefined;
-};
 
 /** Adds fields taken from the path (snapshot, volume, service names), capped like any value. */
 function withFields(d: PveDescription, extra: Record<string, FieldValue | undefined>): PveDescription {
@@ -62,8 +58,8 @@ function classify(method: string, segments: readonly string[], params: Record<st
     const node = segments[1];
     const type = s[2];
     // nodes/<node>/<qemu|lxc>/<vmid>/...
-    const vmid = isGuestType(type) ? vmidOf(segments[3]) : undefined;
-    if (isGuestType(type) && vmid !== undefined) {
+    const vmid = isGuestType(type) ? parseVmid(segments[3]) : null;
+    if (isGuestType(type) && vmid !== null) {
       const guest: ActivityGuest = { type, vmid };
       const rest = s.slice(4);
       const at = { node, guest };
@@ -102,14 +98,14 @@ function classify(method: string, segments: readonly string[], params: Record<st
 
     // Create or restore a guest: nodes/<node>/<qemu|lxc>
     if (isGuestType(type) && segments.length === 3 && m === "POST") {
-      const id = vmidOf(params.vmid);
-      const guest = id !== undefined ? { guest: { type, vmid: id } as ActivityGuest } : {};
+      const id = parseVmid(params.vmid);
+      const guest = id !== null ? { guest: { type, vmid: id } as ActivityGuest } : {};
       const restore = type === "qemu" ? params.archive !== undefined : truthy(params.restore);
       return base(restore ? "backup" : "config", restore ? "guest.restore" : "guest.create", { node, ...guest });
     }
     if (s[2] === "vzdump") {
-      const id = vmidOf(params.vmid);
-      return base("backup", "backup.create", { node, ...(id !== undefined ? { guest: { type: "qemu", vmid: id } as ActivityGuest } : {}) });
+      const id = parseVmid(params.vmid);
+      return base("backup", "backup.create", { node, ...(id !== null ? { guest: { type: "qemu", vmid: id } as ActivityGuest } : {}) });
     }
     if (s[2] === "status" && segments.length === 3) {
       const command = typeof params.command === "string" ? params.command.toLowerCase() : "";
@@ -180,6 +176,8 @@ const VERBS: Record<string, [string, string]> = {
   "snapshot.edit": ["edit a snapshot of", "Edited a snapshot of"],
   "backup.create": ["back up", "Backed up"],
   "backup.risky": ["back up", "Backed up"],
+  "backup.skip": ["turn off backup warnings for", "Turned off backup warnings for"],
+  "backup.unskip": ["turn on backup warnings for", "Turned on backup warnings for"],
   "guest.apt-update": ["check for updates in", "Checked for updates in"],
 };
 
@@ -308,19 +306,15 @@ function summariseCore(e: ActivityEvent): string {
     return done(e, verb, guestLabel(e.guest), extra);
   }
   const node = e.node ?? "the node";
+  const how = f.method ? ` with ${METHOD_TEXT[String(f.method)] ?? String(f.method)}` : "";
+  const as = f.user ? ` as ${String(f.user)}` : "";
   switch (e.action) {
-    case "signin": {
-      const how = f.method ? ` with ${METHOD_TEXT[String(f.method)] ?? String(f.method)}` : "";
-      const as = f.user ? ` as ${String(f.user)}` : "";
+    case "signin":
       return e.ok ? `Signed in${how}${as}` : `Failed sign-in${how}${as}${e.ip ? ` from ${e.ip}` : ""}`;
-    }
     case "signin.refused":
       return `${String(f.count)} more refused sign-in ${f.count === 1 ? "attempt" : "attempts"}`;
-    case "unlock": {
-      const how = f.method ? ` with ${METHOD_TEXT[String(f.method)] ?? String(f.method)}` : "";
-      const as = f.user ? ` as ${String(f.user)}` : "";
+    case "unlock":
       return e.ok ? `Unlocked the app${how}${as}` : `Failed unlock${how}${as}`;
-    }
     case "lock":
       return "Locked the app";
     case "lock.settings":
@@ -454,6 +448,9 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, [`${String(f.command ?? "change")} several guests`, `Asked several guests to ${String(f.command ?? "change")}`], "", f.vms ? ` (${String(f.vms)})` : "");
     case "backup.job":
       return done(e, ["change a backup job", "Changed a backup job"], "");
+    case "backup.skip":
+    case "backup.unskip":
+      return done(e, VERBS[e.action]!, f.count ? `${String(f.count)} guests` : "guests");
     case "backup.job-delete":
       return done(e, ["delete a backup job", "Deleted a backup job"], "");
     case "cluster.ha":

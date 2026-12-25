@@ -8,6 +8,7 @@ import type { BackupJob } from "./node-queries.ts";
 import { sameSession } from "./host-memory.ts";
 import { useSession } from "./queries.ts";
 import type { Coverage, GuestCoverage } from "../../../server/src/backups.ts";
+import type { BackupSkip } from "../../../server/src/backup-skips.ts";
 
 // ---------------------------------------------------------------------------------------
 // Coverage: the server's own shapes (type-only, erased from the bundle)
@@ -57,6 +58,25 @@ export async function rereadCoverage(client: QueryClient): Promise<void> {
   }
 }
 
+/** Guests marked "no backup needed" on the selected host. */
+export const skipsQuery = {
+  queryKey: ["host", "backup-skips"] as const,
+  queryFn: ({ signal }: QueryFunctionContext) => app.get<{ guests: BackupSkip[] }>("backups/skipped", signal),
+};
+
+export const useBackupSkips = () => useQuery({ ...skipsQuery, staleTime: 60_000, refetchInterval: 5 * 60_000 });
+
+/** Marks guests as needing no backup, or takes the mark off. */
+export async function setSkipped(client: QueryClient, guests: readonly Pick<BackupSkip, "type" | "vmid">[], skip: boolean): Promise<void> {
+  const current = sameSession();
+  const answer = await app.post<{ guests: BackupSkip[] }>("backups/skipped", { guests: guests.map(({ type, vmid }) => ({ type, vmid })), skip });
+  if (!current()) return;
+  await client.cancelQueries({ queryKey: skipsQuery.queryKey });
+  client.setQueryData(skipsQuery.queryKey, answer);
+  // The server applies it to the coverage it has: no new read of the host.
+  await client.invalidateQueries({ queryKey: ["host", "backups"] });
+}
+
 /** What a mount point or disk left out of backups means, in words. */
 export function excludedReason(reason: string): string {
   if (reason === "disabled" || reason === "backup=no") return "backup=0: not in backups";
@@ -66,25 +86,27 @@ export function excludedReason(reason: string): string {
 
 /** "Guest needs attention" in one tone. */
 export function guestTone(g: GuestCoverage): "ok" | "warn" | "err" | "off" {
-  if (g.template) return "off";
+  if (g.template || g.skipped) return "off";
   if (g.onDegradedOnly || (g.last === null && !g.unknown)) return "err";
   if (g.stale || g.unknown || g.noJob || g.jobUnknown || g.singleCopy || g.lastAttempt?.ok === false) return "warn";
   return "ok";
 }
 
-export type GuestFilter = "all" | "attention" | "stale" | "nojob" | "single";
+export type GuestFilter = "all" | "attention" | "stale" | "nojob" | "single" | "skipped";
 
 export function filterGuests(list: GuestCoverage[], f: GuestFilter): GuestCoverage[] {
   const real = list.filter((g) => !g.template || f === "all");
   switch (f) {
     case "attention":
-      return real.filter((g) => guestTone(g) !== "ok");
+      return real.filter((g) => guestTone(g) !== "ok" && !g.skipped);
     case "stale":
       return real.filter((g) => g.stale);
     case "nojob":
       return real.filter((g) => g.noJob);
     case "single":
       return real.filter((g) => g.singleCopy || g.onDegradedOnly);
+    case "skipped":
+      return real.filter((g) => g.skipped);
     default:
       return real;
   }
@@ -222,7 +244,7 @@ export function effectiveForm(f: JobForm, protectedVmids: readonly number[]): Jo
   return includesProtected(f, protectedVmids) ? { ...f, mode: "snapshot", retention: "never" } : f;
 }
 
-const PRUNE_ORDER = ["keep-all", "keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly", "keep-yearly"];
+export const PRUNE_ORDER = ["keep-all", "keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly", "keep-yearly"];
 /** `keep-weekly=4,keep-daily=7` -> `keep-daily=7,keep-weekly=4`: one spelling, to compare. */
 function canonicalPrune(prune: Record<string, string>): string {
   return Object.entries(prune)
@@ -311,8 +333,8 @@ function diffParams(have: Record<string, string>, want: Record<string, string>) 
   const body: Params = {};
   const del: string[] = [];
   for (const [k, v] of Object.entries(want)) if (have[k] !== v) body[k] = v;
-  // `all` and `enabled` are always in `want`; `remove=1` is PVE's default, absent is the same.
-  for (const k of Object.keys(have)) if (!(k in want) && !(k === "remove" && have.remove === "1")) del.push(k);
+  // `all` and `enabled` are always in `want`.
+  for (const k of Object.keys(have)) if (!(k in want)) del.push(k);
   return { body, del, guarded: GUARDED_KEYS.some((k) => k in body || del.includes(k)) };
 }
 
@@ -396,7 +418,6 @@ export function runPlan(j: JobConfig, guests: GuestRef[], protectedVmids: readon
 // ---------------------------------------------------------------------------------------
 
 const DAYS: Record<string, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
-const plural = (d: string) => `${DAYS[d]}s`;
 
 function daysInWords(spec: string): string | null {
   const parts = spec.toLowerCase().split(",");
@@ -404,7 +425,7 @@ function daysInWords(spec: string): string | null {
   for (const p of parts) {
     const range = /^(mon|tue|wed|thu|fri|sat|sun)\.\.(mon|tue|wed|thu|fri|sat|sun)$/.exec(p);
     if (range) words.push(`${DAYS[range[1]!]} to ${DAYS[range[2]!]}`);
-    else if (DAYS[p]) words.push(plural(p));
+    else if (DAYS[p]) words.push(`${DAYS[p]}s`);
     else return null;
   }
   return words.join(", ");

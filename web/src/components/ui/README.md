@@ -75,7 +75,7 @@ Shared, outside the kit: `components/GuestActionSheet.tsx` (power menu + confirm
 guest; reuse it on the guest screen), `components/WakeHostButton.tsx`
 (`<WakeHostButton hostId="home" />` sends a Wake-on-LAN packet to any host and shows
 sent / waiting / online, renders nothing without `features.wol`; props `label`, `size`,
-`variant`, `full`, `progress={false}`; progress is shared per host in `lib/wake.ts`, and
+`variant`, `full`; progress is shared per host in `lib/wake.ts`, and
 `useHostOnline(id)` says whether PVE answers; `components/HostDown.tsx` has what a screen shows when it does not), `lib/hooks.ts` (`useNow`, `useOnline`, `useLongPress`).
 
 ## Desktop (`desk:`, >= 1200 px)

@@ -1,17 +1,17 @@
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense } from "react";
 import type { TestTarget } from "./TestSheet.tsx";
+import { useLast } from "../../lib/hooks.ts";
 
 const TestSheet = lazy(() => import("./TestSheet.tsx"));
 
 /** The test sheet, fetched the first time a backup is picked for a test. */
 export function TestBackupSheet({ target, onClose }: { target: TestTarget | null; onClose: () => void }) {
   // Kept while the sheet animates out.
-  const last = useRef(target);
-  if (target) last.current = target;
-  if (!last.current) return null;
+  const shown = useLast(target);
+  if (!shown) return null;
   return (
     <Suspense fallback={null}>
-      <TestSheet key={last.current.volid} target={last.current} open={!!target} onClose={onClose} />
+      <TestSheet key={shown.volid} target={shown} open={!!target} onClose={onClose} />
     </Suspense>
   );
 }

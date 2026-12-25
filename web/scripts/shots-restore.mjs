@@ -22,7 +22,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, pinThemeAndHost, postBody, readOnly, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/restore");
@@ -36,11 +36,6 @@ const NEW_NAME = "pocketpve-test-restore";
 const BACKUP_STORAGE = String(arg("backup-storage", "local"));
 const RESTORE_STORAGE = String(arg("restore-storage", "local-lvm"));
 mkdirSync(OUT, { recursive: true });
-
-const FAKE_PID = "0000FA4E";
-const fakeUpid = (type, id) =>
-  `UPID:${NODE}:${FAKE_PID}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 /** The live run's allow-list (see the header). `state.created` is the volid this run made. */
 function allowedLive(state, method, path, body, host) {
@@ -72,12 +67,7 @@ async function install(page, state) {
       if (res) return json(route, res.body, res.status ?? 200);
     }
     if (path.startsWith("pve/") && method !== "GET") {
-      let body;
-      try {
-        body = req.postDataJSON();
-      } catch {
-        body = undefined;
-      }
+      let body = postBody(req);
       if (body === undefined || body === null) body = Object.fromEntries(url.searchParams);
       const host = (await req.allHeaders())["x-pocketpve-host"];
       const line = `${method} ${decodeURIComponent(path)} ${JSON.stringify(body)}`;
@@ -91,7 +81,7 @@ async function install(page, state) {
         console.log(`  BLOCKED ${line} (host ${host})`);
         return json(route, { message: "blocked by shots-restore.mjs (not on the allow-list)" }, 403);
       }
-      return json(route, fakeUpid(/\/lxc$/.test(path) ? "vzrestore" : /\/qemu$/.test(path) ? "qmrestore" : "task", String(body?.vmid ?? "")));
+      return json(route, fakeUpid(NODE, /\/lxc$/.test(path) ? "vzrestore" : /\/qemu$/.test(path) ? "qmrestore" : "task", String(body?.vmid ?? "")));
     }
     if (path.includes(`:${FAKE_PID}:`) || path.includes(encodeURIComponent(`:${FAKE_PID}:`))) {
       if (path.endsWith("/status")) return json(route, state.taskRunning ? { status: "running" } : { status: "stopped", exitstatus: "OK" });
@@ -100,11 +90,6 @@ async function install(page, state) {
     if (method !== "GET" && !path.startsWith("auth/")) return json(route, { message: "blocked by shots-restore.mjs" }, 403);
     return route.fallback();
   });
-}
-
-async function settle(page, ms = 600) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });
@@ -120,15 +105,7 @@ async function newPage(view, state) {
     hasTouch: view.mobile,
     colorScheme: view.theme,
   });
-  await context.addInitScript(
-    ([theme, host]) => {
-      try {
-        localStorage.setItem("pp-theme", theme);
-        localStorage.setItem("pocketpve.host", host);
-      } catch {}
-    },
-    [view.theme, HOST],
-  );
+  await pinThemeAndHost(context, view.theme, HOST);
   const page = await context.newPage();
   await install(page, state);
   page.on("pageerror", (e) => problems.push(`pageerror ${e.message}`));
@@ -164,8 +141,7 @@ function asRunning(vmid) {
     await page.route("**/api/pve/cluster/resources*", async (route) => {
       const res = await route.fetch();
       const body = await res.json();
-      const data = body.data ?? body;
-      for (const r of data) if (r.vmid === vmid) Object.assign(r, { status: "running", uptime: 3600 });
+      for (const r of body) if (r.vmid === vmid) Object.assign(r, { status: "running", uptime: 3600 });
       await route.fulfill({ response: res, json: body });
     });
   };
@@ -213,8 +189,7 @@ const SCENES = [
   {
     name: "read-only",
     path: `/guests/lxc/${CT}?tab=backups`,
-    setup: (s) =>
-      (s.overrideMe = true),
+    readOnly: true,
     noRestore: true,
     act: async (page) => {
       await backupRows(page).first().click();
@@ -230,13 +205,7 @@ async function shoot(view, scene) {
   const state = { mutations: [], sent: [], live: false };
   scene.setup?.(state);
   const { context, page } = await newPage(view, state);
-  if (state.overrideMe) {
-    await page.route("**/api/auth/me", async (route) => {
-      const res = await route.fetch();
-      const body = await res.json();
-      await route.fulfill({ response: res, json: { ...body, readOnly: true } });
-    });
-  }
+  if (scene.readOnly) await readOnly(page);
   try {
     await login(page);
     await scene.before?.(page);
@@ -269,7 +238,7 @@ async function shootStorage(view) {
     await settle(page, 1500);
     const search = page.getByRole("searchbox").or(page.getByPlaceholder(/search|name/i)).first();
     await search.fill(`vzdump-lxc-${CT}-`);
-    await settle(page, 600);
+    await settle(page);
     const toggle = page.getByRole("button", { expanded: false }).filter({ hasText: /pocketpve-test|9000/ }).first();
     if (await toggle.count()) await toggle.click();
     await page.getByRole("button", { name: /\d{4}|\d\d:\d\d/ }).filter({ hasText: /tar\.zst|zst/ }).first().click();
@@ -400,7 +369,7 @@ async function exercise() {
     await settle(page, 1500);
     const file = state.created.slice(state.created.lastIndexOf("/") + 1);
     await page.getByRole("searchbox").or(page.getByPlaceholder(/search|name/i)).first().fill(file);
-    await settle(page, 600);
+    await settle(page);
     const toggle = page.getByRole("button", { expanded: false }).filter({ hasText: /pocketpve-test/ }).first();
     if (await toggle.count()) await toggle.click();
     await page.getByRole("button").filter({ hasText: /tar\.zst/ }).first().click();
@@ -433,7 +402,7 @@ async function exercise() {
     state.mayDeleteNew = true;
     const upid = await write("DELETE", `${N}/lxc/${NEW_CT}?purge=1&destroy-unreferenced-disks=1`);
     state.mayDeleteNew = false;
-    const st = await waitTask(upid.data ?? upid);
+    const st = await waitTask(upid);
     const gone = (await api(`${N}/lxc/${NEW_CT}/status/current`)).__error;
     if (!gone) throw new Error(`CT ${NEW_CT} still exists`);
     return `destroy task ${st}, CT ${NEW_CT} gone`;
@@ -446,7 +415,7 @@ async function exercise() {
     await notLocked();
     if ((await api(`${N}/lxc/${CT}/status/current`)).status === "running") return "already running";
     const upid = await write("POST", `${N}/lxc/${CT}/status/start`);
-    await waitTask(upid.data ?? upid, 60_000);
+    await waitTask(upid, 60_000);
     return "running";
   });
 
@@ -488,7 +457,7 @@ async function exercise() {
       const notes = [];
       if (state.created) {
         const upid = await write("DELETE", `${N}/storage/${BACKUP_STORAGE}/content/${state.created}`);
-        if (typeof (upid.data ?? upid) === "string" && String(upid.data ?? upid).startsWith("UPID:")) await waitTask(upid.data ?? upid, 60_000);
+        if (typeof upid === "string" && upid.startsWith("UPID:")) await waitTask(upid, 60_000);
         const left = await listBackups();
         if (left.includes(state.created)) throw new Error("backup still listed");
         notes.push(`deleted ${state.created}; ${left.length} older backup(s) untouched`);
@@ -497,7 +466,7 @@ async function exercise() {
       if (beforeStatus === "stopped" && status === "running") {
         await notLocked();
         const upid = await write("POST", `${N}/lxc/${CT}/status/shutdown`);
-        await waitTask(upid.data ?? upid, 90_000);
+        await waitTask(upid, 90_000);
         notes.push("CT 9000 shut down again, as it was before");
       } else notes.push(`CT 9000 ${status}`);
       if (!(await api(`${N}/lxc/${NEW_CT}/status/current`)).__error) notes.push(`WARNING: CT ${NEW_CT} still exists`);

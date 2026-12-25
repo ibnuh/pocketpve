@@ -10,9 +10,8 @@
  *   edit it) and start again.
  */
 import { randomBytes } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { readIfThere, writeAtomic } from "../alerts/store.ts";
+import { jsonSaver, readIfThere } from "../alerts/store.ts";
 import { parseIdentity, type OidcIdentity } from "../session.ts";
 
 export const AUTH_FILE = "auth.json";
@@ -124,11 +123,13 @@ export class AuthStore {
   /** Null for a store that only lives in memory (tests). */
   readonly file: string | null;
   data: AuthData;
-  private chain: Promise<void> = Promise.resolve();
+  private readonly write: () => Promise<void>;
 
   private constructor(file: string | null, data: AuthData) {
     this.file = file;
     this.data = data;
+    // A store without a file only lives in memory.
+    this.write = file ? jsonSaver(file, () => this.data) : () => Promise.resolve();
   }
 
   static memory(data: AuthData = emptyAuthData()): AuthStore {
@@ -151,14 +152,7 @@ export class AuthStore {
 
   /** Saves the current data. Calls are serialized; each writes the newest data. */
   save(): Promise<void> {
-    const file = this.file;
-    if (!file) return Promise.resolve();
-    const next = this.chain.then(async () => {
-      await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-      await writeAtomic(file, `${JSON.stringify(this.data, null, 1)}\n`);
-    });
-    this.chain = next.catch(() => {});
-    return next;
+    return this.write();
   }
 
   passkey(id: string): StoredPasskey | undefined {

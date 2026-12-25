@@ -13,7 +13,6 @@ import {
   filenameFromUrl,
   groupAppliances,
   normalizeFilename,
-  parseDownloadProgress,
   splitCompression,
   templatesOnStorage,
   validateChecksum,
@@ -22,6 +21,7 @@ import {
 } from "./downloads.ts";
 import type { Appliance } from "./downloads.ts";
 import type { NodeStorage } from "./storage-queries.ts";
+import { parseDownloadProgress } from "./download-progress.ts";
 
 describe("normalizeFilename", () => {
   it("does what PVE's normalize_content_filename does", () => {

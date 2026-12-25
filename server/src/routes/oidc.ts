@@ -15,7 +15,7 @@ import { Hono } from "hono";
 import * as client from "openid-client";
 import { capValue, logSafe } from "../activity/redact.ts";
 import type { RefusalBudget } from "../activity/refusals.ts";
-import { whoFromHeaders, whoFromSetCookie } from "../activity/device.ts";
+import { whoFromHeaders } from "../activity/device.ts";
 import { REVERIFY_MS } from "../auth/applock.ts";
 import type { AuthKit } from "../auth/kit.ts";
 import { confirmOwner, requestIp } from "../auth/kit.ts";
@@ -49,7 +49,8 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
     const activity = deps.activity;
     if (!activity) return;
     const ua = c.req.header("user-agent");
-    const who = setCookie ? whoFromSetCookie(config.sessionKey, setCookie, ua) : whoFromHeaders(config.sessionKey, c.req.header("cookie"), ua);
+    // A new sign-in is named by the session it just started, the first pair of its Set-Cookie.
+    const who = whoFromHeaders(config.sessionKey, setCookie ? setCookie.split(";")[0] : c.req.header("cookie"), ua);
     const shown = capValue(user?.email ?? user?.name ?? user?.sub, 120);
     const to = ok ? activity : (refusals ?? activity);
     to.record({

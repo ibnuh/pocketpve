@@ -4,9 +4,11 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
+import { PRUNE_ORDER, parsePrune, skipsQuery } from "./backups.ts";
 import type { PveChanges } from "./api.ts";
 import type { NodeStatus } from "./pve-types.ts";
-import { POLL_MS, SLOW_POLL_MS, nodeRrdQuery, nodeStatusQuery, qk, rebootRequiredQuery, sensorsQuery } from "./queries.ts";
+import { SLOW_POLL_MS, nodeRrdQuery, nodeStatusQuery, qk, rebootRequiredQuery, sensorsQuery, useNodeRrd } from "./queries.ts";
+import type { RrdTimeframe } from "./queries.ts";
 import { toNum } from "./storage-queries.ts";
 
 // ---------------------------------------------------------------------------------------
@@ -262,9 +264,7 @@ export const useSmart = (node: string | undefined, disk: string | undefined) =>
 export function useSmartWarnings(node: string | undefined, disks: string[]): { warnings: Map<string, string[]>; settled: boolean } {
   return useQueries({
     queries: disks.map((disk) => ({
-      queryKey: ["pve", "nodes", node ?? "", "disks", "smart", { disk }],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        pve.get<Smart>(pvePath("nodes", node ?? "", "disks", "smart"), { disk }, signal),
+      ...nodeGetQuery<Smart>(node ?? "", ["disks", "smart"], { disk }),
       enabled: !!node,
       staleTime: 5 * MIN,
       retry: false,
@@ -319,15 +319,8 @@ export const useCertificates = (node: string | undefined) =>
   useNodeGet<CertInfo[]>(node, ["certificates", "info"], { staleTime: 10 * MIN });
 /** Every column of nodes/{node}/rrddata. Same request and cache entry as Home's `useNodeRrd`
  *  (qk.nodeRrd), so Home and the Metrics tab share one poll instead of fetching it twice. */
-export const useNodeRrdFull = (node: string | undefined, timeframe: string): UseQueryResult<RrdRow[]> =>
-  useQuery({
-    queryKey: qk.nodeRrd(node ?? "", timeframe),
-    queryFn: ({ signal }) => pve.get<RrdRow[]>(pvePath("nodes", node ?? "", "rrddata"), { timeframe, cf: "AVERAGE" }, signal),
-    enabled: !!node,
-    staleTime: 30_000,
-    refetchInterval: timeframe === "hour" ? MIN : 5 * MIN,
-    placeholderData: keepPreviousData,
-  });
+export const useNodeRrdFull = (node: string | undefined, timeframe: RrdTimeframe) =>
+  useNodeRrd(node, timeframe) as unknown as UseQueryResult<RrdRow[]>;
 
 const clusterGetQuery = <T>(path: string[]) => ({
   queryKey: ["pve", "cluster", ...path],
@@ -356,6 +349,7 @@ export function nodeReads(node: string, tab: string, sensors: boolean): Reads {
         nodeStatusQuery(node),
         get("certificates", "info"),
         clusterGetQuery(["backup-info", "not-backed-up"]),
+        skipsQuery,
         rebootRequiredQuery,
         sensors && sensorsQuery,
         clusterGetQuery(["backup"]),
@@ -378,8 +372,6 @@ export function nodeReads(node: string, tab: string, sensors: boolean): Reads {
       return [];
   }
 }
-
-export { POLL_MS };
 
 // ---------------------------------------------------------------------------------------
 // Charts: downsampling
@@ -484,6 +476,9 @@ const attrId = (a: SmartAttribute): number | undefined => toNum(typeof a.id === 
 export function smartSummary(smart: Smart | undefined): SmartSummary {
   const s: SmartSummary = { warnings: [] };
   if (!smart) return s;
+  const set = <K extends keyof SmartSummary>(key: K, value: SmartSummary[K] | undefined) => {
+    if (value !== undefined) s[key] = value;
+  };
 
   if (smart.attributes?.length) {
     const byId = new Map<number, SmartAttribute>();
@@ -492,9 +487,6 @@ export function smartSummary(smart: Smart | undefined): SmartSummary {
       if (id !== undefined && !byId.has(id)) byId.set(id, a);
     }
     const raw = (id: number) => leadingInt(byId.get(id)?.raw);
-    const set = <K extends keyof SmartSummary>(key: K, value: SmartSummary[K] | undefined) => {
-      if (value !== undefined) s[key] = value;
-    };
     set("temperature", raw(194) ?? raw(190));
     set("powerOnHours", raw(9));
     set("powerCycles", raw(12));
@@ -515,9 +507,6 @@ export function smartSummary(smart: Smart | undefined): SmartSummary {
   if (smart.text) {
     const rows = parseSmartText(smart.text);
     const find = (re: RegExp) => rows.find((r) => re.test(r.label))?.value;
-    const set = <K extends keyof SmartSummary>(key: K, value: SmartSummary[K] | undefined) => {
-      if (value !== undefined) s[key] = value;
-    };
     set("temperature", leadingInt(find(/^Temperature$/i)));
     set("powerOnHours", leadingInt(find(/^Power On Hours$/i)));
     set("powerCycles", leadingInt(find(/^Power Cycles$/i)));
@@ -711,17 +700,9 @@ export const neverPrunes = (job: { remove?: unknown }): boolean => job.remove !=
 /** {"keep-daily":"7","keep-weekly":"4"} or "keep-daily=7,keep-weekly=4" -> "7 daily, 4 weekly". */
 export function pruneSummary(prune: BackupJob["prune-backups"]): string | undefined {
   if (!prune) return undefined;
-  const pairs: [string, string][] =
-    typeof prune === "string"
-      ? prune.split(",").map((p) => {
-          const [k, v] = p.split("=");
-          return [k?.trim() ?? "", v?.trim() ?? ""];
-        })
-      : Object.entries(prune).map(([k, v]) => [k, String(v)]);
-  const order = ["keep-all", "keep-last", "keep-hourly", "keep-daily", "keep-weekly", "keep-monthly", "keep-yearly"];
-  const parts = pairs
+  const parts = Object.entries(parsePrune(prune))
     .filter(([k, v]) => k.startsWith("keep-") && v !== "" && v !== "0")
-    .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
+    .sort(([a], [b]) => PRUNE_ORDER.indexOf(a) - PRUNE_ORDER.indexOf(b))
     .map(([k, v]) => (k === "keep-all" ? "everything" : `${v} ${k.slice(5)}`));
   return parts.length ? parts.join(", ") : undefined;
 }
@@ -853,11 +834,6 @@ export function matchesTerms(text: string, terms: string[]): boolean {
   if (terms.length === 0) return true;
   const hay = text.toLowerCase();
   return terms.every((t) => hay.includes(t));
-}
-
-export function filterLines<T extends { text: string }>(lines: T[], q: string): T[] {
-  const terms = filterTerms(q);
-  return terms.length === 0 ? lines : lines.filter((l) => matchesTerms(l.text, terms));
 }
 
 export interface ParsedLogLine {

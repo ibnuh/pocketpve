@@ -1,33 +1,10 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import type { ActivityEvent as StoredEvent, ActivityKind } from "../../../server/src/activity/types.ts";
 import { request } from "./api.ts";
 
-/** Mirrors server/src/activity/types.ts. */
-export type ActivityKind = "power" | "config" | "backup" | "console" | "auth" | "settings" | "alert" | "agent";
-
-export interface ActivityEvent {
-  id: number;
-  ts: number;
-  kind: ActivityKind;
-  action: string;
-  ok: boolean;
-  status?: number;
-  host?: string;
-  hostName?: string;
-  device?: string;
-  session?: string;
-  /** Done by an agent token: its name. */
-  agent?: string;
-  ip?: string;
-  method?: string;
-  path?: string;
-  node?: string;
-  guest?: { type: "qemu" | "lxc"; vmid: number; name?: string };
-  upid?: string;
-  fields?: Record<string, string | number | boolean>;
-  error?: string;
-  durationS?: number;
-  summary: string;
-}
+export type { ActivityKind };
+/** As `/api/activity` answers it: the stored event with its one-line text. */
+export type ActivityEvent = StoredEvent & { summary: string };
 
 export interface ActivityPage {
   enabled: boolean;

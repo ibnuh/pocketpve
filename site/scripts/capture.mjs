@@ -9,9 +9,10 @@
 //          --skip-extras                  (do not regenerate the OG image and favicons)
 //          --force                        (encode into site/assets even when the run had problems)
 //
-// Output: site/assets/screens/<scene>-<dark|light>.webp (780x1688) and <scene>-dark.jpg
-//         (fallback for browsers without WebP), <scene>-small-<theme>.webp (390x844, for
-//         standard-density displays) for the scenes the home page shows, site/assets/og.png, favicons.
+// Output: site/assets/screens/<scene>-<dark|light>.webp (780x1688); for the scenes the home
+//         page shows also <scene>-dark.jpg (fallback for browsers without WebP) and
+//         <scene>-small-<theme>.webp (390x844, for standard-density displays);
+//         site/assets/og.png, favicons.
 //
 // SAFETY
 //   * Every request to /api/** is answered here from site/scripts/demo-fixtures.mjs.
@@ -51,7 +52,7 @@ const fakeUpid = (type, id) =>
 function mock(method, path, q, state, host = "home") {
   const ok = (body, status = 200) => ({ body, status });
   if (path === "health") return ok({ ok: true });
-  if (path === "auth/me") return ok(state.authed ? { ...fx.me, ...state.me } : { authenticated: false });
+  if (path === "auth/me") return ok(state.authed ? fx.me : { authenticated: false });
   if (path === "auth/login") return ok({ ok: true });
   if (path === "auth/logout") return ok({ ok: true });
   if (path === "host/sensors") return ok(fx.sensors);
@@ -62,7 +63,8 @@ function mock(method, path, q, state, host = "home") {
   if (path === "alerts/settings") return ok(fx.alertSettings());
   if (path === "alerts/push/key") return ok({ publicKey: "BDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemo" });
   if (path === "alerts/push/status") return ok({ subscribed: true, devices: 2 });
-  if (path === "backups") return ok(host === "home" ? fx.backupCoverage() : { ...fx.backupCoverage(), guests: [], orphans: [], storages: [], runs: [], summary: { guests: 0, stale: 0, unknown: 0, noJob: 0, singleCopy: 0, onDegradedOnly: 0, orphans: 0, orphanBytes: 0 } });
+  if (path === "backups") return ok(host === "home" ? fx.backupCoverage() : { ...fx.backupCoverage(), guests: [], orphans: [], storages: [], runs: [], summary: { guests: 0, skipped: 0, stale: 0, unknown: 0, noJob: 0, singleCopy: 0, onDegradedOnly: 0, orphans: 0, orphanBytes: 0 } });
+  if (path === "backups/skipped") return ok({ guests: [] });
   if (path === "forecast/storage") return ok(host === "home" ? fx.forecast() : { storages: [] });
   if (path === "security") return ok(fx.security());
   if (path === "activity") return ok(fx.activity());
@@ -198,7 +200,7 @@ async function install(context, state, name) {
     let res;
     try {
       const host = req.headers()["x-pocketpve-host"] || "home";
-      res = state.override?.(req.method(), path) ?? mock(req.method(), path, url.searchParams, state, host);
+      res = mock(req.method(), path, url.searchParams, state, host);
     } catch (e) {
       problems.push(`${name}: mock threw for ${req.method()} ${path}: ${e.message}`);
     }
@@ -217,14 +219,8 @@ async function install(context, state, name) {
       return;
     }
     ws.send(JSON.stringify({ type: "ready" }));
-    const feed = () => ws.send(Buffer.from(state.terminal ?? fx.terminal ?? "", "utf8"));
+    const feed = () => ws.send(Buffer.from(fx.terminal, "utf8"));
     setTimeout(feed, 150);
-    ws.onMessage((msg) => {
-      // Re-draw after the first resize so the canned output wraps to the real width.
-      if (typeof msg === "string" && msg.startsWith("1:") && !state.fed) {
-        state.fed = true;
-      }
-    });
   });
 }
 
@@ -298,7 +294,7 @@ async function shoot(view, sc) {
     timezoneId: "UTC",
     locale: "en-GB",
   });
-  await context.addInitScript(({ theme, extra }) => {
+  await context.addInitScript((theme) => {
     try {
       localStorage.setItem("pp-theme", theme);
       localStorage.setItem("pocketpve.favourites", JSON.stringify([
@@ -306,9 +302,8 @@ async function shoot(view, sc) {
         { host: "home", type: "qemu", vmid: 101, name: "home-assistant" },
         { host: "office", type: "qemu", vmid: 200, name: "file-server" },
       ]));
-      for (const [k, v] of Object.entries(extra ?? {})) localStorage.setItem(k, v);
     } catch {}
-  }, { theme: view.theme, extra: sc.storage });
+  }, view.theme);
   const state = { authed: true, mutations: [], taskResult: "ok" };
   sc.setup?.(state);
   await install(context, state, name);
@@ -322,7 +317,7 @@ async function shoot(view, sc) {
     await settle(page, sc.wait ?? 600);
     if (sc.act) {
       await sc.act(page, state);
-      await page.waitForTimeout(sc.after ?? 500);
+      await page.waitForTimeout(500);
     }
     if (await page.locator("vite-error-overlay").count()) throw new Error("Vite error overlay is showing");
     // Never publish an unfinished screen: a placeholder page or a missing landmark fails the
@@ -369,7 +364,7 @@ async function encode(page, item) {
         small: small ? draw(w / 2, h / 2).toDataURL("image/webp", 0.82) : null,
       };
     },
-    { b64, w: OUT_W, h: OUT_H, jpeg: item.theme === "dark", small: HOME_PAGE.includes(`/${item.scene}-small-`) },
+    { b64, w: OUT_W, h: OUT_H, jpeg: HOME_PAGE.includes(`/${item.name}.jpg`), small: HOME_PAGE.includes(`/${item.scene}-small-`) },
   );
   const save = (dataUrl, ext, name = item.name) => {
     const buf = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");

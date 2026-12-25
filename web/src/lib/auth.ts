@@ -106,13 +106,10 @@ export const passkeyAutofillSupported = (): Promise<boolean> =>
 export const loginWithPassword = (password: string, code?: string) =>
   app.post<LoginResult>("auth/login", code ? { password, code } : { password }, { noAuthRedirect: true });
 
-/**
- * Signs in with a passkey. With `autofill`, the request waits for the user to pick a passkey
- * from the password field's suggestions (conditional UI) instead of opening a dialog.
- */
-export async function loginWithPasskey(autofill = false): Promise<void> {
+/** Signs in with a passkey, through the browser's dialog. */
+export async function loginWithPasskey(): Promise<void> {
   const [optionsJSON, { startAuthentication }] = await Promise.all([passkeyLoginOptions(), loadWebAuthn()]);
-  const response = await startAuthentication({ optionsJSON, useBrowserAutofill: autofill });
+  const response = await startAuthentication({ optionsJSON });
   await app.post("auth/passkey/login", { response }, { noAuthRedirect: true });
 }
 

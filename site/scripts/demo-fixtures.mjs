@@ -228,23 +228,20 @@ export const agentInterfaces = {
   ],
 };
 
+const pad2 = (n) => String(n).padStart(2, "0");
 const day = (ago) => {
   const d = new Date((now() - ago) * 1000);
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}_${p(d.getUTCMonth() + 1)}_${p(d.getUTCDate())}-02_30_0${ago % 7}`;
+  return `${d.getUTCFullYear()}_${pad2(d.getUTCMonth() + 1)}_${pad2(d.getUTCDate())}-02_30_0${ago % 7}`;
 };
 const backup = (vmid, type, ago, size, o = {}) => ({
   volid: `backups:backup/vzdump-${type}-${vmid}-${day(ago)}.${type === "lxc" ? "tar" : "vma"}.zst`,
   content: "backup", format: type === "lxc" ? "tar.zst" : "vma.zst", subtype: type, vmid, ctime: now() - ago, size: size * GiB,
   ...(o.protected ? { protected: 1 } : {}), ...(o.notes ? { notes: o.notes } : {}),
 });
-export const backups = (vmid, type) =>
-  [0, 1, 2, 3, 4, 5, 6].map((d) => backup(vmid, type, 86_400 * d + 15_000, 7.9 - d * 0.11, d === 4 ? { protected: 1, notes: "Known good, keep" } : { notes: vmid === 112 ? "media" : undefined }));
-
 export const storageContent = (storage) => {
   if (storage === "backups")
     return [
-      ...backups(112, "lxc"),
+      ...[0, 1, 2, 3, 4, 5, 6].map((d) => backup(112, "lxc", 86_400 * d + 15_000, 7.9 - d * 0.11, d === 4 ? { protected: 1, notes: "Known good, keep" } : { notes: "media" })),
       ...[0, 1, 2].map((d) => backup(102, "qemu", 86_400 * d + 14_000, 41.2 - d * 0.4, { notes: "docker-host" })),
       ...[0, 1, 2].map((d) => backup(116, "lxc", 86_400 * d + 13_000, 3.4 - d * 0.02, { notes: "postgres" })),
       ...[0, 1].map((d) => backup(101, "qemu", 86_400 * d + 12_000, 9.6, { notes: "home-assistant" })),
@@ -308,9 +305,8 @@ export const aptUpdates = [
 
 const jl = (ago, unit, msg) => {
   const d = new Date((now() - ago) * 1000);
-  const p = (n) => String(n).padStart(2, "0");
   const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()];
-  return `${mon} ${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} ${NODE} ${unit}: ${msg}`;
+  return `${mon} ${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} ${NODE} ${unit}: ${msg}`;
 };
 export const journal = () => [
   jl(900, "pvedaemon[1412]", "<pocketpve@pve!app> starting task UPID:pve:vzsnapshot:112"),
@@ -550,7 +546,7 @@ export const backupCoverage = () => {
       count: at ? 7 : 0, bytes: at ? size * 7 : 0, storages: at ? ["backups"] : [], copies: at ? 1 : 0,
       jobs: excluded ? [] : [jobId], excludedBy: excluded ? [jobId] : [],
       excludedVolumes: g.vmid === 112 ? [{ id: "112:mp0", name: "/tank/media", reason: "not a volume" }] : [],
-      stale, unread: false, unknown: false, jobUnknown: false, noJob: excluded, singleCopy: !!at, onDegradedOnly: false, ageDays: at ? Math.floor((t - at) / DAY) : null,
+      stale, unread: false, unknown: false, jobUnknown: false, noJob: excluded, singleCopy: !!at, onDegradedOnly: false, ageDays: at ? Math.floor((t - at) / DAY) : null, skipped: false,
     };
   });
   const runs = [0, 1, 2, 3].map((d) => ({
@@ -559,7 +555,7 @@ export const backupCoverage = () => {
   }));
   return {
     checkedAt: ms() - 3 * 60_000, staleDays: 2, complete: true, unreadPools: [], deviceNote: null, failStreak: 0,
-    summary: { guests: list.length, stale: list.filter((g) => g.stale).length, unknown: 0, noJob: 2, singleCopy: list.filter((g) => g.singleCopy).length, onDegradedOnly: 0, orphans: 1, orphanBytes: 6.2 * GiB },
+    summary: { guests: list.length, skipped: 0, stale: list.filter((g) => g.stale).length, unknown: 0, noJob: 2, singleCopy: list.filter((g) => g.singleCopy).length, onDegradedOnly: 0, orphans: 1, orphanBytes: 6.2 * GiB },
     guests: list,
     orphans: [{ vmid: 109, volumes: [{ volid: "backups:backup/vzdump-lxc-109-demo.tar.zst", size: 6.2 * GiB, ctime: t - DAY * 40, protected: false }], bytes: 6.2 * GiB, last: t - DAY * 40 }],
     storages: [

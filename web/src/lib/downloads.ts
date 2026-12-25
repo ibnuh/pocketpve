@@ -2,7 +2,8 @@
  *  (`POST nodes/{node}/storage/{storage}/download-url`) and container templates from the
  *  appliance index (`POST nodes/{node}/aplinfo`). Pure helpers only; the hooks live in
  *  download-queries.ts. The rules mirror pve-storage (PVE 9.2, API2/Storage/Status.pm). */
-import { splitContent } from "./storage-queries.ts";
+import { formatBytes } from "./format.ts";
+import { splitContent, toNum } from "./storage-queries.ts";
 import type { NodeStorage } from "./storage-queries.ts";
 
 export const DOWNLOAD_CONTENT = ["iso", "vztmpl", "import"] as const;
@@ -24,6 +25,13 @@ const EXTENSION: Record<DownloadContent, RegExp> = {
   vztmpl: /^[^/]+\.(?:tar|tar\.(?:gz|xz|zst|bz2))$/i,
   import: /^[a-zA-Z0-9\-.+=_]+\.(?:ova|qcow2|raw|vmdk)$/,
 };
+
+/** Storages as select options, each with what is free on it. */
+export const storageOptions = (targets: readonly NodeStorage[]) =>
+  targets.map((s) => ({
+    value: s.storage,
+    label: `${s.storage}${toNum(s.avail) !== undefined ? ` (${formatBytes(toNum(s.avail))} free)` : ""}`,
+  }));
 
 export const FILENAME_MAX = 255;
 
@@ -178,9 +186,6 @@ export function downloadAccessBlock(
   if (missing.length === 0) return undefined;
   return `The API token lacks ${missing.join(", and ")}.`;
 }
-
-// In its own module so the task tracker (loaded at startup) does not pull in this one.
-export { parseDownloadProgress } from "./download-progress.ts";
 
 // ---------------------------------------------------------------------------------------
 // Container templates (appliance index)

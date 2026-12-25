@@ -1,9 +1,10 @@
 import { ArchiveRestore, Copy, ExternalLink, Lock, LockOpen, TestTube, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router";
 import { pve } from "../../lib/api.ts";
 import { resultLine, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
+import { useLast } from "../../lib/hooks.ts";
 import { isOciTemplate } from "../../lib/oci.ts";
 import { GUEST_KIND, guestName, guestPath } from "../../lib/guests.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
@@ -23,38 +24,12 @@ import {
 import type { GuestLabel, StorageVolume } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
+import { copyText } from "../console/clipboard.ts";
 import { TestBackupSheet } from "../backup/TestBackup.tsx";
 import type { TestTarget } from "../backup/TestSheet.tsx";
 import { RestoreSheet } from "../guest/RestoreSheet.tsx";
 import { backupGuestType } from "../guest/restore.ts";
 import { BottomSheet, ConfirmSheet, KeyValue, SheetAction, StatusBadge } from "../ui/index.ts";
-
-/** navigator.clipboard needs a secure context; the app is often opened over plain http
- *  on the LAN, so fall back to the old selection trick. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through
-  }
-  try {
-    const el = document.createElement("textarea");
-    el.value = text;
-    el.setAttribute("readonly", "");
-    el.style.position = "fixed";
-    el.style.opacity = "0";
-    document.body.appendChild(el);
-    el.select();
-    const ok = document.execCommand("copy");
-    el.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 export interface VolumeSheetProps {
   /** The LIVE row out of the content query; undefined closes the sheet. */
@@ -74,16 +49,10 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
   const [restore, setRestore] = useState<StorageVolume | undefined>();
   const [test, setTest] = useState<TestTarget | null>(null);
   const tests = useBackupTests().data;
-  const lastRestore = useRef(restore);
-  if (restore) lastRestore.current = restore;
-  const r = restore ?? lastRestore.current;
+  const r = useLast(restore);
   const restoreType = r ? backupGuestType(r) : undefined;
-  const last = useRef<StorageVolume | undefined>(volume);
-  if (volume) last.current = volume;
-  const v = volume ?? last.current;
-  const lastConfirm = useRef(confirm);
-  if (confirm) lastConfirm.current = confirm;
-  const c = confirm ?? lastConfirm.current;
+  const v = useLast(volume);
+  const c = useLast(confirm);
 
   if (!v) return null;
   const { name } = parseVolid(v.volid);

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { AllowBackupSheet } from "../components/backup/AllowBackupSheet.tsx";
+import { DismissSheet } from "../components/backup/DismissSheet.tsx";
 import { JobsList } from "../components/backup/JobsList.tsx";
 import { TestBackupSheet } from "../components/backup/TestBackup.tsx";
 import { TestsCard } from "../components/backup/TestsCard.tsx";
@@ -19,6 +20,7 @@ import {
   filterGuests,
   guestTone,
   rereadCoverage,
+  setSkipped,
   useCoverage,
   type BackupVolume,
   type Coverage,
@@ -56,6 +58,7 @@ import {
   SkeletonRows,
   StatusBadge,
   StatusDot,
+  Switch,
   Tabs,
 } from "../components/ui/index.ts";
 
@@ -169,7 +172,7 @@ function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => 
   if (!items.length && c.guests.some((g) => g.unread))
     items.push(<Finding key="unread" tone="warn" icon={<TriangleAlert size={18} aria-hidden />} title="Backups on an offline node could not be read" />);
   if (!items.length)
-    items.push(<Finding key="ok" tone="ok" icon={<CircleCheck size={18} aria-hidden />} title="Every guest has a recent backup, in a job, in more than one place" />);
+    items.push(<Finding key="ok" tone="ok" icon={<CircleCheck size={18} aria-hidden />} title={`Every ${s.skipped ? "other " : ""}guest has a recent backup, in a job, in more than one place`} />);
   return (
     <Section title="Needs attention">
       <Card pad="none">
@@ -187,6 +190,19 @@ function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => 
 
 function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null; onClose: () => void; c: Coverage; tested: TestResult | undefined; onTest: (t: TestTarget) => void }) {
   const me = useSession();
+  const client = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  const skip = async (on: boolean) => {
+    if (!g) return;
+    setSaving(true);
+    try {
+      await setSkipped(client, [g], on);
+    } catch (e) {
+      toast("Could not save", { tone: "error", detail: errorMessage(e) });
+    } finally {
+      setSaving(false);
+    }
+  };
   if (!g) return <BottomSheet open={false} onClose={onClose} desktopMode="drawer" />;
   const failing = g.storages.flatMap((s) => {
     const disks = c.storages.filter((x) => x.storage === s).flatMap((x) => x.device?.disks ?? []);
@@ -236,6 +252,16 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
           </ul>
         </div>
       )}
+      {!g.template && (
+        <Switch
+          className="px-gutter pt-3"
+          label="No backup needed"
+          description="No backup warnings about this guest, on any device."
+          checked={g.skipped}
+          disabled={saving}
+          onChange={(on) => void skip(on)}
+        />
+      )}
       <div className="space-y-2 px-gutter py-4">
         {g.last && (
           <Button
@@ -268,7 +294,10 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
     const chip = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (el && chip && el.scrollWidth > el.clientWidth) el.scrollTo?.({ left: chip.offsetLeft - (el.clientWidth - chip.offsetWidth) / 2 });
   }, [filter]);
-  const [open, setOpen] = useState<GuestCoverage | null>(null);
+  const [opened, setOpen] = useState<GuestCoverage | null>(null);
+  const [dismiss, setDismiss] = useState(false);
+  // As it is now: the sheet can change it.
+  const open = opened && (c.guests.find((g) => g.vmid === opened.vmid && g.type === opened.type) ?? opened);
   const [test, setTest] = useState<TestTarget | null>(null);
   const tests = useBackupTests();
   const results = tests.data?.results;
@@ -305,7 +334,18 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
         <Chip selected={filter === "single"} onClick={() => setFilter("single")} count={counts.single}>
           One copy
         </Chip>
+        {(c.summary.skipped > 0 || filter === "skipped") && (
+          <Chip selected={filter === "skipped"} onClick={() => setFilter("skipped")} count={c.summary.skipped}>
+            No backup needed
+          </Chip>
+        )}
       </div>
+      {filter === "nojob" && list.length > 0 && (
+        <Button size="sm" className="mb-2.5" onClick={() => setDismiss(true)}>
+          Dismiss
+        </Button>
+      )}
+      {dismiss && <DismissSheet guests={list} onClose={() => setDismiss(false)} />}
       <Card pad="none">
         {!known ? (
           <SkeletonRows count={list.length} />
@@ -324,21 +364,22 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
               g.noJob && !g.template ? "no job" : null,
               g.jobUnknown ? "job not known" : null,
               g.onDegradedOnly ? "failing disk" : null,
-              g.lastAttempt?.ok === false ? "last run failed" : null,
+              g.lastAttempt?.ok === false && !g.skipped ? "last run failed" : null,
               g.excludedVolumes.some((v) => v.reason === "disabled") ? "backup=0 disk" : null,
             ].filter(Boolean) as string[];
             const tested = testOf(g);
             return (
               <ListRow
                 key={g.vmid}
-                leading={<StatusDot tone={tone} status={tone === "ok" ? "backed up" : tone === "off" ? "template" : g.unknown ? "not known" : "needs attention"} />}
+                leading={<StatusDot tone={tone} status={tone === "ok" ? "backed up" : tone === "off" ? (g.skipped ? "no backup needed" : "template") : g.unknown ? "not known" : "needs attention"} />}
                 title={label(g)}
                 subtitle={
                   <span className="num">
                     <span className="block truncate">
-                      <Meta items={[kind(g), ...(g.last ? [ago(g.last.at), oneCopy && "1 copy", g.last.storage] : [g.unknown ? "backups not read" : "no backup"])]} />
+                      <Meta items={[kind(g), ...(g.last ? [ago(g.last.at), oneCopy && "1 copy", g.last.storage] : [g.unknown ? "backups not read" : !g.skipped && "no backup"])]} />
                     </span>
                     {tested ? <span className={`block truncate ${resultTone(tested)}`}>{resultShort(tested)}</span> : null}
+                    {g.skipped ? <span className="block truncate">no backup needed</span> : null}
                     {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
                   </span>
                 }
@@ -592,7 +633,7 @@ export const reads: PageReads = ({ search }) => {
 export default function Backups() {
   const [tab, setTab] = useUrlParam<Tab>("tab", "coverage", TABS);
   const [days, setDays] = useUrlParam<Days>("days", "2", DAYS);
-  const [filter, setFilter] = useUrlParam<GuestFilter>("show", "all", ["all", "attention", "stale", "nojob", "single"]);
+  const [filter, setFilter] = useUrlParam<GuestFilter>("show", "all", ["all", "attention", "stale", "nojob", "single", "skipped"]);
   const q = useCoverage(Number(days));
   const client = useQueryClient();
   const tests = useBackupTests();

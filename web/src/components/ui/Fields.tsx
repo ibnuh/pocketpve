@@ -117,13 +117,11 @@ export interface SelectProps<T extends string> {
   /** Compact inline variant without a label row (toolbars); pass aria-label via `label` + `compact`. */
   compact?: boolean;
   className?: string;
-  id?: string;
 }
 
 /** Native select (best picker on phones) with kit styling. */
-export function Select<T extends string>({ label, hint, error, value, onChange, options, disabled, compact, className, id }: SelectProps<T>) {
-  const auto = useId();
-  const fid = id ?? auto;
+export function Select<T extends string>({ label, hint, error, value, onChange, options, disabled, compact, className }: SelectProps<T>) {
+  const fid = useId();
   const chevron = <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-fg-3" aria-hidden />;
   const select = (
     <select

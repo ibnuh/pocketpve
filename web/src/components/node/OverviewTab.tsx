@@ -28,6 +28,9 @@ import { mutationBlock, qk, queryClient, useGuests, useNodeStatus, useRebootRequ
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
 import { NotesSheet } from "../guest/EditSheets.tsx";
+import { useBackupSkips } from "../../lib/backups.ts";
+import { isSkipped } from "../../../../server/src/backup-skips.ts";
+import { DismissSheet, type DismissGuest } from "../backup/DismissSheet.tsx";
 import { RebootBanner } from "./RebootBanner.tsx";
 import { recallHeight, rememberHeight, useSettled } from "./layout-memory.ts";
 import { RemoteNodeNote } from "../cluster/RemoteNodeNote.tsx";
@@ -53,7 +56,6 @@ import {
   SkeletonRows,
   StatusBadge,
 } from "../ui/index.ts";
-import type { UsageLevel } from "../ui/index.ts";
 import { tempLevel, threshold } from "../../lib/temp-level.ts";
 import { sameSession } from "../../lib/host-memory.ts";
 
@@ -150,7 +152,7 @@ function Live({ node }: { node: string }) {
           />
         </div>
         <div className={cx("grid divide-x divide-line", s.ksm?.shared ? "grid-cols-[3fr_2fr]" : "grid-cols-1")}>
-          <Mini label="Load average 1 · 5 · 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} level={loadHigh ? "warn" : "normal"} />
+          <Mini label="Load average 1 · 5 · 15 min" value={<Meta items={[loadText(0), loadText(1), loadText(2)]} />} warn={!!loadHigh} />
           {/* Nothing shared (the usual case): not worth a cell. */}
           {!!s.ksm?.shared && <Mini label="KSM shared" value={formatBytes(s.ksm.shared)} />}
         </div>
@@ -159,11 +161,11 @@ function Live({ node }: { node: string }) {
   );
 }
 
-function Mini({ label, value, level = "normal" }: { label: string; value: ReactNode; level?: UsageLevel }) {
+function Mini({ label, value, warn }: { label: string; value: ReactNode; warn?: boolean }) {
   return (
     <div className="min-w-0 px-2 py-3 text-center">
-      <div className={cx("num truncate text-15 font-semibold", level === "crit" ? "text-err" : level === "warn" ? "text-warn" : "")}>
-        {level !== "normal" && <TriangleAlert size={13} className="mr-1 inline align-[-1px]" aria-label={level === "crit" ? "critical" : "warning"} />}
+      <div className={cx("num truncate text-15 font-semibold", warn && "text-warn")}>
+        {warn && <TriangleAlert size={13} className="mr-1 inline align-[-1px]" aria-label="warning" />}
         {value}
       </div>
       <div className="mt-0.5 truncate text-2xs text-fg-2">{label}</div>
@@ -392,21 +394,23 @@ const ATTENTION_MS = 1500;
  *  once and, the first time, what follows waits for them. */
 function useAttention(node: string, isLocal: boolean) {
   const missing = useNotBackedUp();
+  const skips = useBackupSkips();
   const certs = useCertificates(node);
   const now = useNow(60_000);
   const expiring = (certs.data ?? [])
     .map((c) => ({ c, days: daysUntil(c.notafter, now) }))
     .filter((x) => x.days !== undefined && x.days < 30 && x.c.filename !== "pve-root-ca.pem");
-  const guests = missing.data ?? [];
+  const guests = (missing.data ?? []).filter((g) => !isSkipped(skips.data?.guests ?? [], g));
   const local = useLocalNode();
   // The reboot check runs on the node behind SSH_TARGET (or PVE_URL): it says nothing about others.
   const { data: rebootQ, isPending: rebootPending } = useRebootRequired();
   const reboot = isLocal ? rebootQ : undefined;
-  const pending = missing.isPending || certs.isPending || (isLocal && rebootPending);
+  const pending = missing.isPending || skips.isPending || certs.isPending || (isLocal && rebootPending);
   return { guests, expiring, reboot, local, settled: useSettled(!pending, ATTENTION_MS) };
 }
 
 function Attention({ node, data: { guests, expiring, reboot, local } }: { node: string; data: ReturnType<typeof useAttention> }) {
+  const [dismiss, setDismiss] = useState(false);
   const hasExpiredCert = expiring.some(({ days }) => days !== undefined && days < 0);
   if (guests.length === 0 && expiring.length === 0 && !reboot?.required) return null;
   return (
@@ -425,11 +429,14 @@ function Attention({ node, data: { guests, expiring, reboot, local } }: { node: 
                 <span className="num">{guests.length}</span> {guests.length === 1 ? "guest is" : "guests are"} not in any backup job
               </div>
               <div className="text-13 leading-snug">
-                No scheduled backup covers them. Add them to a job or back them up by hand.{" "}
+                No scheduled backup covers them. Add them to a job, or dismiss those that need none.{" "}
                 <Link to="/backups?tab=coverage&show=nojob" className="font-medium underline">
                   Backup coverage
                 </Link>
               </div>
+              <Button size="sm" className="mt-2.5" onClick={() => setDismiss(true)}>
+                Dismiss
+              </Button>
             </div>
           </div>
           {guests.map((g) => {
@@ -444,6 +451,9 @@ function Attention({ node, data: { guests, expiring, reboot, local } }: { node: 
             );
           })}
         </Card>
+      )}
+      {dismiss && (
+        <DismissSheet guests={guests.filter((g): g is DismissGuest => g.type === "qemu" || g.type === "lxc")} onClose={() => setDismiss(false)} />
       )}
       {expiring.length > 0 && (
         <Card pad="none" tone={hasExpiredCert ? "err" : "warn"}>
@@ -491,7 +501,7 @@ function AttentionAbove({ node, isLocal, children }: { node: string; isLocal: bo
 }
 
 // ---------------------------------------------------------------------------------------
-// System, backups, subscription, cluster
+// System, backups, subscription
 // ---------------------------------------------------------------------------------------
 
 function System({ node }: { node: string }) {

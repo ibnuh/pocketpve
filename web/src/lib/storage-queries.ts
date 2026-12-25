@@ -153,14 +153,11 @@ export function volumePath(node: string, storage: string, volid: string): string
   return pvePath("nodes", node, "storage", storage, "content", ...volid.split("/").filter(Boolean));
 }
 /** What the proxy accepts in a volume path segment (server/src/pvepath.ts VOLUME_SEGMENT). */
-/** Mirrors the server: volume segments may be any file name without control characters or `\\`. */
 const PROXY_SEGMENT = /^[^\u0000-\u001f\u007f\\]+$/;
 
 /** Why a volume cannot be changed or deleted through the proxy, if it cannot. PVE only
  *  takes the volume id in the URL path, and the proxy refuses path segments with other
- *  characters than PROXY_SEGMENT. Files that Proxmox writes itself never have them (uploads
- *  and downloads are renamed to `[A-Za-z0-9_.-]`, backups are `vzdump-…`), but an ISO,
- *  template or snippet copied onto the storage by hand can ("Debian 13 (netinst).iso"). */
+ *  characters than PROXY_SEGMENT. */
 export function volumePathBlock(volid: string): string | undefined {
   const parts = volid.split("/").filter(Boolean);
   if (parts.every((p) => p !== "." && p !== ".." && PROXY_SEGMENT.test(p))) return undefined;
@@ -230,16 +227,18 @@ export function contentLabel(type: string | undefined, many = false): string {
   return l ? (many ? l.many : l.one) : type;
 }
 
+/** A content type's place in the display order; unknown ones go last. */
+const rank = (t: string | undefined) => {
+  const i = (CONTENT_TYPES as readonly string[]).indexOf(t ?? "");
+  return i < 0 ? CONTENT_TYPES.length : i;
+};
+
 /** "images,rootdir" -> ["images", "rootdir"] in display order. */
 export function splitContent(content: string | undefined): string[] {
   const list = (content ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const rank = (t: string) => {
-    const i = (CONTENT_TYPES as readonly string[]).indexOf(t);
-    return i < 0 ? CONTENT_TYPES.length : i;
-  };
   return list.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
@@ -343,10 +342,6 @@ export function groupVolumes(
     const t = toNum(v.ctime);
     if (t !== undefined && (g.latest === undefined || t > g.latest)) g.latest = t;
   }
-  const rank = (t: string | undefined) => {
-    const i = (CONTENT_TYPES as readonly string[]).indexOf(t ?? "");
-    return i < 0 ? CONTENT_TYPES.length : i;
-  };
   return [...groups.values()].sort((a, b) => {
     if ((a.vmid === undefined) !== (b.vmid === undefined)) return a.vmid === undefined ? 1 : -1;
     if (bySize && a.size !== b.size) return b.size - a.size;

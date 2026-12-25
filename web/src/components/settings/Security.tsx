@@ -6,7 +6,7 @@
  * A passkey works only on the address (host name) it was made on.
  */
 import { Copy, KeyRound, LogIn, LogOut, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { renderSVG } from "uqr";
@@ -30,6 +30,7 @@ import {
   type SecurityState,
 } from "../../lib/auth.ts";
 import { formatRelative } from "../../lib/format.ts";
+import { useLast } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../guest/shared.tsx";
 import { AppLockSettings, VerifySheet, needsVerify } from "./AppLock.tsx";
@@ -38,7 +39,6 @@ import {
   BottomSheet,
   Button,
   Card,
-  ConfirmSheet,
   ErrorState,
   Gap,
   IconButton,
@@ -50,7 +50,7 @@ import {
   TextField,
 } from "../ui/index.ts";
 
-const Note = ({ tone = "plain", children }: { tone?: "warn" | "plain"; children: ReactNode }) => (
+export const Note = ({ tone = "plain", children }: { tone?: "warn" | "plain"; children: ReactNode }) => (
   <p className={tone === "warn" ? "rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed text-warn" : "text-sm leading-relaxed text-fg-2"}>{children}</p>
 );
 
@@ -60,7 +60,7 @@ function passwordError(e: unknown): string {
   return errorMessage(e);
 }
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+export const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const formatDate = (ms: number | null) => (ms ? dateFormat.format(ms) : "-");
 
 /** The password field every sensitive action starts with. */
@@ -295,13 +295,8 @@ function PasskeySheet({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Passkey | null>(null);
-  /** OIDC_ONLY: the server asked for a fresh check before removing this passkey. */
-  const [verify, setVerify] = useState<Passkey | null>(null);
   // Kept while the sheets animate out.
-  const lastConfirm = useRef<Passkey | null>(null);
-  if (confirm) lastConfirm.current = confirm;
-  const shown = confirm ?? lastConfirm.current;
-  const oidcOnly = !!state.oidc?.only;
+  const shown = useLast(confirm);
   useEffect(() => {
     if (passkey) setName(passkey.name);
   }, [passkey]);
@@ -356,64 +351,25 @@ function PasskeySheet({
             <TextField label="Name" id="passkey-rename" value={name} onChange={setName} maxLength={64} />
           </form>
         </BottomSheet>
-        {oidcOnly ? (
-          <>
-            <ConfirmSheet
-              open={confirm !== null}
-              onClose={() => setConfirm(null)}
-              title="Remove this passkey?"
-              subject={shown?.name}
-              subjectDetail={shown?.origin}
-              message={REMOVE_MESSAGE}
-              confirmLabel="Remove passkey"
-              onConfirm={async () => {
-                if (!confirm) return;
-                try {
-                  await removePasskey(confirm.id);
-                  removed();
-                } catch (err) {
-                  // Without a password the server wants a recent passkey or OIDC check.
-                  if (needsVerify(err)) setVerify(confirm);
-                  else toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) });
-                }
-              }}
-            />
-            <VerifySheet
-              open={verify !== null}
-              onClose={() => setVerify(null)}
-              state={state}
-              reason="Removing a passkey needs a fresh check that it is you, so a borrowed or stolen phone cannot take away your way in."
-              onVerified={() => {
-                const p = verify;
-                setVerify(null);
-                if (!p) return;
-                removePasskey(p.id).then(removed, (err: unknown) =>
-                  toast("Could not remove the passkey", { tone: "error", detail: errorMessage(err) }),
-                );
-              }}
-            />
-          </>
-        ) : (
-          <PasswordSheet
-            state={state}
-            open={confirm !== null}
-            onClose={() => setConfirm(null)}
-            title="Remove this passkey?"
-            message={
-              <>
-                <span className="font-medium text-fg">{shown?.name}</span> ({shown?.origin}). {REMOVE_MESSAGE}
-              </>
-            }
-            confirmLabel="Remove passkey"
-            danger
-            action={async (password) => {
-              if (!confirm) return;
-              await removePasskey(confirm.id, password);
-              setConfirm(null);
-              removed();
-            }}
-          />
-        )}
+        <PasswordSheet
+          state={state}
+          open={confirm !== null}
+          onClose={() => setConfirm(null)}
+          title="Remove this passkey?"
+          message={
+            <>
+              <span className="font-medium text-fg">{shown?.name}</span> ({shown?.origin}). {REMOVE_MESSAGE}
+            </>
+          }
+          confirmLabel="Remove passkey"
+          danger
+          action={async (password) => {
+            if (!confirm) return;
+            await removePasskey(confirm.id, password);
+            setConfirm(null);
+            removed();
+          }}
+        />
     </>
   );
 }

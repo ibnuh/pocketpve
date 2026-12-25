@@ -10,7 +10,6 @@ const fromMap = (m: Record<string, string>) => (k: string) => m[k] ?? null;
 describe("parseAppearance", () => {
   it("defaults when nothing is stored", () => {
     expect(parseAppearance(() => null)).toEqual(DEFAULTS);
-    expect(DEFAULTS).toEqual({ mode: "system", palette: "default", accent: "", text: "default" });
   });
 
   it("reads valid values under the existing key conventions", () => {

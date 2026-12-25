@@ -11,9 +11,7 @@ function rng(seed: number) {
   return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 }
 
-export interface World {
-  answers: Map<string, string>;
-}
+export type World = Map<string, string>;
 
 export function makeWorld(): World {
   const r = rng(42);
@@ -89,13 +87,13 @@ export function makeWorld(): World {
     put(`${base}/config`, { name: g.name, onboot: (g.vmid as number) % 2, memory: 4096, cores: 4 });
     put(`${base}/status/current`, { ...g, ha: { managed: 0 } });
   }
-  return { answers };
+  return answers;
 }
 
 /** The JSON text for `path` (relative to /api2/json/, with its query), or undefined. */
 export function answer(world: World, method: string, path: string): string | undefined {
   if (method !== "GET") return JSON.stringify({ data: null });
-  return world.answers.get(path) ?? world.answers.get(path.split("?")[0]!);
+  return world.get(path) ?? world.get(path.split("?")[0]!);
 }
 
 /** A host's temperature history with `days` of one-a-minute samples (5 series). */

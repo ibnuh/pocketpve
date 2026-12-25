@@ -19,7 +19,6 @@ export const TOKENS = [
   "accent-fg",
   "ok",
   "warn",
-  "serious",
   "err",
   "err-solid",
   "paused",
@@ -79,7 +78,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#071321",
       ok: "#3ecf6e",
       warn: "#f5b83d",
-      serious: "#f08a5d",
       err: "#f46a69",
       "err-solid": "#c93c3c",
       paused: "#b79cff",
@@ -105,7 +103,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#0f7535",
       warn: "#935700",
-      serious: "#ad430e",
       err: "#bf2929",
       "err-solid": "#bf2929",
       paused: "#6842cc",
@@ -136,7 +133,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#071321",
       ok: "#3ecf6e",
       warn: "#f5b83d",
-      serious: "#f08a5d",
       err: "#f46a69",
       "err-solid": "#d03c3c",
       paused: "#b79cff",
@@ -169,7 +165,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#29702e",
       warn: "#875800",
-      serious: "#a54416",
       err: "#b4271f",
       "err-solid": "#b4271f",
       paused: "#6a44a8",
@@ -200,7 +195,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#000000",
       ok: "#5ef08c",
       warn: "#ffd23f",
-      serious: "#ffa36b",
       err: "#ff8080",
       "err-solid": "#c00000",
       paused: "#d4bdff",
@@ -228,7 +222,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#006b26",
       warn: "#704200",
-      serious: "#943300",
       err: "#b00000",
       "err-solid": "#b00000",
       paused: "#4f1fb0",
@@ -261,7 +254,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#1d232c",
       ok: "#a3be8c",
       warn: "#ebcb8b",
-      serious: "#e3aa90",
       err: "#f1a2a8",
       "err-solid": "#b0444f",
       paused: "#ceaec9",
@@ -287,7 +279,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#3c6d37",
       warn: "#825b00",
-      serious: "#9a4b29",
       err: "#ae3a46",
       "err-solid": "#ae3a46",
       paused: "#7d4f7a",
@@ -318,7 +309,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#002b36",
       ok: "#aab932",
       warn: "#d9a92b",
-      serious: "#ef9870",
       err: "#f6918d",
       "err-solid": "#c42d2a",
       paused: "#aaade9",
@@ -344,7 +334,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#566400",
       warn: "#7a5c00",
-      serious: "#a33a0f",
       err: "#b3241e",
       "err-solid": "#b3241e",
       paused: "#4c51a6",
@@ -375,7 +364,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#1d2021",
       ok: "#a2c64a",
       warn: "#fabd2f",
-      serious: "#fe8019",
       err: "#fc8070",
       "err-solid": "#cc241d",
       paused: "#d893a6",
@@ -401,7 +389,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#546300",
       warn: "#805500",
-      serious: "#a83803",
       err: "#9d0006",
       "err-solid": "#9d0006",
       paused: "#8f3f71",
@@ -432,7 +419,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#1e1e2e",
       ok: "#a6e3a1",
       warn: "#f9e2af",
-      serious: "#fab387",
       err: "#f38ba8",
       "err-solid": "#c8203f",
       paused: "#b4befe",
@@ -458,7 +444,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#2a701c",
       warn: "#8a5800",
-      serious: "#a5420a",
       err: "#bc0d33",
       "err-solid": "#bc0d33",
       paused: "#5a4fd0",
@@ -489,7 +474,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#04201d",
       ok: "#4bd47a",
       warn: "#f0c04a",
-      serious: "#f0905d",
       err: "#f46a69",
       "err-solid": "#d03f3f",
       paused: "#b79cff",
@@ -515,7 +499,6 @@ export const PALETTES: readonly Palette[] = [
       "accent-fg": "#ffffff",
       ok: "#1a7235",
       warn: "#855800",
-      serious: "#a84811",
       err: "#b92d28",
       "err-solid": "#b92d28",
       paused: "#6842cc",
@@ -578,9 +561,8 @@ export function renderPaletteCss(): string {
         paletteModes(p).length === 1
           ? [`[data-palette="${p.id}"]`]
           : [`[data-palette="${p.id}"][data-theme="${mode}"]`];
-      // The default palette is also the fallback before theme.js has run (or an old
-      // cached theme.js that only sets data-theme).
-      if (p.id === DEFAULT_PALETTE) sel.unshift(mode === "dark" ? ":root" : ':root:not([data-palette])[data-theme="light"]');
+      // The default palette is also the fallback before theme.js has run.
+      if (p.id === DEFAULT_PALETTE && mode === "dark") sel.unshift(":root");
       out.push(block(sel, [["color-scheme", mode], ...TOKENS.map((t) => [`--${t}`, tokens[t]] as [string, string])]));
     }
   }

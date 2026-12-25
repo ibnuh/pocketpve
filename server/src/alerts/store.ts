@@ -6,7 +6,7 @@
  */
 import { createHmac, randomBytes } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { normalizeAlert } from "./engine.ts";
 import { MAX_HELD } from "./quiet.ts";
 import { normalizeSettings } from "./settings.ts";
@@ -47,9 +47,6 @@ export interface StoreData {
   held: HeldState;
 }
 
-/** Engine state from before multi-host support; the service hands it to the first host. */
-export const LEGACY_ENGINE = "*";
-
 export const STORE_FILE = "alerts.json";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -75,7 +72,6 @@ function normalize(raw: Record<string, unknown>, file: string): StoreData {
     : [];
   const engines: Record<string, EngineState> = {};
   if (isRecord(raw.engines)) for (const [id, e] of Object.entries(raw.engines)) if (isRecord(e)) engines[id] = normalizeEngine(e);
-  if (isRecord(raw.engine) && !Object.keys(engines).length) engines[LEGACY_ENGINE] = normalizeEngine(raw.engine);
   return {
     version: 1,
     vapid: { publicKey: vapid.publicKey, privateKey: vapid.privateKey },
@@ -125,15 +121,12 @@ export async function writeAtomic(file: string, text: string): Promise<void> {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   const fh = await open(tmp, "wx", 0o600);
   try {
-    await fh.writeFile(text, "utf8");
-    await fh.sync();
-  } catch (e) {
-    await fh.close();
-    await unlink(tmp).catch(() => {});
-    throw e;
-  }
-  await fh.close();
-  try {
+    try {
+      await fh.writeFile(text, "utf8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
     await rename(tmp, file);
   } catch (e) {
     await unlink(tmp).catch(() => {});
@@ -142,14 +135,31 @@ export async function writeAtomic(file: string, text: string): Promise<void> {
   await chmod(file, 0o600).catch(() => {});
 }
 
+/**
+ * The save of one JSON file: calls are serialized, each writes what `data` answers by then,
+ * and the directory is made again if it is missing.
+ */
+export function jsonSaver(file: string, data: () => unknown): () => Promise<void> {
+  let chain: Promise<void> = Promise.resolve();
+  return () => {
+    const next = chain.then(async () => {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      await writeAtomic(file, `${JSON.stringify(data(), null, 1)}\n`);
+    });
+    chain = next.catch(() => {});
+    return next;
+  };
+}
+
 export class AlertStore {
   readonly file: string;
   data: StoreData;
-  private chain: Promise<void> = Promise.resolve();
+  private readonly write: () => Promise<void>;
 
   private constructor(file: string, data: StoreData) {
     this.file = file;
     this.data = data;
+    this.write = jsonSaver(file, () => this.data);
   }
 
   /** Drops every subscription made under other sign-in credentials. */
@@ -199,8 +209,6 @@ export class AlertStore {
 
   /** Saves the current data. Calls are serialized; each writes the newest data. */
   save(): Promise<void> {
-    const next = this.chain.then(() => writeAtomic(this.file, `${JSON.stringify(this.data, null, 1)}\n`));
-    this.chain = next.catch(() => {});
-    return next;
+    return this.write();
   }
 }

@@ -20,23 +20,6 @@ const SIZE: Record<ButtonSize, string> = {
   lg: "h-13 px-5 text-base gap-2",
 };
 
-/** The props of a button that also make sense on a link (aria-*, data-*, title, onClick...):
- *  the form-only ones are dropped. Event handlers are typed for the button but get the
- *  same events from the anchor. */
-function linkProps({
-  form: _form,
-  formAction: _formAction,
-  formEncType: _formEncType,
-  formMethod: _formMethod,
-  formNoValidate: _formNoValidate,
-  formTarget: _formTarget,
-  name: _name,
-  value: _value,
-  ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement>): AnchorHTMLAttributes<HTMLAnchorElement> {
-  return rest as AnchorHTMLAttributes<HTMLAnchorElement>;
-}
-
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
@@ -78,7 +61,7 @@ export function Button({
   );
   if (to && !disabled && !loading) {
     return (
-      <FastLink to={to} {...linkProps(rest)} className={cls}>
+      <FastLink to={to} {...(rest as AnchorHTMLAttributes<HTMLAnchorElement>)} className={cls}>
         {body}
       </FastLink>
     );
@@ -107,7 +90,7 @@ export function IconButton({ label, icon, variant = "ghost", to, className, type
   );
   if (to && !rest.disabled) {
     return (
-      <FastLink to={to} title={label} {...linkProps(rest)} className={cls} aria-label={label}>
+      <FastLink to={to} title={label} {...(rest as AnchorHTMLAttributes<HTMLAnchorElement>)} className={cls} aria-label={label}>
         {icon}
       </FastLink>
     );
