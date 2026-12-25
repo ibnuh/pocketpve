@@ -190,3 +190,36 @@ describe("noAnswer", () => {
     expect(errorMessage(e)).toBe("No answer. It may still run. Check Tasks before trying again.");
   });
 });
+
+describe("answers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setUnauthorizedHandler(() => {});
+    setLockedHandler(() => {});
+  });
+
+  it("is an error when a 2xx is not JSON: a proxy's or a portal's page", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<!doctype html><title>Sign in</title>", { headers: { "content-type": "text/html" } })));
+    const err = await pve.post("nodes/n/qemu/100/status/stop").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).message).toBe("The answer did not come from PocketPVE");
+  });
+
+  it("takes an empty 204", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+    await expect(app.post("alerts/ack")).resolves.toBeUndefined();
+  });
+
+  it.each([
+    [401, 1, 0],
+    [423, 0, 1],
+  ])("calls the handler of a %i", async (status, signedOut, locked) => {
+    const unauthorized = vi.fn();
+    const lock = vi.fn();
+    setUnauthorizedHandler(unauthorized);
+    setLockedHandler(lock);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+    await expect(app.get("overview")).rejects.toBeInstanceOf(ApiError);
+    expect([unauthorized.mock.calls.length, lock.mock.calls.length]).toEqual([signedOut, locked]);
+  });
+});
