@@ -16,8 +16,8 @@
 //
 //   back     the app was in the background when it happened, for 8 s: from its return
 //   stays    it stayed on screen: from the drop, so it includes the wait for the next poll
-//   slow N   nothing dies, but Proxmox takes N s for each answer from some moment on: until the
-//            next fresh guest list, and what was sent within 40 s
+//   slow N   nothing dies, but Proxmox takes N s for each answer from some moment on: from the
+//            next request for the guest list to its answer, and what was sent within 40 s
 //   gone     the server stops answering for good: until the app says so, and what it sent in 40 s
 //   idle     an ordinary minute
 // "asked" counts the /api/health questions, "reads" every other /api request the page sent,
@@ -227,15 +227,17 @@ async function run(i: number, path: string, act: (page: Page, w: World, fresh: (
 }
 
 const show = (page: Page, state: string) => page.evaluate((s) => (window as unknown as { showPage: (s: string) => void }).showPage(s), state);
-const slow = (seconds: number) => async (_: Page, w: World, fresh: () => Promise<number>) => {
-  const from = Date.now();
-  const next = fresh();
+const slow = (seconds: number) => async (page: Page, w: World) => {
   w.state.pveMs = seconds * 1000;
-  // The first answer that took that long, not one that was under way.
-  let at = await next;
-  while (at - from < seconds * 1000) at = await fresh();
+  // The first list asked for from now on, however often the app sends it.
+  const isList = (r: { url: () => string }) => r.url().includes("/api/pve/cluster/resources");
+  const from = Date.now();
+  await page.waitForRequest(isList);
+  const asked = Date.now();
+  await page.waitForEvent("requestfinished", { predicate: isList, timeout: 60_000 });
+  const took = Date.now() - asked;
   await pause(40_000 - (Date.now() - from));
-  return at - from;
+  return took;
 };
 const scenarios: { name: string; path?: string; act: Parameters<typeof run>[2] }[] = [
   {
