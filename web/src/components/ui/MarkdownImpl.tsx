@@ -111,7 +111,7 @@ export function parseNote(text: string, done: (html: string) => void): () => voi
 /** Sanitised Markdown (loaded on demand through `Markdown.tsx`, with DOMPurify; marked loads
  *  in the worker).
  *  `collapsedHeight` (px) clips long text behind a "Show all" toggle. */
-export default function MarkdownImpl({ text, className, collapsedHeight }: { text: string; className?: string; collapsedHeight?: number }) {
+export default function MarkdownImpl({ text, collapsedHeight }: { text: string; collapsedHeight?: number }) {
   // The last result stays while a changed text is parsed, so nothing flickers.
   const [last, setLast] = useState<string>();
   const html = recalled(text) ?? last;
@@ -137,7 +137,7 @@ export default function MarkdownImpl({ text, className, collapsedHeight }: { tex
       <div
         ref={ref}
         tabIndex={-1}
-        className={cx("md", clipped && "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]", className)}
+        className={cx("md", clipped && "overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]")}
         style={clipped ? { maxHeight: collapsedHeight } : undefined}
         dangerouslySetInnerHTML={{ __html: html }}
       />

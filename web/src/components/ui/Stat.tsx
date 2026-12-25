@@ -18,7 +18,6 @@ export interface StatProps {
   /** Meter or Sparkline pinned to the bottom of the tile. */
   children?: ReactNode;
   to?: string;
-  className?: string;
 }
 
 const LEVEL: Record<UsageLevel, string> = { normal: "text-fg", warn: "text-warn", crit: "text-err" };
@@ -30,12 +29,11 @@ const LEVEL_HOVER: Record<UsageLevel, string> = {
 };
 
 /** Metric tile: label, big tabular value, optional sub line and mini chart. */
-export function Stat({ label, value, unit, sub, icon, level = "normal", children, to, className }: StatProps) {
+export function Stat({ label, value, unit, sub, icon, level = "normal", children, to }: StatProps) {
   const cls = cx(
     "flex min-w-0 flex-col rounded-card border bg-surface p-3 shadow-card",
     LEVEL_BORDER[level],
     to && cx("group pressable pressable-tile", LEVEL_HOVER[level]),
-    className,
   );
   const body = (
     <>
