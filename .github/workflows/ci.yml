@@ -13,8 +13,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Merging a pull request that was up to date gives main the very tree its CI run just passed.
+  # Testing it again can only give the same answer. Anything unclear runs the tests.
+  tested:
+    name: Already tested?
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Merge pull request ')
+    runs-on: ubuntu-slim # a third of the price, and enough for git and gh
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: tree:0
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A merge commit whose pull request already contained the old main...
+          head="$(git rev-parse -q --verify HEAD^2)" || exit 0
+          git merge-base --is-ancestor HEAD^1 "$head" || exit 0
+          # ...changed nothing by merging...
+          [ "$(git log -1 --format=%T HEAD)" = "$(git log -1 --format=%T "$head")" ] || exit 0
+          # ...and this workflow passed on it.
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head&event=pull_request&status=success" --jq '.workflow_runs[0].html_url // empty')" || exit 0
+          if [ -n "$run" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Already tested: $run" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   test:
     name: Typecheck, test, build (Node ${{ matrix.node }})
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -50,6 +86,8 @@ jobs:
 
   browser:
     name: Browser tests
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -93,6 +131,8 @@ jobs:
   # Nothing may jump while a screen loads. The worst screen is at about half of this limit.
   shift:
     name: Layout shift (${{ matrix.open }})
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
