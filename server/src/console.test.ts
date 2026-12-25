@@ -163,6 +163,8 @@ describe("sessions ended early", () => {
       new Promise<number>((resolve) => open(value).on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0)).on("error", () => {}));
     try {
       const old = signedIn.sign({ method: "password", sid: "other" });
+      // Signed before the sign-out: a second later it would be a new cookie, and let in.
+      const mine = signSession(config.sessionKey, undefined, "password", "mine");
       const ws = open(old);
       const done = collect(ws);
       await new Promise((r) => ws.once("open", r));
@@ -170,7 +172,7 @@ describe("sessions ended early", () => {
       expect((await done).code).toBe(1008);
       expect(await refused(old)).toBe(401);
       // The old cookie of the session that asked may finish requests, not open a console.
-      expect(await refused(signSession(config.sessionKey, undefined, "password", "mine"))).toBe(401);
+      expect(await refused(mine)).toBe(401);
       const fresh = open(signedIn.sign({ method: "password", sid: "mine" }));
       await new Promise((r) => fresh.once("open", r));
       fresh.close();
