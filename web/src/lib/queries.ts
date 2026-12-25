@@ -343,13 +343,19 @@ export function useNodeName(): string | undefined {
   return me?.node ?? data ?? undefined;
 }
 
-/** `select` narrows what the caller re-renders on: React Query structurally shares the selected
+/** One node's live status. Every read reaches Proxmox, so a caller that shows none of the live
+ *  numbers passes a longer `interval`, or `false` to read once.
+ *  `select` narrows what the caller re-renders on: React Query structurally shares the selected
  *  value, so a poll that changes none of it does not notify. Pass a stable (module-level) one. */
-export function useNodeStatus<T = NodeStatus>(node: string | undefined, select?: (s: NodeStatus) => T): UseQueryResult<T> {
+export function useNodeStatus<T = NodeStatus>(
+  node: string | undefined,
+  select?: (s: NodeStatus) => T,
+  { interval = POLL_MS }: { interval?: number | false } = {},
+): UseQueryResult<T> {
   return useQuery({
     ...nodeStatusQuery(node ?? ""),
     enabled: !!node,
-    refetchInterval: POLL_MS,
+    refetchInterval: interval,
     placeholderData: keepPreviousData,
     ...(select ? { select } : {}),
   });
