@@ -242,20 +242,26 @@
     var label = btn.querySelector("span");
     label.textContent = idle;
     var timer;
+    // Shows the label next to the icon for a moment (styles.css hides it otherwise).
+    function flash(state, text) {
+      btn.removeAttribute("data-done");
+      btn.removeAttribute("data-failed");
+      btn.setAttribute(state, "");
+      label.textContent = text;
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        btn.removeAttribute(state);
+        label.textContent = idle;
+      }, 1800);
+    }
     btn.addEventListener("click", function () {
       copyText(raw ? code.textContent : commandText(code)).then(
         function () {
-          btn.setAttribute("data-done", "");
-          label.textContent = "Copied";
-          clearTimeout(timer);
-          timer = setTimeout(function () {
-            btn.removeAttribute("data-done");
-            label.textContent = idle;
-          }, 1800);
+          flash("data-done", "Copied");
         },
         function () {
           // No clipboard access: select the text so a long-press or Ctrl+C copies it.
-          label.textContent = "Selected: copy it";
+          flash("data-failed", "Selected: copy it");
           try {
             var range = document.createRange();
             range.selectNodeContents(code);
