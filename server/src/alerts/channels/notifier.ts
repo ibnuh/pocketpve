@@ -7,7 +7,7 @@
  * another one or the checker (`dispatch` returns at once; the checker never awaits it).
  */
 import { join } from "node:path";
-import { readIfThere, writeAtomic } from "../store.ts";
+import { jsonSaver, readIfThere } from "../store.ts";
 import type { Severity } from "../types.ts";
 import {
   applyChannelPatch,
@@ -83,7 +83,7 @@ export class Notifier {
   private readonly deps: SendDeps;
   private readonly warn: (m: string) => void;
   private summarySource: SummarySource | undefined;
-  private chain: Promise<void> = Promise.resolve();
+  private readonly write: () => Promise<void>;
   private timer: NodeJS.Timeout | null = null;
   private summaryRunning = false;
   private readonly log: (m: string) => void;
@@ -96,6 +96,7 @@ export class Notifier {
   private constructor(file: string, data: ChannelsData, writable: boolean, opts: NotifierOptions) {
     this.file = file;
     this.data = data;
+    this.write = jsonSaver(file, () => this.data);
     this.writable = writable;
     this.deps = { ...realSendDeps(), ...opts.send };
     this.warn = opts.warn ?? ((m) => console.warn(m));
@@ -122,9 +123,7 @@ export class Notifier {
 
   save(): Promise<void> {
     if (!this.writable) return Promise.reject(new Error(`${CHANNELS_FILE} is damaged; fix it or move it away`));
-    const next = this.chain.then(() => writeAtomic(this.file, `${JSON.stringify(this.data, null, 1)}\n`));
-    this.chain = next.catch(() => {});
-    return next;
+    return this.write();
   }
 
   private saveQuietly(): Promise<void> {
