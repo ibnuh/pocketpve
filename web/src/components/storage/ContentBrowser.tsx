@@ -151,7 +151,8 @@ type Entry = { kind: "group"; g: VolumeGroup; open: boolean } | { kind: "volume"
 
 export function ContentBrowser({ node, storage }: { node: string; storage: string }) {
   const content = useStorageContent(node, storage);
-  const guests = useResources(selectGuestLabels).data;
+  // Guest names only: the shell's poll keeps them recent.
+  const guests = useResources(selectGuestLabels, { interval: false }).data;
   const [c, setC] = useUrlParam<string>("c", "");
   const [q, setQ, flushQ] = useDebouncedUrlParam("q");
   const [sort, setSort] = useUrlParam<VolumeSort>("sort", "name", ["name", "size", "date"]);
