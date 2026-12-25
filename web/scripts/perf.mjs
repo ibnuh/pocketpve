@@ -18,9 +18,9 @@
 // - CLS and LCP, and a CDP trace (Tracing.start/end) parsed into
 //   scripting / style+layout / paint+composite / gc totals with top offenders;
 // - Preact-style render counts for React: the perf build routes "react",
-//   "react/jsx-runtime" and "react/jsx-dev-runtime" through counting shims
+//   "react/jsx-runtime" through counting shims
 //   (perf/vite-perf.config.ts), so window.__PP_PERF__ knows every component render
-//   (name, count, self ms, timestamp) between two instants.
+//   (name, self ms, timestamp) between two instants.
 //
 // The console scenario needs the terminal websocket: this script serves dist-perf and
 // answers /api/console/term itself (text frame {"type":"ready"}, then binary frames).
@@ -31,7 +31,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { WebSocketServer } from "ws";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, json } from "./lib.mjs";
 import {
   NODE,
   guestDetailMocks,
@@ -91,14 +91,8 @@ const server = createServer((req, res) => {
   const file = join(DIST, p);
   if (!file.startsWith(DIST) || !existsSync(file)) {
     // SPA fallback: /guests, /node, /console/lxc/112 are all the same document.
-    const shell = join(DIST, "index.html");
-    if (!existsSync(shell)) {
-      res.writeHead(404);
-      res.end("not found");
-      return;
-    }
     res.writeHead(200, { "content-type": MIME.html, "cache-control": "no-store" });
-    res.end(readFileSync(shell));
+    res.end(readFileSync(join(DIST, "index.html")));
     return;
   }
   try {
@@ -219,7 +213,6 @@ const INIT = `
       byName,
       self,
       buckets,
-      totalSelfMs: ev.reduce((a, e) => a + e.dur, 0),
       longtasks: o.longtasks.filter((e) => e.t >= t0 && e.t < t1),
       loafs: o.loafs.filter((e) => e.t >= t0 && e.t < t1),
       cls: o.cls,
@@ -244,12 +237,9 @@ const PHONE = {
 
 // --- the mock backend ----------------------------------------------------------------------------
 
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-
 /** Installs the rail (no mutation ever leaves the browser) and the mock backend.
  *  `state.knobs`: me, guests, fw (makeFwLog), tasks, rrd (fn), overview (fn). */
 async function installMocks(page, state) {
-  state.mutations ??= [];
   await page.route("**/api/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -257,10 +247,6 @@ async function installMocks(page, state) {
     const method = req.method();
 
     // SAFETY rail: nothing but GETs is answered, exactly like shots.mjs.
-    if (path.startsWith("pve/") && method !== "GET") {
-      state.mutations.push(`${method} ${path}`);
-      return json(route, { message: "blocked by perf.mjs" }, 403);
-    }
     if (method !== "GET") return json(route, { message: "blocked by perf.mjs" }, 403);
 
     const hit = state.respond?.(path, url.searchParams);
@@ -274,14 +260,14 @@ function defaultBackend(state) {
   return (path, q) => {
     if (path === "auth/me") return { body: state.me ?? fx.me };
     if (path === "overview") return state.overview ? { body: state.overview() } : null;
-    if (path === "pve/cluster/resources") return { body: (state.resources ?? (() => resourcesJittered(state.guests ?? fx.guests)))() };
+    if (path === "pve/cluster/resources") return { body: resourcesJittered(state.guests ?? fx.guests) };
     if (path === "pve/cluster/tasks") return { body: sortTasks((state.tasks ?? fx.tasks)()) };
     if (path === "pve/cluster/status")
       return { body: [
         { type: "cluster", name: "proxmox", quorate: 1, nodes: 1, version: 1 },
         { type: "node", name: NODE, id: `node/${NODE}`, online: 1, local: 1, ip: "10.20.0.2" },
       ] };
-    if (path === `pve/nodes/${NODE}/status`) return { body: (state.nodeStatus ?? (() => nodeStatusJittered()))() };
+    if (path === `pve/nodes/${NODE}/status`) return { body: nodeStatusJittered() };
     if (path === `pve/nodes/${NODE}/rrddata`) return { body: state.rrd ? state.rrd() : fx.rrd() };
     if (path === `pve/nodes/${NODE}/apt/update`) return { body: [] };
     if (path === `pve/nodes/${NODE}/journal`) return { body: state.journal ?? journalMany(200) };
@@ -294,7 +280,7 @@ function defaultBackend(state) {
       return { body: list.slice(start, start + limit) };
     }
     if (path === `pve/nodes/${NODE}/firewall/log`) {
-      state.fw ??= makeFwLog(state.fwInitial ?? 600);
+      state.fw ??= makeFwLog();
       const start = Number(q.get("start") ?? 0);
       const limit = Number(q.get("limit") ?? 500);
       return { body: state.fw.page(start, limit) };
@@ -462,6 +448,24 @@ function report(name, w, extra = []) {
 
 const settle = (page, ms = 800) => page.waitForTimeout(ms);
 
+/** Four bursts of 50 firewall lines that land between polls (the 4 s poll picks them up). */
+async function fwBursts(state) {
+  await sleep(1000);
+  for (let i = 0; i < 4; i++) {
+    if (i) await sleep(4000);
+    state.fw.burst(50);
+  }
+}
+
+/** Wheels down the page in `steps` notches. */
+async function wheelScroll(page, steps) {
+  await page.mouse.move(206, 500);
+  for (let i = 0; i < steps; i++) {
+    await page.mouse.wheel(0, 600);
+    await sleep(110);
+  }
+}
+
 const SCENARIOS = [
   {
     name: "startup",
@@ -604,22 +608,11 @@ const SCENARIOS = [
     name: "fw-log-burst",
     desc: "firewall live tail: 50 new lines every 4s x4 on a 600-line log (newest first)",
     async run({ page, cdp, state }) {
-      state.fwInitial = 600;
       await page.goto(`${BASE}/node?tab=firewall&fw=log`);
       await page.getByRole("button", { name: "Live" }).waitFor({ timeout: 15_000 });
       await page.getByRole("button", { name: /^Show older lines$/ }).waitFor({ timeout: 10_000 }).catch(() => {});
       await settle(page, 2000);
-      const w = await window(page, cdp, 20_000, async () => {
-        // Land bursts between polls (poll every 4s picks them up).
-        await sleep(1000);
-        state.fw.burst(50);
-        await sleep(4000);
-        state.fw.burst(50);
-        await sleep(4000);
-        state.fw.burst(50);
-        await sleep(4000);
-        state.fw.burst(50);
-      });
+      const w = await window(page, cdp, 20_000, () => fwBursts(state));
       const domRows = await page.evaluate(() => document.querySelectorAll("main .pressable").length);
       const loading = await page.evaluate(() => window.__PP_OBS__.clsEvents.filter((e) => e.v > 0.001).map((e) => `${e.v.toFixed(3)} ${JSON.stringify(e.sources)}`));
       report("fw-log-burst", w, [`LogRow renders x${w.byName.LogRow ?? 0}; DOM rows ~${domRows}; log holds ${state.fw.length} lines`, `shifts since load: ${loading.join(" | ") || "none"}`]);
@@ -630,7 +623,6 @@ const SCENARIOS = [
     name: "fw-log-burst-scrolled",
     desc: "firewall live tail while reading older lines: 4x50-line bursts must not move the viewport",
     async run({ page, cdp, state }) {
-      state.fwInitial = 600;
       await page.goto(`${BASE}/node?tab=firewall&fw=log`);
       await page.getByRole("button", { name: "Live" }).waitFor({ timeout: 15_000 });
       await page.getByRole("button", { name: /^Show older lines$/ }).waitFor({ timeout: 10_000 }).catch(() => {});
@@ -646,16 +638,7 @@ const SCENARIOS = [
         return row ? { text: row.textContent.slice(0, 48), top: Math.round(row.getBoundingClientRect().top) } : null;
       });
       const scroll0 = await page.evaluate(() => Math.round(window.scrollY));
-      const w = await window(page, cdp, 20_000, async () => {
-        await sleep(1000);
-        state.fw.burst(50);
-        await sleep(4000);
-        state.fw.burst(50);
-        await sleep(4000);
-        state.fw.burst(50);
-        await sleep(4000);
-        state.fw.burst(50);
-      });
+      const w = await window(page, cdp, 20_000, () => fwBursts(state));
       const after = await page.evaluate((p) => {
         const row = p && [...document.querySelectorAll("main .pressable")].find((el) => el.textContent.startsWith(p.text));
         const shifts = window.__PP_OBS__.clsEvents.filter((e) => e.t >= p?.t0).map((e) => `${(e.v).toFixed(2)}@+${(e.t / 1000).toFixed(1)}s ${JSON.stringify(e.sources)}`);
@@ -706,13 +689,7 @@ const SCENARIOS = [
       await page.getByRole("heading", { name: "Guests" }).waitFor({ timeout: 15_000 });
       await settle(page, 1500);
       const before = await page.evaluate(() => document.body.scrollHeight);
-      const w = await window(page, cdp, 0, async () => {
-        await page.mouse.move(206, 500);
-        for (let i = 0; i < 28; i++) {
-          await page.mouse.wheel(0, 600);
-          await sleep(110);
-        }
-      });
+      const w = await window(page, cdp, 0, () => wheelScroll(page, 28));
       const after = await page.evaluate(() => ({ h: document.body.scrollHeight, y: window.scrollY }));
       report("scroll-guests-300", w, [`scrollHeight ${before}px -> at ${after.y}/${after.h}px; rows in DOM ${await page.evaluate(() => document.querySelectorAll("main a").length)}`]);
       return w;
@@ -730,13 +707,7 @@ const SCENARIOS = [
         await settle(page, 700);
       }
       await settle(page, 800);
-      const w = await window(page, cdp, 0, async () => {
-        await page.mouse.move(206, 500);
-        for (let i = 0; i < 30; i++) {
-          await page.mouse.wheel(0, 600);
-          await sleep(110);
-        }
-      });
+      const w = await window(page, cdp, 0, () => wheelScroll(page, 30));
       report("scroll-tasks-220", w, [`TaskRow renders x${w.byName.TaskRow ?? 0} (scroll should render 0); rows in DOM ${await page.evaluate(() => document.querySelectorAll("main a").length)}`]);
       return w;
     },
@@ -745,7 +716,6 @@ const SCENARIOS = [
     name: "scroll-fw-600",
     desc: "firewall log with 600 lines shown: wheel scroll, jank and layout cost",
     async run({ page, cdp, state }) {
-      state.fwInitial = 600;
       await page.goto(`${BASE}/node?tab=firewall&fw=log`);
       await page.getByRole("button", { name: "Live" }).waitFor({ timeout: 15_000 });
       for (let i = 0; i < 2; i++) {
@@ -753,13 +723,7 @@ const SCENARIOS = [
         await settle(page, 700);
       }
       await settle(page, 800);
-      const w = await window(page, cdp, 0, async () => {
-        await page.mouse.move(206, 500);
-        for (let i = 0; i < 30; i++) {
-          await page.mouse.wheel(0, 600);
-          await sleep(110);
-        }
-      });
+      const w = await window(page, cdp, 0, () => wheelScroll(page, 30));
       report("scroll-fw-600", w, [`LogRow renders x${w.byName.LogRow ?? 0} (scroll should render 0); rows in DOM ${await page.evaluate(() => document.querySelectorAll("main .pressable").length)}`]);
       return w;
     },
