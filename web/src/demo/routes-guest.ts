@@ -589,7 +589,6 @@ function nodeStatus(c: Ctx) {
 const POWER = new Set(["start", "stop", "shutdown", "reboot", "reset", "suspend", "resume"]);
 
 export function registerGuest(r: Router): void {
-  r.get("pve/version", () => ({ version: "9.2.3", release: "9.2", repoid: "8f1b2c3d4e5f6a7b" }));
   r.get("pve/cluster/resources", resources);
   // datacenter.cfg: a few tag colours, as an owner would set them in the PVE GUI.
   r.get("pve/cluster/options", () => ({
@@ -606,23 +605,10 @@ export function registerGuest(r: Router): void {
   );
   r.get("pve/cluster/nextid", (c) => {
     const used = usedIds(c.host);
-    const want = num(c.q.get("vmid"));
-    if (want !== undefined) {
-      if (used.has(want)) throw new HttpError(400, "Parameter verification failed.", { vmid: `VM ${want} already exists` });
-      return String(want);
-    }
     let id = 100;
     while (used.has(id)) id++;
     return String(id);
   });
-  r.get("pve/nodes", (c) =>
-    c.host.nodes.map((n) => {
-      if (!n.online) return { node: n.node, status: "offline", id: `node/${n.node}`, type: "node" };
-      const u = nodeNow(c.host, n, c.now);
-      return { node: n.node, status: "online", id: `node/${n.node}`, type: "node", cpu: u.cpu, maxcpu: n.cpus, mem: Math.round(u.memused), maxmem: n.memTotal, disk: Math.round(u.rootUsed), maxdisk: n.rootTotal, uptime: u.uptime, level: "", ssl_fingerprint: "3A:4B:5C:6D:7E:8F:90:A1:B2:C3:D4:E5:F6:07:18:29:3A:4B:5C:6D:7E:8F:90:A1:B2:C3:D4:E5:F6:07:18:29" };
-    }),
-  );
-
   // --- node ---
   r.get("pve/nodes/:node/status", nodeStatus);
   r.post("pve/nodes/:node/status", (c) => {
@@ -637,8 +623,6 @@ export function registerGuest(r: Router): void {
     return null;
   });
   r.get("pve/nodes/:node/rrddata", (c) => nodeRrd(c.host, nodeOf(c.host, c.p.node!), c.q.get("timeframe") ?? "hour", c.now));
-  r.get("pve/nodes/:node/rrd", () => ({ filename: "" }));
-
   // --- tasks ---
   r.get("pve/nodes/:node/tasks", nodeTasks);
   r.get("pve/nodes/:node/tasks/:upid/status", (c) => {
@@ -678,11 +662,6 @@ export function registerGuest(r: Router): void {
         return { storage: st.storage, type: st.plugintype, content: st.content, active: 1, enabled: 1, shared: st.shared, total: st.total, used, avail: st.total - used, used_fraction: used / st.total };
       });
   });
-  r.get("pve/nodes/:node/storage/:storage/status", (c) => {
-    const st = storageOf(c, c.p.storage!);
-    const used = Math.round(storageUsed(c.host, st, c.now));
-    return { storage: st.storage, type: st.plugintype, content: st.content, active: 1, enabled: 1, shared: st.shared, total: st.total, used, avail: st.total - used };
-  });
   r.get("pve/nodes/:node/storage/:storage/rrddata", (c) => storageRrd(c.host, storageOf(c, c.p.storage!), c.q.get("timeframe") ?? "day", c.now));
   r.get("pve/nodes/:node/storage/:storage/content", storageContent);
   r.put("pve/nodes/:node/storage/:storage/content/*volid", (c) => {
@@ -701,12 +680,6 @@ export function registerGuest(r: Router): void {
       else delete v.notes;
     }
     return null;
-  });
-  r.get("pve/nodes/:node/storage/:storage/content/*volid", (c) => {
-    const st = storageOf(c, c.p.storage!);
-    const v = st.volumes.find((x) => x.volid === c.p.volid);
-    if (!v) throw new HttpError(500, `volume '${c.p.volid}' does not exist`);
-    return { path: `/mnt/pve/${st.storage}/${v.volid.replace(/^[^:]+:/, "")}`, size: v.size, used: v.size, format: v.format ?? "raw", ...(v.notes ? { notes: v.notes } : {}), protected: v.protected ?? 0 };
   });
   r.del("pve/nodes/:node/storage/:storage/content/*volid", (c) => {
     const st = storageOf(c, c.p.storage!);
@@ -781,14 +754,6 @@ export function registerGuest(r: Router): void {
 
   // --- guests ---
   r.post("pve/nodes/:node/:type(qemu|lxc)", createGuest);
-  r.get("pve/nodes/:node/:type(qemu|lxc)", (c) =>
-    c.host.guests
-      .filter((g) => g.type === c.p.type && g.node === c.p.node)
-      .map((g) => {
-        const u = guestNow(g, c.now);
-        return { vmid: g.vmid, name: guestName(g), status: g.status, cpus: u.maxcpu, cpu: u.cpu, mem: u.mem, maxmem: u.maxmem, maxdisk: u.maxdisk, uptime: u.uptime, ...(g.config.tags ? { tags: g.config.tags } : {}), ...(g.config.template ? { template: 1 } : {}) };
-      }),
-  );
   r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/status/current", (c) => {
     const g = guestAt(c);
     const u = guestNow(g, c.now);
@@ -848,10 +813,6 @@ export function registerGuest(r: Router): void {
     return { ...cfg, ...(g.lock ? { lock: g.lock } : {}), digest: configDigest(g) };
   });
   r.put("pve/nodes/:node/:type(qemu|lxc)/:vmid/config", putConfig);
-  r.post("pve/nodes/:node/:type(qemu|lxc)/:vmid/config", (c) => {
-    putConfig(c);
-    return c.server.startTask(c.host, { node: c.p.node!, type: c.p.type === "qemu" ? "qmconfig" : "vzconfig", id: c.p.vmid, duration: 600, log: [] });
-  });
   r.post("pve/nodes/:node/:type(qemu)/:vmid/move_disk", moveDisk);
   r.post("pve/nodes/:node/:type(lxc)/:vmid/move_volume", moveDisk);
   r.get("pve/nodes/:node/:type(qemu|lxc)/:vmid/pending", (c) => pendingList(guestAt(c)));
@@ -905,14 +866,6 @@ export function registerGuest(r: Router): void {
     if (!s) throw new HttpError(500, `snapshot '${c.p.snap}' does not exist`);
     return { ...snapshotConfig(g, s), description: s.description, snaptime: s.snaptime };
   });
-  r.put("pve/nodes/:node/:type(qemu|lxc)/:vmid/snapshot/:snap/config", (c) => {
-    const g = guestAt(c);
-    guardProtected(c, g.vmid);
-    const s = g.snapshots.find((x) => x.name === c.p.snap);
-    if (!s) throw new HttpError(500, `snapshot '${c.p.snap}' does not exist`);
-    s.description = str(c.body.description) ?? "";
-    return null;
-  });
   r.del("pve/nodes/:node/:type(qemu|lxc)/:vmid/snapshot/:snap", (c) => {
     const g = guestAt(c);
     guardProtected(c, g.vmid);
@@ -953,12 +906,5 @@ export function registerGuest(r: Router): void {
       ...(online ? [`starting VM ${g.vmid} on remote node '${target}'`, `start remote tunnel`, `ssh tunnel ver 1`, `starting online/live migration on unix:/run/qemu-server/${g.vmid}.migrate`, ...[18, 43, 71, 96].map((p) => `migration active, transferred ${((configMemBytes(g) * p) / 100 / GiB).toFixed(1)} GiB of ${(configMemBytes(g) / GiB).toFixed(1)} GiB VM-state, 512.4 MiB/s`), `migration completed, transferred ${(configMemBytes(g) / GiB).toFixed(1)} GiB VM-state`, `migration finished successfully (duration 00:00:0${4 + (g.vmid % 5)})`] : [`migration finished successfully (duration 00:00:02)`]),
     ];
     return c.server.startTask(c.host, { node: g.node, type: g.type === "qemu" ? "qmigrate" : "vzmigrate", id: g.vmid, duration: between(c, 6000, 9000), log, effect: { k: "migrate", type: g.type, vmid: g.vmid, target } });
-  });
-  r.post("pve/nodes/:node/:type(qemu|lxc)/:vmid/template", (c) => {
-    const g = guestAt(c);
-    guardProtected(c, g.vmid);
-    if (g.status !== "stopped") throw new HttpError(500, `${kindLabel(g.type)} ${g.vmid} is running`);
-    g.config.template = 1;
-    return null;
   });
 }

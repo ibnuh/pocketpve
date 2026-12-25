@@ -216,10 +216,11 @@ describe("demo server: backups", () => {
     expect(jobs.length).toBeGreaterThan(0);
     expect((await call("POST", "pve/cluster/backup", { id: "backup-test1", storage: "backup-nas", schedule: "03:00", vmid: "110,111", mode: "snapshot", enabled: 1 })).status).toBe(200);
     expect((await call("PUT", "pve/cluster/backup/backup-test1", { enabled: 0, delete: "schedule" })).status).toBe(200);
-    expect((await call("GET", "pve/cluster/backup/backup-test1")).data).toMatchObject({ enabled: 0, vmid: "110,111" });
-    expect((await call("GET", "pve/cluster/backup/backup-test1")).data.schedule).toBeUndefined();
+    const job = async () => ((await call("GET", "pve/cluster/backup")).data as { id: string; schedule?: string }[]).find((j) => j.id === "backup-test1");
+    expect(await job()).toMatchObject({ enabled: 0, vmid: "110,111" });
+    expect((await job())!.schedule).toBeUndefined();
     await call("DELETE", "pve/cluster/backup/backup-test1");
-    expect((await call("GET", "pve/cluster/backup/backup-test1")).status).toBe(500);
+    expect(await job()).toBeUndefined();
 
     const before = (await call("GET", "pve/nodes/proxmox/storage/backup-nas/content?content=backup")).data.length;
     const upid = (await call("POST", "pve/nodes/proxmox/vzdump", { vmid: "110,111", storage: "backup-nas", mode: "snapshot" })).data;
@@ -385,7 +386,8 @@ describe("demo server: audit regressions", () => {
   it("reports the same thin pool usage on the node and the storage", async () => {
     const { call } = setup();
     const pool = (await call("GET", "pve/nodes/proxmox/disks/lvmthin")).data[0];
-    const storage = (await call("GET", "pve/nodes/proxmox/storage/local-lvm/status")).data;
+    const list = (await call("GET", "pve/nodes/proxmox/storage")).data as { storage: string; used: number }[];
+    const storage = list.find((s) => s.storage === "local-lvm")!;
     expect(pool.used).toBe(storage.used);
   });
 

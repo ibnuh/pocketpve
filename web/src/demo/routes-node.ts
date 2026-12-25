@@ -355,7 +355,6 @@ export function registerNode(r: Router): void {
   });
 
   r.get("pve/nodes/:node/services", (c) => services(c));
-  r.get("pve/nodes/:node/services/:service/state", (c) => services(c).find((s) => s.service === c.p.service) ?? {});
   r.post("pve/nodes/:node/services/:service/:cmd", (c) => {
     const n = nodeOf(c);
     const x = nodeX(c);
@@ -444,12 +443,6 @@ export function registerNode(r: Router): void {
     const diff = staged ? networkDiff(live, staged) : "";
     return new Reply(data, 200, diff ? { "X-PVE-Changes": base64Utf8(diff) } : {});
   });
-  r.get("pve/nodes/:node/network/:iface", (c) => {
-    const x = nodeX(c);
-    const i = (x.net.staged ?? x.net.live).find((y) => y.iface === c.p.iface);
-    if (!i) throw new HttpError(500, `interface does not exist`);
-    return { ...i, active: 1 };
-  });
   r.post("pve/nodes/:node/network", (c) => {
     const x = nodeX(c);
     const name = str(c.body.iface) ?? "";
@@ -537,11 +530,6 @@ export function registerNode(r: Router): void {
     nodeOf(c);
     return changelog(c.q.get("name") ?? "", c.q.get("version") ?? undefined);
   });
-  r.get("pve/nodes/:node/apt/repositories", (c) => {
-    nodeOf(c);
-    return { files: [], errors: [], digest: "0", infos: [], "standard-repos": [] };
-  });
-
   r.get("pve/nodes/:node/certificates/info", (c) => {
     const n = nodeOf(c);
     const day = 86_400;
@@ -584,10 +572,5 @@ export function registerNode(r: Router): void {
     const d = str(c.body.description);
     if (d !== undefined) n.description = d;
     return null;
-  });
-
-  r.get("pve/nodes/:node/hosts", (c) => {
-    const n = nodeOf(c);
-    return { data: `127.0.0.1 localhost.localdomain localhost\n${n.ip} ${n.node}.home.arpa ${n.node}\n`, digest: "0" };
   });
 }

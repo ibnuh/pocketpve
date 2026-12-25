@@ -183,10 +183,6 @@ export function registerFirewall(r: Router): void {
   });
 
   r.get(`${G}/rules`, (c) => ruleList(readFw(c)));
-  r.get(`${G}/rules/:pos`, (c) => {
-    const fw = readFw(c);
-    return ruleList(fw)[rulePos(c, fw)];
-  });
   r.post(`${G}/rules`, (c) => {
     const fw = writeFw(c);
     const rule: DemoFwRule = { type: "", action: "" };
@@ -339,17 +335,9 @@ export function registerFirewall(r: Router): void {
       return fwRow(n, at, vmid, pick(chains, hashUnit(n, 22)));
     });
   });
-  for (const k of ["aliases", "ipset"]) r.get(`pve/nodes/:node/firewall/${k}`, () => []);
 
   // --- datacenter (read-only) ---
   r.get("pve/cluster/firewall/options", () => ({ enable: 1, policy_in: "DROP", policy_out: "ACCEPT", policy_forward: "ACCEPT", ebtables: 1, log_ratelimit: "burst=5,enable=1,rate=1/second", digest: digestOf("dc-options") }));
-  r.get("pve/cluster/firewall/rules", () => {
-    const digest = digestOf("dc-rules");
-    return [
-      { pos: 0, type: "in", action: "ACCEPT", source: "+management", proto: "tcp", dport: "8006", enable: 1, comment: "Web UI from the management set", digest },
-      { pos: 1, type: "group", action: "webserver", enable: 1, comment: "Shared web server rules", digest },
-    ];
-  });
   r.get("pve/cluster/firewall/groups", () => [{ group: "webserver", comment: "HTTP and HTTPS from anywhere", digest: digestOf("groups") }]);
   r.get("pve/cluster/firewall/groups/:group", (c) => {
     if (c.p.group !== "webserver") throw new HttpError(500, `no such security group '${c.p.group}'`);
@@ -359,16 +347,5 @@ export function registerFirewall(r: Router): void {
       { pos: 1, type: "in", action: "ACCEPT", macro: "HTTPS", enable: 1, digest },
     ];
   });
-  r.get("pve/cluster/firewall/aliases", () => DC_ALIASES.map((a) => ({ ...a, digest: digestOf(DC_ALIASES) })));
-  r.get("pve/cluster/firewall/ipset", () => DC_IPSETS.map((s) => ({ name: s.name, comment: s.comment, digest: digestOf(DC_IPSETS) })));
-  r.get("pve/cluster/firewall/ipset/:name", (c) => {
-    const s = DC_IPSETS.find((x) => x.name === c.p.name);
-    if (!s) throw new HttpError(500, `no such IPSet '${c.p.name}'`);
-    return s.entries;
-  });
   r.get("pve/cluster/firewall/macros", () => MACROS);
-  r.get("pve/cluster/firewall/refs", () => [
-    ...DC_ALIASES.map((a) => ({ type: "alias", name: a.name, ref: a.name, scope: "dc", comment: a.comment })),
-    ...DC_IPSETS.map((s) => ({ type: "ipset", name: s.name, ref: `+${s.name}`, scope: "dc", comment: s.comment })),
-  ]);
 }

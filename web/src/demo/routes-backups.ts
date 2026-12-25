@@ -229,11 +229,6 @@ export function registerBackups(r: Router): void {
   r.get("backups", coverage);
 
   r.get("pve/cluster/backup", (c) => jobsOf(c).map((j) => withNextRun(j, c.now)));
-  r.get("pve/cluster/backup/:id", (c) => {
-    const j = jobsOf(c).find((x) => x.id === c.p.id);
-    if (!j) throw new HttpError(500, `job '${c.p.id}' does not exist`);
-    return withNextRun(j, c.now);
-  });
   r.post("pve/cluster/backup", (c) => {
     const id = str(c.body.id) ?? "";
     if (!JOB_ID.test(id)) throw new HttpError(400, "Parameter verification failed.", { id: "invalid format - invalid configuration ID" });
@@ -300,7 +295,6 @@ export function registerBackups(r: Router): void {
     if (content !== undefined) for (const s of list) s.content = content;
     return null;
   });
-  r.get("pve/pools", () => []);
   r.get("pve/pools/:pool", (c) => {
     throw new HttpError(500, `pool '${c.p.pool}' does not exist`);
   });

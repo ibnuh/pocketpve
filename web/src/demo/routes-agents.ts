@@ -190,7 +190,4 @@ export function registerAgents(r: Router): void {
   });
   r.post("approvals/:id/approve", (c) => decide(c, "approve"));
   r.post("approvals/:id/deny", (c) => decide(c, "deny"));
-  r.post("mcp", () => {
-    throw new HttpError(501, "The MCP endpoint is for agents on a real server: not available in the demo.");
-  });
 }

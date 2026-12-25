@@ -212,10 +212,6 @@ export function registerCluster(r: Router): void {
       { rule: "web-and-db-apart", type: "resource-affinity", resources: ids.filter((s) => s === "vm:200" || s === "vm:202").join(","), affinity: "negative", comment: "Never on the same node", digest: "0" },
     ];
   });
-  r.get("pve/cluster/ha/groups", () => {
-    throw new HttpError(500, "ha groups have been migrated to rules");
-  });
-
   r.get("pve/cluster/ceph/status", (c) => {
     if (!c.host.storages.some((s) => s.plugintype === "rbd" || s.plugintype === "cephfs")) throw new HttpError(500, "binary not installed: /usr/bin/ceph-mon");
     return cephStatus(c.host, c.now);
