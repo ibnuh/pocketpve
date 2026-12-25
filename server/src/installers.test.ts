@@ -219,6 +219,17 @@ describe("install.sh", () => {
       expect(hints(summary, "/opt/pocketpve")).not.toContain("--dir");
     }
   });
+
+  it("keeps everything when docker compose down fails", () => {
+    mkdirSync(join(dir, "app"));
+    writeFileSync(join(dir, "app/.pocketpve-install"), "mode=docker\n");
+    writeFileSync(join(dir, "app/docker-compose.yml"), "services: {}\n");
+    const failed = uninstall("app", "docker() { return 1; }");
+    expect(failed.code).toBe(1);
+    expect(failed.err).toContain("nothing was removed");
+    expect(failed.out).not.toContain("Container removed");
+    expect(existsSync(join(dir, "app/docker-compose.yml"))).toBe(true);
+  });
 });
 
 describe("pve-install.sh", () => {

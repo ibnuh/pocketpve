@@ -1383,7 +1383,8 @@ uninstall() {
 
   if [ "$mode" = "docker" ]; then
     if have docker && [ -f "$DIR/docker-compose.yml" ]; then
-      ( cd "$DIR" && docker compose down --remove-orphans >/dev/null 2>&1 ) || warn "docker compose down failed; remove the container yourself (docker rm -f pocketpve)."
+      ( cd "$DIR" && docker compose down --remove-orphans >/dev/null 2>&1 ) \
+        || die "docker compose down failed; nothing was removed. Fix Docker (or run: docker rm -f pocketpve), then run the uninstall again."
       ok "Container removed (the image is kept: docker image rm it if you like)"
     fi
   else
