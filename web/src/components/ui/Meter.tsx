@@ -76,7 +76,7 @@ export function MeterRow({ label, tail, leading, hint, detail, detailRight, valu
       <div className="mb-1.5 flex items-baseline gap-2">
         {leading}
         {tail ? (
-          <span className="flex min-w-0 text-15 font-medium">
+          <span className="flex min-w-0 flex-1 text-15 font-medium">
             <span className="min-w-0 truncate">{label}</span>
             <span className="max-w-[75%] shrink-0 truncate">{tail}</span>
           </span>
