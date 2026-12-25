@@ -107,9 +107,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:demo
-      # Each page mostly waits, so more of them than cores. Above 4 on the runner's 2 cores the
-      # pages slow each other down and it takes no less time.
-      - run: CHROME_PATH="$(command -v google-chrome)" pnpm bench:shift --seeds=1 --max=0.025 --jobs=4 --only="$OPEN "
+      # Each page mostly waits, so more of them than cores. Above 6 on the runner's 2 cores it
+      # takes no less time, and the pages slow each other down.
+      - run: CHROME_PATH="$(command -v google-chrome)" pnpm bench:shift --seeds=1 --max=0.025 --jobs=6 --only="$OPEN "
         env:
           OPEN: ${{ matrix.open }}
 
