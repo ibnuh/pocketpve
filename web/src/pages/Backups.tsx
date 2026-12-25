@@ -256,7 +256,7 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
         <Switch
           className="px-gutter pt-3"
           label="No backup needed"
-          description="No backup warnings about this guest, on any device."
+          description="Stops backup warnings for this guest"
           checked={g.skipped}
           disabled={saving}
           onChange={(on) => void skip(on)}
