@@ -124,11 +124,11 @@ describe("GET time limit", () => {
     expect((await settle(app.get("alerts", controller.signal)) as Error).name).toBe("AbortError");
   });
 
-  it("never limits a change", async () => {
+  it.each(["POST", "PUT", "DELETE"])("never limits a %s", async (method) => {
     vi.useFakeTimers();
     const fetch = stalledFetch("nothing");
     vi.stubGlobal("fetch", fetch);
-    void request("POST", "/api/pve/nodes/n/qemu/1/status/stop", { timeoutMs: 1 });
+    void request(method, "/api/pve/nodes/n/qemu/1/status/stop", { timeoutMs: 1 });
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(fetch.mock.calls[0]![1]!.signal).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
