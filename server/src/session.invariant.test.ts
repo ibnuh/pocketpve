@@ -189,6 +189,16 @@ describe("LoginLimiter", () => {
 });
 
 describe("ending sessions", () => {
+  it("ends a session signed in between two \"sign out other devices\" of the same second", () => {
+    const sessions = Sessions.memory(SECRET);
+    void sessions.endOthers("none", NOW);
+    const between = sessions.sign({ method: "password", sid: "between" }, NOW);
+    expect(sessions.verify(between, NOW)).not.toBeNull();
+    void sessions.endOthers("none", NOW);
+    expect(sessions.verify(between, NOW)).toBeNull();
+    expect(sessions.verify(sessions.sign({ method: "password", sid: "later" }, NOW), NOW)).not.toBeNull();
+  });
+
   it("never lets a cookie issued before \"sign out other devices\" back in, and lets every later one", () => {
     const step = fc.record({ op: fc.constantFrom("signin" as const, "out" as const, "others" as const), pick: fc.nat(20), wait: fc.integer({ min: 0, max: 100 }) });
     fc.assert(
