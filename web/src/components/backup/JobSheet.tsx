@@ -11,6 +11,7 @@ import {
   jobToForm,
   newJobForm,
   newJobId,
+  rereadCoverage,
   touchesGuarded,
   useScheduleRuns,
   validateJob,
@@ -138,7 +139,7 @@ export function JobSheet({
         rethrow: true,
       });
       void client.invalidateQueries({ queryKey: ["pve", "cluster", "backup"] });
-      void client.invalidateQueries({ queryKey: ["host", "backups"] });
+      void rereadCoverage(client);
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.errors) setErrors(Object.fromEntries(Object.entries(err.errors).map(([k, v]) => [k, String(v)])));

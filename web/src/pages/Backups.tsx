@@ -18,6 +18,7 @@ import {
   excludedReason,
   filterGuests,
   guestTone,
+  rereadCoverage,
   useCoverage,
   type BackupVolume,
   type Coverage,
@@ -364,7 +365,7 @@ function Orphans({ c }: { c: Coverage }) {
   if (!c.orphans.length) return null;
   const block = mutationBlock(me);
   const removable = (open?.volumes ?? []).filter((v) => !v.protected);
-  const done = () => void client.invalidateQueries({ queryKey: ["host", "backups"] });
+  const done = () => void rereadCoverage(client);
   return (
     <Section title="Orphaned backups">
       <Card pad="none">

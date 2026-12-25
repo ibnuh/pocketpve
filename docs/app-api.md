@@ -982,7 +982,9 @@ is the age after which a guest counts as `stale`; `fresh=1` skips the cache. The
 `pools/<id>` for pool jobs), the backup content of every enabled storage that allows `backup`
 on every online node (a shared storage once), and `nodes/<node>/tasks?typefilter=vzdump`; it
 reads the logs of the newest 4 job runs per node (a finished log is kept for good). The answer
-is cached for 60 s per host; concurrent callers share one read.
+is cached for 60 s per host; concurrent callers share one read. `fresh=1` starts a new read and
+drops everything cached for the host, whatever its `days`; a read that was already running is
+neither reused nor cached. The app asks for it after changing backups, jobs or storages.
 
 Disks: for the host's own node, a dir storage's `path` is mapped to its mount with a fixed
 `findmnt -rn -o SOURCE,TARGET` over SSH (`SSH_TARGET`; nothing from the request reaches the

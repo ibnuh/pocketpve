@@ -1,10 +1,11 @@
 /** Backup coverage (`GET /api/backups`, docs/app-api.md#backup-coverage) and backup jobs
  *  (`cluster/backup`): the queries, the job form and what it sends, schedules in words. */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import type { QueryClient, QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app, pve, pvePath } from "./api.ts";
 import type { Params } from "./api.ts";
 import type { BackupJob } from "./node-queries.ts";
+import { sameSession } from "./host-memory.ts";
 import { useSession } from "./queries.ts";
 import type { Coverage, GuestCoverage } from "../../../server/src/backups.ts";
 
@@ -33,6 +34,27 @@ export function useCoverage(days: number): UseQueryResult<Coverage> {
     refetchInterval: 2 * 60_000,
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * After a change to backups, jobs or storages: has the server read anew (a plain refetch is
+ * answered from its cache) and shows that. Falls back to a refetch when it cannot.
+ */
+export async function rereadCoverage(client: QueryClient): Promise<void> {
+  const all = { queryKey: ["host", "backups"] };
+  const cached = client.getQueryCache().findAll(all);
+  const days = Number((cached.find((q) => q.getObserversCount() > 0) ?? cached[0])?.queryKey[2] ?? 2);
+  const current = sameSession();
+  // An answer from before the change must not land on top of the new one.
+  await client.cancelQueries(all);
+  try {
+    const fresh = await app.get<Coverage>(`backups?days=${days}&fresh=1`);
+    if (!current()) return;
+    client.setQueryData(coverageKey(days), fresh);
+    await client.invalidateQueries({ ...all, predicate: (q) => q.queryKey[2] !== days });
+  } catch {
+    await client.invalidateQueries(all);
+  }
 }
 
 /** What a mount point or disk left out of backups means, in words. */

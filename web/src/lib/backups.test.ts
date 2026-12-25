@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
 // The server's guard itself, so a form the UI allows is one the server lets through.
 import { guardDecision } from "../../../server/src/pvepath.ts";
 import type { Params } from "./api.ts";
@@ -19,6 +20,7 @@ import {
   validateJob,
   type GuestCoverage,
   type JobConfig,
+  rereadCoverage,
 } from "./backups.ts";
 
 const WEEKLY: JobConfig = {
@@ -248,5 +250,22 @@ describe("coverage helpers", () => {
     expect(excludedReason("not a volume")).toBe("bind mount: never in backups");
     expect(addBackupContent("rootdir,snippets,images,iso,vztmpl", "abc")).toEqual({ content: "rootdir,snippets,images,iso,vztmpl,backup", digest: "abc" });
     expect(addBackupContent("backup,iso")).toEqual({ content: "backup,iso" });
+  });
+});
+
+describe("rereadCoverage", () => {
+  it("asks the server to read anew and shows that answer", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ checkedAt: 2 }), { headers: { "content-type": "application/json" } });
+    });
+    const client = new QueryClient();
+    client.setQueryData(["host", "backups", 7], { checkedAt: 1 });
+    await rereadCoverage(client);
+    expect(urls).toEqual(["/api/backups?days=7&fresh=1"]);
+    expect(client.getQueryData(["host", "backups", 7])).toEqual({ checkedAt: 2 });
+    client.clear();
+    vi.unstubAllGlobals();
   });
 });

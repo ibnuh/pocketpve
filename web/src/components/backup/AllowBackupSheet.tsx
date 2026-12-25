@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { toast } from "../../lib/toast.ts";
-import { addBackupContent } from "../../lib/backups.ts";
+import { addBackupContent, rereadCoverage } from "../../lib/backups.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { ConfirmSheet } from "../ui/index.ts";
@@ -58,7 +58,7 @@ export function AllowBackupSheet({
         });
         if (!cfg) return;
         await runTask(`Allow backups on ${storage}`, () => pve.put(pvePath("storage", storage), addBackupContent(cfg.content, cfg.digest)));
-        void client.invalidateQueries({ queryKey: ["host", "backups"] });
+        void rereadCoverage(client);
       }}
     />
   );

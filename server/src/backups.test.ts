@@ -12,7 +12,7 @@ import {
   type CoverageInput,
   type CovVolume,
 } from "./backups.ts";
-import { mapIncluded, mapJobs, mapStorages, mapVolumes } from "./backup-service.ts";
+import { createBackupCoverage, mapIncluded, mapJobs, mapStorages, mapVolumes, type BackupHost } from "./backup-service.ts";
 import { cpuTimer } from "./test-cpu.ts";
 
 const NOW = Date.UTC(2026, 10, 21, 8, 0, 0);
@@ -353,6 +353,41 @@ describe("backup coverage helpers", () => {
         ],
       }),
     ).toEqual([{ vmid: 113, id: "113:mp1", name: "local-lvm:vm-113-disk-1", reason: "disabled" }]);
+  });
+});
+
+describe("coverage cache", () => {
+  it("forgets every answer and read from before a fresh one", async () => {
+    let volumes = [900];
+    let hold: Promise<void> | null = null;
+    const pve = {
+      localNode: async () => "pve",
+      request: async (_method: string, path: string) => {
+        if (path === "cluster/resources") return { status: 200, data: [{ type: "node", node: "pve", status: "online" }] };
+        if (path === "storage") return { status: 200, data: [{ storage: "local", type: "dir", content: "backup" }] };
+        if (path.includes("/content")) {
+          const data = volumes.map((vmid) => ({ volid: `local:backup/${vmid}`, vmid, ctime: 1 }));
+          await hold;
+          return { status: 200, data };
+        }
+        return { status: 200, data: [] };
+      },
+    };
+    const host = { id: "home", pve, mounts: null } as unknown as BackupHost;
+    const coverage = createBackupCoverage();
+    const seen = async (opts?: { staleDays?: number; fresh?: boolean }) => (await coverage.get(host, opts)).orphans.map((o) => o.vmid);
+    expect(await seen({ staleDays: 7 })).toEqual([900]);
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    const early = seen(); // still out when the backup is deleted
+    await new Promise((r) => setTimeout(r, 5));
+    volumes = [];
+    hold = null;
+    expect(await seen({ fresh: true })).toEqual([]);
+    release();
+    expect(await early).toEqual([900]);
+    expect(await seen()).toEqual([]);
+    expect(await seen({ staleDays: 7 })).toEqual([]);
   });
 });
 
