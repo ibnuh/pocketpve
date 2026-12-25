@@ -102,6 +102,7 @@ export const guestKeys = {
   configNow: (g: GuestRef) => [...base(g), "config", "current"] as const,
   pending: (g: GuestRef) => [...base(g), "pending"] as const,
   interfaces: (g: GuestRef) => [...base(g), "interfaces"] as const,
+  filesystems: (g: GuestRef) => [...base(g), "filesystems"] as const,
   rrd: (g: GuestRef, timeframe: string) => [...base(g), "rrd", timeframe] as const,
   rrdMax: (g: GuestRef, timeframe: string) => [...base(g), "rrd", timeframe, "max"] as const,
   snapshots: (g: GuestRef) => [...base(g), "snapshots"] as const,
@@ -228,6 +229,19 @@ export function useGuestInterfaces(g: Opt, enabled: boolean): UseQueryResult<unk
     enabled: !!g && enabled,
     staleTime: 10_000,
     refetchInterval: 30_000,
+  });
+}
+
+/** The filesystems inside a VM, from its guest agent. They fill slowly and a silent agent
+ *  takes seconds to say nothing, so: once a minute at most, never retried. */
+export function useGuestFilesystems(g: Opt, enabled: boolean): UseQueryResult<unknown> {
+  return useQuery({
+    queryKey: guestKeys.filesystems(ref(g)),
+    queryFn: ({ signal }) => pve.get<unknown>(guestApi(ref(g), "agent", "get-fsinfo"), undefined, signal),
+    enabled: !!g && enabled,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: false,
   });
 }
 

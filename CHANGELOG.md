@@ -8,6 +8,9 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Added
 
+- A running VM with the guest agent shows how full each of its filesystems is, on its Summary tab,
+  fullest first (Proxmox VE 9: `VM.GuestAgent.Audit`, which the setup script grants; Proxmox VE 8:
+  `VM.Monitor`, its `--vm-monitor` option).
 - How much data moved in the chosen period: under the Network chart of a guest and of the node,
   and under a guest's Disk IO chart.
 - Is there room for another guest? The Node screen shows the memory and vCPUs given to running

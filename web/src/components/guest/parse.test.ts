@@ -15,6 +15,8 @@ import {
   pendingChanges,
   snapshotNameError,
   mainAddress,
+  parseFilesystems,
+  splitPath,
 } from "./parse.ts";
 import { isMinorAddress } from "../../../../server/src/addresses.ts";
 
@@ -366,5 +368,83 @@ describe("why a guest is stopped", () => {
     expect(stopReason([task("vzshutdown", 1, "timeout")])).toBeUndefined();
     expect(stopReason([task("vzstop", 1, "RUNNING", undefined)])).toBeUndefined();
     expect(stopReason([])).toBeUndefined();
+  });
+});
+
+describe("parseFilesystems", () => {
+  const GB = 1e9;
+  const fs = (name: string, mountpoint: string, type: string, total: unknown, used: unknown) => ({ name, mountpoint, type, "total-bytes": total, "used-bytes": used });
+  const mounts = (list: unknown[]) => parseFilesystems({ result: list }).map((f) => f.mountpoint);
+
+  it("lists the fullest first", () => {
+    expect(parseFilesystems({ result: [fs("sda1", "/", "ext4", 100, 40), fs("sdb1", "/data", "xfs", 100, 95)] })).toEqual([
+      { name: "sdb1", mountpoint: "/data", used: 95, total: 100, fraction: 0.95 },
+      { name: "sda1", mountpoint: "/", used: 40, total: 100, fraction: 0.4 },
+    ]);
+  });
+
+  it("leaves out what says nothing", () => {
+    const types = ["squashfs", "erofs", "iso9660", "UDF", "CDFS", "tmpfs", "devtmpfs", "overlay", "fuse.snapfuse"];
+    expect(mounts(types.map((t, i) => fs(`d${i}`, `/m${i}`, t, GB, GB)))).toEqual([]);
+    expect(mounts([fs("a", "/zero", "ext4", 0, 0), fs("b", "/nototal", "ext4", undefined, 1), fs("c", "/noused", "ext4", GB, undefined), fs("d", "", "ext4", GB, 1), null, "x"])).toEqual([]);
+  });
+
+  it("takes the privileged total only when the other is absent", () => {
+    const list = [
+      { name: "a", mountpoint: "/a", type: "ext4", "used-bytes": 50, "total-bytes": 100, "total-bytes-privileged": 200 },
+      { name: "b", mountpoint: "/b", type: "ext4", "used-bytes": 10, "total-bytes-privileged": 100 },
+    ];
+    expect(parseFilesystems({ result: list }).map((f) => f.total)).toEqual([100, 100]);
+  });
+
+  it("lists a filesystem once, at its shortest mountpoint", () => {
+    expect(
+      mounts([
+        fs("sda1", "/var/lib/kubelet/bind", "ext4", GB, 5),
+        fs("sda1", "/", "ext4", GB, 5),
+        fs("dm-0", "/home/.snapshots", "btrfs", GB, 4),
+        fs("dm-0", "/home", "btrfs", GB, 4),
+        // Datasets of one pool differ in what they hold, and so in their totals.
+        fs("tank/media", "/tank/media", "zfs", 900, 100),
+        fs("tank", "/tank", "zfs", 810, 10),
+        fs("tank/vm", "/srv/vm", "zfs", 850, 50),
+      ]).sort(),
+    ).toEqual(["/", "/home", "/tank"]);
+  });
+
+  it("counts the datasets of a ZFS pool together, each once", () => {
+    // 100 free in the pool: the root dataset alone would read 9 %.
+    const list = [fs("tank", "/tank", "zfs", 110, 10), fs("tank/media", "/tank/media", "zfs", 900, 800), fs("tank/media", "/srv/media", "zfs", 900, 800)];
+    expect(parseFilesystems({ result: list })).toEqual([{ name: "tank", mountpoint: "/tank", used: 810, total: 910, fraction: 810 / 910 }]);
+  });
+
+  it("keeps two disks of one size, and drives that only differ in name", () => {
+    expect(mounts([fs("sda1", "/a", "ext4", GB, 5), fs("sdb1", "/b", "ext4", GB, 5)])).toEqual(["/a", "/b"]);
+  });
+
+  it("shows Windows drives and not its unnamed system volumes", () => {
+    expect(
+      mounts([
+        fs("\\\\?\\Volume{1}\\", "C:\\", "NTFS", GB, 5e8),
+        fs("\\\\?\\Volume{2}\\", "System Reserved", "NTFS", GB, 9e8),
+        fs("\\\\?\\Volume{3}\\", "\\\\?\\Volume{3}\\", "NTFS", GB, 9e8),
+        fs("\\\\?\\Volume{4}\\", "D:\\", "CDFS", GB, GB),
+      ]),
+    ).toEqual(["C:\\"]);
+  });
+
+  it("is empty for anything that is not the agent's answer", () => {
+    for (const raw of [undefined, null, 3, {}, { result: { error: "no" } }]) expect(parseFilesystems(raw)).toEqual([]);
+  });
+});
+
+describe("splitPath", () => {
+  it("parts the last name from what leads to it", () => {
+    expect(splitPath("/var/lib/docker")).toEqual(["/var/lib", "/docker"]);
+    expect(splitPath("/mnt/disk/")).toEqual(["/mnt", "/disk/"]);
+    expect(splitPath("C:\\mounts\\data\\")).toEqual(["C:\\mounts", "\\data\\"]);
+  });
+  it("leaves a single part whole", () => {
+    for (const p of ["/", "/home", "C:\\", "tank"]) expect(splitPath(p)).toEqual([p, ""]);
   });
 });

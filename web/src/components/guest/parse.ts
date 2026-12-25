@@ -635,6 +635,81 @@ export function mainAddress(list: readonly GuestInterface[]): string | undefined
   return undefined;
 }
 
+// --- filesystems ----------------------------------------------------------------------
+
+export interface GuestFilesystem {
+  /** The device as the agent names it ("sda1", a Windows volume id, a ZFS dataset). */
+  name: string;
+  mountpoint: string;
+  used: number;
+  total: number;
+  /** used/total, 0..1. */
+  fraction: number;
+}
+
+/** Images, memory and layered views: full by design, or not a disk at all. */
+const NO_DISK =
+  /^(squashfs|erofs|iso9660|cdfs|udf|tmpfs|ramfs|devtmpfs|devfs|overlay|overlayfs|aufs|proc|procfs|sysfs|cgroup2?|devpts|efivarfs|fdescfs|autofs|nullfs|fuse\.(squashfuse|snapfuse|lxcfs))$/;
+/** Windows volumes without a drive letter or folder: recovery and boot partitions nobody can clear. */
+const UNNAMED_VOLUME = /^(system reserved$|\\\\\?\\volume\{)/i;
+const MAX_FILESYSTEMS = 256;
+const MAX_MOUNTPOINT = 512;
+
+/** `qemu/{id}/agent/get-fsinfo` ({result: [...]}), fullest first. Entries that say nothing are
+ *  left out, and a filesystem mounted more than once is listed once, at its shortest path.
+ *  `total-bytes` is what a user can fill, as `df` counts it; the privileged total adds the
+ *  blocks reserved for root and only stands in when the other is absent. */
+export function parseFilesystems(raw: unknown): GuestFilesystem[] {
+  const list: unknown = Array.isArray(raw) ? raw : (raw as { result?: unknown } | null | undefined)?.result;
+  if (!Array.isArray(list)) return [];
+  const found = new Map<string, GuestFilesystem>();
+  const datasets = new Map<string, Map<string, { used: number; free: number }>>();
+  for (const item of list.slice(0, MAX_FILESYSTEMS)) {
+    if (!item || typeof item !== "object") continue;
+    const it = item as Record<string, unknown>;
+    const mountpoint = typeof it.mountpoint === "string" ? it.mountpoint.slice(0, MAX_MOUNTPOINT) : "";
+    const type = typeof it.type === "string" ? it.type.toLowerCase() : "";
+    if (!mountpoint || NO_DISK.test(type) || UNNAMED_VOLUME.test(mountpoint)) continue;
+    const total = toNum(it["total-bytes"]) ?? toNum(it["total-bytes-privileged"]);
+    const used = toNum(it["used-bytes"]);
+    if (total === undefined || total <= 0 || used === undefined || used < 0) continue;
+    const name = typeof it.name === "string" ? it.name.slice(0, MAX_MOUNTPOINT) : "";
+    // Bind mounts and btrfs subvolumes repeat the device and its size. ZFS datasets have
+    // names of their own, but share the pool that is named first.
+    const key = type === "zfs" && name ? `zfs ${name.split("/")[0]}` : `${type} ${name || mountpoint} ${total}`;
+    if (type === "zfs" && name) {
+      const pool = datasets.get(key) ?? new Map<string, { used: number; free: number }>();
+      datasets.set(key, pool.set(name, { used, free: Math.max(0, total - used) }));
+    }
+    const had = found.get(key);
+    if (had && had.mountpoint.length <= mountpoint.length) continue;
+    found.set(key, { name, mountpoint, used, total, fraction: Math.min(1, used / total) });
+  }
+  // A dataset counts as its total what it holds plus what the pool has free: an almost empty one
+  // looks roomy on a full pool. All of them together against that free space tell the truth.
+  for (const [key, pool] of datasets) {
+    const row = found.get(key);
+    if (!row) continue;
+    row.used = 0;
+    let free = 0;
+    for (const d of pool.values()) {
+      row.used += d.used;
+      free = Math.max(free, d.free);
+    }
+    row.total = row.used + free;
+    row.fraction = row.used / row.total;
+  }
+  return [...found.values()].sort((a, b) => b.fraction - a.fraction || a.mountpoint.localeCompare(b.mountpoint));
+}
+
+/** A path as its start and its last part, so that a long one is cut in the middle: the end is
+ *  what tells two apart. The second part is empty when there is nothing to keep. */
+export function splitPath(path: string): [head: string, tail: string] {
+  // The last separator that something follows: not the one that ends "C:\".
+  const at = Math.max(path.lastIndexOf("/", path.length - 2), path.lastIndexOf("\\", path.length - 2));
+  return at > 0 ? [path.slice(0, at), path.slice(at)] : [path, ""];
+}
+
 // --- misc -----------------------------------------------------------------------------
 
 /** The task that explains why a guest is stopped: its failed start, or the shutdown or stop

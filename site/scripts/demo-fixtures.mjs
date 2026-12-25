@@ -228,6 +228,17 @@ export const agentInterfaces = {
   ],
 };
 
+/** `agent/get-fsinfo` of a VM, one filesystem nearly full. */
+const fsEntry = (name, mountpoint, type, total, full) => ({ name, mountpoint, type, "total-bytes": total * GiB, "used-bytes": Math.round(total * GiB * full), disk: [] });
+export const agentFsinfo = {
+  result: [
+    fsEntry("sda2", "/", "ext4", 60, 0.46),
+    fsEntry("sda1", "/boot/efi", "vfat", 0.5, 0.12),
+    fsEntry("sdb1", "/var/lib/docker", "ext4", 64, 0.93),
+    fsEntry("tmpfs", "/run", "tmpfs", 2, 0.01),
+  ],
+};
+
 const pad2 = (n) => String(n).padStart(2, "0");
 const day = (ago) => {
   const d = new Date((now() - ago) * 1000);

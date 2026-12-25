@@ -71,6 +71,15 @@ async function install(page, state) {
     if (path === "pve/cluster/tasks") return json(route, fx.tasks());
     if (/^pve\/nodes\/[^/]+\/tasks\/[^/]+\/status$/.test(path)) return json(route, { status: "stopped", exitstatus: "OK" });
     if (path === "host/sensors") return json(route, fx.sensors);
+    const vm = /^pve\/nodes\/[^/]+\/qemu\/(\d+)\/(.+)$/.exec(path);
+    if (vm) {
+      const res = fx.guests.find((x) => x.type === "qemu" && String(x.vmid) === vm[1]);
+      const agent = res && Number(vm[1]) !== fx.NO_AGENT_VMID;
+      if (res && vm[2] === "status/current") return json(route, { ...res, qmpstatus: res.status, cpus: res.maxcpu, agent: agent ? 1 : 0 });
+      if (res && vm[2] === "config") return json(route, { name: res.name, cores: res.maxcpu, memory: res.maxmem / 1024 ** 2, ...(agent ? { agent: "1" } : {}) });
+      if (agent && vm[2] === "agent/network-get-interfaces") return json(route, fx.agentInterfaces);
+      if (agent && vm[2] === "agent/get-fsinfo") return json(route, fx.agentFsinfo);
+    }
     return json(route, { message: `no mock for ${path}` }, 404);
   });
 }
@@ -174,6 +183,8 @@ const SCENARIOS = [
     },
   },
   { name: "guest-detail", path: "/guests/lxc/112", livePath: null },
+  { name: "guest-vm", path: "/guests/qemu/103", mockOnly: true },
+  { name: "guest-vm-bottom", path: "/guests/qemu/103", mockOnly: true, act: (page) => page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)) },
   { name: "storage", path: "/storage" },
   { name: "storage-detail", path: "/storage/local-lvm" },
   { name: "tasks", path: "/tasks" },

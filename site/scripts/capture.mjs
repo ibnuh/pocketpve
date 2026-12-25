@@ -173,6 +173,7 @@ function mock(method, path, q, state, host = "home") {
     if (sub === "snapshot") return ok(fx.snapshots);
     if (sub === "interfaces") return ok(fx.lxcInterfaces);
     if (sub === "agent/network-get-interfaces") return ok(fx.agentInterfaces);
+    if (sub === "agent/get-fsinfo") return ok(fx.agentFsinfo);
     if (sub === "firewall/options") return ok(fx.firewallOptions);
     if (sub === "firewall/rules") return ok(fx.firewallRules);
     if (sub === "firewall/aliases") return ok(fx.firewallAliases);

@@ -543,6 +543,16 @@ async function hostDown() {
     await page.getByRole("link", { name: /jellyfin/ }).first().waitFor({ timeout: 5000 });
   });
 
+  await step("a VM lists its filesystems, fullest first", async () => {
+    await go("/guests/qemu/103");
+    const section = page.locator("section", { has: page.getByRole("heading", { name: "Filesystems" }) });
+    await section.getByRole("meter", { name: "/var/lib/docker" }).waitFor({ timeout: 10_000 });
+    const first = await section.getByRole("meter").first().getAttribute("aria-label");
+    if (first !== "/var/lib/docker") throw new Error(`fullest is ${first}`);
+    await section.getByRole("button", { name: /^Show all \d+$/ }).click();
+    await section.getByRole("meter", { name: "/home" }).waitFor();
+  });
+
   // A deep link opened fresh, at the other mount point.
   await step("deep link under another sub-path", async () => {
     const p2 = await context.newPage();

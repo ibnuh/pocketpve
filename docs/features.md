@@ -49,6 +49,9 @@ were not all exercised with a least-privilege token.
   usage, graphs (hour to year, each with its average and peak, and the data moved over network and disk in that period), configuration, snapshots, backups, firewall and the
   guest's tasks. A stopped guest says why (a failed start, or the last shutdown or stop) with a
   link to the task.
+- **Filesystems of a VM**: on the Summary tab of a running VM whose guest agent answers, how
+  full each filesystem inside it is, fullest first, read at most once a minute. Needs
+  `VM.GuestAgent.Audit` (Proxmox VE 9) or `VM.Monitor` (Proxmox VE 8, `--vm-monitor`).
 - **Notes** rendered as Markdown, as in Proxmox.
 - **Protected guests** (`PROTECTED_VMIDS`): the server refuses power actions,
   configuration changes, deletion, rollback, restore over them and migration; the app
