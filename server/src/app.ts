@@ -1,9 +1,8 @@
 import { inspect } from "node:util";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { AppEnv, Deps } from "./http.ts";
 import { compressAnswers } from "./answer.ts";
-import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost } from "./http.ts";
+import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost, type AppEnv, type Deps } from "./http.ts";
 import { HOST_HEADER } from "./hosts.ts";
 import { activityMiddleware } from "./activity/middleware.ts";
 import { logSafe } from "./activity/redact.ts";

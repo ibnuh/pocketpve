@@ -10,12 +10,10 @@ import { Hono } from "hono";
 import type { Agents } from "../agents/service.ts";
 import { publicApproval } from "../agents/approvals.ts";
 import { DEFAULT_APPROVAL, APPROVAL_KEYS, SCOPES } from "../agents/policy.ts";
-import { DEFAULT_APPROVAL_TIMEOUT_MIN, DEFAULT_RATE_PER_MIN, parseSettings, type TokenSettings } from "../agents/tokens.ts";
+import { DEFAULT_APPROVAL_TIMEOUT_MIN, DEFAULT_RATE_PER_MIN, parseSettings, widens, type TokenSettings } from "../agents/tokens.ts";
 import { whoFromHeaders } from "../activity/device.ts";
-import type { AppEnv, Ctx, Deps } from "../http.ts";
-import { clientIp, fail } from "../http.ts";
+import { clientIp, fail, type AppEnv, type Ctx, type Deps } from "../http.ts";
 import type { AppLock } from "../auth/applock.ts";
-import { widens } from "../agents/tokens.ts";
 
 async function body(c: Ctx): Promise<unknown> {
   try {

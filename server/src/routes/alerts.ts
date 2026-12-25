@@ -4,8 +4,7 @@ import { CHANNEL_KINDS, type ChannelKind } from "../alerts/channels/config.ts";
 import type { Alerts } from "../alerts/service.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { uaFamily } from "../activity/device.ts";
-import type { AppEnv, Ctx } from "../http.ts";
-import { fail } from "../http.ts";
+import { fail, type AppEnv, type Ctx } from "../http.ts";
 
 /** What the routes get: the running service, or why alerts are off (unwritable DATA_DIR, damaged file). */
 export type AlertsDep = Alerts | { unavailable: string };

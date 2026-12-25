@@ -48,23 +48,19 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
   const record = (c: Ctx, action: "signin" | "unlock", ok: boolean, user: OidcUser | undefined, error?: string, setCookie?: string) => {
     const activity = deps.activity;
     if (!activity) return;
-    try {
-      const ua = c.req.header("user-agent");
-      const who = setCookie ? whoFromSetCookie(config.sessionKey, setCookie, ua) : whoFromHeaders(config.sessionKey, c.req.header("cookie"), ua);
-      const shown = capValue(user?.email ?? user?.name ?? user?.sub, 120);
-      const to = ok ? activity : (refusals ?? activity);
-      to.record({
-        kind: "auth",
-        action,
-        ok,
-        ...(ok ? {} : { error: capValue(error, 200) as string | undefined }),
-        ip: requestIp(c, config),
-        ...who,
-        fields: { method: "oidc", ...(shown !== undefined ? { user: shown } : {}) },
-      });
-    } catch {
-      /* never let the log break a sign-in */
-    }
+    const ua = c.req.header("user-agent");
+    const who = setCookie ? whoFromSetCookie(config.sessionKey, setCookie, ua) : whoFromHeaders(config.sessionKey, c.req.header("cookie"), ua);
+    const shown = capValue(user?.email ?? user?.name ?? user?.sub, 120);
+    const to = ok ? activity : (refusals ?? activity);
+    to.record({
+      kind: "auth",
+      action,
+      ok,
+      ...(ok ? {} : { error: capValue(error, 200) as string | undefined }),
+      ip: requestIp(c, config),
+      ...who,
+      fields: { method: "oidc", ...(shown !== undefined ? { user: shown } : {}) },
+    });
   };
 
   app.get("/start", async (c) => {
