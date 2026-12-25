@@ -378,6 +378,7 @@ normalize_url() {
     *)
       # A bare host: Proxmox listens on 8006.
       case "$url" in
+        \[*\]) url="https://$url:8006" ;; # the colons of an IPv6 address are not a port
         *:[0-9]*) url="https://$url" ;;
         *) url="https://$url:8006" ;;
       esac

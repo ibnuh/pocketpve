@@ -230,6 +230,12 @@ describe("install.sh", () => {
     expect(failed.out).not.toContain("Container removed");
     expect(existsSync(join(dir, "app/docker-compose.yml"))).toBe(true);
   });
+
+  it("adds port 8006 to a bare address, IPv6 in brackets included", () => {
+    const given = ["pve.example.lan", "[2001:db8::1]", "[2001:db8::1]:443", "192.0.2.7:443"];
+    const r = bash("install.sh", given.map((url) => `normalize_url '${url}'; echo`).join("\n"));
+    expect(r.out.trim().split("\n")).toEqual(["https://pve.example.lan:8006", "https://[2001:db8::1]:8006", "https://[2001:db8::1]:443", "https://192.0.2.7:443"]);
+  });
 });
 
 describe("pve-install.sh", () => {
