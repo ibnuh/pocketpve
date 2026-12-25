@@ -2,11 +2,14 @@ import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { formatBytes, formatPercent, formatRate } from "../../lib/format.ts";
 import { column, downsample, hasMetric, useNodeRrdFull } from "../../lib/node-queries.ts";
+import type { RrdRow } from "../../lib/node-queries.ts";
+import { useNodeRrdMax } from "../../lib/queries.ts";
 import type { RrdTimeframe } from "../../lib/queries.ts";
+import { seriesStats } from "../../lib/rrd-stats.ts";
 import { Card, ErrorState, Freshness, Section, Segmented, Skeleton, TimeChart } from "../ui/index.ts";
 import type { TimeChartSeries } from "../ui/index.ts";
 import { TempCharts } from "./TempCharts.tsx";
-import { TF_VALUES, TIMEFRAMES } from "./timeframes.ts";
+import { CAPTION, TF_VALUES, TIMEFRAMES } from "./timeframes.ts";
 import { useUrlParam } from "./url.ts";
 
 const HEIGHT = 150;
@@ -65,6 +68,9 @@ function Chart({ note, children }: { note?: ReactNode; children: ReactNode }) {
 export function MetricsTab({ node }: { node: string }) {
   const [tf, setTf] = useUrlParam<RrdTimeframe>("tf", "hour", TF_VALUES);
   const rrd = useNodeRrdFull(node, tf);
+  const max = useNodeRrdMax(node, tf);
+  // Not while the rows on screen are still the previous timeframe's.
+  const maxRows = rrd.isPlaceholderData ? undefined : (max.data as unknown as RrdRow[] | undefined);
   const long = TIMEFRAMES.find((t) => t.value === tf)?.long ?? tf;
   const syncKey = `node-metrics-${node}`;
 
@@ -73,33 +79,58 @@ export function MetricsTab({ node }: { node: string }) {
   const d = useMemo(() => {
     const rows = downsample(rrd.data ?? [], 300);
     const arc = hasMetric(rows, "arcsize", 16 * MiB);
-    const mem = [column(rows, "memused")];
-    if (arc) mem.push(column(rows, "arcsize"));
-    mem.push(column(rows, "memavailable"), column(rows, "memtotal"));
+    const keys = {
+      cpu: ["cpu", "iowait"],
+      load: ["loadavg"],
+      mem: ["memused", ...(arc ? ["arcsize"] : []), "memavailable", "memtotal"],
+      swap: ["swapused", "swaptotal"],
+      net: ["netin", "netout"],
+      root: ["rootused", "roottotal"],
+      psiCpu: ["pressurecpusome"],
+      psiIo: ["pressureiosome", "pressureiofull"],
+      psiMem: ["pressurememorysome", "pressurememoryfull"],
+    };
+    const cols = (k: string[]) => k.map((key) => column(rows, key));
     return {
       n: rows.length,
       x: rows.map((r) => r.time),
-      cpu: [column(rows, "cpu"), column(rows, "iowait")],
-      load: [column(rows, "loadavg")],
+      keys,
+      cpu: cols(keys.cpu),
+      load: cols(keys.load),
       arc,
-      mem,
+      mem: cols(keys.mem),
       hasAvail: hasMetric(rows, "memavailable"),
-      swap: hasMetric(rows, "swaptotal", 0) ? [column(rows, "swapused"), column(rows, "swaptotal")] : undefined,
-      net: [column(rows, "netin"), column(rows, "netout")],
-      root: [column(rows, "rootused"), column(rows, "roottotal")],
-      psiCpu: hasMetric(rows, "pressurecpusome") ? [column(rows, "pressurecpusome")] : undefined,
-      psiIo: hasMetric(rows, "pressureiosome") ? [column(rows, "pressureiosome"), column(rows, "pressureiofull")] : undefined,
-      psiMem: hasMetric(rows, "pressurememorysome")
-        ? [column(rows, "pressurememorysome"), column(rows, "pressurememoryfull")]
-        : undefined,
+      swap: hasMetric(rows, "swaptotal", 0) ? cols(keys.swap) : undefined,
+      net: cols(keys.net),
+      root: cols(keys.root),
+      psiCpu: hasMetric(rows, "pressurecpusome") ? cols(keys.psiCpu) : undefined,
+      psiIo: hasMetric(rows, "pressureiosome") ? cols(keys.psiIo) : undefined,
+      psiMem: hasMetric(rows, "pressurememorysome") ? cols(keys.psiMem) : undefined,
     };
   }, [rrd.data]);
+
+  // Apart from `d`: the MAX rows arriving must not re-plot anything.
+  const stats = useMemo(() => {
+    const of = (keys: string[]) => seriesStats(rrd.data ?? [], keys, maxRows);
+    const k = d.keys;
+    return {
+      cpu: of(k.cpu),
+      load: of(k.load),
+      mem: of(k.mem),
+      swap: of(k.swap),
+      net: of(k.net),
+      root: of(k.root),
+      psiCpu: of(k.psiCpu),
+      psiIo: of(k.psiIo),
+      psiMem: of(k.psiMem),
+    };
+  }, [d, rrd.data, maxRows]);
 
   const picker = (
     <div className="mb-4">
       <Segmented label="Timeframe" items={TIMEFRAMES} value={tf} onChange={setTf} className="flex w-full desk:max-w-md" />
       <div className="mt-1.5 flex justify-between px-1 text-xs text-fg-3">
-        <span>Averages over the {long}</span>
+        <span>{CAPTION}</span>
         <Freshness updatedAt={rrd.dataUpdatedAt} stale={rrd.isError} />
       </div>
     </div>
@@ -138,24 +169,24 @@ export function MetricsTab({ node }: { node: string }) {
       {picker}
       <div className="mb-5 space-y-3 wide:grid wide:grid-cols-2 wide:gap-4 wide:space-y-0">
         <Chart>
-          <TimeChart title="CPU" syncKey={syncKey} label={`CPU usage and IO wait, ${long}`} x={d.x} y={d.cpu} series={S.cpu} format={pct} height={HEIGHT} />
+          <TimeChart title="CPU" syncKey={syncKey} label={`CPU usage and IO wait, ${long}`} x={d.x} y={d.cpu} {...stats.cpu} series={S.cpu} format={pct} height={HEIGHT} />
         </Chart>
         <Chart>
-          <TimeChart title="Load average" syncKey={syncKey} label={`Load average, ${long}`} x={d.x} y={d.load} series={S.load} format={load} height={HEIGHT} />
+          <TimeChart title="Load average" syncKey={syncKey} label={`Load average, ${long}`} x={d.x} y={d.load} {...stats.load} series={S.load} format={load} height={HEIGHT} />
         </Chart>
         <Chart note={d.hasAvail ? "Available = what could be handed to new work without swapping (free + reclaimable cache)." : undefined}>
-          <TimeChart title="Memory" syncKey={syncKey} label={`Memory used, available and total, ${long}`} x={d.x} y={d.mem} series={d.arc ? S.memArc : S.mem} format={bytes} yUnit="bytes" height={HEIGHT} />
+          <TimeChart title="Memory" syncKey={syncKey} label={`Memory used, available and total, ${long}`} x={d.x} y={d.mem} {...stats.mem} series={d.arc ? S.memArc : S.mem} format={bytes} yUnit="bytes" height={HEIGHT} />
         </Chart>
         {d.swap && (
           <Chart>
-            <TimeChart title="Swap" syncKey={syncKey} label={`Swap used and total, ${long}`} x={d.x} y={d.swap} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
+            <TimeChart title="Swap" syncKey={syncKey} label={`Swap used and total, ${long}`} x={d.x} y={d.swap} {...stats.swap} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
           </Chart>
         )}
         <Chart>
-          <TimeChart title="Network" syncKey={syncKey} label={`Network traffic in and out, ${long}`} x={d.x} y={d.net} series={S.net} format={formatRate} yUnit="bytes/s" height={HEIGHT} />
+          <TimeChart title="Network" syncKey={syncKey} label={`Network traffic in and out, ${long}`} x={d.x} y={d.net} {...stats.net} series={S.net} format={formatRate} yUnit="bytes/s" height={HEIGHT} />
         </Chart>
         <Chart>
-          <TimeChart title="Root filesystem" syncKey={syncKey} label={`Root filesystem used and total, ${long}`} x={d.x} y={d.root} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
+          <TimeChart title="Root filesystem" syncKey={syncKey} label={`Root filesystem used and total, ${long}`} x={d.x} y={d.root} {...stats.root} series={S.usedTotal} format={bytes} yUnit="bytes" height={HEIGHT} />
         </Chart>
       </div>
       <TempCharts node={node} tf={tf} long={long} />
@@ -167,17 +198,17 @@ export function MetricsTab({ node }: { node: string }) {
           <div className="space-y-3 wide:grid wide:grid-cols-3 wide:gap-4 wide:space-y-0">
             {d.psiCpu && (
               <Card pad="sm" className="pb-2">
-                <TimeChart title="CPU" titleAs="h3" syncKey={syncKey} label={`CPU pressure, ${long}`} x={d.x} y={d.psiCpu} series={S.some} format={psi} height={110} />
+                <TimeChart title="CPU" titleAs="h3" syncKey={syncKey} label={`CPU pressure, ${long}`} x={d.x} y={d.psiCpu} {...stats.psiCpu} series={S.some} format={psi} height={110} />
               </Card>
             )}
             {d.psiIo && (
               <Card pad="sm" className="pb-2">
-                <TimeChart title="IO" titleAs="h3" syncKey={syncKey} label={`IO pressure, ${long}`} x={d.x} y={d.psiIo} series={S.someFull} format={psi} height={110} />
+                <TimeChart title="IO" titleAs="h3" syncKey={syncKey} label={`IO pressure, ${long}`} x={d.x} y={d.psiIo} {...stats.psiIo} series={S.someFull} format={psi} height={110} />
               </Card>
             )}
             {d.psiMem && (
               <Card pad="sm" className="pb-2">
-                <TimeChart title="Memory" titleAs="h3" syncKey={syncKey} label={`Memory pressure, ${long}`} x={d.x} y={d.psiMem} series={S.someFull} format={psi} height={110} />
+                <TimeChart title="Memory" titleAs="h3" syncKey={syncKey} label={`Memory pressure, ${long}`} x={d.x} y={d.psiMem} {...stats.psiMem} series={S.someFull} format={psi} height={110} />
               </Card>
             )}
           </div>

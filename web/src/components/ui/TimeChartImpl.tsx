@@ -30,6 +30,7 @@ export default function TimeChartImpl({
   titleAs: Title = "h2",
   note,
   peaks,
+  averages,
 }: TimeChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | undefined>(undefined);
@@ -236,9 +237,9 @@ export default function TimeChartImpl({
             if (v > peak) peak = v;
           }
         }
-        return count > 0 ? { avg: sum / count, peak: peaks?.[i] ?? peak } : null;
+        return count > 0 ? { avg: averages?.[i] ?? sum / count, peak: peaks?.[i] ?? peak } : null;
       }),
-    [series, y, peaks],
+    [series, y, peaks, averages],
   );
 
   const lastIdx = x.length - 1;

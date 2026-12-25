@@ -24,6 +24,7 @@ import { withPowerTasks } from "./power-state.ts";
 import { forgetTouch, settleLock } from "./lock-pending.ts";
 import { neverResend } from "./stuck.ts";
 import { clearTrackedTasks } from "./tasks.ts";
+import { needsMaxRows } from "./rrd-stats.ts";
 
 /** Live data cadence. React Query pauses interval refetching while the tab is hidden
  *  (refetchIntervalInBackground defaults to false) and refetches on focus/reconnect. */
@@ -391,6 +392,17 @@ export function useNodeRrd(node: string | undefined, timeframe: RrdTimeframe = "
     staleTime: 30_000,
     refetchInterval: timeframe === "hour" ? 60_000 : 5 * 60_000,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** The `cf=MAX` rows of a long timeframe, for the peaks beside the Metrics charts. */
+export function useNodeRrdMax(node: string, timeframe: RrdTimeframe): UseQueryResult<NodeRrdPoint[]> {
+  return useQuery({
+    queryKey: [...qk.nodeRrd(node, timeframe), "max"],
+    queryFn: ({ signal }) => pve.get<NodeRrdPoint[]>(pvePath("nodes", node, "rrddata"), { timeframe, cf: "MAX" }, signal),
+    enabled: needsMaxRows(timeframe),
+    staleTime: 30_000,
+    refetchInterval: 5 * 60_000,
   });
 }
 
