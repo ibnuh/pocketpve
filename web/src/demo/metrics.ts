@@ -232,7 +232,7 @@ export function nodeRrd(host: DemoHost, n: DemoNode, timeframe: string, nowMs: n
       pressurememoryfull: 0,
     };
   });
-  return cf === "MAX" ? rows.map((r) => peaked(r, step, n.node.length, { cpu: 1, memused: n.memTotal }, 0.3)) : rows; // many guests rarely burst at once
+  return cf === "MAX" ? rows.map((r) => peaked(r, step, n.node.length, { cpu: 1, memused: n.memTotal }, 0.1)) : rows; // many guests rarely burst at once
 }
 
 // --- storage ------------------------------------------------------------------------------
