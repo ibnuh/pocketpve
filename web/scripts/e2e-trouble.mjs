@@ -4,13 +4,14 @@
 //   pnpm build && node web/scripts/e2e-trouble.mjs
 //
 // Options: --out=shots/e2e-trouble (screenshots), --width=412, --light, --headed
+//          --jobs=<cores, at most 4> (steps at the same time)
 // It needs openssl (for the fakes' certificate). Everything runs on free localhost ports and
 // nothing here talks to a real Proxmox host.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttps } from "node:https";
 import { connect, createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -105,11 +106,6 @@ async function fakeHost(nodes) {
   };
 }
 
-const attic = await fakeHost({ names: ["attic"] });
-const home = await fakeHost({ names: ["home"] });
-const rack = await fakeHost({ names: ["pve1", "pve2"], offline: true });
-attic.power(false);
-
 // --- PocketPVE ----------------------------------------------------------------------------
 const servers = [];
 async function pocketpve(env) {
@@ -122,15 +118,26 @@ async function pocketpve(env) {
   });
   servers.push(child);
   const origin = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 400; i++) {
     if (await fetch(`${origin}/api/health`).then((r) => r.ok, () => false)) return origin;
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error("PocketPVE did not start");
 }
 const host = (id, fake) => ({ id, name: id, url: fake.url, tokenId: "a@pve!t", tokenSecret: "secret", insecure: true });
-writeFileSync(join(TMP, "hosts.json"), JSON.stringify([{ ...host("attic", attic), wol: { mac: "02:00:00:00:00:01", broadcast: "127.255.255.255" } }, host("home", home), host("rack", rack)]));
-const SEVERAL = await pocketpve({ HOSTS_FILE: join(TMP, "hosts.json") });
+
+/** Hosts, attic switched off, and a PocketPVE that knows them. Steps that run at the same time
+ *  have their own, so that each can switch hosts on and off. */
+async function world() {
+  const attic = await fakeHost({ names: ["attic"] });
+  const home = await fakeHost({ names: ["home"] });
+  const rack = await fakeHost({ names: ["pve1", "pve2"], offline: true });
+  attic.power(false);
+  const file = join(mkdtempSync(join(TMP, "hosts-")), "hosts.json");
+  writeFileSync(file, JSON.stringify([{ ...host("attic", attic), wol: { mac: "02:00:00:00:00:01", broadcast: "127.255.255.255" } }, host("home", home), host("rack", rack)]));
+  const close = () => [attic, home, rack].forEach((f) => f.close());
+  return { attic, home, SEVERAL: await pocketpve({ HOSTS_FILE: file }), close };
+}
 
 // --- checks -------------------------------------------------------------------------------
 const problems = [];
@@ -150,7 +157,9 @@ async function phone(origin, selected) {
   return { context, page: await context.newPage(), go: (path) => context.pages()[0].goto(`${origin}${path}`) };
 }
 
-const step = async (name, fn) => {
+const steps = [];
+const step = (name, fn) => steps.push({ name, fn });
+async function run({ name, fn }, hosts) {
   const open = [];
   const started = Date.now();
   try {
@@ -158,7 +167,7 @@ const step = async (name, fn) => {
       const p = await phone(...args);
       open.push(p);
       return p;
-    });
+    }, hosts);
     check(name, true, `${((Date.now() - started) / 1000).toFixed(1)} s`);
   } catch (e) {
     check(name, false, String(e?.message ?? e).split("\n")[0]);
@@ -166,15 +175,15 @@ const step = async (name, fn) => {
   } finally {
     for (const p of open) await p.context.close();
     // As every step expects to find them, also after one that failed halfway.
-    attic.power(false);
-    home.power(true);
-    Object.assign(home.state, { cutWrites: false, refuse: "" });
+    hosts.attic.power(false);
+    hosts.home.power(true);
+    Object.assign(hosts.home.state, { cutWrites: false, refuse: "" });
   }
-};
+}
 const shot = (page, name) => page.screenshot({ path: join(OUT, `${name}.png`) });
 const block = (page, name = "attic") => page.getByTestId("host-down").getByText(`${name} is not answering`);
 
-await step("1 every screen of a switched-off host says so, and keeps saying it", async (open) => {
+step("1 every screen of a switched-off host says so, and keeps saying it", async (open, { SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "attic");
   for (const path of ["/guests", "/storage", "/tasks", "/node", "/backups", "/guests/lxc/101", "/storage/local", "/?view=host"]) {
     await go(path);
@@ -199,7 +208,7 @@ await step("1 every screen of a switched-off host says so, and keeps saying it",
   if (gaps) throw new Error(`${gaps} samples without the message`);
 });
 
-await step("2 one tap goes to a host that answers, on the same screen", async (open) => {
+step("2 one tap goes to a host that answers, on the same screen", async (open, { SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "attic");
   await go("/guests");
   await page.getByRole("main").getByRole("button", { name: "home" }).click();
@@ -207,13 +216,13 @@ await step("2 one tap goes to a host that answers, on the same screen", async (o
   if (!page.url().endsWith("/guests")) throw new Error(page.url());
 });
 
-await step("3 a device that never chose starts on a host that answers", async (open) => {
+step("3 a device that never chose starts on a host that answers", async (open, { SEVERAL }) => {
   const { page, go } = await open(SEVERAL);
   await go("/");
   await page.waitForFunction(() => localStorage.getItem("pocketpve.host") === "home", null, { timeout: 8000 });
 });
 
-await step("4 the block goes by itself when the host is back", async (open) => {
+step("4 the block goes by itself when the host is back", async (open, { attic, SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "attic");
   await go("/guests");
   await block(page).waitFor({ timeout: 6000 });
@@ -222,7 +231,7 @@ await step("4 the block goes by itself when the host is back", async (open) => {
   attic.power(false);
 });
 
-await step("5 a host that stops under an open screen keeps its data on it", async (open) => {
+step("5 a host that stops under an open screen keeps its data on it", async (open, { home, SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "home");
   await go("/guests");
   await page.getByText("files").first().waitFor();
@@ -234,7 +243,7 @@ await step("5 a host that stops under an open screen keeps its data on it", asyn
   home.power(true);
 });
 
-await step("6 an install with one host", async (open) => {
+step("6 an install with one host", async (open, { attic }) => {
   attic.power(false);
   const one = await pocketpve({ PVE_URL: attic.url, PVE_TOKEN_ID: "a@pve!t", PVE_TOKEN_SECRET: "secret", PVE_INSECURE: "1" });
   const { page, go } = await open(one);
@@ -246,7 +255,7 @@ await step("6 an install with one host", async (open) => {
   attic.power(false);
 });
 
-await step("7 losing PocketPVE is said, with a dead host selected too", async (open) => {
+step("7 losing PocketPVE is said, with a dead host selected too", async (open, { SEVERAL }) => {
   const { context, page, go } = await open(SEVERAL, "attic");
   await go("/");
   await page.getByText("Connection timed out").or(page.getByText("Host is not answering")).first().waitFor({ timeout: 9000 });
@@ -256,7 +265,7 @@ await step("7 losing PocketPVE is said, with a dead host selected too", async (o
   await shot(page, "7-no-server");
 });
 
-await step("8 the pill names the host that stopped answering", async (open) => {
+step("8 the pill names the host that stopped answering", async (open, { home, SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "home");
   await go("/settings");
   await page.getByRole("heading", { name: "Settings" }).first().waitFor();
@@ -267,7 +276,7 @@ await step("8 the pill names the host that stopped answering", async (open) => {
   home.power(true);
 });
 
-await step("9 a refused snapshot says what the token needs, above the buttons", async (open) => {
+step("9 a refused snapshot says what the token needs, above the buttons", async (open, { home, SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "home");
   await go("/guests/qemu/100?tab=snapshots");
   await page.getByRole("button", { name: /snapshot/i }).first().click();
@@ -284,7 +293,7 @@ await step("9 a refused snapshot says what the token needs, above the buttons", 
   if (!(at.y > description.y && at.y > name.y)) throw new Error("the message is not by the buttons");
 });
 
-await step("10 opened while PocketPVE cannot be reached, it loads by itself once it can", async (open) => {
+step("10 opened while PocketPVE cannot be reached, it loads by itself once it can", async (open, { SEVERAL }) => {
   const { context, page, go } = await open(SEVERAL, "home");
   await context.route("**/api/**", (route) => route.abort("connectionrefused"));
   await go("/guests");
@@ -297,7 +306,7 @@ await step("10 opened while PocketPVE cannot be reached, it loads by itself once
   await page.getByText("files").first().waitFor({ timeout: 6000 });
 });
 
-await step("11 an action that got no answer is not called failed", async (open) => {
+step("11 an action that got no answer is not called failed", async (open, { home, SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "home");
   await go("/guests/lxc/101");
   home.state.cutWrites = true;
@@ -309,7 +318,7 @@ await step("11 an action that got no answer is not called failed", async (open) 
   await page.waitForURL("**/tasks");
 });
 
-await step("12 a guest on an offline node says so once, with no power controls", async (open) => {
+step("12 a guest on an offline node says so once, with no power controls", async (open, { SEVERAL }) => {
   const { page, go } = await open(SEVERAL, "rack");
   await go("/guests/lxc/102");
   await page.getByText("pve2 is offline").waitFor({ timeout: 8000 });
@@ -319,9 +328,19 @@ await step("12 a guest on an offline node says so once, with no power controls",
   if (await page.getByText("pve2 is offline").count() !== 1 || await page.getByRole("alert").count()) throw new Error("said more than once");
 });
 
+// The longest ones first, so that none is left running alone at the end.
+const queue = [...steps].sort((a, b) => Number(/^[15] /.test(b.name)) - Number(/^[15] /.test(a.name)));
+const jobs = Number(arg("jobs", Math.min(4, availableParallelism())));
+await Promise.all(
+  Array.from({ length: jobs }, async () => {
+    const hosts = await world();
+    for (let next = queue.shift(); next; next = queue.shift()) await run(next, hosts);
+    hosts.close();
+  }),
+);
+
 await browser.close();
 for (const s of servers) s.kill();
-for (const f of [attic, home, rack]) f.close();
 rmSync(TMP, { recursive: true, force: true });
 console.log(problems.length ? `\n${problems.length} failed` : "\nall passed");
 process.exit(problems.length ? 1 : 0);
