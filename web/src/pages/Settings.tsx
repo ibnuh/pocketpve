@@ -205,6 +205,7 @@ export default function Settings() {
     const available = await checkForUpdate();
     setChecking(false);
     if (available) window.location.reload();
+    else if (available === null) toast("Could not check for updates", { tone: "error" });
     else toast("You are on the latest version", { tone: "ok" });
   };
 

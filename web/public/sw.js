@@ -15,7 +15,7 @@
  *
  * Bump VERSION only when this file's logic changes; app updates do not need it.
  */
-const VERSION = "v4";
+const VERSION = "v5";
 const SHELL = `pp-shell-${VERSION}`;
 const ASSETS = `pp-assets-${VERSION}`;
 const MAX_ASSETS = 120;
@@ -124,7 +124,8 @@ async function hashedAsset(request) {
   if (hit) return hit;
   const res = await fetch(request);
   if (res.ok) {
-    await cache.put(request, res.clone());
+    // A full cache must not lose an answer that arrived.
+    await cache.put(request, res.clone()).catch(() => {});
     // Hashed files from old deploys are never requested again: cap the cache, oldest first.
     const keys = await cache.keys();
     for (const old of keys.slice(0, Math.max(0, keys.length - MAX_ASSETS))) await cache.delete(old);

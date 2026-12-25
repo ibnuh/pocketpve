@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { HOST_HEADER, setHostId } from "./host.ts";
 import type { NetIface } from "./node-queries.ts";
-import { applyNetwork, changedIfaces, dismissApply, computeLocks, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
+import { applyNetwork, changedIfaces, dismissApply, computeLocks, followIface, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
 
 const VMBR0: NetIface = {
   iface: "vmbr0",
@@ -38,6 +39,23 @@ describe("management lock", () => {
   it("offers only free, unlocked ports", () => {
     expect(freePorts(IFACES, locks)).toEqual(["nic2"]);
     expect(freePorts(IFACES, locks, "vmbr1")).toEqual(["nic1", "nic2"]);
+  });
+});
+
+describe("management lock over Open vSwitch", () => {
+  const ovs: NetIface[] = [
+    { iface: "vmbr0", type: "OVSBridge", cidr: "192.0.2.10/24", ovs_ports: "bond0" },
+    { iface: "bond0", type: "OVSBond", ovs_bonds: "eno1 eno2", ovs_bridge: "vmbr0" },
+    { iface: "eno1", type: "eth" },
+    { iface: "eno2", type: "eth" },
+    // Names its bridge; the bridge does not list it back.
+    { iface: "mgmt0", type: "OVSIntPort", ovs_bridge: "vmbr0" },
+    { iface: "eno3", type: "eth" },
+  ];
+  it("follows the links the server's guard follows", () => {
+    const locks = computeLocks(ovs, ["192.0.2.10"]);
+    expect([...locks.locked].sort()).toEqual(["bond0", "eno1", "eno2", "mgmt0", "vmbr0"]);
+    expect(freePorts(ovs, locks)).toEqual(["eno3"]);
   });
 });
 
@@ -128,5 +146,57 @@ describe("applying while the page is hidden", () => {
     dismissApply();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("applying while another host is selected", () => {
+  it("waits, and goes on watching once the host is selected again", async () => {
+    vi.useFakeTimers();
+    const reads: string[] = [];
+    let answers = false;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") return new Response(JSON.stringify({ data: null }));
+      reads.push((init.headers as Record<string, string>)[HOST_HEADER]!);
+      if (!answers) throw new TypeError("unreachable");
+      return new Response(JSON.stringify([]));
+    });
+    setHostId("a");
+    let done = false;
+    void applyNetwork("proxmox", "+iface vmbr1").then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(10_000);
+    setHostId("b");
+    const before = reads.length;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect([done, reads.length]).toEqual([false, before]);
+    setHostId("a");
+    answers = true;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(done).toBe(true);
+    expect(new Set(reads)).toEqual(new Set(["a"]));
+    dismissApply();
+    setHostId(null);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("the edit form under a poll", () => {
+  const i: NetIface = { iface: "vmbr1", type: "bridge", comments: "lab\n", autostart: 1, bridge_ports: "eno1" };
+  const typed = () => {
+    const form = followIface(undefined, i);
+    return { ...form, fields: { ...form.fields, comments: "mine" } };
+  };
+
+  it("keeps what was typed and follows the host in the rest", () => {
+    const next = followIface(typed(), { ...i, active: 1, autostart: 0, bridge_ports: "eno1 eno2" });
+    expect(next.fields).toEqual({ comments: "mine", autostart: false, vlanAware: false, ports: ["eno1", "eno2"] });
+    expect(next.conflict).toBe(false);
+  });
+  it("says when the host changed what was typed over", () => {
+    const next = followIface(typed(), { ...i, comments: "theirs" });
+    expect([next.fields.comments, next.conflict]).toEqual(["mine", true]);
+  });
+  it("starts over for another interface", () => {
+    expect(followIface(typed(), { iface: "vmbr2" }).fields.comments).toBe("");
   });
 });

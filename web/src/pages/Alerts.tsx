@@ -52,46 +52,32 @@ function undoActionFor(action: AlertAction): AlertAction | undefined {
 }
 
 function useRunAlertAction() {
-  const act = useAlertAction();
+  // mutateAsync: callbacks given to `mutate` only run for the latest of two calls.
+  const { mutateAsync } = useAlertAction();
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const run = useCallback(
     (alert: Alert, action: AlertAction, detail?: string) => {
-      act.mutate(
-        { alert, action },
-        {
-          onSuccess: () => {
-            const undo = undoActionFor(action);
+      const failed = (title: string) => (e: unknown) => toast(title, { tone: "error", detail: errorMessage(e) });
+      const undo = undoActionFor(action);
+      const revert = undo
+        ? () => void mutateAsync({ alert, action: undo }).then(() => toast(DONE[undo.type], { tone: "ok" }), failed("Could not undo"))
+        : undefined;
+      setBusy((ids) => new Set(ids).add(alert.id));
+      void mutateAsync({ alert, action })
+        .then(
+          () =>
             toast(DONE[action.type], {
               tone: "ok",
               ...(detail ? { detail } : {}),
-              ...(undo
-                ? {
-                    action: {
-                      label: "Undo",
-                      onClick: () => {
-                        act.mutate(
-                          { alert, action: undo },
-                          {
-                            onSuccess: () => toast(DONE[undo.type], { tone: "ok" }),
-                            onError: (e) => toast("Could not undo", { tone: "error", detail: errorMessage(e) }),
-                          },
-                        );
-                      },
-                    },
-                  }
-                : {}),
-            });
-          },
-          onError: (e) =>
-            toast(
-              `Could not ${action.type === "unack" ? "move it back" : action.type === "unsnooze" ? "end the snooze" : action.type}`,
-              { tone: "error", detail: errorMessage(e) },
-            ),
-        },
-      );
+              ...(revert ? { action: { label: "Undo", onClick: revert } } : {}),
+            }),
+          failed(`Could not ${action.type === "unack" ? "move it back" : action.type === "unsnooze" ? "end the snooze" : action.type}`),
+        )
+        .finally(() => setBusy((ids) => new Set([...ids].filter((id) => id !== alert.id))));
     },
-    [act],
+    [mutateAsync],
   );
-  return { run, busyId: act.isPending ? act.variables?.alert.id : undefined };
+  return { run, busy };
 }
 
 function QuickPill({
@@ -406,7 +392,7 @@ export default function Alerts() {
   const [host, setHost] = useState<string>("all");
   const [ackingAll, setAckingAll] = useState(false);
 
-  const { run: runAction, busyId } = useRunAlertAction();
+  const { run: runAction, busy } = useRunAlertAction();
   const bulkAct = useAlertAction();
 
   const allOpen = data?.open ?? [];
@@ -583,7 +569,7 @@ export default function Alerts() {
                     alert={a}
                     now={now}
                     multiHost={multiHost} showHost={showHost}
-                    busy={busyId === a.id || ackingAll}
+                    busy={busy.has(a.id) || ackingAll}
                     onMenu={setMenu}
                     onQuickAction={runAction}
                   />

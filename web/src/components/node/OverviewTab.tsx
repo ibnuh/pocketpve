@@ -12,6 +12,7 @@ import {
   backupSelection,
   certCommonName,
   daysUntil,
+  neverPrunes,
   pruneSummary,
   useBackupJobs,
   useCertificates,
@@ -549,7 +550,7 @@ function BackupJobs() {
           </div>
         ) : (
           list.map((j) => {
-            const keep = pruneSummary(j["prune-backups"]);
+            const keep = neverPrunes(j) ? undefined : pruneSummary(j["prune-backups"]);
             const on = j.enabled !== 0;
             return (
               <div key={j.id} className="px-gutter py-3">
@@ -579,6 +580,12 @@ function BackupJobs() {
                     <>
                       <dt className="text-fg-2">Keeps</dt>
                       <dd className="text-right">{keep}</dd>
+                    </>
+                  )}
+                  {neverPrunes(j) && (
+                    <>
+                      <dt className="text-fg-2">Pruning</dt>
+                      <dd className="text-right">never</dd>
                     </>
                   )}
                 </dl>
