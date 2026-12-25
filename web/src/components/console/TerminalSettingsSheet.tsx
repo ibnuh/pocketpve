@@ -269,7 +269,7 @@ function LookTab({ prefs }: { prefs: TermPrefs }) {
   const [fontState, setFontState] = useState<"idle" | "loading" | "failed">("idle");
   useEffect(() => {
     let live = true;
-    if (prefs.font === "system") return;
+    if (prefs.font === "system") return setFontState("idle");
     setFontState("loading");
     void loadFont(prefs.font).then((ok) => live && setFontState(ok ? "idle" : "failed"));
     return () => {
