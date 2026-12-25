@@ -658,8 +658,10 @@ export function registerGuest(r: Router): void {
     const t = c.server.findTask(c.host, c.p.upid!);
     if (t.status === undefined) {
       c.server.finishTask(c.host, t, c.now, "interrupted by signal");
-      // A stopped backup leaves its guest unlocked.
-      for (const g of c.host.guests) if (g.lock === "backup" && t.type === "vzdump" && String(g.vmid) === t.id) delete g.lock;
+      // A failed task's effect never runs, so the lock it would have lifted goes here.
+      const e = t.effect;
+      const locked = e?.k === "backup" ? e.vmids : e?.k === "create" || e?.k === "migrate" || e?.k === "move-disk" ? [e.vmid] : [];
+      for (const g of c.host.guests) if (locked.includes(g.vmid)) delete g.lock;
     }
     return null;
   });

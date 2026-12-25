@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as cx from "./fixtures-cluster.mjs";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/cluster");
@@ -146,19 +146,9 @@ const browser = await chromium.launch({ executablePath: chromePath() });
 let storage;
 
 async function liveLogin() {
-  const pw = process.env.APP_PASSWORD;
-  if (!pw) throw new Error("APP_PASSWORD missing: run with node --env-file=.env");
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(`${BASE}/`);
-  const field = page.locator("#password");
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await field.or(nav).first().waitFor({ timeout: 15_000 });
-  if (await field.isVisible()) {
-    await field.fill(pw);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  }
-  await nav.waitFor({ timeout: 10_000 });
+  await signIn(page, BASE);
   storage = await context.storageState();
   await context.close();
 }
@@ -231,7 +221,8 @@ async function clusterSuite(view) {
     await shot(page, view, "home-nodes");
     await scrollToHeading(page, "Storage");
     const text = await page.locator("main").innerText();
-    assert((text.match(/ceph-vm/g) ?? []).length === 1, "shared storage listed once");
+    // Home shows only the fullest few storages, so the shared one may be left out.
+    assert((text.match(/ceph-vm/g) ?? []).length <= 1, "shared storage not repeated on Home");
     assert((text.match(/\blocal-lvm\b/g) ?? []).length === 3, "local-lvm listed per node");
     assert(!state.requests.some((r) => r.includes("cluster/ha/")), "Home does not ask HA");
   });
@@ -303,8 +294,7 @@ async function clusterSuite(view) {
   });
 
   await run("guest-ha", view, "/guests/qemu/104", async (page) => {
-    const header = await page.locator("header").innerText();
-    assert(/pve2/.test(header), "detail subtitle names the node");
+    assert((await page.getByRole("link", { name: "pve2", exact: true }).count()) === 1, "detail names the node");
     assert(await page.getByText("HA started").isVisible(), "HA badge");
     await scrollToHeading(page, "High availability");
     const text = await page.locator("main").innerText();

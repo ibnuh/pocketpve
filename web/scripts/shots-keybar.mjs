@@ -265,7 +265,7 @@ if (!ONLY || ONLY === "behaviour") {
 if (!ONLY || ONLY === "settings") {
   for (const theme of ["dark", "light"]) {
     const { context, page } = await open(PORTRAIT, theme, "laptop");
-    await page.goto(`${BASE}/settings`);
+    await page.goto(`${BASE}/settings?section=connection`);
     await page.getByRole("button", { name: /Terminal settings/ }).click();
     const dialog = page.getByRole("dialog", { name: "Terminal settings" });
     await dialog.waitFor();

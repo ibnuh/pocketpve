@@ -274,7 +274,7 @@ const SCENES = [
       await page.waitForTimeout(1200);
     },
   },
-  ...(await import("./scenes-extra.mjs").then((m) => m.default, () => [])),
+  ...(await import("./scenes-extra.mjs")).default,
 ];
 
 const VIEWS = [

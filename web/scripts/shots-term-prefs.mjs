@@ -7,7 +7,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { chromePath } from "./lib.mjs";
+import { chromePath, signIn } from "./lib.mjs";
 
 const arg = (name, fallback) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -49,17 +49,7 @@ await page.route("**/api/pve/**", (route) => {
 });
 
 // --- login ---------------------------------------------------------------------------------
-const pw = process.env.APP_PASSWORD;
-if (!pw) throw new Error("APP_PASSWORD missing: run with node --env-file=.env");
-await page.goto(`${BASE}/`);
-const field = page.locator("#password");
-const nav = page.getByRole("navigation", { name: "Main" });
-await field.or(nav).first().waitFor({ timeout: 20_000 });
-if (await field.isVisible()) {
-  await field.fill(pw);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-await nav.waitFor({ timeout: 15_000 });
+await signIn(page, BASE);
 
 // Start from defaults plus one custom key and one snippet, written the way the app stores them.
 await page.evaluate(() => {
@@ -67,7 +57,7 @@ await page.evaluate(() => {
 });
 
 // --- Settings entry ------------------------------------------------------------------------
-await page.goto(`${BASE}/settings`);
+await page.goto(`${BASE}/settings?section=connection`);
 await page.getByRole("button", { name: /Terminal settings/ }).click();
 await page.getByRole("dialog", { name: "Terminal settings" }).waitFor();
 await page.waitForTimeout(400);

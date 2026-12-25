@@ -117,9 +117,10 @@ export function recordWrite(server: DemoServer, host: DemoHost, method: string, 
   } else if (p[0] === "nodes" && p[2] === "vzdump") {
     kind = "backup";
     action = "backup.run";
-    guest = guestOf(host, host.guests.find((g) => g.vmid === Number(body.vmid))?.type ?? "lxc", Number(body.vmid));
+    // A list of guests names none of them, as on the real server.
+    if (/^\d+$/.test(String(body.vmid))) guest = guestOf(host, host.guests.find((g) => g.vmid === Number(body.vmid))?.type ?? "lxc", Number(body.vmid));
     fields = pick(body, ["vmid", "storage", "mode"]);
-    what = `Backed up ${guestLabel(guest)} to ${String(body.storage)}`;
+    what = `Backed up ${guest ? guestLabel(guest) : `guests ${String(body.vmid)}`} to ${String(body.storage)}`;
   } else if (p[0] === "nodes" && p[2] === "storage" && p[4] === "content") {
     kind = "backup";
     const volid = p.slice(5).join("/");
