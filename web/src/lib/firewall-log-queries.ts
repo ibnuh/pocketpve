@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { pve } from "./api.ts";
 import { LOG_CAP, parseFwLogLine, readTail, START_CURSOR } from "./firewall-log.ts";
 import type { FwLogLine, TailCursor } from "./firewall-log.ts";
+import { useVisibleInterval } from "./hooks.ts";
 
 export const FOLLOW_MS = 4000;
 
@@ -71,18 +72,7 @@ export function useFirewallLog(path: string | undefined, follow: boolean): FwLog
     };
   }, [fetchMore]);
 
-  useEffect(() => {
-    if (!follow) return;
-    const tick = () => {
-      if (document.visibilityState === "visible") void fetchMore(false);
-    };
-    const id = setInterval(tick, FOLLOW_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [follow, fetchMore]);
+  useVisibleInterval(() => void fetchMore(false), FOLLOW_MS, follow);
 
   const reload = useCallback(() => {
     ref.current.gen++;

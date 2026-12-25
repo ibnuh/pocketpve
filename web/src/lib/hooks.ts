@@ -1,19 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 
-/** Re-render on an interval (for "updated 12 s ago" labels). Paused while the tab is hidden. */
-export function useNow(intervalMs = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
+/** Run `fn` every `ms` while the tab is looked at, and at once when it comes back into view. */
+export function useVisibleInterval(fn: () => void, ms: number, enabled = true): void {
+  const latest = useRef(fn);
+  latest.current = fn;
   useEffect(() => {
+    if (!enabled) return;
     const tick = () => {
-      if (document.visibilityState === "visible") setNow(Date.now());
+      if (document.visibilityState === "visible") latest.current();
     };
-    const id = setInterval(tick, intervalMs);
+    const id = setInterval(tick, ms);
     document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [intervalMs]);
+  }, [ms, enabled]);
+}
+
+/** Re-render on an interval (for "updated 12 s ago" labels). Paused while the tab is hidden. */
+export function useNow(intervalMs = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useVisibleInterval(() => setNow(Date.now()), intervalMs);
   return now;
 }
 

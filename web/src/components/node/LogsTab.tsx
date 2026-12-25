@@ -3,6 +3,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { createPortal } from "react-dom";
 import { pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
+import { useVisibleInterval } from "../../lib/hooks.ts";
 import {
   appendLog,
   datesBefore,
@@ -129,18 +130,7 @@ function useLogStream(node: string, service: string, follow: boolean) {
   }, [fetchMore]);
 
   // Follow: poll for new lines, but only while the page is actually being looked at.
-  useEffect(() => {
-    if (!follow) return;
-    const tick = () => {
-      if (document.visibilityState === "visible") void fetchMore(false);
-    };
-    const id = setInterval(tick, FOLLOW_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [follow, fetchMore]);
+  useVisibleInterval(() => void fetchMore(false), FOLLOW_MS, follow);
 
   return { state, refresh: () => void fetchMore(state.status !== "ready") };
 }
