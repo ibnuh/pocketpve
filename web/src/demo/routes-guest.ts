@@ -136,16 +136,11 @@ function visibleLog(t: DemoTask, now: number): string[] {
 // --- logs of the tasks the visitor starts ---------------------------------------------------
 
 function powerLog(g: DemoGuest, action: string): string[] {
-  const id = g.vmid;
-  if (g.type === "lxc") {
-    if (action === "start") return [];
-    if (action === "shutdown" || action === "stop") return [];
-    return [];
-  }
+  if (g.type === "lxc") return [];
   if (action === "start" || action === "reboot") {
-    const lines = [`swtpm_setup: Not overwriting existing state file.`].filter(() => !!g.config.tpmstate0);
+    const lines = g.config.tpmstate0 ? [`swtpm_setup: Not overwriting existing state file.`] : [];
     if (g.config.agent) lines.push(`QEMU guest agent is enabled, waiting for it to come up`);
-    return [...lines, `start VM ${id}: UPID ok`].slice(0, -1);
+    return lines;
   }
   if (action === "shutdown") return [g.config.agent ? `Requesting shutdown through the QEMU guest agent` : `Sending ACPI shutdown request`];
   return [];
@@ -490,7 +485,6 @@ function cloneGuest(c: Ctx) {
   if (src.type === "qemu") cfg.smbios1 = `uuid=0d3c${String(newid).padStart(4, "0")}-1b2a-4c3d-8e9f-${String(newid).padStart(12, "0")}`;
   const g = newGuest(c, src.type, newid, cfg);
   g.load = { ...src.load };
-  g.node = src.node;
   c.host.guests.push(g);
   const disks = Object.entries(cfg).filter(([k, v]) => typeof v === "string" && /^(scsi|virtio|sata|efidisk|tpmstate|rootfs)\d*$/.test(k) && !v.includes("media=cdrom"));
   const log = full
@@ -518,7 +512,7 @@ function imageVolumes(host: DemoHost, st: DemoStorage, node: string): Record<str
       if (!vol.startsWith(`${st.storage}:`)) continue;
       const m = /size=(\d+(?:\.\d+)?)([MG])/.exec(v);
       const size = m ? Number(m[1]) * (m[2] === "G" ? GiB : MiB) : 0;
-      out.push({ volid: vol, content: g.type === "lxc" ? "rootdir" : "images", format: g.type === "lxc" && st.plugintype !== "lvmthin" ? "subvol" : "raw", size, used: Math.round(size * (g.type === "lxc" ? g.load.disk : 0.4)), vmid: g.vmid, ...(g.config.template ? { parent: undefined } : {}) });
+      out.push({ volid: vol, content: g.type === "lxc" ? "rootdir" : "images", format: g.type === "lxc" && st.plugintype !== "lvmthin" ? "subvol" : "raw", size, used: Math.round(size * (g.type === "lxc" ? g.load.disk : 0.4)), vmid: g.vmid });
     }
   }
   return out;

@@ -5,7 +5,7 @@ import type { TestResult } from "../../../server/src/restore-test.ts";
 import type { PublicRun, TestPlan } from "../../../server/src/restore-test-service.ts";
 import type { TestStatus } from "../lib/backup-tests.ts";
 import { configDiskBytes, nodeNow, storageUsed } from "./metrics.ts";
-import type { DemoGuest, DemoHost, DemoVolume } from "./model.ts";
+import type { DemoGuest, DemoHost } from "./model.ts";
 import { HttpError, Reply, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
@@ -23,14 +23,13 @@ export interface DemoTests {
 
 const backups = (host: DemoHost) => host.storages.flatMap((s) => s.volumes.filter((v) => v.content === "backup" && v.vmid !== undefined).map((v) => ({ ...v, storage: s.storage })));
 const nameOf = (g: DemoGuest | undefined) => String(g?.config.name ?? g?.config.hostname ?? "");
-const typeOf = (v: DemoVolume) => v.subtype ?? (v.volid.includes("lxc") || v.volid.includes("/ct/") ? "lxc" : "qemu");
 
 function seeded(c: Ctx): TestResult[] {
   if (c.host !== c.state.hosts[0]) return [];
   const newest = (vmid: number) => backups(c.host).filter((v) => v.vmid === vmid).sort((a, b) => b.ctime - a.ctime)[0];
   const result = (vmid: number, daysAgo: number, r: Pick<TestResult, "outcome" | "message" | "ranSeconds" | "agent">): TestResult[] => {
     const v = newest(vmid);
-    return v ? [{ host: c.host.id, volid: v.volid, vmid, type: typeOf(v), backupTime: v.ctime, at: c.now - daysAgo * DAY, ...r }] : [];
+    return v ? [{ host: c.host.id, volid: v.volid, vmid, type: v.subtype!, backupTime: v.ctime, at: c.now - daysAgo * DAY, ...r }] : [];
   };
   return [
     ...result(101, 3, { outcome: "passed", message: "Started and stayed on for 60 s; the guest agent answered", ranSeconds: 60, agent: "answered" }),
@@ -73,7 +72,7 @@ function plan(c: Ctx): TestPlan {
   const n = c.host.nodes.find((x) => x.node === node);
   if (!v || !n) throw new HttpError(404, "That backup is no longer on the storage");
   const t = testsOf(c);
-  const type = typeOf(v);
+  const type = v.subtype!;
   const guest = c.host.guests.find((g) => g.vmid === v.vmid);
   const used = new Set([...c.host.guests.map((g) => g.vmid), ...backups(c.host).map((b) => b.vmid!)]);
   let vmid = 100;

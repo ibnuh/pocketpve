@@ -176,7 +176,6 @@ export function registerFirewall(r: Router): void {
       if (k === "digest" || k === "delete") continue;
       fw.options[k] = typeof v === "boolean" ? (v ? 1 : 0) : (v as string | number);
     }
-    for (const d of (str(c.body.delete) ?? "").split(",").filter(Boolean)) delete fw.options[d];
     return null;
   });
 
@@ -222,13 +221,6 @@ export function registerFirewall(r: Router): void {
     const fw = writeFw(c);
     const name = str(c.body.name) ?? "";
     validName(name, "IPSet");
-    const rename = str(c.body.rename);
-    if (rename) {
-      const s = fw.ipsets.find((x) => x.name === rename);
-      if (!s) throw new HttpError(500, `no such IPSet '${rename}'`);
-      s.name = name;
-      return null;
-    }
     if (fw.ipsets.some((s) => s.name === name)) throw new HttpError(500, `IPSet '${name}' already exists`);
     const comment = str(c.body.comment);
     fw.ipsets.push({ name, ...(comment ? { comment } : {}), entries: [] });

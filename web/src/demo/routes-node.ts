@@ -58,7 +58,6 @@ interface DiskSpec {
   used: string;
   wearout: number | string;
   rpm?: number;
-  health?: string;
 }
 
 function disksFor(c: Ctx): DiskSpec[] {
@@ -73,7 +72,7 @@ function disksFor(c: Ctx): DiskSpec[] {
   if (c.host.id === "home" || c.host.id === "offsite")
     list.push(
       { devpath: "/dev/sdb", model: "WDC WD80EFZZ-68BTXN0", serial: sn("WD-CA0", 3), size: 8001.6 * 1000 ** 3, type: "hdd", used: "ZFS", wearout: "N/A", rpm: 5400 },
-      { devpath: "/dev/sdc", model: "WDC WD80EFZZ-68BTXN0", serial: sn("WD-CA0", 4), size: 8001.6 * 1000 ** 3, type: "hdd", used: "ZFS", wearout: "N/A", rpm: 5400, health: c.host.id === "home" ? "PASSED" : "PASSED" },
+      { devpath: "/dev/sdc", model: "WDC WD80EFZZ-68BTXN0", serial: sn("WD-CA0", 4), size: 8001.6 * 1000 ** 3, type: "hdd", used: "ZFS", wearout: "N/A", rpm: 5400 },
     );
   return list;
 }
@@ -165,7 +164,7 @@ function networkDiff(live: DemoIface[], staged: DemoIface[]): string {
 
 function ifaceOut(live: DemoIface | undefined, staged: DemoIface | undefined): Record<string, unknown> {
   const base = live ?? staged!;
-  const o: Record<string, unknown> = { ...base, active: live ? 1 : 0, exists: live && live.type === "eth" ? 1 : live ? 1 : 0, families: ["inet"], priority: 3 };
+  const o: Record<string, unknown> = { ...base, active: live ? 1 : 0, exists: live ? 1 : 0, families: ["inet"], priority: 3 };
   if (base.cidr) {
     const [address, bits] = base.cidr.split("/");
     o.address = address;
@@ -232,7 +231,7 @@ function aptVersions(c: Ctx) {
     v("pve-manager", "9.2.3", "The Proxmox Virtual Environment"),
     v("proxmox-kernel-helper", "9.0.4", "Function for various kernel maintenance tasks"),
     v("proxmox-kernel-6.17.2-1-pve-signed", "6.17.2-1", "Proxmox Kernel Image (signed)"),
-    v("ceph-fuse", c.host.id === "lab" ? "19.2.3-pve2" : "19.2.3-pve2", "FUSE-based client for the Ceph distributed file system"),
+    v("ceph-fuse", "19.2.3-pve2", "FUSE-based client for the Ceph distributed file system"),
     v("corosync", "3.1.9-pve2", "cluster engine daemon and utilities"),
     v("libpve-storage-perl", "9.2.2", "Proxmox VE storage management library"),
     v("lxc-pve", "6.0.5-1", "Linux containers userspace tools"),
@@ -360,7 +359,7 @@ export function registerNode(r: Router): void {
       model: d.model,
       serial: d.serial,
       size: d.size,
-      health: d.health ?? "PASSED",
+      health: "PASSED",
       used: d.used,
       wearout: d.wearout,
       type: d.type,
