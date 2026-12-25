@@ -8,6 +8,9 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Searching for an IP address answers at once with the addresses read in the last hour, instead of
+  waiting up to 4 seconds for silent guest agents, and goes on filling in the rest while it is open.
+  "No match" appears only once every guest has answered, or after a minute.
 - A reboot check that keeps failing is logged once, with the host, not every minute.
 - Saving the temperature history writes far less to the disk: about 2 MB a day for one host instead
   of 130 MB. New samples go to `temps.log` in the data directory, and `temps.json` is rewritten about

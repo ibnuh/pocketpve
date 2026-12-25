@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reachableAddresses } from "./addresses.ts";
-import { ADDRESS_TTL_MS, createGuestFind, type FindSource } from "./guest-find.ts";
+import { ADDRESS_MAX_AGE_MS, ADDRESS_TTL_MS, createGuestFind, type FindSource } from "./guest-find.ts";
 import { PveError, type Pve, type PveResult } from "./pve.ts";
 
 const RESOURCES = [
@@ -144,6 +144,93 @@ describe("createGuestFind", () => {
     const back = await find.read(false);
     expect(back.guests.some((g) => g.host === "b")).toBe(true);
     expect(back.unanswered).toBeUndefined();
+  });
+
+  describe("addresses read before", () => {
+    const ct = (vmid: number) => ({ type: "lxc", vmid, node: "pve1", status: "running" });
+    const at = (address: string) => [{ name: "eth0", inet: `${address}/24` }];
+    /** A host whose containers have `addresses`; the ones in `slow` answer only when let go. */
+    function lab() {
+      let t = 0;
+      const addresses = new Map([[200, "192.0.2.1"], [201, "192.0.2.2"]]);
+      const slow = new Set<number>();
+      const letGo: (() => void)[] = [];
+      const a = host("a", async (path) => {
+        if (path === "cluster/resources") return [...addresses.keys()].map(ct);
+        const vmid = Number(path.split("/")[3]);
+        if (slow.has(vmid)) await new Promise<void>((r) => letGo.push(r));
+        return at(addresses.get(vmid)!);
+      });
+      const find = createGuestFind({ hosts: [a], now: () => t, addressWaitMs: 1000 });
+      return {
+        addresses,
+        slow,
+        letGo: () => letGo.splice(0).forEach((go) => go()),
+        later: (ms: number) => (t += ms),
+        reads: () => a.calls.filter((p) => p !== "cluster/resources").length,
+        async search() {
+          const { guests, partial = false } = await find.read(true);
+          return { partial, found: Object.fromEntries(guests.map((g) => [g.vmid, g.addresses?.[0]])) };
+        },
+      };
+    }
+    const both = { 200: "192.0.2.1", 201: "192.0.2.2" };
+
+    it("are listed at once while a slow guest is asked again, and only once", async () => {
+      const l = lab();
+      expect(await l.search()).toEqual({ partial: false, found: both });
+      l.later(ADDRESS_TTL_MS);
+      l.slow.add(200).add(201);
+      l.addresses.set(200, "192.0.2.9");
+      expect(await l.search()).toEqual({ partial: true, found: both });
+      expect(await l.search()).toEqual({ partial: true, found: both });
+      expect(l.reads()).toBe(4); // asking again joined the reads under way
+      l.letGo();
+      expect(await l.search()).toEqual({ partial: false, found: { ...both, 200: "192.0.2.9" } });
+      expect(l.reads()).toBe(4);
+    });
+
+    it("are not listed over the maximum age", async () => {
+      const l = lab();
+      await l.search();
+      l.slow.add(200);
+      l.later(ADDRESS_MAX_AGE_MS);
+      expect(await l.search()).toEqual({ partial: true, found: { ...both, 200: undefined } });
+      l.letGo();
+      expect(await l.search()).toEqual({ partial: false, found: both });
+    });
+
+    it("do not keep a search from waiting for a new guest, which goes first", async () => {
+      const l = lab();
+      await l.search();
+      l.later(ADDRESS_TTL_MS);
+      l.slow.add(200).add(201); // would take both turns
+      l.addresses.set(202, "192.0.2.3");
+      expect(await l.search()).toEqual({ partial: true, found: { ...both, 202: "192.0.2.3" } });
+      l.letGo();
+    });
+
+    it("go with a deleted guest, also when another one gets its id", async () => {
+      const l = lab();
+      await l.search();
+      l.addresses.delete(200);
+      expect((await l.search()).found).toEqual({ 201: "192.0.2.2" });
+      l.addresses.set(200, "192.0.2.7");
+      expect((await l.search()).found).toEqual({ ...both, 200: "192.0.2.7" });
+    });
+
+    it("count a silent agent's failure as an answer: the next search does not wait for it", async () => {
+      let t = 0;
+      let silent = false;
+      const a = host("a", (path) => (silent && path.includes("/103/") ? never() : healthy(path)));
+      const find = createGuestFind({ hosts: [a], now: () => t, addressWaitMs: 60_000 });
+      await find.read(true);
+      t += ADDRESS_TTL_MS;
+      silent = true;
+      const { guests, partial } = await find.read(true); // the 60 s would time this test out
+      expect(partial).toBe(true);
+      expect(guests.find((g) => g.vmid === 100)?.addresses).toEqual(["10.0.0.4", "fd00::2"]);
+    });
   });
 
   it("keeps no address answer from a moment when the host was not reached", async () => {

@@ -1,6 +1,7 @@
 /** Searching past the screen's own data: the guests of other hosts and guests' addresses
  *  (`GET /api/guests/find`), and opening a guest of another host. */
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import type { NavigateFunction, NavigationType } from "react-router";
 import type { FoundGuest, GuestFindResult } from "../../../server/src/guest-find.ts";
 import { app } from "./api.ts";
@@ -12,11 +13,42 @@ export type { FoundGuest };
 
 const NONE: readonly FoundGuest[] = [];
 const NO_HOSTS: readonly string[] = [];
+/** While the server is still reading addresses, the search asks again this often ... */
+export const ASK_AGAIN_MS = 1500;
+/** ... for this long. Silent guest agents take 3 s each, two at a time. */
+const ASK_AGAIN_FOR_MS = 60_000;
+
+/** The guests of every host with their addresses. `again`: ask on while some are missing or old. */
+export const addressesQuery = (enabled: boolean, again: boolean) =>
+  queryOptions({
+    queryKey: ["find", "addresses"],
+    queryFn: ({ signal }) => app.get<GuestFindResult>("guests/find?addresses=1", signal),
+    enabled,
+    // Kept, unless some were still being read: the next search asks for the rest.
+    staleTime: (q) => (q.state.data?.partial ? 0 : 60_000),
+    refetchInterval: (q) => (again && q.state.data?.partial ? ASK_AGAIN_MS : false),
+    refetchOnWindowFocus: false,
+  });
+
+/** False once `active` has lasted `ms`; true again for the next time. */
+function useFor(active: boolean, ms: number): boolean {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setOver(true), ms);
+    return () => {
+      clearTimeout(timer);
+      setOver(false);
+    };
+  }, [active, ms]);
+  return active && !over;
+}
 
 /** The guests of every host, for what is typed. Asked only when the screen's own data cannot
  *  answer: other hosts with several of them, addresses for a query that looks like one. */
 export function useGuestFind(query: string): {
   guests: readonly FoundGuest[];
+  /** More may still be found: nothing found yet is not "no match". */
   pending: boolean;
   /** Names of the hosts that did not answer, so were not searched. */
   unsearched: readonly string[];
@@ -33,19 +65,13 @@ export function useGuestFind(query: string): {
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const full = useQuery({
-    queryKey: ["find", "addresses"],
-    queryFn: ({ signal }) => app.get<GuestFindResult>("guests/find?addresses=1", signal),
-    enabled: addresses,
-    // Kept, unless some agents were too slow: the next search asks for the rest.
-    staleTime: (q) => (q.state.data?.partial ? 0 : 60_000),
-    refetchOnWindowFocus: false,
-  });
+  const again = useFor(addresses, ASK_AGAIN_FOR_MS);
+  const full = useQuery(addressesQuery(addresses, again));
   const data = (addresses ? full.data : undefined) ?? (several && typed ? names.data : undefined);
   const silent = data?.unanswered;
   return {
     guests: data?.guests ?? NONE,
-    pending: (addresses && full.isLoading) || (several && typed && names.isLoading),
+    pending: (addresses && (full.isLoading || (again && !!full.data?.partial))) || (several && typed && names.isLoading),
     unsearched: silent && hosts ? hosts.filter((h) => silent.includes(h.id)).map((h) => h.name) : NO_HOSTS,
   };
 }
