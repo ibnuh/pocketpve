@@ -340,9 +340,9 @@ describe("demo server: audit regressions", () => {
   it("records a backup of several guests without naming one", async () => {
     const { call } = setup();
     expect((await call("POST", "pve/nodes/proxmox/vzdump", { vmid: "110,111", storage: "backup-nas" })).status).toBe(200);
-    const log = JSON.stringify((await call("GET", "activity")).data);
-    expect(log).toContain("Backed up guests 110,111 to backup-nas");
-    expect(log).not.toContain("CT NaN");
+    const [event] = (await call("GET", "activity?limit=1")).data.events;
+    expect(event.summary).toBe("Started a backup on proxmox on home");
+    expect(event.guest).toBeUndefined();
   });
 
   it("checks calendar events", () => {

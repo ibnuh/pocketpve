@@ -445,11 +445,11 @@ function seedActivity(now: number): ActivityEvent[] {
   });
   return [
     ev(6, 50 * 60_000, { kind: "alert", action: "alert.ack", host: "lab", hostName: "lab", fields: { title: "nvme Composite is at 79 °C" }, summary: "Acknowledged “nvme Composite is at 79 °C” on lab" }),
-    ev(5, 3600_000, { kind: "power", action: "guest.start", ok: false, status: 500, host: "home", hostName: "home", node: "proxmox", guest: { type: "qemu", vmid: 104, name: "windows-11-ltsc" }, error: "start failed: QEMU exited with code 1", summary: "Start VM 104 windows-11-ltsc on home failed" }),
+    ev(5, 3600_000, { kind: "power", action: "guest.start", ok: false, status: 500, host: "home", hostName: "home", node: "proxmox", guest: { type: "qemu", vmid: 104, name: "windows-11-ltsc" }, error: "start failed: QEMU exited with code 1", summary: "Could not start VM 104 windows-11-ltsc on home" }),
     ev(4, 5 * 3600_000, { kind: "power", action: "guest.start", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 113, name: "paperless-ngx" }, summary: "Started CT 113 paperless-ngx on home" }),
-    ev(3, 26 * 3600_000, { kind: "config", action: "guest.config", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { keys: "memory" }, summary: "Changed memory of CT 112 jellyfin on home" }),
+    ev(3, 26 * 3600_000, { kind: "config", action: "guest.config", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { keys: "memory" }, summary: "Changed the configuration of CT 112 jellyfin (memory) on home" }),
     ev(2, 27 * 3600_000, { kind: "auth", action: "signin", fields: { method: "passkey" }, summary: "Signed in with a passkey" }),
-    ev(1, 3 * 86_400_000, { kind: "backup", action: "backup.run", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { storage: "local", mode: "snapshot" }, summary: "Backed up CT 112 jellyfin to local on home" }),
+    ev(1, 3 * 86_400_000, { kind: "backup", action: "backup.create", host: "home", hostName: "home", node: "proxmox", guest: { type: "lxc", vmid: 112, name: "jellyfin" }, fields: { storage: "local", mode: "snapshot" }, summary: "Backed up CT 112 jellyfin on home" }),
   ];
 }
 
