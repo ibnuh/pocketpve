@@ -5,6 +5,7 @@ import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { useBackupConfig, useGuestConfig, useNextVmid } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
+import { useOnOpen } from "../../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
@@ -95,14 +96,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
   const backupFirstStorage = summary?.disks[0]?.storage;
 
   // Reset when the sheet opens; the defaults that arrive later fill in until touched.
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      wasOpen.current = false;
-      return;
-    }
-    if (wasOpen.current) return;
-    wasOpen.current = true;
+  useOnOpen(open, () => {
     // A protected guest can only be restored as a new one: start there.
     setMode(existing && !mutationBlock(me, existing.vmid) ? "replace" : "new");
     setVmidText("");
@@ -116,7 +110,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
     setStopping(false);
     setError(undefined);
     setConfirm(false);
-  }, [open, existing, me]);
+  });
 
   const suggested = suggestVmid(sourceVmid, used, nextId.data);
   useEffect(() => {

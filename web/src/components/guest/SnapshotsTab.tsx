@@ -1,6 +1,6 @@
 import { Camera, CornerDownRight, History, MapPin, MemoryStick, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, errorMessage, pve } from "../../lib/api.ts";
+import { pve } from "../../lib/api.ts";
 import { formatDateTime, formatRelative } from "../../lib/format.ts";
 import { guestApi, useGuestSnapshots } from "../../lib/guest-queries.ts";
 import type { SnapshotInfo } from "../../lib/guest-queries.ts";
@@ -9,6 +9,7 @@ import { useNow } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField, SheetFooter } from "../ui/index.ts";
+import { useSave } from "./EditSheets.tsx";
 import { defaultSnapshotName, orderSnapshots, snapshotNameError } from "./parse.ts";
 import { Notice } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -24,19 +25,14 @@ function CreateSheet({
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [ram, setRam] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
-  const [serverError, setServerError] = useState<string | undefined>();
-  const [failed, setFailed] = useState<string | undefined>();
+  const { busy, error: serverError, failed, save, setError: setServerError } = useSave(open);
   useEffect(() => {
     if (open) {
       setName(defaultSnapshotName());
       setDesc("");
       setRam(false);
-      setBusy(false);
       setTouched(false);
-      setServerError(undefined);
-      setFailed(undefined);
     }
   }, [open]);
 
@@ -44,31 +40,24 @@ function CreateSheet({
   const invalid = snapshotNameError(name, existing);
   const canRam = g.type === "qemu" && isRunning(g);
 
-  const submit = async () => {
+  const submit = () => {
     setTouched(true);
     if (invalid || block || busy) return;
-    setBusy(true);
-    setServerError(undefined);
-    setFailed(undefined);
-    try {
-      await runTask(
-        `Snapshot ${guestName(g)}`,
-        () =>
-          pve.post<string>(guestApi(gref, "snapshot"), {
-            snapname: name,
-            description: desc.trim() || undefined,
-            ...(canRam && ram ? { vmstate: 1 } : {}),
-          }),
-        { rethrow: true },
-      );
-      onClose();
-    } catch (e) {
-      const refused = e instanceof ApiError ? e.errors?.snapname?.trim() : undefined;
-      if (refused) setServerError(refused);
-      else setFailed(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    void save(
+      () =>
+        runTask(
+          `Snapshot ${guestName(g)}`,
+          () =>
+            pve.post<string>(guestApi(gref, "snapshot"), {
+              snapname: name,
+              description: desc.trim() || undefined,
+              ...(canRam && ram ? { vmstate: 1 } : {}),
+            }),
+          { rethrow: true },
+        ),
+      "snapname",
+      onClose,
+    );
   };
 
   return (
@@ -82,7 +71,7 @@ function CreateSheet({
         <div className="space-y-3">
           {failed && <Notice tone="warn" copyable>{failed}</Notice>}
           <SheetFooter onClose={onClose} busy={busy}>
-            <Button variant="primary" full loading={busy} disabled={!!block || (touched && !!invalid)} onClick={() => void submit()}>
+            <Button variant="primary" full loading={busy} disabled={!!block || (touched && !!invalid)} onClick={submit}>
               Take snapshot
             </Button>
           </SheetFooter>
@@ -99,7 +88,7 @@ function CreateSheet({
             setTouched(true);
             setServerError(undefined);
           }}
-          onEnter={() => void submit()}
+          onEnter={submit}
           error={serverError ?? (touched ? invalid : undefined)}
           hint="Starts with a letter; letters, digits, _ and -; at most 40."
           mono

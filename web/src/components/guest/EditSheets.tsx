@@ -33,7 +33,8 @@ export function putConfig(gref: GuestRef, label: string, key: string, value: str
   );
 }
 
-function useSave(open: boolean) {
+/** The busy and error state of a sheet that saves, cleared each time it opens. */
+export function useSave(open: boolean) {
   const [busy, setBusy] = useState(false);
   /** What is wrong with the field. */
   const [error, setError] = useState<string | undefined>();

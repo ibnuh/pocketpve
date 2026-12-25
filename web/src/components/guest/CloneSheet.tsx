@@ -4,6 +4,7 @@ import { formatBytes } from "../../lib/format.ts";
 import { useGuestConfig, useNextVmid } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
+import { useOnOpen } from "../../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { waitForTask } from "../../lib/task-wait.ts";
@@ -51,14 +52,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      wasOpen.current = false;
-      return;
-    }
-    if (wasOpen.current) return;
-    wasOpen.current = true;
+  useOnOpen(open, () => {
     setVmidText("");
     setVmidTouched(false);
     setName("");
@@ -68,7 +62,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
     setStart(false);
     setBusy(false);
     setError(undefined);
-  }, [open]);
+  });
 
   useEffect(() => {
     if (open && !vmidTouched && nextId.data !== undefined) setVmidText(String(nextId.data));
