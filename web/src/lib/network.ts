@@ -140,6 +140,30 @@ export interface IfaceEdit {
   ports?: string[];
 }
 
+export interface IfaceForm {
+  iface: string;
+  /** What the host last said, and what the form holds. */
+  server: Required<IfaceEdit>;
+  fields: Required<IfaceEdit>;
+  /** The host changed a field that had been edited here. */
+  conflict: boolean;
+}
+
+/** The edit form over the newest read of its interface: a field nobody touched follows the
+ *  host, an edited one stays. */
+export function followIface(form: IfaceForm | undefined, i: NetIface): IfaceForm {
+  const server = { comments: i.comments?.trim() ?? "", autostart: !!i.autostart, vlanAware: i.bridge_vlan_aware === 1, ports: words(i.bridge_ports) };
+  if (form?.iface !== i.iface) return { iface: i.iface, server, fields: server, conflict: false };
+  const fields: Record<string, unknown> = { ...form.fields };
+  let { conflict } = form;
+  const same = (a: unknown, b: unknown) => String(a) === String(b);
+  for (const k of Object.keys(server) as (keyof IfaceEdit)[]) {
+    if (same(form.fields[k], form.server[k])) fields[k] = server[k];
+    else if (!same(server[k], form.server[k]) && !same(server[k], form.fields[k])) conflict = true;
+  }
+  return { iface: i.iface, server, fields: fields as unknown as Required<IfaceEdit>, conflict };
+}
+
 /**
  * The body of `PUT nodes/<n>/network/<iface>`. PVE merges the keys it gets, EXCEPT the
  * address: a PUT without `address`/`cidr` turns the interface to "manual" and drops it. So

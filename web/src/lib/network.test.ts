@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { HOST_HEADER, setHostId } from "./host.ts";
 import type { NetIface } from "./node-queries.ts";
-import { applyNetwork, changedIfaces, dismissApply, computeLocks, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
+import { applyNetwork, changedIfaces, dismissApply, computeLocks, followIface, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
 
 const VMBR0: NetIface = {
   iface: "vmbr0",
@@ -177,5 +177,26 @@ describe("applying while another host is selected", () => {
     setHostId(null);
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("the edit form under a poll", () => {
+  const i: NetIface = { iface: "vmbr1", type: "bridge", comments: "lab\n", autostart: 1, bridge_ports: "eno1" };
+  const typed = () => {
+    const form = followIface(undefined, i);
+    return { ...form, fields: { ...form.fields, comments: "mine" } };
+  };
+
+  it("keeps what was typed and follows the host in the rest", () => {
+    const next = followIface(typed(), { ...i, active: 1, autostart: 0, bridge_ports: "eno1 eno2" });
+    expect(next.fields).toEqual({ comments: "mine", autostart: false, vlanAware: false, ports: ["eno1", "eno2"] });
+    expect(next.conflict).toBe(false);
+  });
+  it("says when the host changed what was typed over", () => {
+    const next = followIface(typed(), { ...i, comments: "theirs" });
+    expect([next.fields.comments, next.conflict]).toEqual(["mine", true]);
+  });
+  it("starts over for another interface", () => {
+    expect(followIface(typed(), { iface: "vmbr2" }).fields.comments).toBe("");
   });
 });
