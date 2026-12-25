@@ -25,8 +25,6 @@ export interface Tamper {
   iss?: string;
   /** Seconds from now (negative: already expired). */
   expIn?: number;
-  /** Seconds from now for iat. */
-  iatIn?: number;
   /** auth_time, seconds from now. */
   authTimeIn?: number;
   /** Leave these claims out of the ID token (userinfo still has them). */
@@ -110,7 +108,7 @@ export class MockProvider {
       .setIssuer(t.iss ?? this.issuer)
       .setAudience(t.aud ?? grant.clientId)
       .setSubject(grant.user.sub)
-      .setIssuedAt(now() + (t.iatIn ?? 0))
+      .setIssuedAt(now())
       .setExpirationTime(now() + (t.expIn ?? 300))
       .sign(key.privateKey);
   }
