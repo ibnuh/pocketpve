@@ -13,6 +13,7 @@ import {
   type CovVolume,
 } from "./backups.ts";
 import { mapIncluded, mapJobs, mapStorages, mapVolumes } from "./backup-service.ts";
+import { cpuTimer } from "./test-cpu.ts";
 
 const NOW = Date.UTC(2026, 10, 21, 8, 0, 0);
 const S = (daysAgo: number) => Math.floor(NOW / 1000 - daysAgo * 86_400);
@@ -346,15 +347,15 @@ describe("hostile log lines and paths", () => {
   const spaces = " ".repeat(100_000);
 
   it("parses a 100 kB line of spaces and a carriage return at once", () => {
-    const started = Date.now();
+    const cpu = cpuTimer();
     const out = parseVzdumpLog([`ERROR: Backup of VM 1 failed${spaces}x\ry`, "INFO: Failed at x", `ERROR: Backup of VM 2 failed - ${"a ".repeat(50_000)}`]);
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(cpu()).toBeLessThan(500);
     expect(out.map((r) => [r.vmid, r.ok])).toEqual([[1, false], [2, false]]);
   });
 
   it("trims a long run of slashes at once", () => {
-    const started = Date.now();
+    const cpu = cpuTimer();
     mountFor(`${"/".repeat(100_000)}x`, [{ source: "/dev/sda1", target: "/" }]);
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(cpu()).toBeLessThan(500);
   });
 });

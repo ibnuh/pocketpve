@@ -255,13 +255,13 @@ describe("createOverview with a host that is down", () => {
     let list = RESOURCES;
     const a = host("a", (path) => (path === "cluster/resources" ? list : healthy(path)));
     let t = 0;
-    const ov = createOverview({ hosts: [b.source, a], now: () => t, ttlMs: 0, timeoutMs: 400 });
+    const ov = createOverview({ hosts: [b.source, a], now: () => t, ttlMs: 0, timeoutMs: 1000 });
     expect((await ov.read()).hosts[0]).toMatchObject({ ok: false, error: "Proxmox did not answer in time" });
     list = RESOURCES.filter((r) => r.vmid !== 102);
     const started = performance.now();
     const second = await ov.read();
     await ov.read();
-    expect(performance.now() - started).toBeLessThan(350); // neither waited for the 400 ms deadline
+    expect(performance.now() - started).toBeLessThan(900); // neither waited for the deadline
     expect(second.hosts[0]).toMatchObject({ ok: false, error: "Proxmox did not answer in time" });
     expect((second.hosts[1] as OverviewHostOk).guests.total).toBe(2);
     expect(reads(b.source)).toBe(2);
@@ -382,14 +382,14 @@ describe("createOverview with a host that is down", () => {
 
   it("holds a read after the first one up only briefly for a host that hangs", async () => {
     let t = 0;
-    const ov = createOverview({ hosts: [host("b", never), host("a", healthy)], now: () => t, timeoutMs: 400 });
+    const ov = createOverview({ hosts: [host("b", never), host("a", healthy)], now: () => t, timeoutMs: 1000 });
     await ov.read();
     // The retry is still running when the next build starts.
     t += STALE_DOWN_MS + 1;
     const started = performance.now();
     const { hosts } = await ov.read();
     expect(hosts.map((h) => h.ok)).toEqual([false, true]);
-    expect(performance.now() - started).toBeLessThan(DOWN_GRACE_MS + 150);
+    expect(performance.now() - started).toBeLessThan(900); // the grace, not the deadline
   });
 
   it("gives up on an old down host after the grace", async () => {

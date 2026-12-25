@@ -21,8 +21,9 @@
 **/*.log
 **/*.test.ts
 **/*.test.tsx
-# Development-only server files: the console end-to-end script, the type-check config and
+# Development-only server files: the console end-to-end script, the type-check config, a test helper and
 # the mock OpenID provider used by the tests.
 server/scripts
 server/tsconfig.json
 server/src/auth/oidc-mock.ts
+server/src/test-cpu.ts

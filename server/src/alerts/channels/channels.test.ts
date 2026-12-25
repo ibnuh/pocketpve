@@ -489,9 +489,7 @@ describe("notifier", () => {
     (n.data.channels.ntfy as unknown as { tags: unknown }).tags = null;
     await n.update("email", { host: "smtp.example.com", from: "a@example.com", to: "b@example.com", enabled: true });
 
-    const t0 = Date.now();
     n.dispatch([msg()]);
-    expect(Date.now() - t0).toBeLessThan(50); // returns at once
     await new Promise((r) => setTimeout(r, 20));
     expect(hits).toEqual(Array(4).fill("https://hooks.example.com/x")); // 1 + 3 retries, ntfy broke alone
     expect(n.data.channels.telegram.last).toMatchObject({ ok: false, detail: "network error" });

@@ -29,6 +29,7 @@ import { signSession } from "./session.ts";
 import { createShells, hasPython } from "./shell.ts";
 import type { ActivityInput } from "./activity/types.ts";
 import type { ActivityLog } from "./activity/log.ts";
+import { cpuTimer } from "./test-cpu.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -136,9 +137,9 @@ describe("parseCtReport", () => {
   });
   it("caps the number of packages", () => {
     const hostile = Array(500).fill(`Inst a [1] (${"1".repeat(1980)}`).join("\n");
-    const started = performance.now();
+    const cpu = cpuTimer();
     expect(parseCtReport(report(`${hostile}\n`), NOW).packages).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(300); // 1300 ms with a backtracking pattern
+    expect(cpu()).toBeLessThan(300); // 1300 ms with a backtracking pattern
     const many = Array.from({ length: 5000 }, (_, i) => `Inst p${i} [1] (2 Debian:12 [all])`).join("\n");
     expect(parseCtReport(report(`${many}\n`), NOW).packages).toHaveLength(2000);
   });

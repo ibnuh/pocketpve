@@ -1,5 +1,6 @@
 import { Renderer } from "marked";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cpuTimer } from "../../../../server/src/test-cpu.ts";
 
 const sanitize = vi.hoisted(() => vi.fn((html: string, _config: { FORBID_TAGS: string[]; FORBID_ATTR: string[]; ALLOW_ARIA_ATTR: boolean }) => html));
 vi.mock("dompurify", () => ({ default: { addHook: () => {}, sanitize } }));
@@ -47,9 +48,9 @@ describe("renderMarkdown", () => {
       "a|b|c|d|e|f\n-|-|-|-|-|-|-\n",
     ].map((part) => part.repeat(Math.ceil(64_000 / part.length)));
     for (const note of notes) {
-      const start = performance.now();
+      const cpu = cpuTimer();
       renderMarkdown(note);
-      expect(performance.now() - start).toBeLessThan(1500);
+      expect(cpu()).toBeLessThan(1500);
     }
   });
   it("stops at many uses of one long link or title before building the HTML", () => {
@@ -57,9 +58,9 @@ describe("renderMarkdown", () => {
     const built = vi.spyOn(Renderer.prototype, "link");
     for (const def of [`https://example.com/${"x".repeat(32_000)}`, `/x "${"t".repeat(32_000)}"`, `/x "${"\\*".repeat(16_000)}"`]) {
       const note = `[a]: ${def}\n\n${"[a] ".repeat(8000)}`;
-      const start = performance.now();
+      const cpu = cpuTimer();
       expect(renderMarkdown(note)).toMatch(/^<pre>\[a\]: /);
-      expect(performance.now() - start).toBeLessThan(1500);
+      expect(cpu()).toBeLessThan(1500);
     }
     expect(built).not.toHaveBeenCalled();
     // The count starts again for every note.
