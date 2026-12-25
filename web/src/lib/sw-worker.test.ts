@@ -15,14 +15,20 @@ let stored: Map<string, string>;
 let network: (url: string) => Promise<Response>;
 type Listener = (event: unknown) => void;
 let listeners: Record<string, Listener>;
+let full: boolean;
 
 beforeEach(() => {
   vi.useFakeTimers();
   stored = new Map();
   listeners = {};
+  full = false;
   const cache = {
     match: async (key: string) => (stored.has(key) ? new Response(stored.get(key)) : undefined),
-    put: async (key: string, res: Response) => void stored.set(key, await res.text()),
+    put: async (key: string, res: Response) => {
+      if (full) throw new DOMException("full", "QuotaExceededError");
+      stored.set(key, await res.text());
+    },
+    keys: async () => [],
   };
   const self = {
     location: { href: "https://app.test/sw.js", origin: "https://app.test" },
@@ -109,6 +115,19 @@ describe("service worker navigation", () => {
     const nav = navigate();
     await vi.advanceTimersByTimeAsync(0);
     expect(nav.body()).toBe(page("old"));
+  });
+});
+
+describe("service worker assets", () => {
+  it("answers with what was fetched when the cache takes no more", async () => {
+    full = true;
+    network = () => Promise.resolve(answer("js", "text/javascript"));
+    let response!: Promise<Response>;
+    listeners.fetch!({
+      request: { method: "GET", mode: "cors", cache: "default", url: "https://app.test/assets/a.js" },
+      respondWith: (p: Promise<Response>) => (response = p),
+    });
+    expect(await (await response).text()).toBe("js");
   });
 });
 

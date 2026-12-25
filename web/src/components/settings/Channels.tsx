@@ -159,7 +159,7 @@ function ChannelSheet({ channel, open, onClose }: { channel: Channel; open: bool
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only on open, not on each refetch
 
   const base = useMemo(() => draftOf(channel), [channel]);
-  const changed = Object.keys(draft).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(base[k]));
+  const changed = Object.keys(draft).filter((k) => String(draft[k]) !== String(base[k]));
   const secretChanges = Object.entries(secrets).filter(([, v]) => v !== undefined && v !== "");
   const dirty = changed.length > 0 || secretChanges.length > 0;
   const busy = update.isPending || test.isPending || remove.isPending;
@@ -443,6 +443,10 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
       },
     });
 
+  const commitUrl = () => {
+    if (url.trim().replace(/\/+$/, "") !== appUrl) patch({ appUrl: url }, url ? "App address saved" : "Links turned off");
+  };
+
   const ready = channels.filter((c) => !c.missing.length);
   const toggleChannel = (k: ChannelKind) =>
     patch({ summary: { channels: summary.channels.includes(k) ? summary.channels.filter((x) => x !== k) : [...summary.channels, k] } });
@@ -467,8 +471,8 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
             setUrl(v);
             setUrlError(undefined);
           }}
-          onBlur={() => url.trim().replace(/\/+$/, "") !== appUrl && patch({ appUrl: url }, url ? "App address saved" : "Links turned off")}
-          onEnter={() => url.trim().replace(/\/+$/, "") !== appUrl && patch({ appUrl: url }, "App address saved")}
+          onBlur={commitUrl}
+          onEnter={commitUrl}
           placeholder="https://pve.example.com"
           error={urlError}
           hint="Messages link to the alert at this address. Empty: no links."

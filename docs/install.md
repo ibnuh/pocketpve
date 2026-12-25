@@ -116,7 +116,7 @@ to the `bash` at the end of the one-liner, or download the script and run it):
 
 | Option | Effect |
 |---|---|
-| (none) | Least-privilege user, role and token. Running it again changes nothing and keeps the token. |
+| (none) | Least-privilege user, role and token. Running it again keeps the token and any privileges you added to the role. |
 | `--strict` | The same without `Sys.Modify` (see [the table](#what-each-kind-of-token-can-do)). A strict role stays strict when you run the script again. |
 | `--no-strict` | Add `Sys.Modify` to a strict role. |
 | `--vm-monitor` | PVE 8 only: add `VM.Monitor`, to show VM addresses from the guest agent. It allows [much more](#what-each-kind-of-token-can-do). Give it on every run: without it the script takes `VM.Monitor` away. Not with `--strict` or `--root`. |
@@ -494,6 +494,8 @@ Add the privileges for the features you use to the role:
 pveum role modify PocketPVE --append --privs VM.Config.Options,VM.Config.CPU,VM.Config.Memory
 ```
 
+Running `pve-setup.sh` again keeps them; `--remove` and a new run start over.
+
 If one is missing, the action fails with Proxmox's own message, which names it: `Permission
 check failed (/nodes/<node>, Sys.Modify)`. [features.md](features.md) lists what each screen
 needs. What a token can read was checked on Proxmox VE 9.2; the rest follows Proxmox's
@@ -822,7 +824,8 @@ Back up first (above), and read [CHANGELOG.md](../CHANGELOG.md) for settings tha
 
 - **One-command install**: `bash pve-install.sh --uninstall` on the Proxmox host.
 - **Install script**: `bash install.sh --uninstall`. Removes the service, the install directory
-  with `.env` and the SSH key, and the `pocketpve` user. Packages from apt stay.
+  with `.env` and the SSH key, and the `pocketpve` user. Packages from apt stay. If you installed
+  with `--dir`, give the same `--dir` here (and when upgrading).
 - **Docker**: `docker compose down`, then delete the directory.
 - **On the Proxmox host**, delete the token, user and role (add `--root` for a root token), and
   remove PocketPVE's key from `/root/.ssh/authorized_keys` if you enabled the SSH features:

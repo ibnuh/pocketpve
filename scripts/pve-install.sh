@@ -458,6 +458,9 @@ validate_settings() {
   if [ "$IP_CFG" != "dhcp" ]; then
     [[ "$IP_CFG" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || die "--ip must look like 192.0.2.50/24 (or dhcp)"
     [ -z "$GATEWAY" ] || [[ "$GATEWAY" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "--gateway must be an IPv4 address"
+  elif [ -n "$GATEWAY" ]; then
+    warn "--gateway is only used with --ip: ignored"
+    GATEWAY=""
   fi
   [ -n "$STORAGE" ] || die "no storage for containers found; pass --storage"
   pvesm status --content rootdir 2>/dev/null | awk 'NR>1{print $1}' | grep -qxF "$STORAGE" \

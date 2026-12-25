@@ -90,3 +90,10 @@ describe("projection on the usage chart", () => {
     expect(usageChart(rows, f(), 0).projected).toBe(false);
   });
 });
+
+describe("shortBytes at the edge of a unit", () => {
+  it("moves up instead of printing 1024 of it", () => {
+    expect(shortBytes(1023.7 * 1024 ** 2)).toBe("1.0 GiB");
+    expect(shortBytes(1023.6)).toBe("1.0 KiB");
+  });
+});

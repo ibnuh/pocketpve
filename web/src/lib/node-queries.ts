@@ -124,6 +124,9 @@ export interface NetIface {
   bridge_vids?: string;
   slaves?: string;
   bond_mode?: string;
+  ovs_ports?: string;
+  ovs_bonds?: string;
+  ovs_bridge?: string;
   "vlan-raw-device"?: string;
   "vlan-id"?: number | string;
   mtu?: number | string;
@@ -189,6 +192,7 @@ export interface BackupJob {
   comment?: string;
   "next-run"?: number;
   "prune-backups"?: Record<string, string | number> | string;
+  remove?: 0 | 1 | string | number;
 }
 
 export interface NotBackedUp {
@@ -701,6 +705,9 @@ export function backupSelection(job: Pick<BackupJob, "all" | "vmid" | "exclude" 
   return n === 0 ? "No guests" : n === 1 ? `Guest ${job.vmid?.trim()}` : `${n} guests`;
 }
 
+/** `remove=0`: the job's retention setting is never acted on. */
+export const neverPrunes = (job: { remove?: unknown }): boolean => job.remove !== undefined && /^(0|false)$/.test(String(job.remove));
+
 /** {"keep-daily":"7","keep-weekly":"4"} or "keep-daily=7,keep-weekly=4" -> "7 daily, 4 weekly". */
 export function pruneSummary(prune: BackupJob["prune-backups"]): string | undefined {
   if (!prune) return undefined;
@@ -869,6 +876,23 @@ export function parseLogLine(text: string): ParsedLogLine {
   const m = /^([A-Z][a-z]{2} +\d{1,2}) (\d\d:\d\d:\d\d) \S+ ([^\s:]+): ?(.*)$/s.exec(text);
   if (!m?.[1] || !m[2] || !m[3]) return { message: text };
   return { date: m[1].replace(/ +/, " "), time: m[2], unit: m[3], message: m[4] ?? "" };
+}
+
+/** For each block, the date of the last line shown before it: what its date dividers follow. */
+export function datesBefore(blocks: readonly LogBlock[], terms: string[]): (string | undefined)[] {
+  let date: string | undefined;
+  return blocks.map((b) => {
+    const before = date;
+    for (let i = b.lines.length - 1; i >= 0; i--) {
+      const text = b.lines[i]!.text;
+      const d = matchesTerms(text, terms) ? parseLogLine(text).date : undefined;
+      if (d) {
+        date = d;
+        break;
+      }
+    }
+    return before;
+  });
 }
 
 /** Rough severity of a line, for a subtle highlight (never the only signal). */

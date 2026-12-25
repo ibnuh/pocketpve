@@ -6,6 +6,7 @@ import { forgetPowerTasks, notePowerTask, withPowerTasks } from "./power-state.t
 import type { ClusterResource, TaskLogLine, TaskStatus } from "./pve-types.ts";
 import { qk, queryClient } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
+import { taskTitle } from "./task-names.ts";
 import { toast } from "./toast.ts";
 
 /** UPID:node:pid:pstart:starttime:type:id:user: (pid/pstart/starttime are hex). */
@@ -41,64 +42,9 @@ export function isUpid(v: unknown): v is string {
   return typeof v === "string" && v.startsWith("UPID:") && parseUpid(v) !== undefined;
 }
 
-/** Human names for common PVE task types (fallback: the raw type). */
-const TASK_NAMES: Record<string, string> = {
-  qmstart: "Start VM",
-  qmstop: "Stop VM",
-  qmshutdown: "Shutdown VM",
-  qmreboot: "Reboot VM",
-  qmreset: "Reset VM",
-  qmsuspend: "Suspend VM",
-  qmresume: "Resume VM",
-  qmsnapshot: "Snapshot VM",
-  qmrollback: "Rollback VM",
-  qmdelsnapshot: "Delete VM snapshot",
-  qmclone: "Clone VM",
-  qmmigrate: "Migrate VM",
-  qmdestroy: "Destroy VM",
-  qmcreate: "Create VM",
-  qmrestore: "Restore VM",
-  qmconfig: "Configure VM",
-  vzstart: "Start CT",
-  vzstop: "Stop CT",
-  vzshutdown: "Shutdown CT",
-  vzreboot: "Reboot CT",
-  vzsuspend: "Suspend CT",
-  vzresume: "Resume CT",
-  vzsnapshot: "Snapshot CT",
-  vzrollback: "Rollback CT",
-  vzdelsnapshot: "Delete CT snapshot",
-  vzclone: "Clone CT",
-  vzdestroy: "Destroy CT",
-  vzcreate: "Create CT",
-  vzrestore: "Restore CT",
-  vzdump: "Backup",
-  vncproxy: "Console",
-  vncshell: "Shell",
-  spiceproxy: "SPICE console",
-  startall: "Start all guests",
-  stopall: "Stop all guests",
-  aptupdate: "Update package database",
-  srvstart: "Start service",
-  srvstop: "Stop service",
-  srvrestart: "Restart service",
-  srvreload: "Reload service",
-  imgdel: "Erase data",
-  imgcopy: "Copy data",
-  download: "Download",
-  ociregistrypull: "Pull OCI image",
-  "garbage-collection": "Garbage collection",
-  prune: "Prune backups",
-  resize: "Resize disk",
-  move_volume: "Move volume",
-  qmmove: "Move disk",
-};
-
-/** "Shutdown CT 104" from a task type and id. */
+/** "Shutdown CT 104" from a task type and id, in the words of the Tasks page. */
 export function describeTask(type: string | undefined, id?: string | null): string {
-  if (!type) return "Task";
-  const name = TASK_NAMES[type] ?? type;
-  return id ? `${name} ${id}` : name;
+  return type ? taskTitle({ type, id }) : "Task";
 }
 
 export interface TrackedTask {

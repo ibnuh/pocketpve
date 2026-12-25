@@ -84,7 +84,7 @@ Options
   -h, --help          Show this help.
 
 Re-running is safe: an existing token is kept (its secret cannot be shown
-again) unless --rotate is given.
+again) unless --rotate is given, and so are privileges you added to the role.
 USAGE
 }
 
@@ -157,16 +157,19 @@ role_has_priv() {
   ' "$1" "$2"
 }
 
-# Every privilege this PVE release knows (the built-in Administrator role has them all).
-known_privs() {
+# The privileges of role ID, one per line (nothing when there is no such role).
+role_privs() {
   pveum role list --output-format json | perl -MJSON::PP -e '
     local $/; my $list = decode_json(<STDIN>);
     for my $role (@$list) {
-      next unless $role->{roleid} eq "Administrator";
+      next unless $role->{roleid} eq $ARGV[0];
       print join("\n", split(/,/, $role->{privs} // "")), "\n";
     }
-  '
+  ' "$1"
 }
+
+# Every privilege this PVE release knows (the built-in Administrator role has them all).
+known_privs() { role_privs Administrator; }
 
 # --- remove -------------------------------------------------------------------
 
@@ -198,7 +201,7 @@ remove() {
 # --- setup --------------------------------------------------------------------
 
 setup_role_and_user() {
-  local known priv privs="" skipped=""
+  local known priv privs="" skipped="" kept=""
   known="$(known_privs)"
   [ -n "$known" ] || die "could not read the privilege list from 'pveum role list'"
   # Running again (--rotate, another install) must not give older tokens more rights.
@@ -233,6 +236,15 @@ setup_role_and_user() {
     # One "==>" line: pve-install.sh shows only those.
     info "Removing VM.Monitor from role $ROLE (it reaches host files and commands): VM addresses from the guest agent are no longer shown; to keep them, run this again with --vm-monitor"
   fi
+
+  # Privileges added by hand (docs/install.md) stay. The ones this script manages are decided
+  # above, so --strict and a run without --vm-monitor still take theirs away.
+  for priv in $(role_privs "$ROLE"); do
+    case " ${WANTED_PRIVS[*]} VM.Monitor " in *" $priv "*) continue ;; esac
+    privs="$privs,$priv"
+    kept="${kept:+$kept }$priv"
+  done
+  [ -z "$kept" ] || info "Keeping privileges added to role $ROLE: $kept"
 
   if role_exists "$ROLE"; then
     pveum role modify "$ROLE" --privs "$privs" >/dev/null
