@@ -41,20 +41,21 @@ export function useFirewallLog(path: string | undefined, follow: boolean): FwLog
         let fresh: FwLogRow[] = [];
         let truncated = false;
         let reset = initial;
-        if (reset) p.cursor = START_CURSOR;
+        // Kept only once the whole read worked, or a failed one would skip or repeat lines.
+        let cursor = reset ? START_CURSOR : p.cursor;
         for (let pages = 0; ; pages++) {
-          const rows = await pve.get<FwLogRow[]>(path, { start: pollStart(p.cursor), limit: PAGE });
+          const rows = await pve.get<FwLogRow[]>(path, { start: pollStart(cursor), limit: PAGE });
           if (gen !== p.gen) return;
-          const step = advanceTail(p.cursor, Array.isArray(rows) ? rows : []);
+          const step = advanceTail(cursor, Array.isArray(rows) ? rows : []);
           if (step.reset) {
             // Rotated: start over once, from line 0.
             if (reset) break;
             reset = true;
-            p.cursor = START_CURSOR;
+            cursor = START_CURSOR;
             fresh = [];
             continue;
           }
-          p.cursor = step.cursor;
+          cursor = step.cursor;
           fresh = [...fresh, ...step.fresh].slice(-LOG_CAP);
           if ((Array.isArray(rows) ? rows.length : 0) < PAGE) break;
           if (pages + 1 >= MAX_PAGES) {
@@ -62,6 +63,7 @@ export function useFirewallLog(path: string | undefined, follow: boolean): FwLog
             break;
           }
         }
+        p.cursor = cursor;
         const parsed = fresh.map(parseFwLogLine);
         setState((s) => ({
           lines: reset ? parsed : [...s.lines, ...parsed].slice(-LOG_CAP),
