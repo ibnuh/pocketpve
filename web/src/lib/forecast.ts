@@ -62,6 +62,10 @@ export function shortBytes(n: number): string {
     v /= 1024;
     i++;
   }
+  if (Math.round(v) >= 1024 && i < UNITS.length - 1) {
+    v /= 1024;
+    i++;
+  }
   const s = v < 10 && i > 0 ? v.toFixed(1) : String(Math.round(v));
   return `${n < 0 ? "-" : ""}${s} ${UNITS[i]}`;
 }
