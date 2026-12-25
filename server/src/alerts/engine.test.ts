@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyAction, CLEAR_CHECKS, closeMuted, EVENT_TTL_MS, evaluate, muteLabel, muteSubject, needsAttention, normalizeAlert, publicAlert } from "./engine.ts";
 import { DEFAULT_SETTINGS, emptyState } from "./types.ts";
 import type { Alert, AlertSettings, DiskInfo, EngineState, GuestInfo, Mute, Notification, RebootInfo, Snapshot, StorageInfo, TaskInfo, TempReading } from "./types.ts";
+import { cpuTimer } from "../test-cpu.ts";
 
 const T0 = Date.UTC(2026, 10, 20, 8, 0, 0);
 const MIN = 60_000;
@@ -723,8 +724,8 @@ describe("migration of stored alerts", () => {
 describe("muteLabel with a hostile title", () => {
   it("answers at once for a 100 kB title with a line break", () => {
     const alert = { rule: "taskFailed", key: "task:x:100", title: `Task failed: ${"a".repeat(100_000)}\nb` } as Alert;
-    const started = Date.now();
+    const cpu = cpuTimer();
     muteLabel(alert);
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(cpu()).toBeLessThan(500);
   });
 });

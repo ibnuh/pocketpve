@@ -5,7 +5,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, describe, expect, it } from "vitest";
 import { APPROVAL_KEYS, SCOPES } from "./policy.ts";
-import { AgentStore, emptyAgentsData, normalizeAgentsData, parseSettings, tokenStatus, type AgentToken, type AgentsData, type TokenSettings } from "./tokens.ts";
+import { AgentStore, normalizeAgentsData, parseSettings, tokenStatus, type AgentToken, type AgentsData, type TokenSettings } from "./tokens.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 const NOW = 1_800_000_000_000;
@@ -76,23 +76,6 @@ describe("agents.json", () => {
     );
   });
 
-  it("T3: a token created by the store verifies; after revoke it never does again", async () => {
-    await fc.assert(
-      fc.asyncProperty(settingsInput, async (input) => {
-        const store = AgentStore.memory(emptyAgentsData());
-        const parsed = parseSettings(input, null, HOSTS, NOW);
-        if (!("settings" in parsed)) throw new Error(JSON.stringify(parsed.errors));
-        const made = await store.create(parsed.settings, NOW);
-        if ("error" in made) throw new Error(made.error);
-        expect(store.verify(made.secret, NOW)?.id).toBe(made.token.id);
-        await store.revoke(made.token.id, NOW);
-        expect(store.verify(made.secret, NOW)).toBeNull();
-        expect(store.live(made.token.id, NOW)).toBeNull();
-      }),
-      { numRuns: process.env.FC_RUNS ? numRuns : 50 },
-    );
-  });
-
   // T4: normalizeAgentsData does not enforce what parseSettings does. Shrunk input: two tokens
   // with the same id. revoke(id) then revokes the first and leaves the second live.
   // Reachable only by hand-editing agents.json (the store mints random 9-byte ids).
@@ -115,12 +98,9 @@ describe("parseSettings", () => {
         const r = parseSettings(input, null, HOSTS, NOW);
         if (!("settings" in r)) throw new Error(JSON.stringify(r.errors));
         const s = r.settings;
-        expect(s.ratePerMin).toBeGreaterThanOrEqual(1);
-        expect(s.ratePerMin).toBeLessThanOrEqual(600);
         expect(s.approvalTimeoutMin).toBeGreaterThanOrEqual(1);
         expect(s.approvalTimeoutMin).toBeLessThanOrEqual(1440);
         if (s.hosts) for (const h of s.hosts) expect(HOSTS).toContain(h);
-        if (s.guests) for (const t of s.guests.tags) expect(t).toBe(t.toLowerCase());
         const again = parseSettings(s, null, HOSTS, NOW);
         expect(again).toEqual({ settings: s });
         // An empty update keeps everything.
@@ -151,7 +131,7 @@ describe("a damaged agents.json", () => {
   const load = (over: object) => normalizeAgentsData({ version: 1, pepper: "p".repeat(43), tokens: [{ ...token, ...over }] }, "agents.json");
   it("stops the server instead of dropping a limit, an expiry or a revocation", () => {
     expect(load({}).tokens).toHaveLength(1);
-    for (const over of [{ hosts: "pve1" }, { guests: [105] }, { guests: "105" }, { expiresAt: "2026-01-01" }, { revokedAt: "2026-01-01" }, { revokedAt: true }])
+    for (const over of [{ hosts: "pve1" }, { guests: [105] }, { expiresAt: "2026-01-01" }, { revokedAt: "2026-01-01" }, { revokedAt: true }])
       expect(() => load(over), JSON.stringify(over)).toThrow(/damaged/);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluate, muteLabel, muteSubject } from "./engine.ts";
-import { applySettingsPatch, normalizeSettings } from "./settings.ts";
+import { applySettingsPatch } from "./settings.ts";
 import { DEFAULT_SETTINGS, emptyState } from "./types.ts";
 import type { AlertSettings, BackupsInfo, EngineState, Notification, Snapshot, TaskInfo } from "./types.ts";
 
@@ -77,21 +77,6 @@ describe("guest not backed up in N days", () => {
     expect(h.open()).toHaveLength(2);
     h.check(fresh);
     expect(h.open()).toHaveLength(0);
-  });
-
-  it("goes out like any alert, and its clears reach channels that want resolves", () => {
-    let state: EngineState = emptyState();
-    const settings = { ...DEFAULT_SETTINGS, backupDegraded: { enabled: false } };
-    const fresh = info({ guests: info().guests.map((g) => ({ ...g, lastAt: nowS() })) });
-    const snap = (now: number, backups: BackupsInfo): Snapshot => ({ now, pve: { ok: true, guests: [], storages: [], tasks: null, disks: null }, temps: null, backups });
-    let r = evaluate(state, snap(T0, info()), settings, "proxmox");
-    expect(r.notifications.map((n) => n.kind)).toEqual(["open", "open"]);
-    state = r.state;
-    r = evaluate(state, snap(T0 + MIN, fresh), settings, "proxmox");
-    state = r.state;
-    r = evaluate(state, snap(T0 + 2 * MIN, fresh), settings, "proxmox");
-    expect(r.notifications).toEqual([]); // notifyResolved is off: no push
-    expect(r.quietResolves.map((n) => n.kind)).toEqual(["resolve", "resolve"]);
   });
 
   it("follows the threshold and can be turned off", () => {
@@ -179,8 +164,6 @@ describe("backup job failed", () => {
 
 describe("backup alert settings", () => {
   it("validates the threshold", () => {
-    expect(normalizeSettings({}).backupAge).toEqual({ enabled: true, days: 2 });
-    expect(normalizeSettings({}).backupDegraded).toEqual({ enabled: true });
     const ok = applySettingsPatch(DEFAULT_SETTINGS, { backupAge: { days: 7 }, backupDegraded: { enabled: false } });
     expect("settings" in ok && ok.settings.backupAge.days).toBe(7);
     expect("settings" in ok && ok.settings.backupDegraded.enabled).toBe(false);

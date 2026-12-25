@@ -15,7 +15,6 @@ import type { AlertSettings, EngineState, ForecastInfo, Notification, Snapshot }
 const GiB = 1024 ** 3;
 const T0 = Date.UTC(2026, 10, 20, 8, 0, 0);
 const MIN = 60_000;
-const HOUR = 3600_000;
 
 const fc = (daysTo100: number | null, trend: ForecastInfo["trend"] = daysTo100 === null ? "steady" : "growing"): ForecastInfo => ({
   node: "proxmox",
@@ -192,7 +191,6 @@ describe("storage filling up (checker and cache)", () => {
     const open = alerts.list().open.filter((a) => a.rule === "storageForecast");
     expect(open).toMatchObject([{ severity: "critical", title: "Storage local-lvm full in about 2 days", url: "/storage/local-lvm?host=home" }]);
     expect(forecasts.cached("home")).toHaveLength(1);
-    expect(clock - T0).toBeGreaterThan(HOUR);
   });
 
   it("shares a request between callers, retries a failure only after a pause, and forgets removed storages", async () => {

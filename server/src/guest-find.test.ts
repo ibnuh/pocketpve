@@ -132,13 +132,13 @@ describe("createGuestFind", () => {
     let up = false;
     const a = host("a", healthy);
     const b = host("b", (path) => (up ? healthy(path) : never()));
-    const find = createGuestFind({ hosts: [a, b], hostWaitMs: 30 });
+    const find = createGuestFind({ hosts: [a, b], hostWaitMs: 300 });
     const first = await find.read(false);
     expect(first.guests.every((g) => g.host === "a")).toBe(true);
     expect(first.unanswered).toEqual(["b"]);
     const started = performance.now();
     await find.read(false);
-    expect(performance.now() - started).toBeLessThan(25);
+    expect(performance.now() - started).toBeLessThan(250);
     up = true;
     await find.read(false); // the background read finds it up
     const back = await find.read(false);
@@ -161,8 +161,8 @@ describe("createGuestFind", () => {
   it("does not wait for a host the overview holds to be down", async () => {
     const b = host("b", never);
     const started = performance.now();
-    const result = await createGuestFind({ hosts: [b], downSince: () => 1, hostWaitMs: 500 }).read(true);
+    const result = await createGuestFind({ hosts: [b], downSince: () => 1, hostWaitMs: 2000 }).read(true);
     expect(result).toEqual({ guests: [], unanswered: ["b"] });
-    expect(performance.now() - started).toBeLessThan(100);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentEnabled, backupType, memoryFits, ownVolumeStorage, parseArchive, sanitise, spaceNeeded, startBlocker } from "./restore-test.ts";
 import { QEMU_ARCHIVE, LXC_ARCHIVE } from "./restore-test.fake.ts";
+import { cpuTimer } from "./test-cpu.ts";
 
 const GiB = 1024 ** 3;
 
@@ -75,8 +76,8 @@ describe("restore test decisions", () => {
 
 describe("parseArchive with a hostile line", () => {
   it("reads a 100 kB line with a carriage return at once", () => {
-    const started = Date.now();
+    const cpu = cpuTimer();
     parseArchive("qemu", `name:${" ".repeat(100_000)}x\ry\nmemory: 1024\n`);
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(cpu()).toBeLessThan(500);
   });
 });

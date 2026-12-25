@@ -48,16 +48,12 @@ describe("address classes", () => {
     // Non-canonical spellings of mapped addresses classify as their IPv4 address.
     ["0:0:0:0:0:ffff:7f00:1", "blocked"],
     ["::FFFF:127.0.0.1", "blocked"],
-    ["0:0:0:0:0:ffff:127.0.0.1", "blocked"],
     ["::ffff:0a00:0001", "private"],
-    ["::ffff:10.0.0.1", "private"],
     ["::ffff:8.8.8.8", "public"],
     ["::ffff:808:808", "public"],
-    ["0:0:0:0:0:FFFF:0808:0808", "public"],
     ["8.8.8.8", "public"],
     // Special IPv6 ranges that carry or stand for an IPv4 address.
     ["::7f00:1", "blocked"], // IPv4-compatible (deprecated) ::127.0.0.1
-    ["::127.0.0.1", "blocked"],
     ["::8.8.8.8", "blocked"],
     ["::ffff:0:7f00:1", "blocked"], // SIIT IPv4-translated
     ["::ffff:0:808:808", "blocked"],

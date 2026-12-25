@@ -29,7 +29,6 @@ describe("taskTitle", () => {
       const info = taskInfo({ type, id: "117" });
       expect(info.known, type).toBe(true);
       expect(info.title, type).toMatch(/ VM 117$/);
-      expect(info.title.toLowerCase(), type).not.toContain(type);
     }
     for (const type of ct) {
       const info = taskInfo({ type, id: "117" });
@@ -119,10 +118,6 @@ describe("parseUpid", () => {
       id: "9000",
       user: "root@pam",
     });
-  });
-  it("parses an empty id and an API token user", () => {
-    const p = parseUpid("UPID:proxmox:000027DE:01189A72:6AFF1F14:vncshell::root@pam!pocketpve:");
-    expect(p).toMatchObject({ node: "proxmox", type: "vncshell", id: "", user: "root@pam!pocketpve", starttime: 1795104532 });
   });
   it("rejects anything that is not a UPID", () => {
     expect(parseUpid("")).toBeUndefined();

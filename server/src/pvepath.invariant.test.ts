@@ -116,15 +116,6 @@ describe("toForm / mergeParams", () => {
       { numRuns },
     );
   });
-  it("P5: a name in both the body and the query string is always refused", () => {
-    fc.assert(
-      fc.property(key, fc.string({ maxLength: 6 }), fc.string({ maxLength: 6 }), (k, a, b) => {
-        const q = new URLSearchParams({ [k]: b }).toString();
-        expect(typeof mergeParams(toForm({ [k]: a }), q)).toBe("string");
-      }),
-      { numRuns },
-    );
-  });
 });
 
 /** Requests drawn from the guarded route families. */

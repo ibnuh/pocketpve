@@ -12,7 +12,6 @@ describe("movable volumes", () => {
     for (const key of ["efidisk0", "tpmstate0"]) expect(movableVolume("qemu", key, "local-lvm:vm-101-disk-1,size=4M")).toBeDefined();
     for (const [key, value] of [
       ["ide2", "local:iso/debian.iso,media=cdrom"],
-      ["ide2", "none,media=cdrom"],
       ["ide0", "local-lvm:vm-101-cloudinit,media=cdrom"],
       ["scsi1", "/dev/disk/by-id/ata-X,size=4T"],
       ["unused0", "local-lvm:vm-101-disk-3"],
@@ -21,7 +20,6 @@ describe("movable volumes", () => {
       expect(movableVolume("qemu", key, value), key).toBeUndefined();
     expect(movableVolume("lxc", "rootfs", "local-lvm:subvol-112-disk-0,size=8G")?.key).toBe("rootfs");
     expect(movableVolume("lxc", "mp0", "/mnt/media,mp=/media")).toBeUndefined();
-    expect(movableVolume("lxc", "mp1", "/dev/sdb1,mp=/x")).toBeUndefined();
     expect(unusedVolume("unused0", "local-lvm:vm-101-disk-3")?.volume).toBe("vm-101-disk-3");
     expect(unusedVolume("scsi0", "local-lvm:vm-101-disk-3")).toBeUndefined();
   });

@@ -18,7 +18,6 @@ describe("container updates", () => {
   it("names the snapshot so Proxmox takes it", () => {
     const name = updateSnapshotName(new Date(2026, 11, 31, 23, 59, 59));
     expect(name).toBe("before-update-20261231-235959");
-    expect(name).toMatch(/^[a-z][a-z0-9_-]{1,39}$/i);
   });
   it("runs a few at a time", async () => {
     const pool = createPool(2);

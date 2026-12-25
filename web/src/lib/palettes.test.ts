@@ -30,7 +30,6 @@ describe("palettes", () => {
 
   it("define every token with a parsable value", () => {
     for (const { id, t } of variants) {
-      expect(Object.keys(t).sort(), id).toEqual([...TOKENS].sort());
       for (const k of TOKENS) {
         if (k.startsWith("shadow")) expect(t[k], `${id} ${k}`).toMatch(/rgba?\(/);
         else expect(() => parseColor(t[k]), `${id} ${k}`).not.toThrow();

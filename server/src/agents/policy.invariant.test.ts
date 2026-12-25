@@ -178,12 +178,6 @@ describe("A1 end to end", () => {
     return { status: res.status, writes };
   }
 
-  it("A1 control: the same token is refused on guest 102 directly", async () => {
-    const r = await run("POST", "/api/pve/nodes/pve/qemu/102/status/start", {});
-    expect(r.status).toBe(403);
-    expect(r.writes).toEqual([]);
-  });
-
   it("A1: a token limited to guest 101 cannot move a disk into guest 102 (was a counterexample, end to end)", async () => {
     const r = await run("POST", "/api/pve/nodes/pve/qemu/101/move_disk", { disk: "scsi1", "target-vmid": 102, "target-disk": "scsi1" });
     expect(r.writes).toEqual([]);

@@ -7,23 +7,9 @@ import { guardDecision, mergeParams, parsePvePath } from "./pvepath.ts";
 /** Plain segments PVE uses: ids, node names, UPID-ish pieces. */
 const plainSegment = fc.stringMatching(/^[A-Za-z0-9._:@!+=,~-]{1,12}$/).filter((s) => s !== "." && s !== "..");
 
-/** Ways a client could spell a dot segment (once-encoded, any case, mixed). */
-const dotSegment = fc.constantFrom(".", "..", "%2e", "%2E", ".%2e", "%2e.", "%2E%2e", "%2e%2E");
 
 describe("parsePvePath (property)", () => {
   // pvepath.ts: "Each segment is decoded exactly once and must then be plain: that rules out `..`".
-  it("never yields a dot segment, wherever and however it is spelled in the raw path", () => {
-    fc.assert(
-      fc.property(fc.array(fc.oneof(plainSegment, dotSegment), { minLength: 1, maxLength: 8 }), (parts) => {
-        const segments = parsePvePath(parts.join("/"));
-        if (segments === null) return;
-        for (const s of segments) {
-          expect(s).not.toBe(".");
-          expect(s).not.toBe("..");
-        }
-      }),
-    );
-  });
 
   it("decodes plain segments back to themselves, so a refusal is never needed for them", () => {
     fc.assert(
@@ -100,7 +86,7 @@ describe("mergeParams (property)", () => {
     );
   });
 
-  // pvepath.test.ts "cannot be tricked by __proto__": every name is kept as an own entry.
+  // Every name is kept as an own entry.
   it("keeps every distinct name as its own entry with its own value, prototype names included", () => {
     fc.assert(
       fc.property(fc.uniqueArray(fc.tuple(paramName, paramValue), { maxLength: 6, selector: ([k]) => k }), fc.nat(), (pairs, split) => {

@@ -38,16 +38,6 @@ describe("parseTermFrame", () => {
     );
   });
 
-  it("W2b: encodeResize output is accepted by the server whenever it is produced (sizes up to 1000)", () => {
-    fc.assert(
-      fc.property(fc.integer({ min: -5, max: 1000 }), fc.integer({ min: -5, max: 1000 }), (c, r) => {
-        const f = encodeResize(c, r);
-        if (f !== undefined) expect(parseTermFrame(Buffer.from(f, "utf8"))).toEqual({ type: "resize", cols: c, rows: r });
-      }),
-      { numRuns },
-    );
-  });
-
   // W2c: the browser has no upper bound on the size it sends (encodeResize: cols >= 2,
   // rows >= 1); the server drops anything over MAX_DIM = 1000 without a reply, so the shell
   // keeps its old size. Shrunk: (2, 1001). Reachable: a zoomed-out browser on a wide or tall

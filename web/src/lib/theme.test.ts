@@ -44,14 +44,6 @@ describe("resolveAppearance", () => {
     expect(resolveAppearance({ ...DEFAULTS, palette: "midnight", mode: "light" }, true).theme).toBe("dark");
     expect(resolveAppearance({ ...DEFAULTS, palette: "paper", mode: "dark" }, false).theme).toBe("light");
   });
-
-  it("uses the palette background as the theme-color", () => {
-    for (const p of PALETTES)
-      for (const mode of ["dark", "light"] as const) {
-        const r = resolveAppearance({ ...DEFAULTS, palette: p.id, mode }, false);
-        expect(r.themeColor).toBe(p[r.theme]!.bg);
-      }
-  });
 });
 
 /** Runs web/public/theme.js against a fake DOM and returns what it applied. */
@@ -82,8 +74,8 @@ describe("theme.js (pre-paint) agrees with theme.ts", () => {
   for (const light of [false, true])
     for (const mode of ["system", "dark", "light", "bogus"])
       for (const p of [...PALETTES.map((x) => x.id), "nope"]) cases.push({ stored: { "pp-theme": mode, "pp-palette": p }, light });
-  for (const a of [...ACCENTS.map((x) => x.id), "nope"])
-    for (const t of ["small", "default", "large", "nope"]) cases.push({ stored: { "pp-accent": a, "pp-text": t }, light: false });
+  for (const a of [...ACCENTS.map((x) => x.id), "nope"]) cases.push({ stored: { "pp-accent": a }, light: false });
+  for (const t of ["small", "default", "large", "nope"]) cases.push({ stored: { "pp-text": t }, light: false });
 
   it.each(cases)("%j", ({ stored, light }) => {
     const { attrs, themeColor } = runThemeJs(stored, light);

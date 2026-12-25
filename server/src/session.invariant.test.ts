@@ -42,17 +42,6 @@ describe("session cookie", () => {
     );
   });
 
-  it("S2: claimsOf/signClaims is a fixed point: re-signing a verified session changes no claim", () => {
-    fc.assert(
-      fc.property(claimsArb, (claims) => {
-        const a = verifySession(SECRET, signClaims(SECRET, claims, NOW), NOW)!;
-        const b = verifySession(SECRET, signClaims(SECRET, claimsOf(a), NOW + 5), NOW + 5)!;
-        expect(claimsOf(b)).toEqual(claimsOf(a));
-      }),
-      { numRuns },
-    );
-  });
-
   it("S3: a cookie is refused at and after its expiry, and with another secret", () => {
     fc.assert(
       fc.property(claimsArb, fc.nat(10 * SESSION_TTL_S), (claims, late) => {

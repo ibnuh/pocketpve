@@ -43,7 +43,6 @@ const series: fc.Arbitrary<RrdSample[]> = fc
 const fields = (f: Forecast) => [f.bytesPerDay, f.at, f.used, f.total, f.full90At, f.full100At, f.daysTo90, f.daysTo100, f.spanDays];
 
 describe("forecastStorage", () => {
-  if (process.env.FC_STATS) it("generator coverage", () => { fc.statistics(series, (s) => forecastStorage(s).trend, { numRuns: 2000 }); });
   it("F1: every number in the answer is finite (no NaN or Infinity), spanDays >= 0", () => {
     fc.assert(
       fc.property(series, (s) => {

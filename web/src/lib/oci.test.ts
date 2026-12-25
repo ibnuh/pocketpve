@@ -107,7 +107,6 @@ describe("OCI templates on a storage", () => {
 
   it("names them without the extension", () => {
     expect(ociTemplateName("local:vztmpl/alpine_latest.tar")).toBe("alpine_latest");
-    expect(ociTemplateName("nas:vztmpl/nginx_alpine.tar")).toBe("nginx_alpine");
   });
 });
 

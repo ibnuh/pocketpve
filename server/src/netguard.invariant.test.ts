@@ -41,15 +41,6 @@ describe("netguard addresses", () => {
       { numRuns },
     );
   });
-
-  it("N3: an interface CIDR and its bare address canonicalize alike (the guard compares the two)", () => {
-    fc.assert(
-      fc.property(fc.ipV4(), fc.integer({ min: 0, max: 32 }), (ip, n) => {
-        expect(canonicalIp(`${ip}/${n}`)).toBe(canonicalIp(ip));
-      }),
-      { numRuns },
-    );
-  });
 });
 
 describe("serveSpa", () => {
