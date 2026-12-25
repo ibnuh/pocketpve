@@ -324,13 +324,12 @@ export function isReadPath(segments: readonly string[]): boolean {
 const OPERATE_VZDUMP = new Set(["vmid", "storage", "mode", "compress", "notes-template", "protected", "remove"]);
 
 /**
- * Extra rules for "back up now". Nobody may name a hook `script` (it runs on the host). An
- * operate token backs up named guests in snapshot mode only, never removing or pruning old
- * backups. It has to say so: Proxmox prunes by the storage's retention when `remove` is left
- * out, and takes a missing `mode` from the node's vzdump.conf.
+ * Extra rules for "back up now", after `hostScriptRefusal` (which refuses a hook `script` from
+ * any token). An operate token backs up named guests in snapshot mode only, never removing or
+ * pruning old backups. It has to say so: Proxmox prunes by the storage's retention when
+ * `remove` is left out, and takes a missing `mode` from the node's vzdump.conf.
  */
 export function vzdumpRefusal(params: Record<string, string>, scope: Scope): string | null {
-  if (params.script !== undefined) return "Backup hook scripts are not available to agent tokens";
   if (scope === "admin") return null;
   const extra = Object.keys(params).filter((k) => !OPERATE_VZDUMP.has(k));
   if (extra.length) return `An operate token cannot set ${extra.join(", ")} on a backup (admin can)`;
