@@ -2,11 +2,13 @@ import { Check, ChevronDown, Download, HardDrive, PackageOpen, TrendingUp, Trian
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { cx } from "../lib/cx.ts";
+import { isThinStorage } from "../lib/capacity.ts";
 import { TF_VALUES, TIMEFRAMES } from "../components/node/timeframes.ts";
 import { useUrlParam } from "../components/node/url.ts";
 import { ContentBrowser } from "../components/storage/ContentBrowser.tsx";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { StorageContent, StorageState } from "../components/storage/StorageBits.tsx";
+import { Provisioned } from "../components/storage/Provisioned.tsx";
 import { DownloadUrlSheet } from "../components/storage/DownloadUrlSheet.tsx";
 import { StorageBackups } from "../components/backup/StorageBackups.tsx";
 import { downloadContents } from "../lib/downloads.ts";
@@ -192,6 +194,9 @@ export default function StorageDetail() {
                   detail={offline ? "No usage data" : formatBytesPair(st.used, st.total)}
                   detailRight={offline ? undefined : `${formatBytes(st.avail)} free`}
                 />
+                {node && !offline && !!st.total && isThinStorage(st.type) && /\b(images|rootdir)\b/.test(st.content ?? "") && (
+                  <Provisioned key={`${node}/${st.storage}`} node={node} storage={st.storage} total={st.total} />
+                )}
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
                   <StorageState st={st} />
                   <StorageContent st={st} />

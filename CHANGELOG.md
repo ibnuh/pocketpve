@@ -6,6 +6,14 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Is there room for another guest? The Node screen shows the memory and vCPUs given to running
+  guests against what the node has, and what every guest started would need.
+- A thin storage's page (LVM-thin, Ceph RBD, Btrfs) shows the total size of its guest disks
+  against its capacity. The API token needs `VM.Config.Disk` to see them, which the default token
+  does not have.
+
 ### Changed
 
 - Backup coverage opens faster when it was not read in the last minute: the host is asked for up to
