@@ -6,39 +6,16 @@ import { useGuestRrd } from "../../lib/guest-queries.ts";
 import type { RrdTimeframe } from "../../lib/queries.ts";
 import { Card, EmptyState, ErrorState, Freshness, Segmented, Skeleton, TimeChart } from "../ui/index.ts";
 import type { TimeChartSeries } from "../ui/index.ts";
-import { downsample, formatPressure, hasField } from "./parse.ts";
+import { column, downsample, hasMetric } from "../../lib/node-queries.ts";
+import { TIMEFRAMES } from "../node/timeframes.ts";
+import { formatPressure } from "./parse.ts";
 import type { GuestTabProps } from "./shared.tsx";
-
-export const TIMEFRAMES: { value: RrdTimeframe; label: string; long: string }[] = [
-  { value: "hour", label: "1h", long: "last hour" },
-  { value: "day", label: "1d", long: "last day" },
-  { value: "week", label: "1w", long: "last week" },
-  { value: "month", label: "1mo", long: "last month" },
-  { value: "year", label: "1y", long: "last year" },
-];
-
-const FIELDS = [
-  "cpu",
-  "mem",
-  "maxmem",
-  "memhost",
-  "netin",
-  "netout",
-  "diskread",
-  "diskwrite",
-  "pressurecpusome",
-  "pressurecpufull",
-  "pressureiosome",
-  "pressureiofull",
-  "pressurememorysome",
-  "pressurememoryfull",
-] as const;
 
 interface ChartDef {
   title: string;
   /** Said next to the title when the values alone do not. */
   note?: string;
-  fields: { key: (typeof FIELDS)[number]; label: string; limit?: boolean }[];
+  fields: { key: string; label: string; limit?: boolean }[];
   format: (v: number) => string;
   yUnit?: "bytes" | "bytes/s";
   yMax?: number;
@@ -114,11 +91,12 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
   const charts = useMemo(() => {
     if (!rows) return [];
     // A stopped guest still reports its limits (maxmem, maxcpu): that is not a metric.
-    if (!hasField(rows, "cpu") && !hasField(rows, "mem")) return [];
+    if (!hasMetric(rows, "cpu") && !hasMetric(rows, "mem")) return [];
     // Rows may omit fields (guest stopped, RRD gap): nulls pass through as gaps.
-    const s = downsample(rows, FIELDS, 300);
+    const points = downsample(rows, 300);
+    const x = points.map((r) => r.time);
     return CHARTS.flatMap((def) => {
-      const present = def.fields.filter((f) => hasField(rows, f.key));
+      const present = def.fields.filter((f) => hasMetric(rows, f.key));
       if (present.length === 0) return [];
       const series: TimeChartSeries[] = present.map((f, i) => ({
         label: f.label,
@@ -126,7 +104,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         ...(def.fill && present.length === 1 ? { fill: true } : {}),
         ...(f.limit ? { limit: true } : {}),
       }));
-      return [{ def, x: s.x, y: present.map((f) => s.y[f.key] ?? []), series }];
+      return [{ def, x, y: present.map((f) => column(points, f.key)), series }];
     });
   }, [rows]);
 
@@ -136,7 +114,7 @@ export function MetricsTab({ gref, timeframe, onTimeframe }: GuestTabProps & { t
         <Segmented
           label="Timeframe"
           className="flex w-full desk:max-w-md"
-          items={TIMEFRAMES.map((t) => ({ value: t.value, label: t.label }))}
+          items={TIMEFRAMES}
           value={timeframe}
           onChange={onTimeframe}
         />

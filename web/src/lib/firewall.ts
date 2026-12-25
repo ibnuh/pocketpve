@@ -68,14 +68,14 @@ export interface SecurityGroup {
   digest?: string;
 }
 
-const on = (v: unknown): boolean => v === 1 || v === true || v === "1";
+export const flagOn = (v: unknown): boolean => v === 1 || v === true || v === "1";
 const off = (v: unknown): boolean => v === 0 || v === false || v === "0";
 
 /** Whether a firewall is on. The guest and cluster default to off, the node to on. */
 export function firewallEnabled(opts: FirewallOptions | undefined, defaultOn = false): boolean {
   const v = opts?.enable;
   if (v === undefined || v === null || v === "") return defaultOn;
-  return defaultOn ? !off(v) : on(v);
+  return defaultOn ? !off(v) : flagOn(v);
 }
 
 export type PolicyDirection = "in" | "out" | "forward";
@@ -89,7 +89,7 @@ export function firewallPolicy(opts: FirewallOptions | undefined, dir: PolicyDir
 }
 
 /** A rule without `enable=1` is disabled (Proxmox writes it with a leading `|`). */
-export const ruleEnabled = (r: Pick<FirewallRule, "enable">): boolean => on(r.enable);
+export const ruleEnabled = (r: Pick<FirewallRule, "enable">): boolean => flagOn(r.enable);
 
 /** Rules in evaluation order (the API already returns them so, but never trust it). */
 export const sortRules = <T extends Pick<FirewallRule, "pos">>(rules: readonly T[]): T[] =>
@@ -176,12 +176,17 @@ export function referencedGroups(rules: readonly FirewallRule[]): string[] {
   return seen;
 }
 
+/** The `netN` keys of a guest config, in interface order. */
+export function netKeys(config: Record<string, unknown>): string[] {
+  return Object.keys(config)
+    .filter((k) => /^net\d+$/.test(k))
+    .sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)));
+}
+
 /** The guest's NICs that do not set `firewall=1`: the guest firewall does not filter them. */
 export function nicsWithoutFirewall(config: Record<string, unknown> | undefined): ParsedNet[] {
   if (!config) return [];
-  return Object.keys(config)
-    .filter((k) => /^net\d+$/.test(k))
-    .sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))
+  return netKeys(config)
     .map((k) => parseNet(k, config[k]))
     .filter((n) => n.firewall !== true);
 }

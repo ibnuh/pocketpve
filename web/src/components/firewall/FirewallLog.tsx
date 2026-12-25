@@ -24,8 +24,8 @@ const LOADING_ROWS = 16;
 const TOP_SLOP = 64;
 
 const pad = (n: number) => String(n).padStart(2, "0");
-/** "10:01:30" today, "19 Nov 10:01" before. */
-/** `today` is `new Date().toDateString()`: rows only need the day, so they re-render on a new day, not on every poll. */
+/** "10:01:30" today, "19 Nov 10:01" before. `today` is `new Date().toDateString()`: rows only
+ *  need the day, so they re-render on a new day, not on every poll. */
 function shortTime(ms: number | undefined, today: string): string {
   if (ms === undefined) return "–";
   const d = new Date(ms);

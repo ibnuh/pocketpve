@@ -8,10 +8,11 @@ import type { GuestStatus } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
 import { Card, ErrorState, Gap, KeyValue, Markdown, Meter, Section, Skeleton, SkeletonRows, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
 import { useDesk } from "../../lib/media.ts";
+import { toNum } from "../../lib/storage-queries.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
-import { normaliseInterfaces, pressureValue, stopReason } from "./parse.ts";
+import { normaliseInterfaces, stopReason } from "./parse.ts";
 import type { GuestInterface } from "./parse.ts";
 import { SectionButton, copyText, useGuestAddresses } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -67,7 +68,7 @@ function pressureItem(s: GuestStatus | undefined): KeyValueItem | false {
       ["RAM", s.pressurememorysome],
     ] as const
   ).flatMap(([name, some]) => {
-    const v = pressureValue(some);
+    const v = toNum(some);
     return v === undefined ? [] : [`${name} ${v ? v.toFixed(1) : "0"}%`];
   });
   return parts.length > 0 && { label: "Pressure", value: parts.join(" · "), wrap: true, grow: true };
@@ -123,14 +124,6 @@ function WhyStopped({ gref }: { gref: GuestTabProps["gref"] }) {
       </span>
       <ChevronRight size={16} className="shrink-0 text-fg-3" aria-hidden />
     </Link>
-  );
-}
-
-function Notes({ text }: { text: string }) {
-  return (
-    <Card>
-      <Markdown text={text} collapsedHeight={240} />
-    </Card>
   );
 }
 
@@ -240,16 +233,12 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
         !!lock && !g.lock && { label: "Lock", value: lock },
       ];
 
-  const controls = (
-    <>
-      {!template && (
-        <Section>
-          <PowerPanel g={g} paused={paused} hasSerial={cfg?.serial0 !== undefined} consoleUnknown={g.type === "qemu" && configQ.isPending} block={block} />
-          {/* Below the buttons: it comes late, and Start must not move under a finger. */}
-          {!running && <WhyStopped gref={gref} />}
-        </Section>
-      )}
-    </>
+  const controls = !template && (
+    <Section>
+      <PowerPanel g={g} paused={paused} hasSerial={cfg?.serial0 !== undefined} consoleUnknown={g.type === "qemu" && configQ.isPending} block={block} />
+      {/* Below the buttons: it comes late, and Start must not move under a finger. */}
+      {!running && <WhyStopped gref={gref} />}
+    </Section>
   );
   const live = (
     <>
@@ -396,7 +385,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <Skeleton className="h-[54px] w-full rounded-card" />
         )
       ) : notes ? (
-        <Notes text={notes} />
+        <Card>
+          <Markdown text={notes} collapsedHeight={240} />
+        </Card>
       ) : (
         <Card>
           <p className="text-sm text-fg-2">No notes for this {kind.long.toLowerCase()}.</p>

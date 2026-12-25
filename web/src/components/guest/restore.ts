@@ -109,20 +109,6 @@ export function backupGuestType(v: { volid: string; subtype?: string | undefined
 /** Content type a restored guest's disks need: VM disks or CT volumes. */
 export const diskContent = (type: GuestType): "images" | "rootdir" => (type === "qemu" ? "images" : "rootdir");
 
-/** Storages of the node that can hold the restored guest's disks (enabled and active). */
-export function restoreStorages(storages: readonly NodeStorage[] | undefined, type: GuestType): NodeStorage[] {
-  const want = diskContent(type);
-  return (storages ?? []).filter(
-    (s) =>
-      s.enabled !== 0 &&
-      s.active !== 0 &&
-      (s.content ?? "")
-        .split(",")
-        .map((c) => c.trim())
-        .includes(want),
-  );
-}
-
 /** First of `preferred` that is a valid target, else the first target ("" when none). */
 export function defaultStorage(targets: readonly NodeStorage[], ...preferred: (string | undefined)[]): string {
   for (const p of preferred) if (p && targets.some((t) => t.storage === p)) return p;
@@ -148,26 +134,13 @@ export const MIN_VMID = 100;
 export const MAX_VMID = 999_999_999;
 
 /** Why the typed VMID cannot be used for a NEW guest, or undefined. */
-export function vmidError(text: string, used: ReadonlySet<number> | readonly number[]): string | undefined {
+export function vmidError(text: string, used: readonly number[]): string | undefined {
   const t = text.trim();
   if (!t) return "Enter a VMID.";
   if (!/^\d+$/.test(t)) return "Digits only.";
   const n = Number(t);
   if (n < MIN_VMID || n > MAX_VMID) return `Between ${MIN_VMID} and ${MAX_VMID.toLocaleString("en")}.`;
-  const has = Array.isArray(used) ? used.includes(n) : (used as ReadonlySet<number>).has(n);
-  if (has) return `${n} is already in use.`;
-  return undefined;
-}
-
-/** PVE's `dns-name` format, used for a VM name and a CT hostname. */
-const DNS_NAME = /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
-
-/** Why the optional name is invalid, or undefined (empty keeps the name from the backup). */
-export function restoreNameError(name: string): string | undefined {
-  const t = name.trim();
-  if (!t) return undefined;
-  if (t.length > 128) return "At most 128 characters.";
-  if (!DNS_NAME.test(t)) return "Letters, digits, dashes and dots only; no dash at the start or end.";
+  if (used.includes(n)) return `${n} is already in use.`;
   return undefined;
 }
 

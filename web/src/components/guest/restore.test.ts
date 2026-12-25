@@ -3,17 +3,17 @@ import type { NodeStorage } from "../../lib/storage-queries.ts";
 import {
   backupGuestType,
   defaultStorage,
+  diskContent,
   describeCpu,
   fitsStorage,
   parseBackupConfig,
   restoreBody,
   restoreFormBlock,
-  restoreNameError,
   restoreNeed,
-  restoreStorages,
   suggestVmid,
   vmidError,
 } from "./restore.ts";
+import { storagesFor } from "./create.ts";
 
 const GiB = 1024 ** 3;
 
@@ -119,13 +119,13 @@ const STORAGES: NodeStorage[] = [
 
 describe("target storage", () => {
   it("offers only enabled, active storages with the right content type", () => {
-    expect(restoreStorages(STORAGES, "qemu").map((s) => s.storage)).toEqual(["local-lvm", "vms-only"]);
-    expect(restoreStorages(STORAGES, "lxc").map((s) => s.storage)).toEqual(["local-lvm", "cts-only"]);
-    expect(restoreStorages(undefined, "lxc")).toEqual([]);
+    expect(storagesFor(STORAGES, diskContent("qemu")).map((s) => s.storage)).toEqual(["local-lvm", "vms-only"]);
+    expect(storagesFor(STORAGES, diskContent("lxc")).map((s) => s.storage)).toEqual(["local-lvm", "cts-only"]);
+    expect(storagesFor(undefined, diskContent("lxc"))).toEqual([]);
   });
 
   it("prefers the guest's or the backup's storage when it is a target", () => {
-    const t = restoreStorages(STORAGES, "lxc");
+    const t = storagesFor(STORAGES, diskContent("lxc"));
     expect(defaultStorage(t, "cts-only", "local-lvm")).toBe("cts-only");
     expect(defaultStorage(t, "gone", "local-lvm")).toBe("local-lvm");
     expect(defaultStorage(t, undefined, "local")).toBe("local-lvm"); // local holds no CT volumes
@@ -153,16 +153,6 @@ describe("form validation", () => {
     expect(vmidError("1000000000", used)).toMatch(/Between/);
     expect(vmidError("9000", used)).toMatch(/in use/);
     expect(vmidError(" 9001 ", used)).toBeUndefined();
-    expect(vmidError("103", new Set(used))).toMatch(/in use/);
-  });
-
-  it("checks the optional name", () => {
-    expect(restoreNameError("")).toBeUndefined();
-    expect(restoreNameError("pocketpve-test-restore")).toBeUndefined();
-    expect(restoreNameError("web.lan")).toBeUndefined();
-    expect(restoreNameError("-bad")).toBeDefined();
-    expect(restoreNameError("has space")).toBeDefined();
-    expect(restoreNameError("a_b")).toBeDefined();
   });
 
   it("suggests the backup's own id when it is free, else the next id", () => {
@@ -214,10 +204,8 @@ describe("restoreBody", () => {
   it("never sends force for a new guest", () => {
     const vmNew = restoreBody({ mode: "new", type: "qemu", vmid: 9001, volid: vm, storage: "", name: " copy ", unique: true, start: true });
     expect(vmNew).toEqual({ vmid: 9001, archive: vm, name: "copy", unique: 1, start: 1 });
-    expect(vmNew).not.toHaveProperty("force");
     const ctNew = restoreBody({ mode: "new", type: "lxc", vmid: 9001, volid: ct, storage: "local-lvm", name: "pocketpve-test-restore", unique: false, start: false });
     expect(ctNew).toEqual({ vmid: 9001, ostemplate: ct, restore: 1, storage: "local-lvm", hostname: "pocketpve-test-restore" });
-    expect(ctNew).not.toHaveProperty("force");
     expect(restoreBody({ mode: "new", type: "lxc", vmid: 9001, volid: ct, storage: "local-lvm", name: "  " })).not.toHaveProperty("hostname");
   });
 });

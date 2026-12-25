@@ -129,9 +129,9 @@ export function DemoSettings() {
 }
 
 /** Stands in for noVNC: there is no VM screen to show. */
-export function VncPlaceholder({ title, detail, backTo, serialPath }: { title: string; detail: string; backTo: string; serialPath: string; node?: string; vmid?: number }) {
+export function VncPlaceholder({ title, detail, backTo, serialPath, allowSwitch, currentKey }: { title: string; detail: string; backTo: string; serialPath: string; node?: string; vmid?: number; allowSwitch: boolean; currentKey: string }) {
   return (
-    <ConsoleFrame title={title} detail={detail} state="closed" backTo={backTo}>
+    <ConsoleFrame title={title} detail={detail} state="closed" backTo={backTo} allowSwitch={allowSwitch} currentKey={currentKey}>
       {() => (
         <ConsoleOverlay>
           <div className="flex items-start gap-3">

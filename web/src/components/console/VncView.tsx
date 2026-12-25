@@ -28,7 +28,7 @@ import { Button, ConfirmSheet, IconButton } from "../ui/index.ts";
 import { ConsoleFrame, ConsoleOverlay } from "./ConsoleFrame.tsx";
 import type { ConnState } from "./ConsoleFrame.tsx";
 import { KEYSYM, charKeysym, diffInput, namedKeysym } from "./keysym.ts";
-import { TERM_BG, TERM_THEME } from "./theme.ts";
+import { HARBOR } from "./term-schemes.ts";
 import { useWakeLock } from "./useWakeLock.ts";
 
 export interface VncViewProps {
@@ -38,6 +38,8 @@ export interface VncViewProps {
   detail: string;
   backTo: string;
   serialPath: string;
+  allowSwitch: boolean;
+  currentKey: string;
 }
 
 type Mod = "ctrl" | "alt" | "super";
@@ -91,7 +93,7 @@ function ToolKey({
 
 /** noVNC display of a VM. Two-step connect (POST for a one-time id + password, then the
  *  websocket); every attempt needs a fresh POST. */
-export default function VncView({ node, vmid, title, detail, backTo, serialPath }: VncViewProps) {
+export default function VncView({ node, vmid, title, detail, backTo, serialPath, allowSwitch, currentKey }: VncViewProps) {
   const me = useSession();
   const screen = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -159,7 +161,8 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath 
         }
         const r = instance;
         rfb.current = r;
-        r.background = TERM_BG;
+        // The display keeps PocketPVE's dark terminal colours, whatever scheme the text terminal uses.
+        r.background = HARBOR.background;
         r.resizeSession = false;
         r.focusOnClick = false; // focus belongs to the hidden input while the keyboard is up
         applyView(r, viewRef.current);
@@ -310,7 +313,6 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath 
   };
 
   // --- fullscreen (not available on iPhone Safari: the button is hidden there) --------------
-  const frame = useRef<HTMLDivElement>(null);
   const canFullscreen = typeof document !== "undefined" && document.fullscreenEnabled === true;
   useEffect(() => {
     const onChange = () => setFull(document.fullscreenElement !== null);
@@ -335,6 +337,8 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath 
         detail={detail}
         state={conn.status}
         backTo={backTo}
+        allowSwitch={allowSwitch}
+        currentKey={currentKey}
         actions={
           hasSerial ? <IconButton label="Switch to the serial console" icon={<SquareTerminal size={20} />} to={serialPath} /> : undefined
         }
@@ -421,7 +425,7 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath 
         )}
       >
         {() => (
-          <div ref={frame} className="absolute inset-0" style={{ backgroundColor: TERM_BG }}>
+          <div className="absolute inset-0" style={{ backgroundColor: HARBOR.background }}>
             {/* noVNC appends its own scroll container + canvas here and handles touch itself. */}
             <div ref={screen} data-testid="vnc-screen" className={cx("absolute inset-0 touch-none", conn.status === "closed" && "opacity-50")} />
             {/* Focus target that raises the on-screen keyboard; what is typed is forwarded
@@ -456,7 +460,7 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath 
               style={{ fontSize: 16 }}
             />
             {conn.status === "connecting" && (
-              <p className="absolute inset-x-0 top-1/3 text-center text-13 opacity-70" style={{ color: TERM_THEME.foreground }} role="status">
+              <p className="absolute inset-x-0 top-1/3 text-center text-13 opacity-70" style={{ color: HARBOR.foreground }} role="status">
                 Opening the display…
               </p>
             )}
