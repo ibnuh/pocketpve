@@ -76,7 +76,8 @@ function BackupSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [confirm, setConfirm] = useState(false);
-  const first = storages.find((s) => s.storage === preferred)?.storage ?? storages[0]?.storage ?? "";
+  const usable = storages.filter((s) => s.active !== 0);
+  const first = usable.find((s) => s.storage === preferred)?.storage ?? usable[0]?.storage ?? "";
   // Reset the form when the sheet opens, not when a poll changes `first` while it is open
   // (that would wipe the user's choices and clear `busy` mid-request). Until a storage is
   // known, keep filling it in.
