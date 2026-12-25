@@ -108,11 +108,6 @@ export function startSession(
   return cookie;
 }
 
-/** How a signed-out browser can sign in here (the login screen asks /me). */
-export function loginOptions(config: Config) {
-  return { password: !config.oidcOnly, oidc: config.oidc ? { name: config.oidc.name } : null };
-}
-
 /** How long /me waits for the name of a node it has not asked for yet. */
 export const NODE_WAIT_MS = 800;
 
@@ -146,7 +141,7 @@ export function oidcHere(c: Ctx, config: Config): boolean {
   return requestHost(c.req.header(), c.env?.incoming, config.trustedProxies) === fixed.host;
 }
 
-function tooMany(c: Ctx, wait: number, message = "Too many failed sign-ins, try again later") {
+export function tooMany(c: Ctx, wait: number, message = "Too many failed sign-ins, try again later") {
   c.header("Retry-After", String(wait));
   return fail(c, 429, message);
 }
@@ -176,8 +171,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     const ip = requestIp(c, config);
     const wait = optionsLimiter.retryAfter(ip);
     if (wait > 0) {
-      c.header("Retry-After", String(wait));
-      return fail(c, 429, "Too many passkey requests, try again later");
+      return tooMany(c, wait, "Too many passkey requests, try again later");
     }
     optionsLimiter.fail(ip);
     const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
@@ -238,7 +232,11 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
 
   app.get("/me", async (c) => {
     const session = currentSession(c, kit);
-    if (!session) return c.json({ authenticated: false, login: loginOptions(config) });
+    if (!session) {
+      // What the login screen offers.
+      const login = { password: !config.oidcOnly, oidc: config.oidc ? { name: config.oidc.name } : null };
+      return c.json({ authenticated: false, login });
+    }
     // `state` does not count as activity: /me is polled, and is the first call after a resume.
     const lock = kit.lock.state(session);
     if (lock.locked) {

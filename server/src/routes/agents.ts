@@ -12,16 +12,8 @@ import { publicApproval } from "../agents/approvals.ts";
 import { DEFAULT_APPROVAL, APPROVAL_KEYS, SCOPES } from "../agents/policy.ts";
 import { DEFAULT_APPROVAL_TIMEOUT_MIN, DEFAULT_RATE_PER_MIN, parseSettings, widens, type TokenSettings } from "../agents/tokens.ts";
 import { whoFromHeaders } from "../activity/device.ts";
-import { clientIp, fail, type AppEnv, type Ctx, type Deps } from "../http.ts";
+import { clientIp, fail, jsonBody, type AppEnv, type Ctx, type Deps } from "../http.ts";
 import type { AppLock } from "../auth/applock.ts";
-
-async function body(c: Ctx): Promise<unknown> {
-  try {
-    return await c.req.json();
-  } catch {
-    return undefined;
-  }
-}
 
 const settingsOf = (t: TokenSettings): TokenSettings => ({
   name: t.name,
@@ -76,7 +68,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
   const verifyFirst = (c: Ctx, why: string[]) => c.json({ message: VERIFY_FIRST, need: "verify", widens: why }, 403);
 
   app.post("/agents", async (c) => {
-    const parsed = parseSettings(await body(c), null, hostIds);
+    const parsed = parseSettings(await jsonBody(c), null, hostIds);
     if ("errors" in parsed) return fail(c, 400, "Invalid token settings", parsed.errors);
     if (!fresh(c)) return verifyFirst(c, ["new"]);
     let made;
@@ -99,7 +91,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
   app.put("/agents/:id", async (c) => {
     // The body first: nothing may be awaited between reading the token and writing it, or a
     // body sent slowly would be judged against (and bring back) settings narrowed meanwhile.
-    const input = await body(c);
+    const input = await jsonBody(c);
     const t = store.get(c.req.param("id"));
     if (!t) return fail(c, 404, "No such token");
     const before = settingsOf(t);
@@ -158,11 +150,14 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
     return c.json({ approvals: list.map(publicApproval), pending: list.filter((a) => a.status === "pending").length });
   });
 
-  const decided = (c: Ctx, action: "approval.approve" | "approval.deny", a: ReturnType<typeof publicApproval>, ok: boolean) =>
+  /** Sends the owner's decision, or why it could not be taken, and logs it. */
+  const decide = (c: Ctx, action: "approval.approve" | "approval.deny", result: Awaited<ReturnType<Agents["approve"]>>) => {
+    if ("error" in result) return fail(c, result.status, result.error);
+    const a = publicApproval(result);
     agents.record({
       kind: "agent",
       action,
-      ok,
+      ok: true,
       ...who(c),
       host: a.hostId,
       hostName: a.hostName,
@@ -171,22 +166,11 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
       ...(a.result?.upid ? { upid: a.result.upid } : {}),
       fields: { approval: a.id, request: a.action, agent: a.tokenName },
     });
-
-  app.post("/approvals/:id/approve", async (c) => {
-    const result = await agents.approve(c.req.param("id"));
-    if ("error" in result) return fail(c, result.status, result.error);
-    const a = publicApproval(result);
-    decided(c, "approval.approve", a, true);
     return c.json(a);
-  });
+  };
 
-  app.post("/approvals/:id/deny", (c) => {
-    const result = agents.deny(c.req.param("id"));
-    if ("error" in result) return fail(c, result.status, result.error);
-    const a = publicApproval(result);
-    decided(c, "approval.deny", a, true);
-    return c.json(a);
-  });
+  app.post("/approvals/:id/approve", async (c) => decide(c, "approval.approve", await agents.approve(c.req.param("id"))));
+  app.post("/approvals/:id/deny", (c) => decide(c, "approval.deny", agents.deny(c.req.param("id"))));
 
   return app;
 }
@@ -202,14 +186,8 @@ export function agentRoutes({ hosts }: Deps, agents: Agents) {
     const t = c.get("agent")!.token;
     return c.json({
       id: t.id,
-      name: t.name,
-      scope: t.scope,
+      ...settingsOf(t),
       hosts: hosts.list.filter((h) => t.hosts === null || t.hosts.includes(h.id)).map((h) => ({ id: h.id, name: h.name })),
-      guests: t.guests,
-      ratePerMin: t.ratePerMin,
-      approval: t.approval,
-      approvalTimeoutMin: t.approvalTimeoutMin,
-      expiresAt: t.expiresAt,
     });
   });
 

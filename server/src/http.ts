@@ -158,6 +158,9 @@ export function requestHost(
   return forwardedHost(headers, req, trustedProxies) ?? first(headers.host)?.split(",")[0]?.trim().toLowerCase();
 }
 
+/** The request's JSON body; undefined when it is not JSON. */
+export const jsonBody = (c: Ctx): Promise<unknown> => c.req.json().catch(() => undefined);
+
 export function fail(c: Ctx, status: number, message: string, errors?: Record<string, string>) {
   return c.json(errors ? { message, errors } : { message }, status as ContentfulStatusCode);
 }

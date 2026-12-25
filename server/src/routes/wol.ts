@@ -24,11 +24,9 @@ export function wolRoutes({ config, hosts }: Deps) {
   // One send at a time per host; a second tap joins the running one.
   const running = new Map<string, Promise<WakeResult>>();
 
-  const byId = (id: string): Host | null => (id ? hosts.pick(id) : null);
-
   app.post("/:id/wake", async (c) => {
     if (config.readOnly) return fail(c, 403, "PocketPVE is in read-only mode");
-    const host = byId(c.req.param("id"));
+    const host = hosts.pick(c.req.param("id"));
     if (!host) return fail(c, 404, "Unknown Proxmox host");
     const wake = host.wake;
     if (!wake) return fail(c, 400, "Wake-on-LAN is not configured for this host (wol in HOSTS_FILE, or WOL_MAC)");
@@ -47,7 +45,7 @@ export function wolRoutes({ config, hosts }: Deps) {
   });
 
   app.get("/:id/status", async (c) => {
-    const host = byId(c.req.param("id"));
+    const host = hosts.pick(c.req.param("id"));
     if (!host) return fail(c, 404, "Unknown Proxmox host");
     const online = await pveOnline(host);
     // The app asks /me as soon as a host is back, and /me does not wait for a name.
