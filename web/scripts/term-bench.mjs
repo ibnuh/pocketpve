@@ -27,7 +27,7 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { WebSocketServer } from "ws";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, TYPES } from "./lib.mjs";
 
 const ROOT = resolve(String(arg("root", join(import.meta.dirname, "../.."))));
 const DIST = join(ROOT, "dist");
@@ -48,7 +48,6 @@ const ms = (n) => (Number.isFinite(n) ? `${n < 10 ? n.toFixed(1) : Math.round(n)
 
 // --- the server: static files, fixture answers, the real terminal bridge -------------------------
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 const me = { ...fx.me, features: { ...fx.me.features, nodeShell: "ssh" } };
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, "http://x");

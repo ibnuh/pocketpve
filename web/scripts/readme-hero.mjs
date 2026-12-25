@@ -7,11 +7,11 @@
 // Template: web/scripts/readme-hero.html. Output: docs/assets/readme/hero-dark.webp and
 // hero-light.webp, encoded with Chromium's own WebP encoder (no image tools needed).
 // Set CHROME_PATH to use a Chromium other than the newest one Playwright has cached.
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { chromePath } from "./lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..", "..");
@@ -22,20 +22,8 @@ const HEIGHT = 620;
 const SCALE = 1.5; // 1920x930: sharp on a 2x screen at GitHub's ~880 px column
 const QUALITY = 0.8;
 
-const cache = join(homedir(), ".cache", "ms-playwright");
-const executablePath =
-  process.env.CHROME_PATH ??
-  (existsSync(cache)
-    ? readdirSync(cache)
-        .filter((d) => /^chromium-\d+$/.test(d))
-        .sort()
-        .reverse()
-        .map((d) => join(cache, d, "chrome-linux64", "chrome"))
-        .find(existsSync)
-    : undefined);
-
 mkdirSync(OUT, { recursive: true });
-const browser = await chromium.launch({ executablePath });
+const browser = await chromium.launch({ executablePath: chromePath() });
 try {
   for (const theme of ["dark", "light"]) {
     const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: SCALE });

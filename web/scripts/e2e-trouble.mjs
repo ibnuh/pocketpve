@@ -15,7 +15,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, checker, chromePath } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-trouble");
 mkdirSync(OUT, { recursive: true });
@@ -140,11 +140,7 @@ async function world() {
 }
 
 // --- checks -------------------------------------------------------------------------------
-const problems = [];
-const check = (name, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
-  if (!ok) problems.push(name);
-};
+const { problems, check } = checker();
 const browser = await chromium.launch({ executablePath: chromePath(), headless: !arg("headed", false) });
 const width = Number(arg("width", 412));
 

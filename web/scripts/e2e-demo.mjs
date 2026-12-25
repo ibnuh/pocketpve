@@ -12,7 +12,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, serveDemoSite } from "./lib.mjs";
+import { arg, checker, chromePath, serveDemoSite } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-demo");
 mkdirSync(OUT, { recursive: true });
@@ -20,11 +20,7 @@ mkdirSync(OUT, { recursive: true });
 const { origin: ORIGIN, close } = await serveDemoSite();
 
 // --- checks -------------------------------------------------------------------------------
-const problems = [];
-const check = (name, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
-  if (!ok) problems.push(name);
-};
+const { problems, check } = checker();
 
 const browser = await chromium.launch({ executablePath: chromePath(), headless: !arg("headed", false) });
 const foreign = [];
