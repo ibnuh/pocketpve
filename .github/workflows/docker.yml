@@ -17,10 +17,6 @@ on:
       - "pnpm-lock.yaml"
       - "server/**"
       - "web/**"
-      # None of these end up in the image.
-      - "!**/*.test.ts"
-      - "!server/scripts/**"
-      - "!web/scripts/**"
       - "vite.config.ts"
       - ".github/workflows/docker.yml"
   workflow_dispatch:
