@@ -4,8 +4,7 @@
 import { isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
-import { isDiskKey, parseDisk, parseProps } from "./parse.ts";
-import { parseSizeBytes } from "./resources.ts";
+import { movableVolume } from "./movedisk.ts";
 
 // --- shared validation -------------------------------------------------------------------
 
@@ -179,22 +178,23 @@ export const DEFAULT_NET: NetForm = {
   firewall: true,
 };
 
-export function netErrors(n: NetForm): Partial<Record<"bridge" | "address4" | "gateway4" | "address6" | "gateway6", string>> {
-  const out: Partial<Record<"bridge" | "address4" | "gateway4" | "address6" | "gateway6", string>> = {};
-  if (!n.bridge) out.bridge = "Pick a bridge.";
-  if (n.ip4 === "static") {
-    const a = cidrError(n.address4, 4);
-    const g = gatewayError(n.gateway4, 4);
-    if (a) out.address4 = a;
-    if (g) out.gateway4 = g;
-  }
-  if (n.ip6 === "static") {
-    const a = cidrError(n.address6, 6);
-    const g = gatewayError(n.gateway6, 6);
-    if (a) out.address6 = a;
-    if (g) out.gateway6 = g;
+type StaticIpErrors = Partial<Record<"address4" | "gateway4" | "address6" | "gateway6", string>>;
+
+/** The address and gateway errors of each family that is set to static. */
+export function staticIpErrors(f: Record<"ip4" | "ip6" | "address4" | "gateway4" | "address6" | "gateway6", string>): StaticIpErrors {
+  const out: StaticIpErrors = {};
+  for (const family of [4, 6] as const) {
+    if (f[`ip${family}`] !== "static") continue;
+    const a = cidrError(f[`address${family}`], family);
+    const g = gatewayError(f[`gateway${family}`], family);
+    if (a) out[`address${family}`] = a;
+    if (g) out[`gateway${family}`] = g;
   }
   return out;
+}
+
+export function netErrors(n: NetForm): StaticIpErrors & { bridge?: string } {
+  return { ...(n.bridge ? {} : { bridge: "Pick a bridge." }), ...staticIpErrors(n) };
 }
 
 /** The container's `net0`: `name=eth0,bridge=vmbr0,ip=dhcp,ip6=auto,firewall=1`. */
@@ -355,13 +355,9 @@ export interface SourceDisk {
 export function cloneDisks(type: GuestType, cfg: Record<string, unknown> | undefined): SourceDisk[] {
   const out: SourceDisk[] = [];
   for (const [key, value] of Object.entries(cfg ?? {})) {
-    if (!isDiskKey(type, key)) continue;
-    const d = parseDisk(key, value);
-    if (d.kind === "unused" || d.kind === "cdrom" || d.kind === "cloudinit" || d.bind || !d.storage) continue;
-    const disk: SourceDisk = { key, storage: d.storage, volume: d.volume };
-    const bytes = parseSizeBytes(parseProps(value).props.size);
-    if (bytes !== undefined) disk.bytes = bytes;
-    out.push(disk);
+    // The volumes a clone copies are the ones that could be moved.
+    const disk = movableVolume(type, key, value);
+    if (disk) out.push(disk);
   }
   return out;
 }

@@ -3,7 +3,7 @@
  *  changed: unknown keys, their order and the MAC address stay as they were. Tested in
  *  netconfig.test.ts. */
 import type { GuestType } from "../../lib/pve-types.ts";
-import { cidrError, gatewayError } from "./create.ts";
+import { cidrError, gatewayError, staticIpErrors } from "./create.ts";
 import { parseDisk } from "./parse.ts";
 
 export interface Part {
@@ -230,15 +230,7 @@ export function nicErrors(type: GuestType, f: NicForm, opts: { ip: boolean; isNe
     if (!/^[A-Za-z][A-Za-z0-9_.-]{0,14}$/.test(name)) out.name = "Up to 15 letters and digits, like eth1.";
     else if (opts.names?.has(name)) out.name = `${name} is already used.`;
   }
-  if (opts.ip) {
-    for (const family of [4, 6] as const) {
-      if (f[`ip${family}`] !== "static") continue;
-      const a = cidrError(f[`address${family}`], family);
-      const g = gatewayError(f[`gateway${family}`], family);
-      if (a) out[`address${family}`] = a;
-      if (g) out[`gateway${family}`] = g;
-    }
-  }
+  if (opts.ip) Object.assign(out, staticIpErrors(f));
   return out;
 }
 
