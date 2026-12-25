@@ -24,7 +24,6 @@ const AUTOFILL_REFRESH_MS = 100_000;
 export default function Login() {
   const me = useMe().data;
   const login = me && !me.authenticated ? me.login : undefined;
-  // Older servers do not say: the password is offered.
   const canPassword = login?.password ?? true;
   const oidc = login?.oidc ?? null;
   const [oidcBusy, setOidcBusy] = useState(false);

@@ -124,7 +124,6 @@ function ApprovalCard({ a, now, highlight, settling }: { a: Approval; now: numbe
           </summary>
           <p tabIndex={-1} className="select-text pt-1 font-mono break-all">
             {a.method} {spellOut(a.path)}
-            {!a.params && a.paramKeys.length > 0 && ` (${a.paramKeys.join(", ")})`}
           </p>
           {!pending && <Params a={a} shown={shown} onShow={show} />}
         </details>

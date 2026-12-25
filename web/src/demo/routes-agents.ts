@@ -50,7 +50,6 @@ export function seedAgents(now: number): DemoAgents {
         summary: "Start CT 120 immich",
         guest: { type: "lxc", vmid: 120, name: "immich" },
         node: "proxmox",
-        paramKeys: [],
         params: [],
         method: "POST",
         path: "/api2/json/nodes/proxmox/lxc/120/status/start",

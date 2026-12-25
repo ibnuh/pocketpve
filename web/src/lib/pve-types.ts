@@ -245,7 +245,6 @@ export interface AuthedMe {
   protectedVmids: number[];
   readOnly: boolean;
   features: HostFeatures;
-  /** Absent from servers older than multi-host support. */
   hosts?: HostInfo[];
   lock?: LockState;
   session?: { method: SignInMethod; user?: string };

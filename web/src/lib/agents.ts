@@ -56,7 +56,6 @@ export interface Approval {
   summary: string;
   guest?: { type: "qemu" | "lxc"; vmid: number; name?: string };
   node?: string;
-  paramKeys: string[];
   /** The parameters as they will be sent, in full; `value` null is a secret. */
   params?: { name: string; value: string | null }[];
   method: string;
