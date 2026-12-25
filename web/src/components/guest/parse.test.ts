@@ -6,9 +6,7 @@ import {
   defaultSnapshotName,
   describeBoot,
   describeStartup,
-  downsample,
   formatConfigSize,
-  hasField,
   normaliseInterfaces,
   orderSnapshots,
   parseDisk,
@@ -148,36 +146,6 @@ describe("snapshot names", () => {
     const n = defaultSnapshotName(new Date(2026, 10, 20, 14, 5));
     expect(n).toBe("snap-20261120-1405");
     expect(snapshotNameError(n)).toBeUndefined();
-  });
-});
-
-describe("downsample", () => {
-  it("passes short series through, with nulls for missing fields", () => {
-    const s = downsample([{ time: 1, cpu: 0.5 }, { time: 2 }, { time: 3, cpu: 0 }], ["cpu", "mem"]);
-    expect(s.x).toEqual([1, 2, 3]);
-    expect(s.y.cpu).toEqual([0.5, null, 0]);
-    expect(s.y.mem).toEqual([null, null, null]);
-  });
-  it("averages buckets without zero-filling gaps", () => {
-    const rows = Array.from({ length: 1440 }, (_, i) => (i < 720 ? { time: i } : { time: i, cpu: i % 2 ? 1 : 0 }));
-    const s = downsample(rows, ["cpu"], 300);
-    expect(s.x.length).toBeLessThanOrEqual(300);
-    expect(s.x.length).toBe(288); // buckets of 5
-    expect(s.y.cpu?.slice(0, 144).every((v) => v === null)).toBe(true);
-    const tail = s.y.cpu?.slice(144) ?? [];
-    expect(tail.every((v) => v !== null && v > 0 && v < 1)).toBe(true);
-    expect(s.x[0]).toBe(4);
-    expect(s.x.at(-1)).toBe(1439);
-  });
-  it("averages only the samples present in a bucket", () => {
-    const s = downsample([{ time: 1, v: 10 }, { time: 2 }, { time: 3, v: 20 }, { time: 4, v: null }], ["v"], 2);
-    expect(s.y.v).toEqual([10, 20]);
-  });
-  it("sorts by time and reports field presence", () => {
-    const rows = [{ time: 3, a: 1 }, { time: 1 }, { time: 2, b: Number.NaN }];
-    expect(downsample(rows, ["a"]).x).toEqual([1, 2, 3]);
-    expect(hasField(rows, "a")).toBe(true);
-    expect(hasField(rows, "b")).toBe(false);
   });
 });
 

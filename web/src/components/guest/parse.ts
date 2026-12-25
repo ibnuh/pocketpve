@@ -1,6 +1,5 @@
 /** Pure parsers and shaping helpers for the guest screen (no React, no fetch): PVE
- *  property strings, the snapshot tree, RRD downsampling, guest interfaces. Tested in
- *  parse.test.ts. */
+ *  property strings, the snapshot tree, guest interfaces. Tested in parse.test.ts. */
 import { isMinorAddress } from "../../../../server/src/addresses.ts";
 import { isIpv4, isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType, PveTask } from "../../lib/pve-types.ts";
@@ -553,55 +552,6 @@ export function defaultSnapshotName(now: Date = new Date()): string {
 export function tagError(tag: string): string | undefined {
   if (!/^[a-z0-9_][a-z0-9_+.-]*$/i.test(tag)) return "Tags use letters, digits and _ - + . and cannot start with - + or .";
   return undefined;
-}
-
-// --- RRD ------------------------------------------------------------------------------
-
-export interface RrdRow {
-  time: number;
-  [key: string]: number | null | undefined;
-}
-
-export interface Series {
-  x: number[];
-  y: Record<string, (number | null)[]>;
-}
-
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-
-/** Reduce a series to at most `max` points by averaging consecutive buckets. Missing
- *  values stay missing: a bucket with no sample for a field is null (never 0), so gaps
- *  remain gaps in the chart. The x of a bucket is its last timestamp. */
-export function downsample(rows: readonly RrdRow[], fields: readonly string[], max = 300): Series {
-  const sorted = [...rows].filter((r) => Number.isFinite(r.time)).sort((a, b) => a.time - b.time);
-  const size = Math.max(1, Math.ceil(sorted.length / Math.max(1, max)));
-  const x: number[] = [];
-  const y: Record<string, (number | null)[]> = {};
-  for (const f of fields) y[f] = [];
-  for (let i = 0; i < sorted.length; i += size) {
-    const bucket = sorted.slice(i, i + size);
-    const last = bucket[bucket.length - 1];
-    if (!last) continue;
-    x.push(last.time);
-    for (const f of fields) {
-      let sum = 0;
-      let n = 0;
-      for (const r of bucket) {
-        const v = num(r[f]);
-        if (v !== null) {
-          sum += v;
-          n++;
-        }
-      }
-      y[f]?.push(n ? sum / n : null);
-    }
-  }
-  return { x, y };
-}
-
-/** Does any row carry a real value for this field? */
-export function hasField(rows: readonly RrdRow[], field: string): boolean {
-  return rows.some((r) => num(r[field]) !== null);
 }
 
 // --- guest interfaces -----------------------------------------------------------------
