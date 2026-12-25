@@ -85,6 +85,9 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Added
 
+- "16 guests are not in any backup job" can be dismissed, on the node's overview and the Backups
+  screen: pick the guests that need no backup, and warnings and backup age alerts about them stop
+  on every device. New guests still get them. To undo it, open the guest on the Backups screen.
 - Settings > Security: **Sign out other devices**, for a lost phone or a removed passkey. It also
   takes them off push notifications, and passkeys of OpenID Connect users then need one sign-in
   through the provider.

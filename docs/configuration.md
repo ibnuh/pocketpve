@@ -217,6 +217,7 @@ What the server writes there, with mode 600 and each file atomically (the two lo
 | `temps.json` | Temperature history (a year of per-minute to per-day samples), rewritten about once a day | The temperature charts start over |
 | `temps.log` | The temperature samples since `temps.json` was rewritten, appended every 5 minutes and on shutdown | Up to a day of temperature samples is gone |
 | `restore-tests.json` | [Backup tests](features.md#testing-a-backup): the running one, guests left behind, and the results | Results are gone; a test that was running leaves a `pp-test-…` guest to delete by hand |
+| `backup-skips.json` | Guests marked as needing no backup | Their backup warnings come back |
 | `agents.json` | [Agent API tokens](agents.md): each token's settings and an HMAC of it with a random pepper (never the token itself) | Every agent token is gone; make new ones. A damaged file stops the server so revocations are never forgotten |
 
 `auth.json`, `alerts.json`, `channels.json` and `agents.json` hold secrets (the TOTP secret,
