@@ -192,6 +192,7 @@ export interface BackupJob {
   comment?: string;
   "next-run"?: number;
   "prune-backups"?: Record<string, string | number> | string;
+  remove?: 0 | 1 | string | number;
 }
 
 export interface NotBackedUp {
@@ -703,6 +704,9 @@ export function backupSelection(job: Pick<BackupJob, "all" | "vmid" | "exclude" 
   const n = count(job.vmid);
   return n === 0 ? "No guests" : n === 1 ? `Guest ${job.vmid?.trim()}` : `${n} guests`;
 }
+
+/** `remove=0`: the job's retention setting is never acted on. */
+export const neverPrunes = (job: { remove?: unknown }): boolean => job.remove !== undefined && /^(0|false)$/.test(String(job.remove));
 
 /** {"keep-daily":"7","keep-weekly":"4"} or "keep-daily=7,keep-weekly=4" -> "7 daily, 4 weekly". */
 export function pruneSummary(prune: BackupJob["prune-backups"]): string | undefined {
