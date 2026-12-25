@@ -16,6 +16,7 @@ import {
   CHANNEL_KINDS,
   defaultChannel,
   defaultChannelsData,
+  missingFields,
   normalizeChannelsData,
   publicChannels,
   type ChannelKind,
@@ -64,11 +65,12 @@ export function batchFor(list: Message[]): Message[] {
   ];
 }
 
+/** What the daily summary reports, per host. */
+type SummarySource = () => { hosts: SummaryHost[]; multi: boolean };
+
 export interface NotifierOptions {
   dir: string;
   send?: Partial<SendDeps>;
-  /** What the daily summary reports, per host. */
-  summarySource?: () => { hosts: SummaryHost[]; multi: boolean };
   warn?: (message: string) => void;
   log?: (message: string) => void;
 }
@@ -80,7 +82,7 @@ export class Notifier {
   readonly writable: boolean;
   private readonly deps: SendDeps;
   private readonly warn: (m: string) => void;
-  private summarySource: NotifierOptions["summarySource"];
+  private summarySource: SummarySource | undefined;
   private chain: Promise<void> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
   private summaryRunning = false;
@@ -98,7 +100,6 @@ export class Notifier {
     this.deps = { ...realSendDeps(), ...opts.send };
     this.warn = opts.warn ?? ((m) => console.warn(m));
     this.log = opts.log ?? ((m) => console.log(m));
-    this.summarySource = opts.summarySource;
   }
 
   static async open(opts: NotifierOptions): Promise<Notifier> {
@@ -115,7 +116,7 @@ export class Notifier {
     }
   }
 
-  setSummarySource(source: NotifierOptions["summarySource"]) {
+  setSummarySource(source: SummarySource) {
     this.summarySource = source;
   }
 
@@ -196,13 +197,6 @@ export class Notifier {
   /** Waits for the deliveries started so far (tests, shutdown). */
   async idle(): Promise<void> {
     while (this.inflight.size) await Promise.allSettled([...this.inflight]);
-  }
-
-  /** Channels that may send now: on and complete. */
-  private ready(kind: ChannelKind): StoredChannel | null {
-    const ch = this.data.channels[kind] as StoredChannel;
-    if (!ch.enabled) return null;
-    return ch;
   }
 
   /* -------------------------------------------------------------- outage ping */
@@ -286,8 +280,8 @@ export class Notifier {
     for (const kind of CHANNEL_KINDS) {
       let run: Promise<void>;
       try {
-        const live = this.ready(kind);
-        if (!live) continue;
+        const live = this.data.channels[kind] as StoredChannel;
+        if (!live.enabled) continue;
         // A copy: a settings change while retrying does not mix two configurations.
         const ch = structuredClone(live);
         const list = listFor(ch);
@@ -319,7 +313,7 @@ export class Notifier {
   /** "Send test": one attempt, enabled or not, so it can be tried before turning it on. */
   async test(kind: ChannelKind): Promise<{ ok: boolean; detail?: string; missing?: string[] }> {
     const ch = structuredClone(this.data.channels[kind] as StoredChannel);
-    const missing = publicChannels(this.data).channels.find((c) => c.kind === kind)?.missing ?? [];
+    const missing = missingFields(kind, ch);
     if (missing.length) return { ok: false, missing };
     const m: Message = {
       kind: "test",
@@ -339,15 +333,13 @@ export class Notifier {
   async sendSummary(test = false): Promise<{ sent: ChannelKind[]; failed: { kind: ChannelKind; detail: string }[]; skipped: ChannelKind[] }> {
     const source = this.summarySource?.() ?? { hosts: [], multi: false };
     const message = buildSummary(source.hosts, source.multi);
-    const view = publicChannels(this.data);
     const sent: ChannelKind[] = [];
     const failed: { kind: ChannelKind; detail: string }[] = [];
     const skipped: ChannelKind[] = [];
     await Promise.all(
       this.data.summary.channels.map(async (kind) => {
         const ch = structuredClone(this.data.channels[kind] as StoredChannel);
-        const pub = view.channels.find((c) => c.kind === kind);
-        if (pub?.missing.length || (!test && !ch.enabled)) return void skipped.push(kind);
+        if (missingFields(kind, ch).length || (!test && !ch.enabled)) return void skipped.push(kind);
         const r = await this.deliver(kind, ch, message, test ? 0 : MAX_RETRIES);
         if (r.ok) sent.push(kind);
         else failed.push({ kind, detail: r.detail ?? "failed" });
