@@ -225,6 +225,7 @@ describe("coverage helpers", () => {
     singleCopy: false,
     onDegradedOnly: false,
     ageDays: 0.5,
+    skipped: false,
     ...over,
   });
 
@@ -237,12 +238,13 @@ describe("coverage helpers", () => {
     // Not known is neither fine nor missing.
     expect(guestTone(g({ last: null, unread: true, unknown: true }))).toBe("warn");
     expect(guestTone(g({ jobUnknown: true }))).toBe("warn");
-    const list = [g({ vmid: 1 }), g({ vmid: 2, stale: true }), g({ vmid: 3, noJob: true }), g({ vmid: 4, singleCopy: true }), g({ vmid: 5, template: true })];
+    const list = [g({ vmid: 1 }), g({ vmid: 2, stale: true }), g({ vmid: 3, noJob: true }), g({ vmid: 4, singleCopy: true }), g({ vmid: 5, template: true }), g({ vmid: 6, last: null, skipped: true })];
     expect(filterGuests(list, "attention").map((x) => x.vmid)).toEqual([2, 3, 4]);
     expect(filterGuests(list, "stale").map((x) => x.vmid)).toEqual([2]);
+    expect(filterGuests(list, "skipped").map((x) => x.vmid)).toEqual([6]);
     expect(filterGuests(list, "nojob").map((x) => x.vmid)).toEqual([3]);
     expect(filterGuests(list, "single").map((x) => x.vmid)).toEqual([4]);
-    expect(filterGuests(list, "all")).toHaveLength(5);
+    expect(filterGuests(list, "all")).toHaveLength(6);
   });
 
   it("explains exclusions and adds the backup content type", () => {

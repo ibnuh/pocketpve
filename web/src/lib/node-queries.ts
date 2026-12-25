@@ -4,7 +4,7 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
-import { PRUNE_ORDER, parsePrune } from "./backups.ts";
+import { PRUNE_ORDER, parsePrune, skipsQuery } from "./backups.ts";
 import type { PveChanges } from "./api.ts";
 import type { NodeStatus } from "./pve-types.ts";
 import { SLOW_POLL_MS, nodeRrdQuery, nodeStatusQuery, qk, rebootRequiredQuery, sensorsQuery, useNodeRrd } from "./queries.ts";
@@ -349,6 +349,7 @@ export function nodeReads(node: string, tab: string, sensors: boolean): Reads {
         nodeStatusQuery(node),
         get("certificates", "info"),
         clusterGetQuery(["backup-info", "not-backed-up"]),
+        skipsQuery,
         rebootRequiredQuery,
         sensors && sensorsQuery,
         clusterGetQuery(["backup"]),

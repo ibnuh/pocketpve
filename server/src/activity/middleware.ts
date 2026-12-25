@@ -227,6 +227,7 @@ export function activityMiddleware(activity: Activity, { config, hosts, lock, se
     // The result and the cleanup are recorded by the job itself, which knows no device.
     if (test)
       return { kind: "backup", action: `backup-test.${test[1] ?? "start"}`, ...base, ...who, ...at, ...note };
+    if (path === "/api/backups/skipped") return { kind: "backup", action: "backup.skip", ...base, ...who, ...at, ...note };
     if (path === "/api/host/sensors/install") return { kind: "config", action: "sensors.install", ...base, ...who, ...at };
     // The route's note wins: it knows the guest's name, and whether apt itself failed.
     if (/^\/api\/host\/updates\/\d+\/check$/.test(path)) return { kind: "config", action: "guest.apt-update", ...base, ...at, ...who, ...note };

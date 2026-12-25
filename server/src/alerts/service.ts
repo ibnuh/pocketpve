@@ -491,6 +491,14 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       await store.save();
       return { mute, settings: store.data.settings };
     },
+    /** Closes, silently, the open backup age alerts of guests that need no backup (any more). */
+    async closeBackupAge(host: string, guests: readonly { type: string; vmid: number }[]): Promise<void> {
+      const about = guests.map((g): Mute => ({ host, rule: "backupAge", subject: `${g.type}/${g.vmid}`, label: "", createdAt: 0 }));
+      const { state, changed } = closeMuted(engine(host), about, host, now());
+      if (!changed) return;
+      store.data.engines[host] = state;
+      await store.save();
+    },
     /** `<host>/<type>/<vmid>` of guests whose stop is acknowledged, snoozed or muted (for the overview). */
     handledGuests(): Set<string> {
       const at = now();
