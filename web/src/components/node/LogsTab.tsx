@@ -76,16 +76,18 @@ function useLogStream(node: string, service: string, follow: boolean) {
           // The service log is only readable from its start: page forward to the end once,
           // keep the tail, then continue from the offset.
           let pages = 0;
+          // Kept only once every page has arrived: a retry reads the lost ones again.
+          let offset = initial ? 0 : p.offset;
           for (;;) {
             const rows = await pve.get<SyslogLine[]>(pvePath("nodes", node, "syslog"), {
               service,
               since: p.since,
-              start: p.offset,
+              start: offset,
               limit: PAGE,
             });
             if (gen !== p.gen) return;
             const real = (Array.isArray(rows) ? rows : []).filter((r) => typeof r.t === "string" && r.t !== "-- No entries --");
-            p.offset += real.length;
+            offset += real.length;
             add = [...add, ...real.map((r) => r.t)].slice(-CAP);
             pages++;
             if (real.length < PAGE) break;
@@ -94,6 +96,7 @@ function useLogStream(node: string, service: string, follow: boolean) {
               break;
             }
           }
+          p.offset = offset;
           if (initial) add = add.slice(-TAIL);
         }
         setState((s) => {
