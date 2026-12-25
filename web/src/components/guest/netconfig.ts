@@ -2,6 +2,7 @@
  *  `ipconfigN` value is kept as its ordered parts, so saving rewrites only what the user
  *  changed: unknown keys, their order and the MAC address stay as they were. Tested in
  *  netconfig.test.ts. */
+import { netKeys } from "../../lib/firewall.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
 import { cidrError, gatewayError, staticIpErrors } from "./create.ts";
 import { parseDisk } from "./parse.ts";
@@ -193,8 +194,6 @@ export function freeNetIndex(keys: Iterable<string>): number {
   while (used.has(i)) i++;
   return i;
 }
-
-const netKeys = (cfg: Record<string, unknown>) => Object.keys(cfg).filter((k) => /^net\d+$/.test(k));
 
 /** Interface names a container already uses. */
 export function usedNames(cfg: Record<string, unknown>, except?: string): Set<string> {
