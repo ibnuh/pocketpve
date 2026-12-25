@@ -26,38 +26,26 @@ export interface ToastOptions {
 
 const EXIT_MS = 180;
 const store = createStore<ToastItem[]>([]);
-const dismissTimers = new Map<number, ReturnType<typeof setTimeout>>();
-const removeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+/** One timer per toast: until it closes, then until it is gone. */
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
 let seq = 0;
 
-function clearTimers(id: number): void {
-  const dt = dismissTimers.get(id);
-  if (dt !== undefined) {
-    clearTimeout(dt);
-    dismissTimers.delete(id);
-  }
-  const rt = removeTimers.get(id);
-  if (rt !== undefined) {
-    clearTimeout(rt);
-    removeTimers.delete(id);
-  }
+function clearTimer(id: number): void {
+  clearTimeout(timers.get(id));
+  timers.delete(id);
 }
 
 function removeToast(id: number): void {
-  clearTimers(id);
+  clearTimer(id);
   store.set((list) => list.filter((t) => t.id !== id));
 }
 
 export function dismissToast(id: number): void {
-  const dt = dismissTimers.get(id);
-  if (dt !== undefined) {
-    clearTimeout(dt);
-    dismissTimers.delete(id);
-  }
-  if (removeTimers.has(id)) return;
-  if (!store.get().some((t) => t.id === id)) return;
+  const item = store.get().find((t) => t.id === id);
+  if (!item || item.closing) return;
+  clearTimer(id);
   store.set((list) => list.map((t) => (t.id === id ? { ...t, closing: true } : t)));
-  removeTimers.set(
+  timers.set(
     id,
     setTimeout(() => removeToast(id), EXIT_MS),
   );
@@ -73,12 +61,12 @@ export function toast(title: string, opts: ToastOptions = {}): number {
   store.set((list) => {
     const active = list.filter((t) => !t.closing);
     const evicted = active.slice(0, Math.max(0, active.length - 2));
-    for (const old of evicted) clearTimers(old.id);
+    for (const old of evicted) clearTimer(old.id);
     const kept = new Set(active.slice(-2).map((t) => t.id));
     return [...list.filter((t) => t.closing || kept.has(t.id)), item];
   });
   const defaultDuration = tone === "error" ? 7000 : opts.action ? 5000 : 3500;
-  dismissTimers.set(
+  timers.set(
     id,
     setTimeout(() => dismissToast(id), opts.durationMs ?? defaultDuration),
   );

@@ -5,7 +5,8 @@ import { resultLine, resultShort, resultTone, useBackupTests } from "../../lib/b
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts";
 import { useGuestBackups } from "../../lib/guest-queries.ts";
-import type { BackupVolume, NodeStorage } from "../../lib/guest-queries.ts";
+import type { BackupVolume } from "../../lib/guest-queries.ts";
+import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow, useLast } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";

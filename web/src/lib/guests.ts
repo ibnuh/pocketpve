@@ -43,7 +43,6 @@ export function parseTags(tags: string | undefined): string[] {
   if (!tags) return [];
   return tags
     .split(/[;,\s]+/)
-    .map((t) => t.trim())
     .filter(Boolean);
 }
 

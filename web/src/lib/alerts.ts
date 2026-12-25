@@ -2,6 +2,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { useEffect } from "react";
+import type { AlertSettings, Mute, RuleId, Severity } from "../../../server/src/alerts/types.ts";
 import { app, request } from "./api.ts";
 import { sameSession } from "./host-memory.ts";
 import { takeHostParam } from "./host.ts";
@@ -9,18 +10,7 @@ import { useSession } from "./queries.ts";
 import { setHomeView } from "./overview.ts";
 import { switchHost } from "./switch-host.ts";
 
-export type Severity = "warning" | "critical";
-export type RuleId =
-  | "guestStopped"
-  | "taskFailed"
-  | "storage"
-  | "smart"
-  | "temperature"
-  | "rebootRequired"
-  | "unreachable"
-  | "storageForecast"
-  | "backupAge"
-  | "backupDegraded";
+export type { AlertSettings, Mute, RuleId, Severity };
 
 export interface Alert {
   id: string;
@@ -58,35 +48,6 @@ export interface AlertList {
   pveReachable: boolean;
   /** `open`/`critical`: alerts that count, per host. */
   hosts: { id: string; name: string; reachable: boolean; checkedAt: number | null; open: number; critical: number }[];
-}
-
-export interface Mute {
-  host: string;
-  rule: RuleId;
-  subject: string;
-  label: string;
-  createdAt: number;
-}
-
-export interface AlertSettings {
-  guestStopped: { enabled: boolean };
-  taskFailed: { enabled: boolean; backupsOnly: boolean };
-  storage: { enabled: boolean; warnPct: number; critPct: number };
-  smart: { enabled: boolean };
-  temperature: { enabled: boolean; threshold: "crit" | "high" };
-  rebootRequired: { enabled: boolean };
-  unreachable: { enabled: boolean; checks: number };
-  /** Fill forecast reaches 100 % within `warnDays` / `critDays`. */
-  storageForecast: { enabled: boolean; warnDays: number; critDays: number };
-  /** A guest's newest backup is older than `days`, or there is none. */
-  backupAge: { enabled: boolean; days: number };
-  /** Some guests' only backups sit on a disk with SMART trouble. */
-  backupDegraded: { enabled: boolean };
-  notifyResolved: boolean;
-  /** Per-host subjects that never alert. Replaced as a whole by a PUT. */
-  muted: Mute[];
-  /** Only critical notifications go out in this window (`HH:MM`, server time). */
-  quietHours: { enabled: boolean; start: string; end: string };
 }
 
 export type SettingsPatch = {

@@ -6,7 +6,7 @@ import { forgetPowerTasks, notePowerTask, withPowerTasks } from "./power-state.t
 import type { ClusterResource, TaskLogLine, TaskStatus } from "./pve-types.ts";
 import { qk, queryClient } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
-import { taskTitle } from "./task-names.ts";
+import { taskInfo } from "./task-names.ts";
 import { toast } from "./toast.ts";
 
 /** UPID:node:pid:pstart:starttime:type:id:user: (pid/pstart/starttime are hex). */
@@ -44,7 +44,7 @@ export function isUpid(v: unknown): v is string {
 
 /** "Shutdown CT 104" from a task type and id, in the words of the Tasks page. */
 export function describeTask(type: string | undefined, id?: string | null): string {
-  return type ? taskTitle({ type, id }) : "Task";
+  return type ? taskInfo({ type, id }).title : "Task";
 }
 
 export interface TrackedTask {
@@ -53,7 +53,6 @@ export interface TrackedTask {
   state: "running" | "ok" | "error";
   /** PVE exit status text when finished ("OK" or the error). */
   exit?: string;
-  startedAt: number;
   /** 0-100 while a download runs, read from the wget lines in the task log. */
   progress?: number;
 }
@@ -135,12 +134,7 @@ export function trackTask(upid: string, label: string): void {
   const parsed = parseUpid(upid);
   if (!parsed) return;
   if (store.get().some((t) => t.upid === upid)) return;
-  const item: TrackedTask = {
-    upid,
-    label,
-    state: "running",
-    startedAt: Date.now(),
-  };
+  const item: TrackedTask = { upid, label, state: "running" };
   // Keep at most five pills, dropping finished ones first: evicting a running task would
   // stop its poll, and with it the refresh when it ends.
   store.set((list) => {

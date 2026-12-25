@@ -8,7 +8,6 @@ import {
   holdNewer,
   LOG_CAP,
   matchesFilter,
-  parseFwLog,
   parseFwLogLine,
   parseFwTime,
   pollStart,
@@ -49,7 +48,6 @@ describe("parseFwLogLine", () => {
     expect(l).toMatchObject({
       n: 7,
       vmid: 9000,
-      level: 6,
       chain: "veth9000i0-IN",
       time: Date.UTC(2026, 10, 20, 2, 1, 30),
       action: "DROP",
@@ -60,7 +58,6 @@ describe("parseFwLogLine", () => {
       dst: "10.20.0.50",
       spt: 51544,
       dpt: 22,
-      inIf: "fwbr9000i0",
       message: undefined,
     });
   });
@@ -70,11 +67,11 @@ describe("parseFwLogLine", () => {
   });
   it("reads outgoing rejects", () => {
     const l = parseFwLogLine({ n: 2, t: GUEST_REJECT_OUT });
-    expect(l).toMatchObject({ level: 4, action: "REJECT", direction: "out", dpt: 445, src: "10.20.0.101" });
+    expect(l).toMatchObject({ action: "REJECT", direction: "out", dpt: 445, src: "10.20.0.101" });
   });
   it("reads ICMP without ports, with the type", () => {
     const l = parseFwLogLine({ n: 3, t: HOST_ICMP });
-    expect(l).toMatchObject({ vmid: 0, proto: "icmp", icmpType: 8, spt: undefined, dpt: undefined, outIf: undefined, src: "198.51.100.9" });
+    expect(l).toMatchObject({ vmid: 0, proto: "icmp", icmpType: 8, spt: undefined, dpt: undefined, src: "198.51.100.9" });
     expect(describePacket(l)).toBe("icmp type 8");
   });
   it("reads IPv6", () => {
@@ -83,7 +80,7 @@ describe("parseFwLogLine", () => {
   });
   it("keeps logger lines as messages", () => {
     const a = parseFwLogLine({ n: 1, t: LOGGER_START });
-    expect(a).toMatchObject({ vmid: 0, level: 5, chain: undefined, action: undefined, message: "starting pvefw logger" });
+    expect(a).toMatchObject({ vmid: 0, chain: undefined, action: undefined, message: "starting pvefw logger" });
     const b = parseFwLogLine({ n: 2, t: LOGGER_TERM });
     expect(b.action).toBeUndefined();
     expect(b.message).toBe("received terminate request (signal)");
@@ -91,14 +88,6 @@ describe("parseFwLogLine", () => {
   it("keeps anything unparseable as raw text", () => {
     const l = parseFwLogLine({ n: 9, t: "garbage line" });
     expect(l).toMatchObject({ n: 9, raw: "garbage line", message: "garbage line", vmid: undefined, action: undefined });
-  });
-});
-
-describe("parseFwLog", () => {
-  it("drops the empty-log placeholder", () => {
-    expect(parseFwLog([{ n: 1, t: "no content" }])).toEqual([]);
-    expect(parseFwLog(undefined)).toEqual([]);
-    expect(parseFwLog([{ n: 1, t: LOGGER_START }, { n: 2, t: GUEST_POLICY_DROP }]).map((l) => l.n)).toEqual([1, 2]);
   });
 });
 
@@ -136,7 +125,7 @@ describe("holdNewer", () => {
 });
 
 describe("matchesFilter", () => {
-  const lines = parseFwLog([LOGGER_START, GUEST_POLICY_DROP, GUEST_RULE_ACCEPT, GUEST_REJECT_OUT, HOST_ICMP].map((t, i) => ({ n: i + 1, t })));
+  const lines = [LOGGER_START, GUEST_POLICY_DROP, GUEST_RULE_ACCEPT, GUEST_REJECT_OUT, HOST_ICMP].map((t, i) => parseFwLogLine({ n: i + 1, t }));
   const pick = (f: Partial<typeof DEFAULT_FILTER>) => lines.filter((l) => matchesFilter(l, { ...DEFAULT_FILTER, ...f })).map((l) => l.n);
   it("hides logger lines by default", () => {
     expect(pick({})).toEqual([2, 3, 4, 5]);

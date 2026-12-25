@@ -135,8 +135,6 @@ export interface TermSocketOptions {
   /** May output that is still waiting be left out after a Ctrl+C? Not while a program draws the
    *  whole screen: it would miss a part of its picture. Default: never. */
   canSkip?: () => boolean;
-  /** Give up when the server has not said "ready" after this long. Default 20 s. */
-  connectTimeoutMs?: number;
 }
 
 const OPEN = 1;
@@ -198,9 +196,9 @@ export class TermSocket {
     this.timer = setTimeout(() => {
       if (attempt !== this.attempt || this.current.status !== "connecting") return;
       this.serverError = "Timed out waiting for the console";
-      this.closeSocket();
+      this.ws?.close();
       this.finish(attempt);
-    }, this.opts.connectTimeoutMs ?? 20_000);
+    }, 20_000);
 
     ws.onopen = () => {
       if (attempt !== this.attempt) return;
@@ -227,9 +225,6 @@ export class TermSocket {
       if (data instanceof ArrayBuffer) output(new Uint8Array(data));
       else if (ArrayBuffer.isView(data)) output(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
     };
-    ws.onerror = () => {
-      // Always followed by onclose; nothing useful is exposed to scripts here.
-    };
     ws.onclose = (ev) => {
       if (attempt !== this.attempt) return;
       const wasConnected = this.current.status === "connected";
@@ -250,16 +245,6 @@ export class TermSocket {
     this.ws = undefined;
     if (this.current.status === "closed") return;
     this.setState({ status: "closed", reason: reason ?? this.serverError ?? "Connection closed", wasConnected });
-  }
-
-  private closeSocket(): void {
-    const ws = this.ws;
-    if (!ws) return;
-    try {
-      ws.close();
-    } catch {
-      // already closed
-    }
   }
 
   private sendSize(): void {
@@ -302,7 +287,7 @@ export class TermSocket {
   dispose(): void {
     this.attempt++;
     clearTimeout(this.timer);
-    this.closeSocket();
+    this.ws?.close();
     this.ws = undefined;
     this.current = { status: "idle" };
   }
@@ -313,7 +298,7 @@ export class TermSocket {
     const wasConnected = this.current.status === "connected";
     this.attempt++; // events of the socket being closed are ignored from here on
     clearTimeout(this.timer);
-    this.closeSocket();
+    this.ws?.close();
     this.ws = undefined;
     this.setState({ status: "closed", reason, wasConnected });
   }

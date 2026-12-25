@@ -187,9 +187,6 @@ export function downloadAccessBlock(
   return `The API token lacks ${missing.join(", and ")}.`;
 }
 
-// In its own module so the task tracker (loaded at startup) does not pull in this one.
-export { parseDownloadProgress } from "./download-progress.ts";
-
 // ---------------------------------------------------------------------------------------
 // Container templates (appliance index)
 // ---------------------------------------------------------------------------------------

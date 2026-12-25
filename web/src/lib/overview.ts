@@ -46,7 +46,6 @@ export interface HostUp {
   rootfs: Usage | null;
   uptime: number | null;
   guests: { running: number; total: number };
-  /** Missing from servers older than this field. */
   nodes?: { online: number; total: number };
   guestList: OverviewGuest[];
   alerts: HostAlerts;

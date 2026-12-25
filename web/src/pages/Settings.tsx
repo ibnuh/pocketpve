@@ -36,11 +36,7 @@ const SECTION_TABS: TabItem<SettingsSection>[] = [
 
 const HASH_TO_SECTION: Record<string, SettingsSection> = {
   notifications: "notifications",
-  appearance: "general",
-  security: "security",
   agents: "security",
-  terminal: "connection",
-  connection: "connection",
 };
 
 const sectionReads = (section: string | undefined): Reads =>
@@ -141,7 +137,7 @@ function InstallApp() {
 
 export default function Settings() {
   const me = useSession();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
@@ -149,8 +145,7 @@ export default function Settings() {
 
   const rawSection = params.get("section");
   const validParam = rawSection && (SECTIONS as readonly string[]).includes(rawSection) ? (rawSection as SettingsSection) : undefined;
-  const rawHash = location.hash || (import.meta.env.VITE_DEMO ? "" : window.location.hash);
-  const hashTarget = rawHash.replace(/^#/, "");
+  const hashTarget = location.hash.replace(/^#/, "");
   const hashSection = hashTarget ? HASH_TO_SECTION[hashTarget] : undefined;
   const section: SettingsSection = validParam ?? hashSection ?? "general";
 
@@ -167,23 +162,14 @@ export default function Settings() {
     [location.hash, location.pathname, navigate, params, section],
   );
 
-  // Legacy hash links (e.g. /settings#notifications, #security, #appearance, #terminal, #agents):
-  // align ?section= if needed and scroll smoothly to the target anchor once mounted.
+  // /settings#notifications and #agents (links in push messages and on Alerts): scroll to the
+  // target once mounted.
   useEffect(() => {
     if (!hashTarget) return;
-    const mapped = HASH_TO_SECTION[hashTarget];
-    if (mapped && validParam && validParam !== mapped) {
-      const p = new URLSearchParams(params);
-      if (mapped === "general") p.delete("section");
-      else p.set("section", mapped);
-      setParams(p, { replace: true, preventScrollReset: true });
-    }
     const frame = requestAnimationFrame(() => {
       document.getElementById(hashTarget)?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     return () => cancelAnimationFrame(frame);
-    // Only react when the URL hash itself changes so manual tab switches are never overridden.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hashTarget]);
 
   const signOut = async () => {
@@ -242,9 +228,7 @@ export default function Settings() {
 
           <InstallApp />
 
-          <div id="appearance" className="scroll-mt-28">
-            <AppearanceSettings />
-          </div>
+          <AppearanceSettings />
 
           {((me?.hosts?.length ?? 0) > 1 || me?.hosts?.some((h) => h.features.wol)) && (
             <Section title={(me?.hosts?.length ?? 0) > 1 ? "Proxmox host" : "Wake-on-LAN"}>
@@ -280,69 +264,61 @@ export default function Settings() {
       {section === "security" &&
         (import.meta.env.VITE_DEMO ? (
           <>
-            <div id="security" className="scroll-mt-28">
-              <Section title="Security">
-                <Card>
-                  <p className="text-sm leading-relaxed text-fg-2">
-                    Passkeys, two-factor codes (TOTP), single sign-on (OIDC) and the app lock are not available in the demo: they
-                    need a real PocketPVE server.
-                  </p>
-                </Card>
-              </Section>
-            </div>
+            <Section title="Security">
+              <Card>
+                <p className="text-sm leading-relaxed text-fg-2">
+                  Passkeys, two-factor codes (TOTP), single sign-on (OIDC) and the app lock are not available in the demo: they
+                  need a real PocketPVE server.
+                </p>
+              </Card>
+            </Section>
             {agents}
             {activity}
           </>
         ) : (
-          <div id="security" className="scroll-mt-28">
-            <SecuritySettings>
-              {agents}
-              {activity}
-            </SecuritySettings>
-          </div>
+          <SecuritySettings>
+            {agents}
+            {activity}
+          </SecuritySettings>
         ))}
 
       {section === "connection" && (
         <>
-          <div id="connection" className="scroll-mt-28">
-            <Section title="Connection">
-              <Card pad="none">
-                <KeyValue
-                  items={[
-                    { label: "Proxmox URL", value: me?.pve.url, mono: true, wrap: true },
-                    { label: "API token", value: me?.pve.tokenId, mono: true, wrap: true },
-                    { label: "Node", value: me?.node, mono: true },
-                    {
-                      label: "Mode",
-                      value: me?.readOnly ? (
-                        <StatusBadge tone="warn" label="read-only" />
-                      ) : (
-                        <StatusBadge tone="ok" label="read / write" />
-                      ),
-                    },
-                    {
-                      label: "Protected guests",
-                      value: me?.protectedVmids.length ? me.protectedVmids.join(", ") : "none",
-                      mono: true,
-                      wrap: true,
-                    },
-                    { label: "Host sensors", value: me?.features.sensors ? "enabled" : "not configured" },
-                  ]}
-                />
-              </Card>
-              <p className="mt-2 px-1 text-xs leading-relaxed text-fg-3">
-                Protected guests and read-only mode are enforced by the server (PROTECTED_VMIDS, READ_ONLY) and cannot be
-                changed from the app.
-              </p>
-              <p className="mt-1.5 px-1 text-xs leading-relaxed text-fg-3">
-                Hosts are added on the server: several Proxmox installs are listed in a JSON file named by HOSTS_FILE.
-              </p>
-            </Section>
-          </div>
+          <Section title="Connection">
+            <Card pad="none">
+              <KeyValue
+                items={[
+                  { label: "Proxmox URL", value: me?.pve.url, mono: true, wrap: true },
+                  { label: "API token", value: me?.pve.tokenId, mono: true, wrap: true },
+                  { label: "Node", value: me?.node, mono: true },
+                  {
+                    label: "Mode",
+                    value: me?.readOnly ? (
+                      <StatusBadge tone="warn" label="read-only" />
+                    ) : (
+                      <StatusBadge tone="ok" label="read / write" />
+                    ),
+                  },
+                  {
+                    label: "Protected guests",
+                    value: me?.protectedVmids.length ? me.protectedVmids.join(", ") : "none",
+                    mono: true,
+                    wrap: true,
+                  },
+                  { label: "Host sensors", value: me?.features.sensors ? "enabled" : "not configured" },
+                ]}
+              />
+            </Card>
+            <p className="mt-2 px-1 text-xs leading-relaxed text-fg-3">
+              Protected guests and read-only mode are enforced by the server (PROTECTED_VMIDS, READ_ONLY) and cannot be
+              changed from the app.
+            </p>
+            <p className="mt-1.5 px-1 text-xs leading-relaxed text-fg-3">
+              Hosts are added on the server: several Proxmox installs are listed in a JSON file named by HOSTS_FILE.
+            </p>
+          </Section>
 
-          <div id="terminal" className="scroll-mt-28">
-            <TerminalSettings />
-          </div>
+          <TerminalSettings />
         </>
       )}
     </Page>

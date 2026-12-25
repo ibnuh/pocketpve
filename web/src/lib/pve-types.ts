@@ -210,8 +210,6 @@ export interface HostInfo {
   features: HostFeatures;
 }
 
-/** `pve`, `node`, `protectedVmids` and `features` describe the SELECTED host when read
- *  through `useMe`/`useSession` (see lib/host.ts); the raw response has the first host's. */
 /** The app lock of this device (server-enforced; see docs/app-api.md#app-lock). */
 export interface LockState {
   /** Minutes in the background or idle before it locks; null when the lock is off. */
@@ -247,7 +245,6 @@ export interface AuthedMe {
   protectedVmids: number[];
   readOnly: boolean;
   features: HostFeatures;
-  /** Absent from servers older than multi-host support. */
   hosts?: HostInfo[];
   lock?: LockState;
   session?: { method: SignInMethod; user?: string };

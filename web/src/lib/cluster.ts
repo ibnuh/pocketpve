@@ -5,13 +5,10 @@
  * checked against a standalone PVE 9.2 where possible; anything optional is treated as unknown.
  */
 import type { ClusterResource, GuestResource, GuestType, NodeResource, StorageResource } from "./pve-types.ts";
+import { toNum } from "./storage-queries.ts";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
-const num = (v: unknown): number | undefined => {
-  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
-  return typeof n === "number" && Number.isFinite(n) ? n : undefined;
-};
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
 /** PVE sends booleans as 0/1 (and sometimes as "0"/"1" or true/false). */
 const flag = (v: unknown): boolean => v === true || v === 1 || v === "1";
@@ -67,7 +64,6 @@ export interface NodeSummary {
   node: string;
   online: boolean;
   cpu: number | undefined;
-  maxcpu: number | undefined;
   mem: number | undefined;
   maxmem: number | undefined;
   uptime: number | undefined;
@@ -83,7 +79,6 @@ export function nodeSummaries(resources: readonly ClusterResource[] | undefined)
       node: n.node,
       online: isOnline(n),
       cpu: n.cpu,
-      maxcpu: n.maxcpu,
       mem: n.mem,
       maxmem: n.maxmem,
       uptime: n.uptime,
@@ -124,12 +119,10 @@ export interface LocalDisk {
   drive: string | undefined;
   cdrom: boolean;
   cloudinit: boolean;
-  unused: boolean;
   vmstate: boolean;
 }
 
 export interface MigratePrecheck {
-  running: boolean | undefined;
   /** Nodes PVE says the guest can go to; undefined when PVE did not say (older PVE, or a
    *  running VM on PVE 8), which means "unknown", never "none". */
   allowed: string[] | undefined;
@@ -164,11 +157,10 @@ export function parseMigratePrecheck(data: unknown): MigratePrecheck {
   }
   const localDisks: LocalDisk[] = (Array.isArray(d.local_disks) ? d.local_disks : []).filter(isRecord).map((x) => ({
     volid: String(x.volid ?? "?"),
-    size: num(x.size),
+    size: toNum(x.size),
     drive: str(x.drivename),
     cdrom: flag(x.cdrom),
     cloudinit: flag(x.is_cloudinit),
-    unused: flag(x.is_unused),
     vmstate: flag(x.is_vmstate),
   }));
   const mapped = isRecord(d["mapped-resource-info"]) ? d["mapped-resource-info"] : {};
@@ -176,7 +168,6 @@ export function parseMigratePrecheck(data: unknown): MigratePrecheck {
     .filter(([, v]) => isRecord(v) && "live-migration" in v && !flag(v["live-migration"]))
     .map(([k]) => k);
   return {
-    running: d.running === undefined ? undefined : flag(d.running),
     allowed: Array.isArray(allowedRaw) ? strings(allowedRaw) : undefined,
     notAllowed,
     localDisks,
@@ -334,7 +325,6 @@ export interface HaResource {
   /** Requested state: started, stopped, ignored, disabled (or enabled on old PVE). */
   state: string;
   group: string | undefined;
-  comment: string | undefined;
   maxRestart: number | undefined;
   maxRelocate: number | undefined;
 }
@@ -345,9 +335,8 @@ export function parseHaResources(data: unknown): HaResource[] {
     sid: String(r.sid ?? "?"),
     state: str(r.state) ?? "started",
     group: str(r.group),
-    comment: str(r.comment),
-    maxRestart: num(r.max_restart),
-    maxRelocate: num(r.max_relocate),
+    maxRestart: toNum(r.max_restart),
+    maxRelocate: toNum(r.max_relocate),
   }));
 }
 
@@ -360,7 +349,6 @@ export interface HaRule {
   strict: boolean;
   affinity: string | undefined;
   disabled: boolean;
-  comment: string | undefined;
 }
 
 const splitList = (v: unknown): string[] =>
@@ -376,7 +364,6 @@ export function parseHaRules(data: unknown): HaRule[] {
     strict: flag(r.strict),
     affinity: str(r.affinity),
     disabled: flag(r.disable),
-    comment: str(r.comment),
   }));
 }
 
@@ -390,7 +377,6 @@ export function parseHaGroups(data: unknown): HaRule[] {
     strict: flag(r.restricted),
     affinity: undefined,
     disabled: false,
-    comment: str(r.comment),
   }));
 }
 
@@ -457,15 +443,15 @@ export function parseCephStatus(data: unknown): CephStatus {
 
   let osdmap = isRecord(d.osdmap) ? d.osdmap : undefined;
   if (osdmap && isRecord(osdmap.osdmap)) osdmap = osdmap.osdmap;
-  const total = num(osdmap?.num_osds);
-  const osds = total === undefined ? undefined : { total, up: num(osdmap?.num_up_osds) ?? 0, in: num(osdmap?.num_in_osds) ?? 0 };
+  const total = toNum(osdmap?.num_osds);
+  const osds = total === undefined ? undefined : { total, up: toNum(osdmap?.num_up_osds) ?? 0, in: toNum(osdmap?.num_in_osds) ?? 0 };
 
   const pgmap = isRecord(d.pgmap) ? d.pgmap : undefined;
   const states = (Array.isArray(pgmap?.pgs_by_state) ? pgmap.pgs_by_state : [])
     .filter(isRecord)
-    .map((s) => ({ name: String(s.state_name ?? "?"), count: num(s.count) ?? 0 }))
+    .map((s) => ({ name: String(s.state_name ?? "?"), count: toNum(s.count) ?? 0 }))
     .sort((a, b) => b.count - a.count);
-  const pgTotal = num(pgmap?.num_pgs);
+  const pgTotal = toNum(pgmap?.num_pgs);
   const pgs =
     pgTotal === undefined && states.length === 0
       ? undefined
@@ -474,12 +460,12 @@ export function parseCephStatus(data: unknown): CephStatus {
           states,
           clean: states.filter((s) => s.name === "active+clean").reduce((n, s) => n + s.count, 0),
         };
-  const used = num(pgmap?.bytes_used);
-  const capacity = num(pgmap?.bytes_total);
-  const usage = used !== undefined && capacity ? { used, total: capacity, avail: num(pgmap?.bytes_avail) } : undefined;
+  const used = toNum(pgmap?.bytes_used);
+  const capacity = toNum(pgmap?.bytes_total);
+  const usage = used !== undefined && capacity ? { used, total: capacity, avail: toNum(pgmap?.bytes_avail) } : undefined;
 
   const monmap = isRecord(d.monmap) ? d.monmap : {};
-  const monTotal = num(monmap.num_mons) ?? (Array.isArray(monmap.mons) ? monmap.mons.length : undefined);
+  const monTotal = toNum(monmap.num_mons) ?? (Array.isArray(monmap.mons) ? monmap.mons.length : undefined);
   return {
     health: String(health.status ?? health.overall_status ?? "unknown"),
     checks,
@@ -506,11 +492,11 @@ export function parseCephPools(data: unknown): CephPool[] {
   return (Array.isArray(data) ? data.filter(isRecord) : [])
     .map((p) => ({
       name: String(p.pool_name ?? p.pool ?? "?"),
-      size: num(p.size),
-      minSize: num(p.min_size),
-      pgs: num(p.pg_num),
-      used: num(p.bytes_used),
-      percent: num(p.percent_used),
+      size: toNum(p.size),
+      minSize: toNum(p.min_size),
+      pgs: toNum(p.pg_num),
+      used: toNum(p.bytes_used),
+      percent: toNum(p.percent_used),
       type: str(p.type),
     }))
     .sort((a, b) => Number(a.name.startsWith(".") || a.name === "device_health_metrics") - Number(b.name.startsWith(".") || b.name === "device_health_metrics") || a.name.localeCompare(b.name));

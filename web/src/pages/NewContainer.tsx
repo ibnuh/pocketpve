@@ -12,6 +12,7 @@ import {
   HostHeadroom,
   MemoryStepper,
   PresetStrip,
+  Restartable,
   ReviewSheet,
   VmidField,
   scrollToFirstError,
@@ -71,18 +72,7 @@ export const reads: PageReads = () => {
  * `POST nodes/<node>/lxc` through runTask. Defaults follow PVE's own wizard.
  */
 export default function NewContainer() {
-  // "Start over" drops the draft and mounts the form anew.
-  const [round, setRound] = useState(0);
-  return (
-    <NewContainerForm
-      key={round}
-      onStartOver={() => {
-        dropDraft("ct");
-        setRound((n) => n + 1);
-        window.scrollTo(0, 0);
-      }}
-    />
-  );
+  return <Restartable draft="ct" Form={NewContainerForm} />;
 }
 
 function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {

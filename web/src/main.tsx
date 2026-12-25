@@ -8,7 +8,7 @@ import { registerServiceWorker } from "./lib/sw.ts";
 import { listenForNotificationClicks } from "./lib/alerts.ts";
 import "./lib/theme.ts";
 import { preloadPage, router } from "./router.tsx";
-import { keepScreensReady, readNow } from "./lib/ahead.ts";
+import { keepScreensReady, readNow, whenIdle } from "./lib/ahead.ts";
 import { preloadOnPointerDown, startEarlyData } from "./lib/early.ts";
 import { preloadTimeChart } from "./components/ui/TimeChart.tsx";
 import "./styles.css";
@@ -32,7 +32,6 @@ registerServiceWorker();
 
 // Charts (uPlot) load on demand so startup stays small; fetch their code once the first screen
 // is idle, so the first chart a user opens draws at once instead of waiting for the chunk.
-const whenIdle = (fn: () => void) => ("requestIdleCallback" in window ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
 // TimeChart.tsx itself is a small wrapper already in the main bundle (ui/index.ts); only
 // TimeChartImpl.tsx (uPlot) is a separate chunk.
 window.addEventListener("load", () => whenIdle(() => void preloadTimeChart()), { once: true });

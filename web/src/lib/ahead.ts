@@ -53,7 +53,7 @@ export async function readQuietly(reads: Reads, client: QueryClient = queryClien
   await Promise.all(Array.from({ length: QUIET_LANES }, lane));
 }
 
-const whenIdle = (fn: () => void) => ("requestIdleCallback" in window ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
+export const whenIdle = (fn: () => void) => ("requestIdleCallback" in window ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
 
 /** Runs `fn` once data is on screen and no request has moved for a moment. The `load` event is
  *  too early for more: over HTTP/1.1 it would take the connections the data needs. Returns the
