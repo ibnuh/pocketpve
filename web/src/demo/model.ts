@@ -93,15 +93,13 @@ export interface DemoTask {
   start: number;
   /** Planned run time in ms. */
   duration: number;
-  /** Set once finished: "OK", "WARNINGS: 1" or an error. */
+  /** Set once finished: "OK", "job errors" or another error. */
   status?: string;
   end?: number;
   /** Full log; lines are revealed in step with the progress. */
   log: string[];
   /** What happens to the world when it finishes successfully. */
   effect?: Effect;
-  /** Planned exit status (default "OK"). */
-  exit?: string;
 }
 
 /** Task effects: data, not closures, so a task survives a reload half way. */

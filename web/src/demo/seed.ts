@@ -411,11 +411,11 @@ export const defaultAlertSettings = (): AlertSettings => ({
   quietHours: { enabled: false, start: "22:00", end: "07:00" },
 });
 
-function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" | "host">, names: Record<string, string>, now: number): Alert {
+function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" | "host">, now: number): Alert {
   return {
     severity: "warning",
     body: "",
-    hostName: names[o.host] ?? o.host,
+    hostName: o.host,
     firstSeen: now - 3600_000,
     resolvedAt: null,
     ackedAt: null,
@@ -429,17 +429,16 @@ function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" |
 }
 
 function seedAlerts(home: DemoHost, now: number): Alert[] {
-  const names = { home: "home", lab: "lab", offsite: "offsite" };
   // Like the server: a failed task's alert leads to the task.
   const failedStart = home.tasks.find((t) => t.type === "qmstart" && t.status !== "OK");
   return [
-    alert({ id: "home:guestStopped:lxc/120", rule: "guestStopped", severity: "warning", title: "CT 120 immich is stopped", body: "It is set to start at boot but is not running.", url: "/guests/lxc/120?host=home", host: "home", firstSeen: now - 3 * 86_400_000, subjectLabel: "CT 120 immich" }, names, now),
-    alert({ id: "home:taskFailed:104", rule: "taskFailed", severity: "warning", title: "Start VM 104 failed", body: "start failed: QEMU exited with code 1", url: `/tasks/${encodeURIComponent(failedStart?.upid ?? "")}?host=home`, host: "home", firstSeen: now - 3600_000, event: true, subjectLabel: "VM 104 windows-11-ltsc" }, names, now),
-    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 87% full", body: "local-lvm on proxmox: 694 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, names, now),
-    alert({ id: "lab:rebootRequired:reboot", rule: "rebootRequired", severity: "warning", title: "lab needs a reboot", body: "A new kernel (6.17.4-1-pve) is installed.", url: "/node?host=lab", host: "lab", firstSeen: now - 2 * 86_400_000, subjectLabel: "reboot" }, names, now),
-    alert({ id: "lab:temperature:nvme-pci-0400/Composite", rule: "temperature", severity: "warning", title: "nvme Composite is at 79 °C", body: "Above its high mark of 76 °C on pve2.", url: "/node?host=lab", host: "lab", firstSeen: now - 50 * 60_000, ackedAt: now - 40 * 60_000, subjectLabel: "nvme-pci-0400/Composite" }, names, now),
-    alert({ id: "offsite:unreachable", rule: "unreachable", severity: "critical", title: "offsite is unreachable", body: "No answer from https://192.168.50.2:8006 for 3 checks.", url: "/?host=offsite", host: "offsite", firstSeen: now - 9 * 3600_000, mutable: false }, names, now),
-    alert({ id: "home:taskFailed:vzdump", rule: "taskFailed", severity: "warning", title: "Backup job failed", body: "job errors", url: "/tasks?host=home", host: "home", firstSeen: now - 9 * 86_400_000, resolvedAt: now - 8 * 86_400_000, event: true, mutable: false }, names, now),
+    alert({ id: "home:guestStopped:lxc/120", rule: "guestStopped", severity: "warning", title: "CT 120 immich is stopped", body: "It is set to start at boot but is not running.", url: "/guests/lxc/120?host=home", host: "home", firstSeen: now - 3 * 86_400_000, subjectLabel: "CT 120 immich" }, now),
+    alert({ id: "home:taskFailed:104", rule: "taskFailed", severity: "warning", title: "Start VM 104 failed", body: "start failed: QEMU exited with code 1", url: `/tasks/${encodeURIComponent(failedStart?.upid ?? "")}?host=home`, host: "home", firstSeen: now - 3600_000, event: true, subjectLabel: "VM 104 windows-11-ltsc" }, now),
+    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 87% full", body: "local-lvm on proxmox: 694 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, now),
+    alert({ id: "lab:rebootRequired:reboot", rule: "rebootRequired", severity: "warning", title: "lab needs a reboot", body: "A new kernel (6.17.4-1-pve) is installed.", url: "/node?host=lab", host: "lab", firstSeen: now - 2 * 86_400_000, subjectLabel: "reboot" }, now),
+    alert({ id: "lab:temperature:nvme-pci-0400/Composite", rule: "temperature", severity: "warning", title: "nvme Composite is at 79 °C", body: "Above its high mark of 76 °C on pve2.", url: "/node?host=lab", host: "lab", firstSeen: now - 50 * 60_000, ackedAt: now - 40 * 60_000, subjectLabel: "nvme-pci-0400/Composite" }, now),
+    alert({ id: "offsite:unreachable", rule: "unreachable", severity: "critical", title: "offsite is unreachable", body: "No answer from https://192.168.50.2:8006 for 3 checks.", url: "/?host=offsite", host: "offsite", firstSeen: now - 9 * 3600_000, mutable: false }, now),
+    alert({ id: "home:taskFailed:vzdump", rule: "taskFailed", severity: "warning", title: "Backup job failed", body: "job errors", url: "/tasks?host=home", host: "home", firstSeen: now - 9 * 86_400_000, resolvedAt: now - 8 * 86_400_000, event: true, mutable: false }, now),
   ];
 }
 

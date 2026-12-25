@@ -72,13 +72,14 @@ const FILES: Record<string, string[]> = {
   "backup.sh": ["#!/bin/sh", "# nightly off-site copy", "vzdump --all --storage backup-nas --mode snapshot --compress zstd"],
 };
 
-function run(s: Session, line: string, now: number): { out: string[]; clear?: boolean; exit?: boolean } {
+export function runShellCommand(s: Session, line: string, now: number): { out: string[]; clear?: boolean; exit?: boolean } {
   const argv = line.trim().split(/\s+/).filter(Boolean);
   const [cmd, ...args] = argv;
   if (!cmd) return { out: [] };
   const nodeShell = !s.guest;
   const h = s.host;
   const n = h.nodes.find((x) => x.node === s.node) ?? h.nodes[0]!;
+  const f = (b: number) => (args.includes("-h") ? human(b) : String(Math.round(b / 1024)));
   switch (cmd) {
     case "help":
       return { out: HELP };
@@ -125,7 +126,6 @@ function run(s: Session, line: string, now: number): { out: string[]; clear?: bo
     case "free": {
       const total = s.guest ? configMemBytes(s.guest) : n.memTotal;
       const used = s.guest ? guestNow(s.guest, now).mem : nodeNow(h, n, now).memused;
-      const f = (b: number) => (args.includes("-h") ? human(b) : String(Math.round(b / 1024)));
       const cache = Math.min(total - used, total * 0.18);
       return {
         out: [
@@ -136,7 +136,6 @@ function run(s: Session, line: string, now: number): { out: string[]; clear?: bo
       };
     }
     case "df": {
-      const f = (b: number) => (args.includes("-h") ? human(b) : String(Math.round(b / 1024)));
       const head = `Filesystem            Size  Used Avail Use% Mounted on`;
       const row = (fs: string, size: number, used: number, at: string) => `${pad(fs, 20)} ${lpad(f(size), 5)} ${lpad(f(used), 5)} ${lpad(f(size - used), 5)} ${lpad(Math.round((used / size) * 100) + "%", 4)} ${at}`;
       if (s.guest) {
@@ -221,18 +220,7 @@ class FakeTermSocket implements SocketLike {
     if (guest && guest.status !== "running") return this.fail(`${guest.type === "qemu" ? "VM" : "CT"} ${guest.vmid} is not running`);
     this.session = { host, node, guest, hostname: guest ? String(guest.config.name ?? guest.config.hostname ?? `ct${vmid}`) : node };
     this.openedAt = Date.now();
-    record(this.server, {
-      kind: "console",
-      action: "console.open",
-      ok: true,
-      host: host.id,
-      hostName: host.name,
-      node,
-      ...(guest ? { guest: { type: guest.type, vmid: guest.vmid, name: this.session.hostname } } : {}),
-      fields: { term: this.kind },
-      summary: `Opened the ${guest ? `console of ${guest.type === "qemu" ? "VM" : "CT"} ${guest.vmid} ${this.session.hostname}` : this.kind === "upgrade" ? "upgrade terminal" : "node shell"} on ${host.name}`,
-    });
-    void this.server.persist();
+    this.logConsole("console.open");
     setTimeout(() => {
       if (this.readyState !== OPEN) return;
       this.onmessage?.({ data: JSON.stringify({ type: "ready" }) });
@@ -251,6 +239,24 @@ class FakeTermSocket implements SocketLike {
         this.prompt();
       }
     }, 250);
+  }
+
+  private logConsole(action: "console.open" | "console.close", extra: { durationS?: number } = {}): void {
+    const { host, node, guest, hostname } = this.session!;
+    const what = guest ? `console of ${guest.type === "qemu" ? "VM" : "CT"} ${guest.vmid} ${hostname}` : this.kind === "upgrade" ? "upgrade terminal" : "node shell";
+    record(this.server, {
+      kind: "console",
+      action,
+      ok: true,
+      host: host.id,
+      hostName: host.name,
+      node,
+      ...(guest ? { guest: { type: guest.type, vmid: guest.vmid, name: hostname } } : {}),
+      fields: { term: this.kind },
+      ...extra,
+      summary: `${action === "console.open" ? "Opened" : "Closed"} the ${what} on ${host.name}`,
+    });
+    void this.server.persist();
   }
 
   private fail(message: string): void {
@@ -316,7 +322,7 @@ class FakeTermSocket implements SocketLike {
       if (this.history.length > 100) this.history.shift();
     }
     this.histPos = this.history.length;
-    const res = cmd.trim() === "history" ? { out: this.history.map((h, i) => `${lpad(i + 1, 5)}  ${h}`) } : run(this.session!, cmd, this.server.now());
+    const res = cmd.trim() === "history" ? { out: this.history.map((h, i) => `${lpad(i + 1, 5)}  ${h}`) } : runShellCommand(this.session!, cmd, this.server.now());
     if (res.clear) this.write("\x1b[H\x1b[2J\x1b[3J");
     if (res.out.length) this.write(res.out.join("\r\n") + "\r\n");
     if (res.exit) {
@@ -404,22 +410,7 @@ class FakeTermSocket implements SocketLike {
     const wasOpen = this.readyState === OPEN && !!this.session;
     this.readyState = CLOSED;
     for (const t of this.upgrade) clearTimeout(t);
-    if (wasOpen && this.session) {
-      const s = this.session;
-      record(this.server, {
-        kind: "console",
-        action: "console.close",
-        ok: true,
-        host: s.host.id,
-        hostName: s.host.name,
-        node: s.node,
-        ...(s.guest ? { guest: { type: s.guest.type, vmid: s.guest.vmid, name: s.hostname } } : {}),
-        fields: { term: this.kind },
-        durationS: Math.round((Date.now() - this.openedAt) / 1000),
-        summary: `Closed the ${s.guest ? `console of ${s.guest.type === "qemu" ? "VM" : "CT"} ${s.guest.vmid} ${s.hostname}` : this.kind === "upgrade" ? "upgrade terminal" : "node shell"} on ${s.host.name}`,
-      });
-      void this.server.persist();
-    }
+    if (wasOpen) this.logConsole("console.close", { durationS: Math.round((Date.now() - this.openedAt) / 1000) });
     setTimeout(() => this.onclose?.({ code }), 0);
   }
 }
@@ -428,5 +419,3 @@ class FakeTermSocket implements SocketLike {
 export function createDemoSocket(url: string): SocketLike {
   return new FakeTermSocket(url, demoServer());
 }
-
-export { run as runShellCommand };

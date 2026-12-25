@@ -31,15 +31,6 @@ export interface ServerOptions {
 
 const HOST_HEADER = "x-pocketpve-host";
 
-function headerOf(init: RequestInit | undefined, name: string): string | undefined {
-  const h = init?.headers;
-  if (!h) return undefined;
-  if (h instanceof Headers) return h.get(name) ?? undefined;
-  if (Array.isArray(h)) return h.find(([k]) => k.toLowerCase() === name)?.[1];
-  for (const [k, v] of Object.entries(h)) if (k.toLowerCase() === name) return v;
-  return undefined;
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class DemoServer {
@@ -49,7 +40,6 @@ export class DemoServer {
   readonly random: () => number;
   private latency: (method: string, path: string) => number;
   private store: StateStore | undefined;
-  private storePromise: Promise<StateStore> | undefined;
   private ready: Promise<void> | undefined;
   /** Serialises requests, like one server process: state changes never interleave. */
   private queue: Promise<unknown> = Promise.resolve();
@@ -79,17 +69,10 @@ export class DemoServer {
     return this.store?.kind ?? "memory";
   }
 
-  private async getStore(): Promise<StateStore> {
-    if (this.store) return this.store;
-    this.storePromise ??= openStore().catch(() => memoryStore());
-    this.store = await this.storePromise;
-    return this.store;
-  }
-
   /** Loads the stored world, or seeds a new one. */
   init(): Promise<void> {
     this.ready ??= (async () => {
-      const store = await this.getStore();
+      const store = (this.store ??= await openStore().catch(() => memoryStore()));
       const saved = (await store.load().catch(() => undefined)) as DemoState | undefined;
       if (saved && typeof saved === "object" && saved.schema === SCHEMA && Array.isArray(saved.hosts)) this.state = saved;
       else {
@@ -104,14 +87,11 @@ export class DemoServer {
   async reset(): Promise<void> {
     await this.init();
     this.state = seedState(this.now(), this.random);
-    const store = await this.getStore();
-    await store.clear();
-    await store.save(this.state);
+    await this.persist();
   }
 
   async persist(): Promise<void> {
-    const store = await this.getStore();
-    await store.save(this.state);
+    await this.store!.save(this.state);
   }
 
   // --- hosts ------------------------------------------------------------------------------
@@ -129,7 +109,7 @@ export class DemoServer {
   /** Starts a task and answers its UPID. */
   startTask(
     host: DemoHost,
-    t: { node: string; type: string; id?: string | number; duration?: number; log?: string[]; effect?: Effect; exit?: string; user?: string },
+    t: { node: string; type: string; id?: string | number; duration?: number; log?: string[]; effect?: Effect; user?: string },
   ): string {
     const start = this.now();
     host.pid = (host.pid + 1 + Math.floor(this.random() * 40)) % 0xfffff;
@@ -147,7 +127,6 @@ export class DemoServer {
       duration: t.duration ?? 2000 + Math.floor(this.random() * 2000),
       log: t.log ?? [],
       ...(t.effect ? { effect: t.effect } : {}),
-      ...(t.exit ? { exit: t.exit } : {}),
     };
     host.tasks.unshift(task);
     if (host.tasks.length > 400) host.tasks.length = 400;
@@ -175,7 +154,7 @@ export class DemoServer {
   }
 
   finishTask(host: DemoHost, t: DemoTask, at: number, exit?: string): void {
-    let status = exit ?? t.exit ?? "OK";
+    let status = exit ?? "OK";
     if (status === "OK" && t.effect) {
       try {
         applyEffect(this, host, t.effect, at);
@@ -185,7 +164,7 @@ export class DemoServer {
     }
     t.status = status;
     t.end = at;
-    t.log.push(status === "OK" ? "TASK OK" : /^WARNINGS/.test(status) ? `TASK ${status}` : `TASK ERROR: ${status}`);
+    t.log.push(status === "OK" ? "TASK OK" : `TASK ERROR: ${status}`);
   }
 
   // --- requests ---------------------------------------------------------------------------
@@ -238,7 +217,7 @@ export class DemoServer {
     let raw: string | undefined;
     let host: DemoHost | undefined;
     try {
-      host = this.hostById(headerOf(init, HOST_HEADER));
+      host = this.hostById(new Headers(init?.headers).get(HOST_HEADER));
       const m = this.router.match(method, segments);
       if (!m) {
         if (method === "GET") {
