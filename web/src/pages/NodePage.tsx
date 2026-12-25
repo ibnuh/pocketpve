@@ -17,7 +17,7 @@ import type { PageReads, Reads } from "../lib/ahead.ts";
 import { firewallReads } from "../lib/firewall-queries.ts";
 import { nodeReads, useAptUpdates } from "../lib/node-queries.ts";
 import { useSelectedNode } from "../lib/cluster-queries.ts";
-import { currentSession, nodeHeadline, selectedNodeName, useNodeStatus, useResources } from "../lib/queries.ts";
+import { SLOW_POLL_MS, currentSession, nodeHeadline, selectedNodeName, useNodeStatus, useResources } from "../lib/queries.ts";
 import { After, Card, ErrorState, Gap, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
 import type { TabItem } from "../components/ui/index.ts";
 
@@ -92,7 +92,8 @@ export default function NodePage() {
   const { node, local, isLocal, nodes } = useSelectedNode(nodeParam || undefined);
   const showCluster = useShowClusterTab();
   // The header text only: CPU/memory samples in the same answer do not re-render the page.
-  const status = useNodeStatus(node, nodeHeadline);
+  // Uptime moves slowly, so poll at SLOW_POLL_MS; OverviewTab keeps its own live poll.
+  const status = useNodeStatus(node, nodeHeadline, { interval: SLOW_POLL_MS });
   const updates = useAptUpdates(node);
   const [tab, setTabParam] = useUrlParam<Tab>("tab", "overview", TABS);
   // Tab-specific controls (the log filter) render into the sticky toolbar through this.
