@@ -114,10 +114,10 @@ const params = (body: unknown): Record<string, unknown> =>
   body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 
 const present = (v: unknown) => v !== undefined && v !== null && v !== "";
-const truthy = (v: unknown) => present(v) && !/^(0|false|no|off)$/i.test(String(v).trim());
+export const truthy = (v: unknown) => present(v) && !/^(0|false|no|off)$/i.test(String(v).trim());
 
 /** A comma/space separated id list; anything that is not plain digits becomes NaN (fails closed). */
-function idList(value: unknown): number[] {
+export function idList(value: unknown): number[] {
   const list = Array.isArray(value) ? value.map(String) : String(value).split(/[,;\s]+/);
   return list.filter((v) => v !== "").map((v) => (/^\d+$/.test(v) ? Number(v) : Number.NaN));
 }

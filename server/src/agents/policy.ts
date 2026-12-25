@@ -7,7 +7,7 @@
  * a path that is not on the read list needs admin, and a write whose target guests cannot be
  * proven to be inside a token's guest limit is refused.
  */
-import { paramGuests, pathVolid, volumeOwners } from "../pvepath.ts";
+import { idList, paramGuests, pathVolid, truthy, volumeOwners } from "../pvepath.ts";
 
 export const SCOPES = ["read", "operate", "admin"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -60,7 +60,6 @@ export interface ActionPolicy {
 
 /** How Proxmox spells a false parameter. */
 const NO = /^(0|false|no|off)$/i;
-const truthy = (v: unknown) => v !== undefined && v !== "" && !NO.test(String(v).trim());
 
 const op = (key: ApprovalKey): ActionPolicy => ({ scope: "operate", key });
 const admin = (key: ApprovalKey, ...also: ApprovalKey[]): ActionPolicy => ({ scope: "admin", key, ...(also.length ? { also } : {}) });
@@ -365,7 +364,6 @@ export function taskGuest(id: unknown): number | null {
 /** The guest of a task by its UPID (`UPID:node:pid:pstart:start:type:id:user:`). */
 const upidGuest = (upid: string): number | null => taskGuest(upid.split(":")[6]);
 const unique = (ids: number[]) => [...new Set(ids)];
-const idList = (v: string) => v.split(/[,;\s]+/).filter(Boolean).map((x) => (ID.test(x) ? Number(x) : Number.NaN));
 
 /** The guest of an HA service id (`vm:101`, `ct:101`, or the bare id), or null. */
 const haGuest = (sid: unknown): number | null => {

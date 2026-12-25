@@ -1,13 +1,12 @@
 import type { Pve } from "./pve.ts";
-import { DISK_KEY, volumeOwners } from "./pvepath.ts";
+import { DISK_KEY, truthy, volumeOwners } from "./pvepath.ts";
 
 // guardDecision sees only what a request says. "Move scsi1" and "delete unused0" name a config
 // key, not the volume behind it, which may be a protected guest's disk attached to this one.
 // So these look the volume up first. An HA group does not say which guests are in it, so
 // changing one is looked up too.
 
-const truthy = (v: string | undefined) => !!v && !/^(0|false|no|off)$/i.test(v.trim());
-const words = (v: string | undefined) => (v ?? "").split(/[,;\s]+/).filter(Boolean);
+export const words = (v: string | undefined) => (v ?? "").split(/[,;\s]+/).filter(Boolean);
 /** A list of config keys, by the names the configuration uses: PVE takes `cdrom` for `ide2`. */
 const keys = (v: string | undefined) => words(v).map((k) => (k === "cdrom" ? "ide2" : k));
 

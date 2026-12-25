@@ -1,9 +1,9 @@
 import { isRecord, PveError, type Pve } from "./pve.ts";
+import { truthy } from "./pvepath.ts";
 
 // Proxmox VE 9 keeps guests of a positive affinity rule on one node: moving one of them moves
 // the others too, and the request names only the first. So the rules are read before a move.
 
-const truthy = (v: unknown) => v !== undefined && v !== null && v !== "" && !/^(0|false|no|off)$/i.test(String(v).trim());
 
 /** "vm:103,ct:104" or "103 104" to ids; NaN for anything that is not a guest. */
 const guests = (v: unknown): number[] =>
