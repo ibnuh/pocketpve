@@ -26,7 +26,6 @@ import {
   MAX_SHOWN_PARAMS,
   MAX_SHOWN_PATH,
   MAX_SHOWN_VALUES,
-  publicApproval,
   shownParams,
   tooLongToShow,
   type Approval,
@@ -57,8 +56,6 @@ export interface AgentPrincipal {
   ip: string;
   /** Set on the internal request that runs an approved request. */
   approvalId?: string;
-  /** An MCP tool's call or an approved request: already counted against the rate limit. */
-  internal: boolean;
 }
 
 /** The env binding for an internal request (never settable over HTTP). */
@@ -173,7 +170,6 @@ export function createAgents(deps: AgentsDeps) {
   let dispatch: Dispatch | null = null;
   let sweeper: NodeJS.Timeout | null = null;
 
-  const hostById = (id: string) => hosts.list.find((h) => h.id === id);
   const record = (input: ActivityInput) => deps.activity?.record(input);
 
   // Every status change of an approval goes to the activity log; a new one is pushed.
@@ -219,7 +215,7 @@ export function createAgents(deps: AgentsDeps) {
     if (call) {
       const token = store.live(call.tokenId, now());
       if (!token) return fail(c, 401, "This agent token was revoked or has expired");
-      principal = { token, ip: call.ip, internal: true, ...(call.approvalId ? { approvalId: call.approvalId } : {}) };
+      principal = { token, ip: call.ip, ...(call.approvalId ? { approvalId: call.approvalId } : {}) };
     } else {
       const token = store.verify(bearer ?? "", now());
       if (!token) return fail(c, 401, "Invalid, revoked or expired agent token");
@@ -230,7 +226,7 @@ export function createAgents(deps: AgentsDeps) {
         return fail(c, 429, `Rate limit of ${token.ratePerMin} requests a minute reached`);
       }
       store.touch(token, ip, now());
-      principal = { token, ip, internal: false };
+      principal = { token, ip };
     }
     const rule = routeRule(c.req.method, c.req.path);
     if (!rule) return fail(c, 403, "This route is not available to agent tokens");
@@ -376,7 +372,7 @@ export function createAgents(deps: AgentsDeps) {
       }
       // Before asking whether it exists: a limited token does not learn which hosts there are.
       if (!hostAllowed(t, id)) return fail(c, 403, hostRefusal(id));
-      host = hostById(id);
+      host = hosts.list.find((h) => h.id === id);
     } else if (rule.host === "alert") {
       bodyText = await c.req.text();
       let id = "";
@@ -546,7 +542,6 @@ export function createAgents(deps: AgentsDeps) {
     filterPve,
     approve,
     deny,
-    publicApproval,
     agentOf,
     record,
     /** A push and every notification channel, to the owner (token made, scope raised, revoked). */

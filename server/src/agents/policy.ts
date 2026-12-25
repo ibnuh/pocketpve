@@ -8,6 +8,7 @@
  * proven to be inside a token's guest limit is refused.
  */
 import { idList, paramGuests, pathVolid, truthy, volumeOwners } from "../pvepath.ts";
+import type { GuestLimit } from "./tokens.ts";
 
 export const SCOPES = ["read", "operate", "admin"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -341,11 +342,6 @@ export function vzdumpRefusal(params: Record<string, string>, scope: Scope): str
 
 /* ---------------------------------------------------------------- guest limits */
 
-export interface GuestLimitLike {
-  vmids: readonly number[];
-  tags: readonly string[];
-}
-
 /** The guests a request acts on, as far as it can be told. */
 export type Targets = { kind: "none" } | { kind: "guests"; vmids: number[] } | { kind: "unknown" };
 
@@ -436,7 +432,7 @@ function pathTargets(method: string, segments: readonly string[], params: Record
 }
 
 /** A guest row (cluster/resources, nodes/<n>/qemu) inside a limit: its id is listed or it has a listed tag. */
-export function rowAllowed(limit: GuestLimitLike, vmid: number, tags: string | undefined): boolean {
+export function rowAllowed(limit: GuestLimit, vmid: number, tags: string | undefined): boolean {
   if (limit.vmids.includes(vmid)) return true;
   if (!limit.tags.length || !tags) return false;
   return tags
