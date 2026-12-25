@@ -3,8 +3,7 @@
  * Pure functions: the unit tests drive them directly.
  */
 import { destroyedDisks, words } from "../diskguard.ts";
-import { parseVmid } from "../http.ts";
-import { truthy } from "../pvepath.ts";
+import { parseVmid, truthy } from "../pvepath.ts";
 import { capValue, changedKeys, PVE_ACTION_FIELDS, pickFields } from "./redact.ts";
 import type { ActivityEvent, ActivityGuest, ActivityKind, FieldValue } from "./types.ts";
 

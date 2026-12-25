@@ -4,6 +4,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Config } from "./config.ts";
 import type { Host, Hosts } from "./hosts.ts";
 import { PveError } from "./pve.ts";
+import { parseVmid } from "./pvepath.ts";
 import type { AlertsDep } from "./routes/alerts.ts";
 import type { Sessions } from "./auth/sessions.ts";
 import type { AuthStore } from "./auth/store.ts";
@@ -176,7 +177,5 @@ export function failFrom(c: Ctx, e: unknown) {
 
 export const NODE_NAME = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
-export function parseVmid(value: unknown): number | null {
-  const s = typeof value === "number" ? String(value) : typeof value === "string" ? value : "";
-  return /^[1-9]\d{2,8}$/.test(s) ? Number(s) : null;
-}
+/** In pvepath.ts, which the browser demo can load too. */
+export { parseVmid };
