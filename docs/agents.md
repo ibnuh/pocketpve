@@ -255,14 +255,14 @@ console websockets, the lm-sensors install.
 | `guest_status` | read | One guest's state, uptime, CPU, memory, disk, network, HA |
 | `guest_metrics` | read | Average and peak CPU, memory, network, disk IO over an hour, day or week |
 | `list_tasks` | read | Recent tasks, optionally one guest's or failed ones |
-| `task_log` | read | A task's status and log lines |
+| `task_log` | read | A task's status and the last lines of its log (how many lines were left out) |
 | `list_alerts` | read | Open, acknowledged and snoozed alerts |
 | `ack_alert`, `snooze_alert` | operate | Acknowledge or snooze an alert |
 | `start_guest`, `shutdown_guest`, `reboot_guest` | operate | Power actions (UPID or "waiting for approval") |
 | `stop_guest` | admin | Hard stop |
 | `create_snapshot`, `list_snapshots` | operate / read | Snapshots |
 | `rollback_snapshot` | admin | Roll back to a snapshot |
-| `backup_guest`, `list_backups` | operate / read | Back up now (snapshot mode, keeps old backups); list archives |
+| `backup_guest`, `list_backups` | operate / read | Back up now (snapshot mode, keeps old backups); list archives, naming storages that could not be read |
 | `storage_status` | read | Storages with used/total and the fill forecast |
 | `node_status` | read | A node's CPU, memory, root disk, load, uptime, versions |
 | `approval_status` | read | A held request's state (`wait` up to 60 s) |
