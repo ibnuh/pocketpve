@@ -125,7 +125,7 @@ export function JobSheet({
   const toggleVmid = (vmid: number) => set("vmids", f.vmids.includes(vmid) ? f.vmids.filter((v) => v !== vmid) : [...f.vmids, vmid].sort((a, b) => a - b));
 
   const save = async () => {
-    const e = validateJob(f);
+    const e = validateJob(forced ? shown : f);
     setErrors(e);
     if (Object.keys(e).length) return;
     setBusy(true);

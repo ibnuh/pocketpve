@@ -256,8 +256,10 @@ export function validateJob(f: JobForm): FormErrors {
   if (!f.schedule.trim()) e.schedule = "Enter a schedule";
   if (f.selection === "include" && !f.vmids.length) e.vmids = "Pick at least one guest";
   if (f.selection === "pool" && !f.pool.trim()) e.pool = "Enter a pool";
-  for (const k of ["keepLast", "keepDaily", "keepWeekly", "keepMonthly"] as const)
-    if (f[k].trim() && !/^\d+$/.test(f[k].trim())) e[k] = "A whole number";
+  // Only Keep shows these fields (and sends them): an error on a hidden one could not be seen.
+  if (f.retention === "keep")
+    for (const k of ["keepLast", "keepDaily", "keepWeekly", "keepMonthly"] as const)
+      if (f[k].trim() && !/^\d+$/.test(f[k].trim())) e[k] = "A whole number";
   if (f.retention === "keep" && !retentionString(f)) e.keepDaily = "Keep at least one backup, or use the storage's retention";
   if (f.notify === "legacy-sendmail" && !f.mailto.trim()) e.mailto = "Enter an e-mail address";
   return e;

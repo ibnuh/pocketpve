@@ -253,6 +253,16 @@ describe("coverage helpers", () => {
   });
 });
 
+describe("keep fields that are not shown", () => {
+  it("are not checked unless retention is Keep", () => {
+    const f = { ...newJobForm("s"), keepLast: "x", keepDaily: "", keepWeekly: "" };
+    expect(validateJob({ ...f, retention: "keep" })).toHaveProperty("keepLast");
+    expect(validateJob({ ...f, retention: "never" })).toEqual({});
+    expect(validateJob({ ...f, retention: "storage" })).toEqual({});
+    expect(validateJob(effectiveForm(f, [100]))).toEqual({});
+  });
+});
+
 describe("rereadCoverage", () => {
   it("asks the server to read anew and shows that answer", async () => {
     const urls: string[] = [];
