@@ -381,6 +381,19 @@ describe("pve-install.sh", () => {
     }
   });
 
+  it("drops a gateway given without --ip before the plan shows it", () => {
+    const r = bash(
+      "pve-install.sh",
+      `CTID=105 BRIDGE=lo STORAGE=s TEMPLATE_STORAGE=s PVE_URL=https://192.0.2.10:8006
+       pvesm() { printf 'Name\\ns\\n'; }
+       parse_args --gateway 192.0.2.1; validate_settings; show_plan`,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("--gateway is only used with --ip");
+    expect(r.out).not.toContain("192.0.2.1 ");
+    expect(r.out).not.toContain("via");
+  });
+
   it("uses sibling scripts only when it runs from its own file", () => {
     const source = `${readFileSync(join(dir, "pve-install.sh"), "utf8")}\nfind_script_dir; echo "[$SCRIPT_DIR]"\n`;
     // With -c and with a pipe, bash names its functions' source "bash": a file of that name.
