@@ -37,7 +37,7 @@ login and every write answer `403`). The reads that make a Proxmox node connect 
 from the request (listed under `READ_ONLY` in [Guards](#proxmox-passthrough)) need the header
 too: an image or link on another service of the same domain carries the session cookie.
 Request bodies under `/api` are limited to 256 KiB (`413 { message }`). Responses under `/api` are `Cache-Control: no-store`
-and gzip-compressed when the client accepts it.
+and gzip-compressed when the client accepts it and the answer is 1 KiB or more.
 
 Every response (the SPA included) carries `Content-Security-Policy` (scripts only from the
 app's own origin, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options:
@@ -1041,8 +1041,8 @@ does not resume a test, it cleans up.
 ## Wake-on-LAN
 
 These name the host in the path, so they work on any host, not just the one in
-`X-PocketPVE-Host` (a stale header is still answered `400` by the host middleware, like
-every authenticated route).
+`X-PocketPVE-Host` (a stale header is still answered `400` by the host middleware, as for
+the other [routes of one host](#hosts)).
 
 | Route | Notes |
 |---|---|
@@ -1196,7 +1196,9 @@ Pending approvals are kept in memory: a restart drops them.
 The SPA (`dist/`): content-hashed files under `assets/` are sent with
 `Cache-Control: public, max-age=31536000, immutable`; everything else (`index.html`, `sw.js`,
 the manifest, icons, client routes) with `Cache-Control: no-cache` and a weak `ETag` (size and
-modification time), so a revalidation is a `304`. Text files over 1 KiB are sent
+modification time), so a revalidation is a `304`. A path that is no file is a client route and
+gets `index.html`; one with a dot in its last part (`/storage/nas.local`) only for a navigation
+(`Accept: text/html`), and never under `assets/` or with a file type of the build (`404`). Text files over 1 KiB are sent
 brotli- or gzip-compressed (`Vary: Accept-Encoding`). `pnpm build` makes the compressed copies
 (`.br` and `.gz` next to each file; asking for one by name is a `404`). The server uses a copy only
 when it unpacks to exactly the file, and otherwise makes its own once in the background. The copies

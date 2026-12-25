@@ -289,11 +289,12 @@ describe("token settings lattice", () => {
     scope: fc.constantFrom(...SCOPES),
     hosts: fc.option(fc.subarray(["a", "b", "c"], { minLength: 1 }), { nil: null }),
     guests: fc.option(fc.record({ vmids: fc.subarray([100, 101, 102]), tags: fc.subarray(["web", "db"]) }), { nil: null }),
-    ratePerMin: fc.integer({ min: 1, max: 600 }),
+    ratePerMin: fc.integer({ min: 1, max: 4 }), // few values, so that requests land on both sides
     approval: fc.record(Object.fromEntries(APPROVAL_KEYS.map((k) => [k, fc.boolean()])) as Record<(typeof APPROVAL_KEYS)[number], fc.Arbitrary<boolean>>),
     approvalTimeoutMin: fc.integer({ min: 1, max: 1440 }),
     expiresAt: fc.option(fc.integer({ min: 1, max: 10 }), { nil: null }),
   });
+  const FIELDS = ["scope", "hosts", "guests", "ratePerMin", "approval", "expiresAt"] as const;
   /** Whether a token with these settings may do this without the owner (the permission it grants). */
   const grants = (s: TokenSettings, req: { scope: Scope; host: string; vmid: number; tags: string; action: string; at: number; rate: number }) =>
     scopeAllows(s.scope, req.scope) &&
@@ -309,12 +310,15 @@ describe("token settings lattice", () => {
     tags: fc.constantFrom("", "web", "db", "WEB"),
     action: fc.constantFrom("guest.start", "guest.stop", "guest.reboot", "snapshot.create", "alert.ack", "node.network", "something.else"),
     at: fc.integer({ min: 0, max: 11 }),
-    rate: fc.integer({ min: 1, max: 600 }),
+    rate: fc.integer({ min: 1, max: 4 }),
   });
   it("A5: an update widens() calls empty grants nothing the old settings did not (no silent widening)", () => {
     fc.assert(
-      fc.property(settings, settings, request, (prev, next, req) => {
-        if (widens(prev, next).length === 0 && grants(next, req)) expect(grants(prev, req)).toBe(true);
+      // An update changes a few fields: two unrelated settings are almost never free of widening.
+      fc.property(settings, settings, fc.subarray([...FIELDS], { maxLength: 3 }), fc.array(request, { minLength: 200, maxLength: 200 }), (prev, other, changed, reqs) => {
+        const next: TokenSettings = { ...prev, ...Object.fromEntries(changed.map((k) => [k, other[k]])) };
+        if (widens(prev, next).length) return;
+        for (const req of reqs) if (grants(next, req)) expect(grants(prev, req)).toBe(true);
       }),
       { numRuns },
     );

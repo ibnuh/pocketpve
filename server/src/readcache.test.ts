@@ -102,8 +102,8 @@ describe("createReadCache", () => {
     cache.invalidate();
     const after = cache.get("r", 5000);
     expect(c.calls).toEqual(["r", "r"]); // the read after the write does not join the old one
-    c.waiting[0]!.resolve("old");
     c.waiting[1]!.resolve("new");
+    c.waiting[0]!.resolve("old"); // the stale answer comes back last
     expect(await before).toBe("old");
     expect(await after).toBe("new");
     expect(await cache.get("r", 5000)).toBe("new"); // the pre-write answer was never stored
