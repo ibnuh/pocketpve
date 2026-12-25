@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Reading } from "./sensors.ts";
-import { TEMPS_FILE, addSample, createTempHistory, normalizeHost, query, summarize, type HostHistory } from "./temp-history.ts";
+import { COMPACT_MS, JOURNAL_FILE, MIN_JOURNAL_CAP, TEMPS_FILE, addSample, createTempHistory, normalizeHost, query, summarize, type HostHistory } from "./temp-history.ts";
 
 const proxmox: Reading[] = [
   { chip: "coretemp-isa-0000", label: "Package id 0", temp: 44, high: 80, crit: 100 },
@@ -195,6 +195,233 @@ describe("createTempHistory", () => {
     const t = await createTempHistory({ dir, hosts: [] });
     expect(t.query("a", "day").rows).toEqual([]);
     warn.mockRestore();
+  });
+});
+
+describe("saving the temperature history", () => {
+  const T0 = 1_700_000_040_000;
+  const TFS = ["hour", "day", "week", "month", "year"] as const;
+  let dir = "";
+  let clock = T0;
+  let high = 80;
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    dir = await mkdtemp(join(tmpdir(), "temps-"));
+    clock = T0;
+    high = 80;
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    warn.mockRestore();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+  });
+
+  const snapshotFile = () => join(dir, TEMPS_FILE);
+  const logFile = () => join(dir, JOURNAL_FILE);
+  const snapshot = () => readFile(snapshotFile(), "utf8");
+  const log = () => readFile(logFile(), "utf8").catch(() => null);
+  type History = Awaited<ReturnType<typeof createTempHistory>>;
+  const hosts = ["a", "b"].map((id, i) => ({
+    id,
+    hasSensors: true,
+    sensors: async () => ({
+      available: true,
+      readings: [
+        { chip: "coretemp-isa-0000", label: "Package id 0", temp: 40 + i * 10 + (clock / 60_000) % 7 + 0.3, high },
+        { chip: "nvme-pci-0100", label: "Composite", temp: 35.1 + i },
+      ],
+    }),
+  }));
+  const open = () => createTempHistory({ dir, hosts, now: () => clock });
+  /** One sample of each host, a minute after the last. */
+  const sample = async (t: History) => {
+    clock += 60_000;
+    t.start();
+    await vi.advanceTimersByTimeAsync(4000);
+    t.stop();
+  };
+  const all = (t: History) => JSON.stringify(hosts.flatMap((h) => TFS.map((tf) => t.query(h.id, tf))));
+  /** A history with a snapshot and `n` samples per host in the log. */
+  const withLog = async (n: number) => {
+    const t = await open();
+    await sample(t);
+    await t.flush();
+    for (let i = 0; i < n; i++) {
+      await sample(t);
+      await t.flush();
+    }
+    return t;
+  };
+
+  it("appends to the log and leaves the snapshot alone, also over restarts", async () => {
+    let t = await withLog(0);
+    const before = await snapshot();
+    const { ino } = await stat(snapshotFile());
+    expect(await log()).toBeNull();
+    for (let run = 1; run <= 3; run++) {
+      await sample(t);
+      if (run === 2) high = 90; // a limit that changes is saved too
+      await sample(t);
+      await t.flush();
+      const back = await open();
+      expect(all(back)).toBe(all(t));
+      t = back;
+    }
+    expect(await snapshot()).toBe(before);
+    expect((await stat(snapshotFile())).ino).toBe(ino);
+    expect((await stat(logFile())).mode & 0o777).toBe(0o600);
+    expect((await log())!.trim().split("\n")).toHaveLength(12);
+    expect(t.query("a", "hour").series[0]!.high).toBe(90);
+  });
+
+  it("loses only the torn line when the log is cut off at any byte", async () => {
+    high = 80;
+    const t = await withLog(0);
+    const states = [all(t)];
+    const base = await snapshot();
+    // Three lines, the state after each; the clock stands still so that only the samples count.
+    const end = (clock += 10 * 60_000);
+    const lines: string[] = [];
+    for (let i = 1; i <= 3; i++) lines.push(`${JSON.stringify([2 + i, "a", end / 1000 - 600 + i * 60, { "cpu:coretemp-isa-0000": 50 + i, "drive:new": 30 }, i === 1 ? [{ key: "drive:new", group: "drive", label: "Drive" }] : undefined])}\n`);
+    const text = lines.join("");
+    states.length = 0;
+    for (let i = 0; i <= 3; i++) {
+      await writeFile(logFile(), lines.slice(0, i).join(""));
+      states.push(all(await open()));
+    }
+    expect(new Set(states).size).toBe(4);
+    vi.useRealTimers();
+    for (let cut = 0; cut <= text.length; cut++) {
+      await writeFile(logFile(), text.slice(0, cut));
+      // A line that lacks only its newline is whole.
+      const whole = lines.filter((_, i) => lines.slice(0, i + 1).join("").length - 1 <= cut).length;
+      expect(all(await open()), `cut at ${cut}`).toBe(states[whole]);
+    }
+    expect(await snapshot()).toBe(base);
+  });
+
+  it.each(["torn", "without its newline", "with zeros"])("saves what follows a last line that is %s", async (how) => {
+    await withLog(2);
+    const text = (await log())!;
+    await writeFile(logFile(), how === "torn" ? text.slice(0, -9) : how === "with zeros" ? `${text}\0\0\0\0` : text.slice(0, -1));
+    const t = await open();
+    await sample(t);
+    await t.flush();
+    await sample(t);
+    await t.flush();
+    expect(all(await open())).toBe(all(t));
+  });
+
+  it("changes nothing when the snapshot already holds the log (a crash between the two)", async () => {
+    const t = await withLog(4);
+    const old = (await log())!;
+    clock += COMPACT_MS;
+    await sample(t);
+    await t.flush();
+    expect(await log()).toBeNull();
+    await writeFile(logFile(), old);
+    const back = await open();
+    expect(all(back)).toBe(all(t));
+    // New lines after the stale ones count.
+    await sample(back);
+    await back.flush();
+    expect((await log())!.startsWith(old)).toBe(true);
+    expect(all(await open())).toBe(all(back));
+  });
+
+  it("folds the log into the snapshot after a day, also when restarted more often", async () => {
+    let t = await withLog(1);
+    for (let i = 0; i < 3; i++) {
+      clock += COMPACT_MS / 4;
+      t = await open();
+      await sample(t);
+      await t.flush();
+      expect(await log()).not.toBeNull();
+    }
+    clock += COMPACT_MS / 4;
+    t = await open();
+    await sample(t);
+    await t.flush();
+    expect(await log()).toBeNull();
+    expect((await stat(snapshotFile())).mode & 0o777).toBe(0o600);
+    expect((await readdir(dir)).sort()).toEqual([TEMPS_FILE]);
+    expect(all(await open())).toBe(all(t));
+  });
+
+  it("folds a log that has grown past its limit", async () => {
+    await withLog(1);
+    const text = (await log())!;
+    await writeFile(logFile(), text + text.repeat(Math.ceil(MIN_JOURNAL_CAP / text.length)));
+    const t = await open();
+    await sample(t);
+    await t.flush();
+    expect(await log()).toBeNull();
+    expect(all(await open())).toBe(all(t));
+  });
+
+  it("loads a file from before the log, and ignores a log older than such a file (a downgrade)", async () => {
+    const t = await withLog(3);
+    const { seq, ...old } = JSON.parse(await snapshot());
+    expect(seq).toBe(2);
+    const stale = await log();
+    await writeFile(snapshotFile(), JSON.stringify(old));
+    await rm(logFile());
+    const without = all(await open());
+    await writeFile(logFile(), stale!);
+    const back = await open();
+    expect(all(back)).toBe(without);
+    expect(without).not.toBe(all(t));
+    // The first save is a snapshot with a number, past those of the old log.
+    await sample(back);
+    await back.flush();
+    expect(await log()).toBeNull();
+    await writeFile(logFile(), stale!);
+    expect(all(await open())).toBe(all(back));
+  });
+
+  it("starts over when the snapshot is gone, whatever the log says", async () => {
+    await withLog(2);
+    await rm(snapshotFile());
+    expect((await open()).query("a", "day").rows).toEqual([]);
+  });
+
+  it("keeps every sample when saving fails, and saves them all once it works", async () => {
+    const t = await withLog(0);
+    // Neither an append nor removing the log works on a directory of that name.
+    await mkdir(logFile());
+    for (let i = 0; i < 3; i++) {
+      await sample(t);
+      await t.flush();
+    }
+    expect(warn).toHaveBeenCalledTimes(3);
+    await rm(logFile(), { recursive: true });
+    await t.flush();
+    expect(all(await open())).toBe(all(t));
+    await sample(t);
+    await t.flush();
+    expect((await log())!.trim().split("\n")).toHaveLength(2);
+    expect(all(await open())).toBe(all(t));
+  });
+
+  it.skipIf(process.getuid?.() === 0)("goes on in memory in a read-only directory", async () => {
+    const t = await withLog(0);
+    const before = await snapshot();
+    await chmod(dir, 0o500);
+    try {
+      await sample(t);
+      await t.flush();
+      await sample(t);
+      await t.flush();
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(t.query("a", "hour").rows).toHaveLength(3);
+      expect(await snapshot()).toBe(before);
+    } finally {
+      await chmod(dir, 0o700);
+    }
+    await t.flush();
+    expect(all(await open())).toBe(all(t));
   });
 });
 

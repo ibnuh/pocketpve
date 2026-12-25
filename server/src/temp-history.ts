@@ -5,16 +5,19 @@
  * average and the peak of the samples that fell into it. Raw readings are first reduced to a
  * few series (CPU, drives, mainboard, …) so a busy host with 27 sensors stays small.
  *
- * Persisted to `<DATA_DIR>/temps.json` (atomic writes, every few minutes and on shutdown). A
- * missing or unreadable file starts an empty history: it is a cache, never worth refusing to
- * start over.
+ * Persisted to `<DATA_DIR>/temps.json`, a snapshot of everything (atomic writes), plus
+ * `<DATA_DIR>/temps.log`, the samples taken since: a save every few minutes and on shutdown
+ * appends those few lines instead of rewriting a year. About once a day the log is folded into
+ * a new snapshot. A missing or unreadable snapshot starts an empty history: it is a cache,
+ * never worth refusing to start over.
  */
-import { mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "./alerts/store.ts";
 import type { Reading, SensorsResult } from "./sensors.ts";
 
 export const TEMPS_FILE = "temps.json";
+export const JOURNAL_FILE = "temps.log";
 
 export type TempGroup = "cpu" | "drive" | "other";
 export interface TempSeries {
@@ -236,21 +239,27 @@ export function query(h: HostHistory | undefined, tf: Timeframe, now: number): O
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+function normalizeSeries(key: string, s: unknown): TempSeries | null {
+  if (!isRecord(s) || typeof s.label !== "string" || (s.group !== "cpu" && s.group !== "drive" && s.group !== "other")) return null;
+  return {
+    key,
+    group: s.group,
+    label: s.label,
+    high: typeof s.high === "number" ? s.high : undefined,
+    crit: typeof s.crit === "number" ? s.crit : undefined,
+  };
+}
+
 /** Keeps what has the right shape; anything else starts empty. */
 export function normalizeHost(raw: unknown): HostHistory {
   const h = emptyHost();
   if (!isRecord(raw)) return h;
   if (typeof raw.first === "number") h.first = raw.first;
   if (isRecord(raw.series))
-    for (const [k, s] of Object.entries(raw.series))
-      if (isRecord(s) && typeof s.label === "string" && (s.group === "cpu" || s.group === "drive" || s.group === "other"))
-        h.series[k] = {
-          key: k,
-          group: s.group,
-          label: s.label,
-          high: typeof s.high === "number" ? s.high : undefined,
-          crit: typeof s.crit === "number" ? s.crit : undefined,
-        };
+    for (const [k, s] of Object.entries(raw.series)) {
+      const series = normalizeSeries(k, s);
+      if (series) h.series[k] = series;
+    }
   if (Array.isArray(raw.rings))
     TIERS.forEach(({ keep }, i) => {
       const r = (raw.rings as unknown[])[i];
@@ -284,6 +293,31 @@ export interface SampledHost {
 const SAMPLE_MS = 60_000;
 const MAX_BACKOFF_MS = 15 * 60_000;
 const FLUSH_MS = 5 * 60_000;
+/** The log is folded into the snapshot once its oldest line is this old… */
+export const COMPACT_MS = 24 * 3600_000;
+/** …or once it is larger than both this and the snapshot. */
+export const MIN_JOURNAL_CAP = 512 * 1024;
+
+/** One line of the log: a running number, host, time (s), value per series key, and the series
+ *  that are new or changed since the host's last sample. */
+type JournalLine = [number, string, number, Record<string, number>, TempSeries[]?];
+
+function parseLine(line: string): JournalLine | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(v)) return null;
+  const [n, id, at, values, changed] = v as unknown[];
+  if (!Number.isSafeInteger(n) || typeof id !== "string" || !Number.isSafeInteger(at) || !isRecord(values)) return null;
+  if (!Object.values(values).every((x) => typeof x === "number")) return null;
+  return [n as number, id, at as number, values as Record<string, number>, Array.isArray(changed) ? (changed as TempSeries[]) : []];
+}
+
+const sameSeries = (a: TempSeries | undefined, b: TempSeries) =>
+  !!a && a.group === b.group && a.label === b.label && a.high === b.high && a.crit === b.crit;
 
 export async function createTempHistory(opts: {
   dir: string | null;
@@ -292,15 +326,77 @@ export async function createTempHistory(opts: {
 }): Promise<TempHistory> {
   const now = opts.now ?? Date.now;
   const file = opts.dir ? join(opts.dir, TEMPS_FILE) : null;
+  const journal = opts.dir ? join(opts.dir, JOURNAL_FILE) : null;
   const data = new Map<string, HostHistory>();
-  if (file) {
+  const hostData = (id: string) => {
+    let h = data.get(id);
+    if (!h) data.set(id, (h = emptyHost()));
+    return h;
+  };
+  /** The number of the last sample. The snapshot keeps it, so lines it already holds are skipped. */
+  let seq = 0;
+  /** The next save writes a whole snapshot: there is none to append to, or the log is in doubt. */
+  let full = true;
+  let snapshotBytes = 0;
+  let journalBytes = 0;
+  /** When the log was started (ms). */
+  let journalSince = now();
+  if (file && journal) {
     try {
-      const raw = JSON.parse(await readFile(file, "utf8")) as unknown;
-      if (isRecord(raw) && isRecord(raw.hosts)) for (const [id, h] of Object.entries(raw.hosts)) data.set(id, normalizeHost(h));
+      const text = await readFile(file, "utf8");
+      const raw = JSON.parse(text) as unknown;
+      if (isRecord(raw) && isRecord(raw.hosts)) {
+        for (const [id, h] of Object.entries(raw.hosts)) data.set(id, normalizeHost(h));
+        snapshotBytes = Buffer.byteLength(text);
+        // Without a number it was written by a version that knows no log. A log beside it is
+        // from before a downgrade: older than the snapshot, so not replayed.
+        if (Number.isSafeInteger(raw.seq)) {
+          seq = raw.seq as number;
+          full = false;
+        }
+      }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`Temperature history: starting empty (${(e as Error).message})`);
     }
+    try {
+      const text = await readFile(journal, "utf8");
+      const replay = !full;
+      journalBytes = Buffer.byteLength(text);
+      let first: number | null = null;
+      for (const line of text.split("\n")) {
+        if (!line) continue;
+        const parsed = parseLine(line);
+        if (!parsed) {
+          full = true;
+          continue;
+        }
+        const [n, id, at, values, changed = []] = parsed;
+        if (n <= seq) continue;
+        // Also when not replayed: new samples must not reuse the numbers of a log that is still there.
+        seq = n;
+        if (!replay) continue;
+        first ??= at;
+        const h = hostData(id);
+        const known: Record<string, TempSeries> = { ...h.series };
+        for (const s of changed) {
+          const series = isRecord(s) && typeof s.key === "string" ? normalizeSeries(s.key, s) : null;
+          if (series) known[series.key] = series;
+        }
+        const sample = Object.entries(values).flatMap(([key, value]) => (known[key] ? [{ series: known[key], value }] : []));
+        if (sample.length) addSample(h, at, sample);
+      }
+      // Cut off by a crash: appending would glue the next line to the torn one.
+      if (text && !text.endsWith("\n")) full = true;
+      if (first !== null) journalSince = first * 1000;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+        full = true;
+        console.warn(`Temperature history: ignoring ${JOURNAL_FILE} (${(e as Error).message})`);
+      }
+    }
   }
+  /** Lines for the samples since the last save. */
+  let pending: string[] = [];
   let dirty = false;
   /** The last answer per host and timeframe: a day of minutes is slow to build and to send. */
   const answers = new Map<string, { of: string; answer: HistoryResponse }>();
@@ -309,17 +405,43 @@ export async function createTempHistory(opts: {
   const timers = new Set<NodeJS.Timeout>();
   let running = false;
 
-  const flush = (): Promise<void> => {
-    if (!file || !dirty) return writing;
+  const save = async (file: string, journal: string) => {
+    if (!dirty) return;
     dirty = false;
-    const text = JSON.stringify({ version: 1, hosts: Object.fromEntries(data) });
-    writing = writing
-      .then(() => mkdir(opts.dir!, { recursive: true, mode: 0o700 }))
-      .then(() => writeAtomic(file, text))
-      .catch((e: Error) => {
-        dirty = true;
-        console.warn(`Temperature history: cannot save ${TEMPS_FILE}: ${e.message}`);
-      });
+    const lines = pending.join("");
+    pending = [];
+    const bytes = Buffer.byteLength(lines);
+    // abs: a clock that was set back must not put this off for longer.
+    const aged = Math.abs(now() - journalSince) >= COMPACT_MS;
+    const compact = full || aged || journalBytes + bytes > Math.max(MIN_JOURNAL_CAP, snapshotBytes);
+    // Memory holds every sample, so after a failure the next save is a snapshot: nothing is
+    // queued without bound, and nothing is appended to a half-written line.
+    full = true;
+    try {
+      const text = compact ? JSON.stringify({ version: 1, seq, hosts: Object.fromEntries(data) }) : "";
+      const at = now();
+      await mkdir(opts.dir!, { recursive: true, mode: 0o700 });
+      if (compact) {
+        await writeAtomic(file, text);
+        snapshotBytes = Buffer.byteLength(text);
+        journalSince = at;
+        // A log that stays behind is harmless: the snapshot's number covers its lines.
+        await unlink(journal).catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== "ENOENT") throw e;
+        });
+        journalBytes = 0;
+      } else {
+        await appendFile(journal, lines, { mode: 0o600, flush: true });
+        journalBytes += bytes;
+      }
+      full = false;
+    } catch (e) {
+      dirty = true;
+      console.warn(`Temperature history: cannot save ${compact ? TEMPS_FILE : JOURNAL_FILE}: ${(e as Error).message}`);
+    }
+  };
+  const flush = (): Promise<void> => {
+    if (file && journal && dirty) writing = writing.then(() => save(file, journal));
     return writing;
   };
 
@@ -337,9 +459,15 @@ export async function createTempHistory(opts: {
     if (!r.available) return false;
     const values = summarize(r.readings);
     if (!values.length) return true;
-    let h = data.get(host.id);
-    if (!h) data.set(host.id, (h = emptyHost()));
-    addSample(h, Math.floor(now() / 1000), values);
+    const h = hostData(host.id);
+    const at = Math.floor(now() / 1000);
+    if (journal) {
+      const changed = values.map((v) => v.series).filter((s) => !sameSeries(h.series[s.key], s));
+      const line: JournalLine = [++seq, host.id, at, Object.fromEntries(values.map((v) => [v.series.key, v.value]))];
+      if (changed.length) line.push(changed);
+      pending.push(`${JSON.stringify(line)}\n`);
+    }
+    addSample(h, at, values);
     samples++;
     dirty = true;
     return true;
