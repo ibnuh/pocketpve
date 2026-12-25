@@ -21,6 +21,8 @@ export const MCP_SERVER_NAME = "pocketpve";
 /** Lines of a task log asked for at a time, and how many such pages at most. */
 const LOG_PAGE = 5000;
 const LOG_MAX_PAGES = 200;
+/** Most ERROR and WARN lines given from the part of a task log that was left out. */
+const LOG_MAX_PROBLEMS = 50;
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -265,7 +267,7 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
 
   tool(
     "task_log",
-    "The status and the last log lines of one task, by UPID (from list_tasks or from an action's result).",
+    "The status and the last log lines of one task, plus earlier ERROR and WARN lines, by UPID (from list_tasks or from an action's result).",
     { host, upid: z.string().regex(/^UPID:[^\s/]{1,400}$/).describe("Task id, starting with UPID:"), limit: z.number().int().min(1).max(1000).default(200) },
     true,
     async (a) => {
@@ -277,14 +279,25 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
       let lines: string[] = [];
       let total = 0;
       let complete = false;
+      // A backup of many guests ends with only "job errors": the reason is right after the guest that
+      // failed. The first ones of each kind, one over the limit to know that there are more.
+      const errors: { n: number; t: string }[] = [];
+      const warnings: { n: number; t: string }[] = [];
       for (let page = 0; page < LOG_MAX_PAGES && !complete; page++) {
         const rows = ((await read(`${base}/log?start=${total}&limit=${LOG_PAGE}`, h)) as Json[]).filter(isRecord);
         const fresh = rows.filter((l) => Number(l.n) > total);
         if (fresh.length) total = Number(fresh.at(-1)!.n);
+        for (const l of fresh) {
+          const t = String(l.t ?? "");
+          const list = t.startsWith("ERROR") ? errors : t.startsWith("WARN") ? warnings : null;
+          if (list && list.length <= LOG_MAX_PROBLEMS) list.push({ n: Number(l.n), t });
+        }
         lines = [...lines, ...fresh.map((l) => String(l.t ?? ""))].slice(-a.limit);
         complete = rows.length < LOG_PAGE || !fresh.length;
       }
       const omitted = total - lines.length;
+      const problems = [...errors, ...warnings].filter((l) => l.n <= omitted);
+      const listed = problems.slice(0, LOG_MAX_PROBLEMS).sort((x, y) => x.n - y.n);
       return text({
         host: h,
         upid: a.upid,
@@ -294,6 +307,8 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
         totalLines: total,
         ...(omitted > 0 ? { omittedLines: omitted, note: `The first ${omitted} lines were left out.` } : {}),
         ...(complete ? {} : { note: `The log goes on past line ${total}; these are not its last lines.` }),
+        ...(listed.length ? { earlierProblems: listed.map((l) => `${l.n}: ${l.t}`) } : {}),
+        ...(problems.length > listed.length ? { moreEarlierProblems: true } : {}),
         lines,
       });
     },
