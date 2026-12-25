@@ -32,7 +32,7 @@ import { fail, isHttps, requestHost } from "../http.ts";
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import type { AlertsDep } from "./alerts.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { claimsOf, newSid, safeEqual } from "../session.ts";
+import { claimsOf, safeEqual } from "../session.ts";
 
 export const MAX_PASSKEYS = 50;
 /** How long a TOTP secret shown for enrolment waits for its first code. */
@@ -91,7 +91,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
   const app = new Hono<AppEnv>();
   /** TOTP enrolments in progress, per session (sid): two tabs or devices never mix them up. */
   const pendingTotp = new Map<string, { secret: string; expires: number }>();
-  const pendingKey = (c: Ctx) => c.var.session.sid ?? "";
+  const pendingKey = (c: Ctx) => c.var.session.sid;
   const prunePending = (now = Date.now()) => {
     for (const [k, p] of pendingTotp) if (p.expires <= now) pendingTotp.delete(k);
   };
@@ -170,10 +170,9 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const session = c.var.session;
     // Asked again: another device may have done the same while the check ran.
     if (!sessions.current(session)) return fail(c, 401, "unauthenticated");
-    const sid = session.sid ?? newSid();
-    const saved = sessions.endOthers(sid);
+    const saved = sessions.endOthers(session.sid);
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
-    c.header("Set-Cookie", sessions.cookie({ ...claimsOf(session), sid }, secure), { append: true });
+    c.header("Set-Cookie", sessions.cookie(claimsOf(session), secure), { append: true });
     await saved;
     if (alerts && !("unavailable" in alerts)) {
       const keep = typeof body.endpoint === "string" ? body.endpoint : undefined;

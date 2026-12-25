@@ -453,6 +453,29 @@ describe("passkey sign-in", () => {
     expect(t.store.data.passkeys[0]!.backedUp).toBe(true);
   });
 
+  it("refuses a wrong signature and a user who was not verified, at sign-in and at unlock", async () => {
+    const t = setup();
+    const answer = softwarePasskey(t.store);
+    const other = softwarePasskey(t.store);
+    const id = t.store.data.passkeys[0]!.id;
+    for (const [at, path, status, cookie] of [
+      ["/api/auth/passkey/options", "/api/auth/passkey/login", 401, { cookie: "", origin }],
+      ["/api/lock/passkey/options", "/api/lock/unlock", 403, { origin }],
+    ] as const) {
+      const challenge = async () => ((await (await t.send(at, {}, cookie)).json()) as { challenge: string }).challenge;
+      // Signed by another key under this passkey's id; then signed rightly, without user verification.
+      for (const response of [{ ...other(await challenge()), id, rawId: id }, answer(await challenge(), undefined, 0x01)]) {
+        const refused = await t.send(path, { response }, cookie);
+        expect(refused.status, path).toBe(status);
+        expect(await refused.json()).toMatchObject({ message: "The passkey could not be verified" });
+      }
+      expect(t.store.data.passkeys[0]!.lastUsedAt).toBeNull();
+      expect((await t.send(path, { response: answer(await challenge()) }, cookie)).status, path).toBe(200);
+      expect(t.store.data.passkeys[0]!.lastUsedAt).not.toBeNull();
+      t.store.data.passkeys[0]!.lastUsedAt = null;
+    }
+  });
+
   it("works once, however many challenges were asked for since", async () => {
     const t = setup();
     const answer = softwarePasskey(t.store);
@@ -492,11 +515,9 @@ describe("how long the OIDC provider's word about a user counts", () => {
     expect((await get(t, cookie(t, nowS(), { owner, ownerAt: nowS() - 30 * DAY }))).status).toBe(401);
   });
 
-  it("counts an older cookie without the time from its own, and keeps that", async () => {
+  it("refuses a cookie with an owner and no time from the provider", async () => {
     const t = oidc();
-    const iat = nowS() - 2 * DAY;
-    const res = await get(t, cookie(t, iat, { owner }));
-    expect(t.sessionOf(res)).toMatchObject({ ownerAt: iat, exp: iat + 30 * DAY });
+    expect((await get(t, cookie(t, nowS(), { owner }))).status).toBe(401);
   });
 
   it("leaves alone a password session, and a server without OIDC", async () => {

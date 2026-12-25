@@ -114,8 +114,9 @@ export class Sessions {
     if (state === "ended") return null;
     const live: LiveSession = state === "ending" ? { ...session, ending: true } : session;
     if (!this.oidc || !live.owner) return live;
-    // A cookie from before the time was kept counts from its own; renewing it keeps that.
-    const had = live.ownerAt ?? live.iat;
+    // Every sign-in with an owner writes the time: a cookie without it is refused.
+    if (live.ownerAt === undefined) return null;
+    const had = live.ownerAt;
     const seen = this.vouched.get(live.owner.sub) ?? 0;
     // A time from the future is from a clock that was set back since.
     const at = seen > had && seen <= now + 60 ? seen : had;

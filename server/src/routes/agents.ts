@@ -56,9 +56,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
 
   // Belt and braces: the token allowlist already keeps agents out of here.
   app.use("/agents/*", async (c, next) => (c.get("agent") ? fail(c, 403, "Agent tokens cannot manage tokens") : next()));
-  app.use("/agents", async (c, next) => (c.get("agent") ? fail(c, 403, "Agent tokens cannot manage tokens") : next()));
   app.use("/approvals/*", async (c, next) => (c.get("agent") ? fail(c, 403, "Agent tokens cannot decide approvals") : next()));
-  app.use("/approvals", async (c, next) => (c.get("agent") ? fail(c, 403, "Agent tokens cannot decide approvals") : next()));
 
   const saveFailed = (c: Ctx, e: unknown) => {
     console.warn(`Cannot write agents.json: ${(e as Error).message}`);

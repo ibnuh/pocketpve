@@ -12,8 +12,7 @@ export const RENEW_AFTER_S = 24 * 3600;
 
 /**
  * How the session was signed in: `password` alone, `password+2fa` (a TOTP or recovery code
- * too), `passkey` or `oidc` (an OpenID Connect provider). Cookies from before this field
- * existed carry none and count as `password`.
+ * too), `passkey` or `oidc` (an OpenID Connect provider).
  */
 export type AuthMethod = "password" | "password+2fa" | "passkey" | "oidc";
 const METHODS: readonly AuthMethod[] = ["password", "password+2fa", "passkey", "oidc"];
@@ -35,8 +34,8 @@ export interface Session {
   exp: number;
   method: AuthMethod;
   /** Random id given at sign-in and kept when the cookie rolls over; names the device in the
-   *  activity log and keys the app lock. Cookies from before it existed have none. */
-  sid?: string;
+   *  activity log and keys the app lock. */
+  sid: string;
   /** OIDC sign-in: the provider's subject and, when it gave one, the e-mail address. */
   sub?: string;
   email?: string;
@@ -57,7 +56,7 @@ export type SessionClaims = Pick<Session, "method" | "sid" | "sub" | "email" | "
 /** The claims of a session, to sign it again (cookie renewal, a changed app lock). */
 export const claimsOf = (s: Session): SessionClaims => ({
   method: s.method,
-  ...(s.sid ? { sid: s.sid } : {}),
+  sid: s.sid,
   ...(s.sub ? { sub: s.sub } : {}),
   ...(s.email ? { email: s.email } : {}),
   ...(s.lock ? { lock: s.lock } : {}),
@@ -112,9 +111,9 @@ export function signSession(
   return `${payload}.${mac(secret, payload).toString("base64url")}`;
 }
 
-/** `signSession` from a set of claims (keeps the sid; a session without one gets a new one). */
+/** `signSession` from a set of claims (keeps the sid). */
 export const signClaims = (secret: string, claims: SessionClaims, now = nowS(), until = Infinity): string =>
-  signSession(secret, now, claims.method, claims.sid ?? newSid(), { sub: claims.sub, email: claims.email, lock: claims.lock, owner: claims.owner, ownerAt: claims.ownerAt }, until);
+  signSession(secret, now, claims.method, claims.sid, { sub: claims.sub, email: claims.email, lock: claims.lock, owner: claims.owner, ownerAt: claims.ownerAt }, until);
 
 export function verifySession(secret: string, token: string | undefined, now = nowS()): Session | null {
   if (!token) return null;
@@ -143,9 +142,9 @@ export function verifySession(secret: string, token: string | undefined, now = n
     if (typeof s.iat !== "number" || typeof s.exp !== "number") return null;
     // A small allowance for clock steps; anything further in the future is not ours.
     if (s.exp <= now || s.iat > now + 60) return null;
-    if (s.m !== undefined && !METHODS.includes(s.m as AuthMethod)) return null;
-    const session: Session = { iat: s.iat, exp: s.exp, method: (s.m as AuthMethod | undefined) ?? "password" };
-    if (typeof s.sid === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(s.sid)) session.sid = s.sid;
+    if (!METHODS.includes(s.m as AuthMethod)) return null;
+    if (typeof s.sid !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(s.sid)) return null;
+    const session: Session = { iat: s.iat, exp: s.exp, method: s.m as AuthMethod, sid: s.sid };
     if (typeof s.sub === "string" && s.sub) session.sub = s.sub;
     if (typeof s.em === "string" && s.em) session.email = s.em;
     if (typeof s.lk === "number" && LOCK_MINUTES.includes(s.lk)) session.lock = s.lk;

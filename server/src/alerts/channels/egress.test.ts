@@ -99,6 +99,11 @@ describe("guarded fetch", () => {
     expect(hits).toBe(0);
   });
 
+  it("refuses localhost names and blocked literals before it connects", async () => {
+    for (const url of ["https://localhost./", "https://ntfy.localhost/", "https://ntfy.localhost./", "https://[::ffff:127.0.0.1]/", "https://2130706433/"])
+      await expect(guardedFetch(url, { method: "POST" }), url).rejects.toBeInstanceOf(BlockedAddressError);
+  });
+
   it("checks the addresses DNS returns, on each connection", async () => {
     const err = await new Promise<unknown>((resolve) => guardedLookup(new Set(["public", "private"]))("localhost", {}, (e) => resolve(e)));
     expect(err).toBeInstanceOf(BlockedAddressError);
