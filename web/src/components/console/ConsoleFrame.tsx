@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronLeft, LoaderCircle, SquareTerminal, Star } from "lucide-react";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
@@ -15,27 +15,6 @@ import type { VisibleArea } from "./useVisualViewport.ts";
 export type ConnState = "connecting" | "connected" | "closed";
 
 const STATE_WORD: Record<ConnState, string> = { connecting: "connecting…", connected: "connected", closed: "disconnected" };
-
-interface ConsoleSwitchContextValue {
-  allowSwitch: boolean;
-  currentKey?: string | undefined;
-}
-
-const ConsoleSwitchContext = createContext<ConsoleSwitchContextValue>({ allowSwitch: false });
-
-/** Supplies in-console switcher configuration to any nested ConsoleFrame (terminal or VNC). */
-export function ConsoleSwitchProvider({
-  allowSwitch,
-  currentKey,
-  children,
-}: {
-  allowSwitch: boolean;
-  currentKey?: string | undefined;
-  children: ReactNode;
-}) {
-  const value = useMemo(() => ({ allowSwitch, currentKey }), [allowSwitch, currentKey]);
-  return <ConsoleSwitchContext.Provider value={value}>{children}</ConsoleSwitchContext.Provider>;
-}
 
 export interface ConsoleFrameProps {
   title: ReactNode;
@@ -69,16 +48,8 @@ function ConsoleSwitcherList({
 
   const running = useMemo(() => {
     const list = (guests ?? []).filter((g) => isRunning(g) && !g.template);
-    const favSet = new Set<string>();
-    if (hostId) {
-      for (const g of list) {
-        if (isFavourite(favourites, { host: hostId, type: g.type, vmid: g.vmid })) {
-          favSet.add(`${g.type}/${g.vmid}`);
-        }
-      }
-    }
     return list
-      .map((g) => ({ guest: g, key: `${g.type}/${g.vmid}`, fav: favSet.has(`${g.type}/${g.vmid}`) }))
+      .map((g) => ({ guest: g, key: `${g.type}/${g.vmid}`, fav: !!hostId && isFavourite(favourites, { host: hostId, type: g.type, vmid: g.vmid }) }))
       .sort((a, b) => {
         if (a.fav !== b.fav) return a.fav ? -1 : 1;
         return guestName(a.guest).localeCompare(guestName(b.guest), undefined, { numeric: true, sensitivity: "base" });
@@ -140,9 +111,6 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
   const navigate = useNavigate();
   const barRef = useRef<HTMLDivElement>(null);
   const hasBar = bar !== undefined;
-  const ctx = useContext(ConsoleSwitchContext);
-  const canSwitch = allowSwitch ?? ctx.allowSwitch;
-  const activeKey = currentKey ?? ctx.currentKey;
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
   // Tell the dock how tall the bar is, so its toasts float above the keys instead of
@@ -186,7 +154,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
 
   const handleSwitch = (to: string, key: string) => {
     setSwitcherOpen(false);
-    if (key === activeKey) return;
+    if (key === currentKey) return;
     void navigate(to, { replace: true });
   };
 
@@ -225,7 +193,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
           >
             <ChevronLeft size={24} aria-hidden />
           </button>
-          {canSwitch ? (
+          {allowSwitch ? (
             <button
               type="button"
               aria-label="Switch console"
@@ -257,7 +225,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
           </div>
         )}
       </main>
-      {canSwitch && (
+      {allowSwitch && (
         <BottomSheet
           pad="none"
           open={switcherOpen}
@@ -265,7 +233,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
           title="Switch console"
           subtitle="Node shell and running guests"
         >
-          {switcherOpen && <ConsoleSwitcherList currentKey={activeKey} onPick={handleSwitch} />}
+          {switcherOpen && <ConsoleSwitcherList currentKey={currentKey} onPick={handleSwitch} />}
         </BottomSheet>
       )}
     </>

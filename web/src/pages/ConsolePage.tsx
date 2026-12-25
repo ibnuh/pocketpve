@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { SquareTerminal } from "lucide-react";
 import { useParams, useSearchParams } from "react-router";
-import { ConsoleFrame, ConsoleSwitchProvider } from "../components/console/ConsoleFrame.tsx";
+import { ConsoleFrame } from "../components/console/ConsoleFrame.tsx";
 import { Button, EmptyState, Page } from "../components/ui/index.ts";
 import { GUEST_KIND, guestName } from "../lib/guests.ts";
 import { nodeQuery } from "../lib/cluster.ts";
@@ -154,11 +154,11 @@ export default function ConsolePage() {
   if (!node) return waiting;
 
   return (
-    <ConsoleSwitchProvider allowSwitch={allowSwitch} currentKey={currentKey}>
+    <>
       <Suspense fallback={waiting}>
         {ctUpgrade && vmid !== undefined && <ForgetOnLeave vmid={vmid} />}
         {mode === "vnc" ? (
-          <VncView key={`vnc-${vmid}`} node={node} vmid={vmid ?? 0} title={title} detail={detail} backTo={backTo} serialPath={`${self}?mode=serial`} />
+          <VncView key={`vnc-${vmid}`} node={node} vmid={vmid ?? 0} title={title} detail={detail} backTo={backTo} serialPath={`${self}?mode=serial`} allowSwitch={allowSwitch} currentKey={currentKey} />
         ) : (
           <TerminalView
             key={`${kind}-${vmid ?? ""}`}
@@ -179,6 +179,6 @@ export default function ConsolePage() {
           />
         )}
       </Suspense>
-    </ConsoleSwitchProvider>
+    </>
   );
 }
