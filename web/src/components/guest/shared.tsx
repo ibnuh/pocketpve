@@ -5,6 +5,7 @@ import { useGuestConfig, useGuestInterfaces, useGuestStatus, type GuestRef } fro
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { isRunning } from "../../lib/guests.ts";
 import { toast } from "../../lib/toast.ts";
+import { copyText as copyToClipboard } from "../console/clipboard.ts";
 import { agentEnabled } from "./parse.ts";
 
 /** What every tab of the guest screen receives. */
@@ -78,32 +79,9 @@ export function SectionButton({ children, onClick, disabled }: { children: React
   );
 }
 
-/** Copy to the clipboard, also on plain-http LAN origins where the async API is absent. */
+/** Copy to the clipboard and say in a toast how it went. */
 export async function copyText(text: string, what = text): Promise<void> {
-  let ok = false;
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    }
-  } catch {
-    ok = false;
-  }
-  if (!ok) {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      ok = document.execCommand("copy");
-    } catch {
-      ok = false;
-    }
-    ta.remove();
-  }
+  const ok = await copyToClipboard(text);
   if (ok) toast(`Copied ${what}`, { tone: "ok", durationMs: 1800 });
   else toast("Could not copy", { tone: "error", detail: text });
 }

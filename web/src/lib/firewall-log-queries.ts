@@ -1,16 +1,12 @@
 /** Live tail of a firewall log (guest or node). The log is read with `start`/`limit`:
- *  the first load pages forward to the end and keeps the tail, then each poll asks for
+ *  the first load skips to the end and keeps the tail, then each poll asks for
  *  what follows the last line (overlapping it by one, so a rotated file is noticed and
  *  read again from the start). */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pve } from "./api.ts";
-import { advanceTail, parseFwLogLine, pollStart, START_CURSOR } from "./firewall-log.ts";
-import type { FwLogLine, FwLogRow, TailCursor } from "./firewall-log.ts";
+import { LOG_CAP, parseFwLogLine, readTail, START_CURSOR } from "./firewall-log.ts";
+import type { FwLogLine, TailCursor } from "./firewall-log.ts";
 
-const PAGE = 500;
-const MAX_PAGES = 40;
-/** Lines kept on screen. */
-export const LOG_CAP = 1500;
 export const FOLLOW_MS = 4000;
 
 export interface FwLogState {
@@ -19,7 +15,7 @@ export interface FwLogState {
   error?: unknown;
   busy: boolean;
   updatedAt: number;
-  /** The first load stopped before the end (MAX_PAGES): older lines were skipped. */
+  /** The log has lines before the first one here (at most LOG_CAP are kept). */
   truncated: boolean;
 }
 
@@ -38,40 +34,21 @@ export function useFirewallLog(path: string | undefined, follow: boolean): FwLog
       const gen = p.gen;
       setState((s) => ({ ...s, busy: true }));
       try {
-        let fresh: FwLogRow[] = [];
-        let truncated = false;
-        let reset = initial;
+        const { fresh, cursor, replace } = await readTail(
+          async (start, limit) => {
+            const page = await pve.getWithTotal(path, { start, limit });
+            if (gen !== p.gen) throw new Error("No longer shown"); // ends the reads
+            return page;
+          },
+          initial ? START_CURSOR : p.cursor,
+        );
         // Kept only once the whole read worked, or a failed one would skip or repeat lines.
-        let cursor = reset ? START_CURSOR : p.cursor;
-        for (let pages = 0; ; pages++) {
-          const rows = await pve.get<FwLogRow[]>(path, { start: pollStart(cursor), limit: PAGE });
-          if (gen !== p.gen) return;
-          const step = advanceTail(cursor, Array.isArray(rows) ? rows : []);
-          if (step.reset) {
-            // Rotated: start over once, from line 0.
-            if (reset) break;
-            reset = true;
-            cursor = START_CURSOR;
-            fresh = [];
-            continue;
-          }
-          cursor = step.cursor;
-          fresh = [...fresh, ...step.fresh].slice(-LOG_CAP);
-          if ((Array.isArray(rows) ? rows.length : 0) < PAGE) break;
-          if (pages + 1 >= MAX_PAGES) {
-            truncated = true;
-            break;
-          }
-        }
         p.cursor = cursor;
         const parsed = fresh.map(parseFwLogLine);
-        setState((s) => ({
-          lines: reset ? parsed : [...s.lines, ...parsed].slice(-LOG_CAP),
-          status: "ready",
-          busy: false,
-          updatedAt: Date.now(),
-          truncated: truncated || (!reset && s.truncated),
-        }));
+        setState((s) => {
+          const lines = replace ? parsed : [...s.lines, ...parsed].slice(-LOG_CAP);
+          return { lines, status: "ready", busy: false, updatedAt: Date.now(), truncated: (lines[0]?.n ?? 1) > 1 };
+        });
       } catch (error) {
         if (gen !== p.gen) return;
         setState((s) => (s.status === "ready" ? { ...s, busy: false } : { ...s, status: "error", error, busy: false }));

@@ -42,7 +42,7 @@ const MAX_SIDEBAR_FAVS = 6;
 
 function readCompact(): boolean {
   try {
-    return typeof window !== "undefined" && window.localStorage.getItem(COMPACT_KEY) === "1";
+    return window.localStorage.getItem(COMPACT_KEY) === "1";
   } catch {
     return false;
   }
@@ -50,7 +50,6 @@ function readCompact(): boolean {
 
 function writeCompact(compact: boolean): void {
   try {
-    if (typeof window === "undefined") return;
     if (compact) window.localStorage.setItem(COMPACT_KEY, "1");
     else window.localStorage.removeItem(COMPACT_KEY);
   } catch {

@@ -46,7 +46,6 @@ export interface ActivityLogOptions {
   maxBytes?: number;
   keep?: number;
   tailSize?: number;
-  now?: () => number;
   /** Where write failures go (tests). */
   warn?: (message: string) => void;
 }
@@ -110,7 +109,6 @@ export class ActivityLog implements Activity {
   private readonly maxBytes: number;
   private readonly keep: number;
   private readonly tailSize: number;
-  private readonly now: () => number;
   private readonly warn: (message: string) => void;
   /** Oldest first. */
   private tail: ActivityEvent[] = [];
@@ -129,7 +127,6 @@ export class ActivityLog implements Activity {
     this.maxBytes = options.maxBytes ?? MAX_FILE_BYTES;
     this.keep = options.keep ?? KEEP_FILES;
     this.tailSize = options.tailSize ?? TAIL_SIZE;
-    this.now = options.now ?? Date.now;
     this.warn = options.warn ?? ((m) => console.warn(m));
   }
 
@@ -202,7 +199,7 @@ export class ActivityLog implements Activity {
   record(input: ActivityInput): void {
     try {
       const { ts, ...rest } = input;
-      const event: ActivityEvent = { id: this.nextId++, ts: ts ?? this.now(), ...rest };
+      const event: ActivityEvent = { id: this.nextId++, ts: ts ?? Date.now(), ...rest };
       this.tail.push(event);
       if (this.tail.length > this.tailSize) {
         this.tail.splice(0, this.tail.length - this.tailSize);

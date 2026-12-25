@@ -2,6 +2,7 @@ import { Boxes, CloudDownload, FlaskConical } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ApiError, errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { useDownloadAccess, useStorageContentOf } from "../../lib/download-queries.ts";
+import { storageOptions } from "../../lib/downloads.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { OCI_PRESETS, defaultOciName, isOciTemplate, ociTemplateName, parseOciReference, validateOciFilename } from "../../lib/oci.ts";
 import type { OciPreset } from "../../lib/oci.ts";
@@ -192,10 +193,7 @@ export function OciImagePanel({ node, storage, onStorage, targets, storagesLoade
             label="Storage"
             value={storage}
             onChange={onStorage}
-            options={targets.map((s) => ({
-              value: s.storage,
-              label: `${s.storage}${toNum(s.avail) !== undefined ? ` (${formatBytes(toNum(s.avail))} free)` : ""}`,
-            }))}
+            options={storageOptions(targets)}
             disabled={targets.length === 0}
             hint={storagesLoaded && targets.length === 0 ? `No active file storage on ${node} holds container templates.` : undefined}
           />

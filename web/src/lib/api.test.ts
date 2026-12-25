@@ -37,6 +37,18 @@ describe("pve.getWithChanges", () => {
   });
 });
 
+describe("pve.getWithTotal", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("reads the header, and has no total when it is missing or not a number", async () => {
+    const totals = [];
+    for (const headers of [{ "X-PVE-Total": "20000" }, { "X-PVE-Total": "0" }, {}, { "X-PVE-Total": "many" }]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { headers: headers as Record<string, string> })));
+      totals.push((await pve.getWithTotal("nodes/n/firewall/log")).total);
+    }
+    expect(totals).toEqual([20_000, 0, undefined, undefined]);
+  });
+});
+
 describe("hostScoped", () => {
   it("is true for the reads of the selected host", () => {
     for (const url of ["/api/pve/cluster/resources", "/api/host/sensors", "/api/forecast/storage", "/api/backups", "/api/backups?fresh=1", "/api/console/vnc"])

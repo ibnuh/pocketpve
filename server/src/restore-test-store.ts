@@ -5,7 +5,7 @@
  */
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { readIfThere, writeAtomic } from "./alerts/store.ts";
+import { jsonSaver, readIfThere } from "./alerts/store.ts";
 import type { TestEnd, TestResult, TestRun } from "./restore-test.ts";
 
 export const TESTS_FILE = "restore-tests.json";
@@ -49,11 +49,12 @@ export function parseData(text: string, file: string): TestData {
 export class FileTestStore implements TestStore {
   readonly file: string;
   data: TestData;
-  private chain: Promise<void> = Promise.resolve();
+  private readonly write: () => Promise<void>;
 
   private constructor(file: string, data: TestData) {
     this.file = file;
     this.data = data;
+    this.write = jsonSaver(file, () => this.data);
   }
 
   /** Throws when the directory is not writable or the file is damaged. */
@@ -67,8 +68,6 @@ export class FileTestStore implements TestStore {
   }
 
   save(): Promise<void> {
-    const next = this.chain.then(() => writeAtomic(this.file, `${JSON.stringify(this.data, null, 1)}\n`));
-    this.chain = next.catch(() => {});
-    return next;
+    return this.write();
   }
 }

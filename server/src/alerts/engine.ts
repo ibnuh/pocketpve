@@ -247,7 +247,7 @@ class Run {
     key: string,
     severity: Severity,
     text: { title: string; body: string; url: string },
-    extra: Pick<Alert, "expiresAt" | "task"> = {},
+    extra: Pick<Alert, "expiresAt"> = {},
   ): Alert | undefined {
     this.touched.add(key);
     if (isMuted(this.mutes, { rule, key })) return undefined;
@@ -444,7 +444,6 @@ function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestIn
           body: count > 1 ? `Failed ${count} times on ${t.node}. Last: ${status}` : `${status} (on ${t.node})`,
           url: `/tasks/${encodeURIComponent(t.upid)}`,
         },
-        { expiresAt: now + EVENT_TTL_MS, task: { type: t.type, id: t.id, node: t.node, endtime, count } },
       );
       if (!alert) continue; // muted
       // A repeat keeps the alert open for another TTL and remembers the latest attempt.
@@ -778,7 +777,6 @@ export function evaluate(prev: EngineState, snap: Snapshot, settings: AlertSetti
         body: `PocketPVE could not reach the Proxmox API for ${s.pveFailures} checks in a row: ${clip(snap.pve.error, 120)}`,
         url: "/",
       });
-    else if (run.open("unreachable")) run.hold("unreachable");
     wake(run, s, now);
     if (prune(s, now)) run.changed = true;
     return { state: s, notifications: run.notifications, quietResolves: run.quietResolves, changed: run.changed };

@@ -18,6 +18,7 @@ import {
   validateChecksum,
   validateFilename,
   validateUrl,
+  storageOptions,
 } from "../../lib/downloads.ts";
 import type { ChecksumAlgorithm, Compression, DownloadContent, IsoPreset } from "../../lib/downloads.ts";
 import { formatBytes } from "../../lib/format.ts";
@@ -183,11 +184,6 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
     }
   };
 
-  const storageOptions = targets.map((s) => ({
-    value: s.storage,
-    label: `${s.storage}${toNum(s.avail) !== undefined ? ` (${formatBytes(toNum(s.avail))} free)` : ""}`,
-  }));
-
   return (
     <BottomSheet
       open={open}
@@ -282,8 +278,8 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
           label="Storage"
           value={storage}
           onChange={setStorage}
-          options={storageOptions}
-          disabled={storageOptions.length === 0}
+          options={storageOptions(targets)}
+          disabled={targets.length === 0}
           error={tooBig ? `The file (${formatBytes(size)}) is larger than the free space.` : fieldErrors.storage}
           hint={
             storages.data && targets.length === 0

@@ -17,6 +17,13 @@ export function useNow(intervalMs = 1000): number {
   return now;
 }
 
+/** The value, or the last one there was: a sheet keeps showing it while it animates out. */
+export function useLast<T>(value: T): T {
+  const last = useRef(value);
+  if (value) last.current = value;
+  return value ?? last.current;
+}
+
 /** Run `reset` once each time `open` turns true (a sheet opening). Unlike an effect on
  *  `[open, value]`, a poll that changes `value` while the sheet is open does not wipe
  *  what the user typed. */

@@ -62,7 +62,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
   const pve: Pve = {
     request: async (method, path, options) => {
       calls.push(`${method} ${path}${options?.form ? ` [${options.form}]` : ""}`);
-      if (method === "GET" && path.startsWith("cluster/resources")) return { status: 200, data: RESOURCES };
+      if (method === "GET" && path.startsWith("cluster/resources")) return { status: 200, data: RESOURCES, total: RESOURCES.length };
       if (method === "GET" && path === "cluster/ha/rules") return { status: 200, data: haRules };
       if (method === "GET" && path === "nodes") return { status: 200, data: [{ node: "pve", status: "online" }] };
       if (method === "GET") return { status: 200, data: { status: "running" } };
@@ -310,7 +310,6 @@ describe("policy", () => {
     expect(vzdumpRefusal({ vmid: "112", "prune-backups": "keep-last=0" }, "operate")).not.toBeNull();
     expect(vzdumpRefusal({ vmid: "112", mode: "stop" }, "operate")).not.toBeNull();
     expect(vzdumpRefusal({ all: "1" }, "operate")).not.toBeNull();
-    expect(vzdumpRefusal({ vmid: "112", script: "/x" }, "admin")).not.toBeNull();
     // Proxmox prunes by the storage's retention unless told not to, and takes a missing mode from vzdump.conf.
     expect(vzdumpRefusal({ vmid: "112", mode: "snapshot" }, "operate")).toMatch(/remove=0/);
     for (const remove of ["1", "true", "", "x"]) expect(vzdumpRefusal({ vmid: "112", mode: "snapshot", remove }, "operate"), remove).toMatch(/remove=0/);
@@ -671,6 +670,20 @@ describe("scopes and guards", () => {
     expect(t.pushes).toEqual([]);
   });
 
+  it("never tells a guest-limited token how many rows Proxmox has", async () => {
+    const t = setup();
+    const total = async (over: Partial<TokenSettings>, path: string) => {
+      const res = await (await t.token({ scope: "read", ...over })).call("GET", path);
+      return [res.status, res.headers.get("x-pve-total")];
+    };
+    const guests = { vmids: [112], tags: [] };
+    expect(await total({}, "/api/pve/cluster/resources")).toEqual([200, String(RESOURCES.length)]);
+    expect(await total({ guests }, "/api/pve/cluster/resources")).toEqual([200, null]);
+    // A limit that leaves nothing out does not tell either.
+    expect(await total({ guests: { vmids: RESOURCES.flatMap((r) => ("vmid" in r ? [Number(r.vmid)] : [])), tags: [] } }, "/api/pve/cluster/resources")).toEqual([200, null]);
+    expect(await total({ guests }, "/api/pve/nodes/pve/lxc/113/firewall/log")).toEqual([403, null]);
+  });
+
   it("sums up alerts for a limited token from what it may see", async () => {
     const t = setup({}, {
       open: [
@@ -834,6 +847,7 @@ describe("scopes and guards", () => {
         ["POST", "/api/pve/nodes/pve/qemu", { vmid: 150, hookscript: "local:snippets/x.sh" }],
         ["POST", "/api/pve/cluster/backup", { schedule: "daily", all: 1, script: "/root/x.sh" }],
         ["PUT", "/api/pve/cluster/backup/backup-1", { script: "/root/x.sh" }],
+        ["POST", "/api/pve/nodes/pve/vzdump", { vmid: 113, script: "/root/x.sh" }],
         ["PUT", "/api/pve/nodes/pve/qemu/113/config?hookscript=local:snippets/x.sh", {}],
       ] as const) {
         const res = await call(method, path, body);

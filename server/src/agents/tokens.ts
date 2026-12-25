@@ -10,9 +10,8 @@
  * credential, but it would silently forget revocations. Missing means "no tokens".
  */
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { readIfThere, writeAtomic } from "../alerts/store.ts";
+import { jsonSaver, readIfThere } from "../alerts/store.ts";
 import { parseIdentity, type OidcIdentity } from "../session.ts";
 import { APPROVAL_KEYS, DEFAULT_APPROVAL, SCOPES, scopeAllows, type ApprovalKey, type Scope } from "./policy.ts";
 
@@ -263,7 +262,7 @@ export function widens(prev: TokenSettings, next: TokenSettings): string[] {
 export class AgentStore {
   readonly file: string | null;
   data: AgentsData;
-  private chain: Promise<void> = Promise.resolve();
+  private readonly write: () => Promise<void>;
   private byHash = new Map<string, AgentToken>();
   private touchTimer: NodeJS.Timeout | null = null;
   /** Whether the user who made a token may still sign in (set by createAgents from the OIDC rules). */
@@ -272,6 +271,8 @@ export class AgentStore {
   private constructor(file: string | null, data: AgentsData) {
     this.file = file;
     this.data = data;
+    // A store without a file only lives in memory.
+    this.write = file ? jsonSaver(file, () => this.data) : () => Promise.resolve();
     this.index();
   }
 
@@ -303,14 +304,7 @@ export class AgentStore {
 
   /** Saves the current data. Calls are serialized; each writes the newest data. */
   save(): Promise<void> {
-    const file = this.file;
-    if (!file) return Promise.resolve();
-    const next = this.chain.then(async () => {
-      await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-      await writeAtomic(file, `${JSON.stringify(this.data, null, 1)}\n`);
-    });
-    this.chain = next.catch(() => {});
-    return next;
+    return this.write();
   }
 
   list(): AgentToken[] {

@@ -29,7 +29,6 @@ export interface TimeChartProps {
   yUnit?: "bytes" | "bytes/s";
   /** Fixed y range. Default: 0 .. auto. One axis only: never mix units in one chart. */
   yMin?: number;
-  yMax?: number;
   height?: number;
   /** Accessible summary, e.g. "CPU usage, last hour". */
   label: string;
@@ -44,7 +43,6 @@ export interface TimeChartProps {
   note?: string | undefined;
   /** True peaks per series, where the plotted rows are averages that hide them. */
   peaks?: (number | null)[];
-  className?: string;
 }
 
 let Loaded: ComponentType<TimeChartProps> | null = null;
@@ -67,7 +65,7 @@ export function TimeChart(props: TimeChartProps) {
   const showSummary = props.showSummary ?? true;
   const h = (props.height ?? 180) + (props.title || showSummary ? 48 : 28);
   return (
-    <div style={{ minHeight: h }} className={props.className}>
+    <div style={{ minHeight: h }}>
       {Loaded ? (
         <Loaded {...props} />
       ) : (

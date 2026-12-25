@@ -7,7 +7,7 @@ import { formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts
 import { useGuestBackups } from "../../lib/guest-queries.ts";
 import type { BackupVolume, NodeStorage } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
-import { useNow } from "../../lib/hooks.ts";
+import { useNow, useLast } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, volumePath } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
@@ -217,9 +217,7 @@ export function BackupsTab({ g }: GuestTabProps) {
   const [test, setTest] = useState<TestTarget | null>(null);
   const tests = useBackupTests().data;
   const testOf = (volid: string) => tests?.results.find((r) => r.volid === volid);
-  const lastDel = useRef(del);
-  if (del) lastDel.current = del;
-  const d = del ?? lastDel.current;
+  const d = useLast(del);
 
   const kind = GUEST_KIND[g.type];
   const name = guestName(g);
@@ -239,9 +237,7 @@ export function BackupsTab({ g }: GuestTabProps) {
   const settled = useSettled(!partial, 1000);
   const holding = backups.isLoading && (list.length === 0 || !settled);
   const p = list.find((b) => b.volid === picked);
-  const lastP = useRef(p);
-  if (p) lastP.current = p;
-  const shown = p ?? lastP.current;
+  const shown = useLast(p);
   const storages = backups.storages ?? [];
 
   const setProtected = (b: BackupVolume, on: boolean) =>

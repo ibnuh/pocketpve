@@ -102,41 +102,31 @@ function ThisDevice() {
 
   const refresh = () => void qc.invalidateQueries({ queryKey: alertKeys.device });
 
-  // Not async on purpose up to enablePush: the permission prompt must come from the tap itself.
+  const run = (kind: "enable" | "disable" | "test", action: Promise<unknown>, failureTitle: string) => {
+    setBusy(kind);
+    action
+      .catch((e: unknown) => toast(failureTitle, { tone: "error", detail: errorMessage(e) }))
+      .finally(() => {
+        setBusy(null);
+        refresh();
+      });
+  };
+  // Not async on purpose: the permission prompt must come from the tap itself.
   const enable = () => {
     if (!key.data) return;
-    setBusy("enable");
-    enablePush(key.data)
-      .then(() => toast("Notifications enabled on this device", { tone: "ok" }))
-      .catch((e: unknown) => toast("Could not enable notifications", { tone: "error", detail: errorMessage(e) }))
-      .finally(() => {
-        setBusy(null);
-        refresh();
-      });
+    run("enable", enablePush(key.data).then(() => toast("Notifications enabled on this device", { tone: "ok" })), "Could not enable notifications");
   };
-  const disable = () => {
-    setBusy("disable");
-    disablePush()
-      .then(() => toast("Notifications turned off on this device", { tone: "ok" }))
-      .catch((e: unknown) => toast("Could not turn notifications off", { tone: "error", detail: errorMessage(e) }))
-      .finally(() => {
-        setBusy(null);
-        refresh();
-      });
-  };
-  const test = () => {
-    setBusy("test");
-    sendTestPush()
-      .then((r) => {
+  const disable = () =>
+    run("disable", disablePush().then(() => toast("Notifications turned off on this device", { tone: "ok" })), "Could not turn notifications off");
+  const test = () =>
+    run(
+      "test",
+      sendTestPush().then((r) => {
         if (r.sent > 0) toast("Test notification sent", { tone: "ok", detail: "It should arrive within a few seconds." });
         else toast("The push service refused the test", { tone: "error", detail: r.removed ? "This device's subscription has expired; enable notifications again." : undefined });
-      })
-      .catch((e: unknown) => toast("Test failed", { tone: "error", detail: errorMessage(e) }))
-      .finally(() => {
-        setBusy(null);
-        refresh();
-      });
-  };
+      }),
+      "Test failed",
+    );
 
   if (!d && device.isError) return <ErrorState error={device.error} onRetry={() => void device.refetch()} retrying={device.isFetching} />;
   if (!d) return <Skeleton className="h-10 w-full" />;

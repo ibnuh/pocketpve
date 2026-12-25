@@ -13,10 +13,14 @@ import { isAbsolute, join } from "node:path";
  * not a symlink). When that cannot be had, or its path is too long for a Unix socket, ssh
  * runs as before, without sharing.
  */
-export const MUX_PERSIST = "60s";
+/** Longer than the minute between two alert checks (alerts/service.ts, CHECK_MS), with room for a
+ *  slow check. The temperature history also keeps the connection open, but reads a host without
+ *  lm-sensors only every 15 minutes: at 60 s each check of such a host logged in again. */
+export const MUX_PERSIST = "90s";
 /**
  * How long a shared connection takes new runs. sshd checks the key when a connection opens, so
- * one kept alive by regular use would go on working after the key was taken off the host.
+ * one kept alive by regular use would go on working after the key was taken off the host. After
+ * this no run uses it any more, and it closes MUX_PERSIST after its last one has ended.
  */
 export const MUX_MAX_AGE_MS = 10 * 60_000;
 /**

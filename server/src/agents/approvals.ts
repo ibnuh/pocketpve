@@ -157,7 +157,6 @@ export class Approvals {
   }
 
   create(input: NewApproval): Approval | { error: string } {
-    this.sweep();
     if (this.pendingCount(input.tokenId) >= MAX_PENDING_PER_TOKEN)
       return { error: `This token already has ${MAX_PENDING_PER_TOKEN} requests waiting for approval` };
     const { timeoutMin, ...rest } = input;

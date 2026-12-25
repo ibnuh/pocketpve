@@ -226,7 +226,6 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
       return next;
     });
   }, []);
-  const onOpen = useCallback((volid: string) => setSheet(volid), []);
   const sheetVolume = useMemo(() => all?.find((v) => v.volid === sheet), [all, sheet]);
 
   const totalSize = useMemo(() => shown.reduce((n, v) => n + (toNum(v.size) ?? 0), 0), [shown]);
@@ -314,7 +313,7 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
                 e.kind === "group" ? (
                   <GroupHeader key={e.g.key} g={e.g} open={e.open} onToggle={onToggle} />
                 ) : (
-                  <VolumeRow key={e.v.volid} v={e.v} onOpen={onOpen} indent={entries.grouped} guest={e.guest} />
+                  <VolumeRow key={e.v.volid} v={e.v} onOpen={setSheet} indent={entries.grouped} guest={e.guest} />
                 ),
               )}
               {more && (

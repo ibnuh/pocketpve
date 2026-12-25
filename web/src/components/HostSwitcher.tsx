@@ -31,7 +31,6 @@ function hostSwitchTarget(pathname: string): string | undefined {
   if (path.startsWith("/guests/")) return "/guests";
   if (path.startsWith("/storage/")) return "/storage";
   if (path.startsWith("/tasks/")) return "/tasks";
-  if (path.startsWith("/console/")) return "/";
   return "/";
 }
 

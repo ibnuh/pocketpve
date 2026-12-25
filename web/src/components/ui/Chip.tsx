@@ -35,17 +35,14 @@ export function Chip({ selected, onClick, count, icon, children, className }: Ch
 
 export interface TagProps {
   children: string;
-  /** Force monospace. By default IP-looking tags are detected automatically. */
-  mono?: boolean;
   /** Host tag style (colour map, ordering). Without it the PVE default colours apply. */
   tagStyle?: TagStyle;
-  className?: string;
 }
 
 /** Small static label for PVE tags, coloured exactly like the Proxmox web UI draws it. IP
  *  addresses render in monospace without a fill so they read as data, not as a category. */
-export function Tag({ children, mono, tagStyle, className }: TagProps) {
-  const ip = mono ?? isIpTag(children);
+export function Tag({ children, tagStyle }: TagProps) {
+  const ip = isIpTag(children);
   const color = ip || tagStyle?.pending ? undefined : tagColor(children, tagStyle);
   return (
     <span
@@ -53,7 +50,6 @@ export function Tag({ children, mono, tagStyle, className }: TagProps) {
         "inline-flex max-w-full shrink-0 items-center",
         ip ? "num h-[18px] font-mono text-2xs text-fg-2" : "h-4 rounded-[4px] px-1 text-10 leading-none font-medium",
         !ip && !color && "bg-surface-3 text-fg-2",
-        className,
       )}
       style={color && { backgroundColor: color.bg, color: color.fg }}
     >

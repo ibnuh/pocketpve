@@ -78,6 +78,8 @@ and 1,000 guests; `--check` tests that every guest stays reachable while the lis
 `node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
 start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a
 small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.
+`node scripts/bench/ssh-connections.ts` counts the SSH connections of an idle server to an sshd of its
+own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 
 ## Project layout
 

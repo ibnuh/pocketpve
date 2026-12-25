@@ -3,7 +3,7 @@
 import type { DemoFw, DemoFwRule } from "./extras-model.ts";
 import { digestOf, fwDate, hashUnit, nodeOf, pick } from "./extras-util.ts";
 import type { DemoGuest } from "./model.ts";
-import { HttpError, bool, num, str } from "./router.ts";
+import { HttpError, Reply, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 import { guestAt } from "./routes-guest.ts";
 
@@ -158,7 +158,7 @@ function logPage(c: Ctx, step: number, line: (n: number, at: number) => { n: num
   const limit = Math.min(5000, Math.max(1, num(c.q.get("limit")) ?? 50));
   const rows: { n: number; t: string }[] = [];
   for (let n = start + 1; n <= Math.min(count, start + limit); n++) rows.push(line(n, dayStart + n * step));
-  return rows;
+  return new Reply(rows, 200, { "X-PVE-Total": String(count) });
 }
 
 // --- register ---------------------------------------------------------------------------------
