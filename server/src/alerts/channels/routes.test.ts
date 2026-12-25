@@ -58,14 +58,12 @@ async function setup(fetchFn: Fetch, push?: Send) {
   const config = loadConfig(TEST_ENV);
   const hosts = createHostRegistry(config.hosts.map((h) => makeHost(h, { pve, rebootRequired: { read: async () => unavailable(1), invalidate: () => {} } })));
   const store = await AlertStore.open(dir, () => ({ publicKey: "pub", privateKey: "priv" }));
-  const sentMail: unknown[] = [];
   const notifier = await Notifier.open({
     dir,
     send: {
       fetch: fetchFn,
       sleep: async () => {},
-      sendMail: async (r) => {
-        sentMail.push(r);
+      sendMail: async () => {
         throw Object.assign(new Error(`535 auth failed for ${SECRETS.smtpPass}`), { responseCode: 535 });
       },
     },
@@ -89,7 +87,7 @@ async function setup(fetchFn: Fetch, push?: Send) {
     answers.push(`${method} ${path} ${res.status} ${text}`);
     return { status: res.status, json: () => JSON.parse(text) as Record<string, unknown> };
   };
-  return { alerts, notifier, activity, call, answers, sentMail, store };
+  return { alerts, notifier, activity, call, answers, store };
 }
 
 describe("channel routes", () => {
