@@ -77,10 +77,12 @@ async function open(base, cpu = CPU) {
   await context.addInitScript(INIT, ROWS);
   const page = await context.newPage();
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
-  await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
+  const cdp = await context.newCDPSession(page);
+  const slow = (rate) => cdp.send("Emulation.setCPUThrottlingRate", { rate });
+  await slow(cpu);
   await page.goto(`${base}/`);
   await page.getByRole("link", { name: "Guests", exact: true }).first().waitFor();
-  return { context, page };
+  return { context, page, slow };
 }
 const count = (page) => page.locator(ROWS).count();
 const filled = (page, n) => page.waitForFunction(([rows, n]) => document.querySelectorAll(rows).length === n, [ROWS, n]);
@@ -136,7 +138,7 @@ async function check() {
     console.log(`${good ? "PASS" : "FAIL"}  ${what}${detail === "" ? "" : `: ${detail}`}`);
     if (!good) problems.push(what);
   };
-  const { context, page } = await open(sites[0].base);
+  const { context, page, slow: setSlow } = await open(sites[0].base);
   const guest = (name) => page.locator("main a[href^='/guests/']").filter({ hasText: name });
   const y = () => page.evaluate(() => Math.round(scrollY));
   await page.evaluate(() => (window.__heights = []));
@@ -151,6 +153,7 @@ async function check() {
   await press(guestsLink(page));
   await filled(page, n);
   await sleep(200);
+  await setSlow(1); // the lookups below walk the whole page, for most of a minute when slowed
   const heights = await page.evaluate(() => window.__heights);
   const tall = heights.map(([, h]) => h);
   // Only roughly: rows with many tags are higher. What is drawn stays where it is either way.
@@ -209,6 +212,7 @@ async function check() {
   if (DEVICE === "phone") await press(slow.page.getByRole("button", { name: "Select guests" }));
   await press(DEVICE === "phone" ? slow.page.getByRole("button", { name: /^Select all/ }) : slow.page.getByRole("checkbox", { name: "Select all shown" }));
   await filled(slow.page, n);
+  await slow.slow(1);
   const picked = await slow.page.locator(DEVICE === "phone" ? "main .row-cv [aria-pressed=true]" : "tbody input:checked").count();
   ok("select all while it fills takes every guest", picked === n, `${at} rows at the tap, ${picked} selected`);
   await slow.context.close();
