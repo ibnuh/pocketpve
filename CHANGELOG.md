@@ -34,6 +34,10 @@ All notable changes to PocketPVE are listed here. The format follows
   the reason it stopped stands below it.
 - Fewer reads of the Proxmox host: a guest's Config tab no longer polls node status while the edit
   sheet is closed, and node tabs without live numbers read it every 15 seconds instead of every 5.
+- Home checks for cluster tasks every 15 seconds while nothing is running (every 5 seconds while a
+  task runs, and right away when you start one in the app), cutting idle Proxmox reads.
+- A task you follow for longer than a minute is read less often, at most 3 seconds apart instead of
+  every second, so its end can show up to 3 seconds late.
 - The app starts faster on a slow connection: the splash is part of the page, the first data is
   asked for while the scripts download, and those come in 5 files instead of 30.
 - Approvals moved so that it pushes nothing when it appears: left of the search button on Home, and
@@ -43,6 +47,8 @@ All notable changes to PocketPVE are listed here. The format follows
 - A shorter README and installation guide. The separate guide for installing with an AI agent is
   gone: the [website's guide](https://ibnuh.github.io/pocketpve/install/#agent) has a prompt that
   follows the normal one.
+- Tasks, Storage and Templates ask Proxmox for the guest list less often: a lost connection or a
+  renamed guest can take up to 15 seconds to show there, not 5.
 - **First upgrade of a container made by the Proxmox host script**: it asks you to confirm that
   the container is PocketPVE's, or needs `--adopt` when it cannot ask. The script then records an
   install id in the container's notes and in its API token, and later upgrades do not ask.
