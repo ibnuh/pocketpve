@@ -8,7 +8,7 @@ import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField, SheetFooter } from "../ui/index.ts";
 import { defaultSnapshotName, orderSnapshots, snapshotNameError } from "./parse.ts";
 import { Notice } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -81,14 +81,11 @@ function CreateSheet({
       footer={
         <div className="space-y-3">
           {failed && <Notice tone="warn" copyable>{failed}</Notice>}
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
+          <SheetFooter onClose={onClose} busy={busy}>
             <Button variant="primary" full loading={busy} disabled={!!block || (touched && !!invalid)} onClick={() => void submit()}>
               Take snapshot
             </Button>
-          </div>
+          </SheetFooter>
         </div>
       }
     >

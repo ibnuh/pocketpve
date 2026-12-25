@@ -22,7 +22,7 @@ import { createGuestRule, updateGuestRule, useFirewallMacros, useFirewallRefs } 
 import type { FirewallRef, FirewallScope } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
-import { BottomSheet, Button, Chip, Meta, SearchInput, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Chip, Meta, SearchInput, Segmented, Select, Switch, TextField, SheetFooter } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
 
 /** PVE's parameter names -> form fields, for `ApiError.errors`. */
@@ -231,14 +231,11 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
       title={editing ? `Edit rule #${rule.pos}` : "Add rule"}
       subtitle={editing ? subtitle : <Meta items={[subtitle, "goes to the top"]} />}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!block || unchanged} onClick={() => void submit()}>
             {editing ? "Save rule" : "Add rule"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">

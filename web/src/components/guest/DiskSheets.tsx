@@ -10,7 +10,7 @@ import { useOnOpen } from "../../lib/hooks.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, Gap, Meta, Select, Switch } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Gap, Meta, Select, Switch, SheetFooter } from "../ui/index.ts";
 import { fit, movableVolume, moveRequest, moveTargets, ownedBy, snapshotVolumes, unusedVolume } from "./movedisk.ts";
 import { STALE_CONFIG, isStaleConfig } from "./netconfig.ts";
 import { Notice } from "./shared.tsx";
@@ -115,14 +115,11 @@ function MoveDisk({ open, onClose, g, gref, cfg, diskKey, name, idLabel, block }
       title={`Move ${diskKey}`}
       subtitle={<Meta items={[name, idLabel]} />}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant={willDelete ? "danger" : "primary"} full loading={busy} disabled={!!blocked || !chosen || room?.level === "block"} onClick={() => void move()}>
             {willDelete ? "Move and delete" : "Move disk"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       {!disk ? (

@@ -8,7 +8,7 @@ import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { waitForTask } from "../../lib/task-wait.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Segmented, Select, Switch, TextField, SheetFooter } from "../ui/index.ts";
 import { cloneBody, cloneDisks, disksBytes, dnsNameError, linkedCloneBlock, storagesFor } from "./create.ts";
 import { diskContent, fitsStorage, vmidError } from "./restore.ts";
 import { Notice } from "./shared.tsx";
@@ -132,14 +132,11 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
         </span>
       }
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!formBlock} onClick={() => void submit()}>
             Clone to {label}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4 pb-2">

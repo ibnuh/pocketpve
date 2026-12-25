@@ -10,7 +10,7 @@ import { useOnOpen } from "../../lib/hooks.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { POLL_MS, useNodeStatus } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, MeterRow, Select, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, MeterRow, Select, TextField, SheetFooter } from "../ui/index.ts";
 import {
   STORAGE_WARN_AT,
   THIN,
@@ -135,14 +135,11 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
       title="CPU and memory"
       subtitle={subtitle}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!block || invalid || changedKeys.length === 0} onClick={() => void save()}>
             {changedKeys.length ? `Save ${changedKeys.length === 1 ? "change" : `${changedKeys.length} changes`}` : "No changes"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-5">
@@ -337,10 +334,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
       title="Grow a disk"
       subtitle={subtitle}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button
             variant={tooFull ? "danger" : "primary"}
             full
@@ -350,7 +344,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
           >
             {tooFull ? "Grow anyway" : gib !== undefined ? `Grow +${addText}` : "Grow"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">

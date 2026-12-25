@@ -5,7 +5,7 @@ import { ApiError, errorMessage, pve } from "../../lib/api.ts";
 import { guestApi } from "../../lib/guest-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, IconButton, Meta, Textarea, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, IconButton, Meta, Textarea, TextField, SheetFooter } from "../ui/index.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { tagError } from "./parse.ts";
 import { isIpTag } from "../../lib/guests.ts";
@@ -96,10 +96,7 @@ export function NotesSheet({
       footer={
         <div className="space-y-3">
           {failed && <Notice tone="warn" copyable>{failed}</Notice>}
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
+          <SheetFooter onClose={onClose} busy={busy}>
             <Button
               variant="primary"
               full
@@ -109,7 +106,7 @@ export function NotesSheet({
             >
               Save notes
             </Button>
-          </div>
+          </SheetFooter>
         </div>
       }
     >
@@ -194,14 +191,11 @@ export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value
       footer={
         <div className="space-y-3">
           {failed && <Notice tone="warn" copyable>{failed}</Notice>}
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
+          <SheetFooter onClose={onClose} busy={busy}>
             <Button variant="primary" full loading={busy} disabled={!!block || !dirty} onClick={submit}>
               Save tags
             </Button>
-          </div>
+          </SheetFooter>
         </div>
       }
     >

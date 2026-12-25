@@ -13,7 +13,7 @@ import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { useMeasuredBar } from "../console/bar-inset.ts";
-import { BottomSheet, Button, Card, Gap, KeyValue, Meta, Section, Select, StatusDot, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Card, Gap, KeyValue, Meta, Section, Select, StatusDot, TextField, SheetFooter } from "../ui/index.ts";
 import type { KeyValueItem, UsageLevel } from "../ui/index.ts";
 import { diskSizeError, fitsGiB } from "./create.ts";
 import { formatMiB, memoryPresets, memoryUnit, stepMemory } from "./resources.ts";
@@ -558,14 +558,11 @@ export function ReviewSheet({
       title={title}
       subtitle={`on ${node}`}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Back
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy} cancelLabel="Back">
           <Button variant="primary" full loading={busy} disabled={!!block || vmid === undefined} onClick={() => void create()}>
             {createLabel}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       {(block || error) && (

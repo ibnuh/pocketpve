@@ -19,7 +19,7 @@ import {
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, IconButton, ListRow, Meta, Section, Skeleton, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, IconButton, ListRow, Meta, Section, SheetFooter, Skeleton, TextField } from "../ui/index.ts";
 import { Notice, SectionButton } from "../guest/shared.tsx";
 import { Expandable } from "./parts.tsx";
 
@@ -93,14 +93,11 @@ function CreateSheet({
       title={title}
       subtitle={subtitle}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!block} onClick={() => void submit()}>
             {submitLabel}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">

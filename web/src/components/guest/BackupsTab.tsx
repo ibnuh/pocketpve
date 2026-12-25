@@ -24,6 +24,7 @@ import {
   Section,
   Select,
   SheetAction,
+  SheetFooter,
   SkeletonRows,
   Switch,
   TextField,
@@ -146,14 +147,11 @@ function BackupSheet({
         title="Back up now"
         subtitle={<Meta items={[guestName(g), idLabel]} />}
         footer={
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
+          <SheetFooter onClose={onClose} busy={busy}>
             <Button variant="primary" full loading={busy} disabled={!!block || !storage} onClick={submit}>
               Back up {idLabel}
             </Button>
-          </div>
+          </SheetFooter>
         }
       >
         <div className="space-y-4">

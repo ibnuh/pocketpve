@@ -8,7 +8,7 @@ import type { GuestType } from "../../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, Gap, KeyValue, Segmented, Select, Skeleton, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Gap, KeyValue, Segmented, Select, SheetFooter, Skeleton, Switch, TextField } from "../ui/index.ts";
 import { dnsNameError, storagesFor } from "./create.ts";
 import { parseDisk } from "./parse.ts";
 import {
@@ -221,10 +221,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
         title="Restore backup"
         subtitle={<span className="num">{formatDateTime(toNum(b.ctime))}<Gap />{formatBytes(archiveSize)}</span>}
         footer={
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
+          <SheetFooter onClose={onClose} busy={busy}>
             <Button
               variant={effMode === "replace" ? "danger" : "primary"}
               full
@@ -234,7 +231,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
             >
               {effMode === "replace" ? `Replace ${label}…` : `Restore as ${label}`}
             </Button>
-          </div>
+          </SheetFooter>
         }
       >
         <div className="space-y-4 px-gutter pt-1 pb-4">
