@@ -10,7 +10,7 @@ import { TestsCard } from "../components/backup/TestsCard.tsx";
 import type { TestTarget } from "../components/backup/TestSheet.tsx";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { useUrlParam } from "../components/node/url.ts";
-import { app, pve } from "../lib/api.ts";
+import { app, errorMessage, pve } from "../lib/api.ts";
 import { backupTestsQuery, resultLine, resultShort, resultTone, useBackupTests, type TestResult } from "../lib/backup-tests.ts";
 import {
   coverageKey,
@@ -31,6 +31,7 @@ import { rememberCount, rememberedCount } from "../lib/remembered.ts";
 import { GUEST_KIND } from "../lib/guests.ts";
 import type { PageReads } from "../lib/ahead.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
+import { toast } from "../lib/toast.ts";
 import { volumePath } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
 import { sameSession } from "../lib/host-memory.ts";
@@ -604,8 +605,8 @@ export default function Backups() {
       const current = sameSession();
       const fresh = await app.get<Coverage>(`backups?days=${days}&fresh=1`);
       if (current()) client.setQueryData(coverageKey(Number(days)), fresh);
-    } catch {
-      void q.refetch();
+    } catch (e) {
+      toast("Could not read again", { tone: "error", detail: errorMessage(e) });
     } finally {
       setRefreshing(false);
     }
