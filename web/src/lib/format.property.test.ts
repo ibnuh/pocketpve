@@ -74,7 +74,6 @@ describe("formatters (property)", () => {
   const now = 1_800_000_000_000;
   const all: ((n: number | null | undefined) => string)[] = [
     (n) => formatBytes(n),
-    (n) => formatBytes(n, { short: true }),
     (n) => formatBytesPair(n, 2 ** 31),
     (n) => formatBytesPair(2 ** 20, n),
     (n) => formatPercent(n),

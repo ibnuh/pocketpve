@@ -58,7 +58,6 @@
   --color-ok-soft: color-mix(in srgb, var(--ok) 14%, var(--surface));
   --color-warn: var(--warn);
   --color-warn-soft: color-mix(in srgb, var(--warn) 15%, var(--surface));
-  --color-serious: var(--serious);
   --color-err: var(--err);
   --color-err-solid: var(--err-solid);
   --color-err-soft: color-mix(in srgb, var(--err) 14%, var(--surface));
@@ -320,11 +319,9 @@
 .u-under { overflow: hidden; }
 .uplot canvas { display: block; position: relative; width: 100%; height: 100%; }
 .u-axis { position: absolute; }
-.u-legend { display: none; }
 .u-select { background: color-mix(in srgb, var(--accent) 12%, transparent); position: absolute; pointer-events: none; }
 .u-cursor-x, .u-cursor-y { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
 .u-cursor-x { height: 100%; border-right: 1px solid var(--line-strong); }
-.u-cursor-y { display: none; }
 .u-cursor-pt { position: absolute; top: 0; left: 0; border-radius: 50%; border: 2px solid var(--surface) !important; pointer-events: none; will-change: transform; background-clip: padding-box !important; }
 .u-axis.u-off, .u-select.u-off, .u-cursor-x.u-off, .u-cursor-y.u-off, .u-cursor-pt.u-off { display: none; }
 
@@ -337,14 +334,12 @@
 .md h1 { font-size: 1.25em; }
 .md h2 { font-size: 1.15em; }
 .md h3 { font-size: 1.05em; }
-.md h4, .md h5, .md h6 { font-size: 1em; }
 .md ul { list-style: disc; padding-left: 1.3em; }
 .md ol { list-style: decimal; padding-left: 1.5em; }
 .md li + li { margin-top: 0.2em; }
 .md li > ul, .md li > ol { margin: 0.2em 0; }
 .md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .md strong { font-weight: 600; }
-.md em { font-style: italic; }
 .md code { font-family: var(--font-mono); font-size: 0.88em; background: var(--surface-2); border-radius: 4px; padding: 0.1em 0.35em; }
 .md pre { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; overflow-x: auto; }
 .md pre code { background: none; padding: 0; font-size: calc(12.5px * var(--text-scale)); overflow-wrap: normal; }

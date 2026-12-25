@@ -7,10 +7,9 @@ function ok(n: number | null | undefined): n is number {
   return typeof n === "number" && Number.isFinite(n);
 }
 
-const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
-const SHORT_UNITS = ["B", "K", "M", "G", "T", "P"] as const;
+export const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
 
-function scale(n: number): { value: number; idx: number } {
+export function scale(n: number): { value: number; idx: number } {
   let value = Math.abs(n);
   let idx = 0;
   while (value >= 1024 && idx < UNITS.length - 1) {
@@ -39,7 +38,7 @@ function fixedFor(value: number, idx: number): string {
 }
 
 /** 1536 -> "1.50 KiB". Binary units, three significant digits. */
-export function formatBytes(n: number | null | undefined, opts: { short?: boolean } = {}): string {
+export function formatBytes(n: number | null | undefined): string {
   if (!ok(n)) return DASH;
   const { value, idx } = scale(n);
   let v = value;
@@ -49,8 +48,7 @@ export function formatBytes(n: number | null | undefined, opts: { short?: boolea
     v /= 1024;
     i++;
   }
-  const num = fixedFor(v, i);
-  return opts.short ? `${num}${SHORT_UNITS[i]}` : `${num} ${UNITS[i]}`;
+  return `${fixedFor(v, i)} ${UNITS[i]}`;
 }
 
 /** "1.2 / 2.0 GiB" with a shared unit taken from the total. */
