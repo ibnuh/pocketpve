@@ -9,7 +9,6 @@ import {
   downsample,
   formatConfigSize,
   hasField,
-  isMinorAddress,
   normaliseInterfaces,
   orderSnapshots,
   parseDisk,
@@ -21,6 +20,7 @@ import {
   taskVerb,
   volidFile, mainAddress
 } from "./parse.ts";
+import { isMinorAddress } from "../../../../server/src/addresses.ts";
 
 describe("parseProps", () => {
   it("splits head and key=value pairs, keeping later = signs", () => {

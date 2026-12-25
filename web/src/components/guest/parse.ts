@@ -83,13 +83,6 @@ export function isDiskKey(type: GuestType, key: string): boolean {
 const DISK_SKIP = new Set(["size", "media", "mp", "file", "volume"]);
 const DISK_FLAG_LABEL: Record<string, string> = {
   ro: "read-only",
-  iothread: "iothread",
-  ssd: "ssd",
-  discard: "discard",
-  replicate: "replicate",
-  shared: "shared",
-  acl: "acl",
-  quota: "quota",
   "pre-enrolled-keys": "pre-enrolled keys",
 };
 
@@ -316,9 +309,7 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
 
   // Shown elsewhere on the screen (header, notes card, quick settings).
   for (const k of ["name", "hostname", "description", "tags", "onboot", "template", "lock"]) take(k);
-  for (const k of HIDDEN_KEYS) take(k);
 
-  // CPU
   const cores = take("cores");
   const sockets = take("sockets");
   const nSockets = Number(sockets ?? 1) || 1;
@@ -339,7 +330,6 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   ]);
   take("numa");
 
-  // Memory
   const balloon = take("balloon");
   push("Memory", [
     row("Memory", mib(parseMemoryMiB(take("memory")))),
@@ -348,14 +338,12 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
     type === "lxc" && row("Swap", mib(take("swap"))),
   ]);
 
-  // Disks
   const disks = keysLike(/^(scsi|virtio|sata|ide|efidisk|tpmstate|unused|mp)\d+$|^rootfs$/)
     .filter((k) => isDiskKey(type, k))
     .map((k) => parseDisk(k, take(k)));
   const diskOrder: DiskKind[] = ["rootfs", "disk", "mountpoint", "efi", "tpm", "cloudinit", "cdrom", "unused"];
   disks.sort((a, b) => diskOrder.indexOf(a.kind) - diskOrder.indexOf(b.kind) || natural(a.key, b.key));
 
-  // Network
   const nets = keysLike(/^net\d+$/).map((k) => parseNet(k, take(k)));
 
   // Cloud-init (qemu)
@@ -390,7 +378,6 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
     }
   }
 
-  // Boot and options
   take("startup"); // next to "Start at boot"
   const agent = take("agent");
   const os = take("ostype");
@@ -424,7 +411,6 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   ]);
   take("boot");
 
-  // Passthrough
   const pass: (ConfigRow | false)[] = [
     ...keysLike(/^hostpci\d+$/).map((k) => row(`PCI ${k.replace("hostpci", "")}`, take(k), { mono: true, wrap: true })),
     ...keysLike(/^usb\d+$/).map((k) => row(`USB ${k.replace("usb", "")}`, take(k), { mono: true, wrap: true })),
@@ -636,8 +622,6 @@ export interface GuestInterface {
   mac?: string;
   addresses: GuestAddress[];
 }
-
-export { isMinorAddress };
 
 /** A guest answers for itself through its agent, as much and whatever it likes. */
 const MAX_INTERFACES = 64;

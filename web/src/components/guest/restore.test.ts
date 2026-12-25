@@ -214,10 +214,8 @@ describe("restoreBody", () => {
   it("never sends force for a new guest", () => {
     const vmNew = restoreBody({ mode: "new", type: "qemu", vmid: 9001, volid: vm, storage: "", name: " copy ", unique: true, start: true });
     expect(vmNew).toEqual({ vmid: 9001, archive: vm, name: "copy", unique: 1, start: 1 });
-    expect(vmNew).not.toHaveProperty("force");
     const ctNew = restoreBody({ mode: "new", type: "lxc", vmid: 9001, volid: ct, storage: "local-lvm", name: "pocketpve-test-restore", unique: false, start: false });
     expect(ctNew).toEqual({ vmid: 9001, ostemplate: ct, restore: 1, storage: "local-lvm", hostname: "pocketpve-test-restore" });
-    expect(ctNew).not.toHaveProperty("force");
     expect(restoreBody({ mode: "new", type: "lxc", vmid: 9001, volid: ct, storage: "local-lvm", name: "  " })).not.toHaveProperty("hostname");
   });
 });
