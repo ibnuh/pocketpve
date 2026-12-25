@@ -40,3 +40,41 @@ export function seriesStats(rows: RrdRow[], keys: string[], maxRows: RrdRow[] = 
   }
   return out;
 }
+
+/** The length of each timeframe. A month is the last 30 days, not a calendar month. */
+export const PERIOD_S: Record<RrdTimeframe, number> = { hour: 3600, day: 86_400, week: 7 * 86_400, month: 30 * 86_400, year: 365 * 86_400 };
+
+export interface Transferred {
+  bytes: number;
+  /** A noticeable part of the period has no sample: the real total may be higher. */
+  partial: boolean;
+}
+
+/** Bytes moved in the period that ends at the newest row, from a rate column (bytes per second)
+ *  of the raw AVERAGE rows: each row's rate over one time step. A row without the value adds
+ *  nothing. Null where that cannot be told: under two rows, or no value at all. */
+export function transferred(rows: RrdRow[], key: string, periodS: number): Transferred | null {
+  const byTime = new Map<number, RrdRow>();
+  for (const r of rows) if (Number.isFinite(r.time)) byTime.set(r.time, r);
+  const times = [...byTime.keys()].sort((a, b) => a - b);
+  // The step is the commonest distance between rows, so that a missing row does not stretch it.
+  const gaps = new Map<number, number>();
+  for (let i = 1; i < times.length; i++) {
+    const gap = times[i]! - times[i - 1]!;
+    gaps.set(gap, (gaps.get(gap) ?? 0) + 1);
+  }
+  const step = [...gaps].sort(([a, n], [b, m]) => m - n || a - b)[0]?.[0];
+  if (step === undefined) return null;
+  const start = times[times.length - 1]! - periodS;
+  let bytes = 0;
+  let covered = 0;
+  for (const t of times) {
+    const v = byTime.get(t)![key];
+    // Rows can reach further back than the period: only the part inside it counts.
+    const seconds = Math.min(step, t - start);
+    if (typeof v !== "number" || !Number.isFinite(v) || seconds <= 0) continue;
+    bytes += v * seconds;
+    covered += seconds;
+  }
+  return covered ? { bytes, partial: covered < 0.95 * periodS } : null;
+}

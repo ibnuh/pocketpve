@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Added
 
+- How much data moved in the chosen period: under the Network chart of a guest and of the node,
+  and under a guest's Disk IO chart.
 - Is there room for another guest? The Node screen shows the memory and vCPUs given to running
   guests against what the node has, and what every guest started would need.
 - A thin storage's page (LVM-thin, Ceph RBD, Btrfs) shows the total size of its guest disks
