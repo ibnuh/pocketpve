@@ -7,7 +7,7 @@ import { FILENAME_MAX, normalizeFilename } from "./downloads.ts";
 
 /** PVE's own `reference` pattern, verbatim: optional registry host[:port]/, a lowercase
  *  repository path, and a tag that is REQUIRED (no digests). */
-export const PVE_REFERENCE_PATTERN = new RegExp(
+const PVE_REFERENCE_PATTERN = new RegExp(
   "^(?:(?:[a-zA-Z\\d]|[a-zA-Z\\d][a-zA-Z\\d-]*[a-zA-Z\\d])" +
     "(?:\\.(?:[a-zA-Z\\d]|[a-zA-Z\\d][a-zA-Z\\d-]*[a-zA-Z\\d]))*(?::\\d+)?/)?[a-z\\d]+" +
     "(?:(?:[._]|__|[-]*)[a-z\\d]+)*(?:/[a-z\\d]+(?:(?:[._]|__|[-]*)[a-z\\d]+)*)*" +
@@ -37,9 +37,8 @@ const looksLikeRegistry = (c: string) => c.includes(".") || c.includes(":") || c
 
 /** Parses an image reference the way docker/skopeo read it, then checks it against PVE's
  *  pattern. Short Docker Hub names are expanded ("alpine:3.22" ->
- *  "docker.io/library/alpine:3.22"). A missing tag is an error (PVE needs one) unless
- *  `defaultTag` is given. */
-export function parseOciReference(input: string, opts: { defaultTag?: string } = {}): OciParse {
+ *  "docker.io/library/alpine:3.22"). A missing tag is an error (PVE needs one). */
+export function parseOciReference(input: string): OciParse {
   let s = input.trim();
   if (s === "") return { ok: false, error: "Enter an image reference" };
   s = s.replace(/^docker:\/\//i, "");
@@ -72,10 +71,7 @@ export function parseOciReference(input: string, opts: { defaultTag?: string } =
     if (!PATH_COMPONENT.test(p)) return { ok: false, error: `“${p}” is not a valid name: use a-z, 0-9 and single . _ or - between them` };
   }
 
-  if (tag === undefined) {
-    if (!opts.defaultTag) return { ok: false, error: "Add a tag, for example :latest (Proxmox needs one)" };
-    tag = opts.defaultTag;
-  }
+  if (tag === undefined) return { ok: false, error: "Add a tag, for example :latest (Proxmox needs one)" };
   if (!TAG.test(tag)) return { ok: false, error: "A tag is letters, digits, _ . - (at most 128, not starting with . or -)" };
 
   if (registry === DOCKER_HUB && parts.length === 1) parts.unshift("library");

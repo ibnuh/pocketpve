@@ -1,5 +1,5 @@
 /** Human titles for PVE tasks. Pure (type-only imports) so it can be unit tested and
- *  reused by any screen: `taskTitle(task, guests)`. */
+ *  reused by any screen: `taskInfo(task, guests).title`. */
 import type { GuestResource, GuestType } from "./pve-types.ts";
 
 /** What the task's `id` field refers to. */
@@ -132,8 +132,6 @@ export interface TaskInfo {
   guestLabel?: string;
   /** Route of the guest, when it exists. */
   guestPath?: string;
-  /** False when the type is not in the table and the raw type is shown. */
-  known: boolean;
 }
 
 function parseVmid(id: string | null | undefined): number | undefined {
@@ -165,14 +163,14 @@ export function taskInfo(task: TaskLike, guests?: readonly GuestLike[] | null): 
 
   if (target === "qemu" || target === "lxc" || target === "guest") {
     const vmid = parseVmid(id);
-    if (vmid === undefined) return { title: def?.bare ?? (id ? `${action} ${id}` : action), action, known: true };
+    if (vmid === undefined) return { title: def?.bare ?? (id ? `${action} ${id}` : action), action };
     const guest = guests?.find((g) => g.vmid === vmid && (target === "guest" || g.type === target)) ??
       // The type table says "VM" but the id now belongs to a CT (id reused): still name it.
       guests?.find((g) => g.vmid === vmid);
     const kind = guest ? KIND[guest.type] : target === "guest" ? "Guest" : KIND[target];
     const guestLabel = `${kind} ${vmid}`;
     const name = guest?.name?.trim();
-    const info: TaskInfo = { title: `${action} ${name || guestLabel}`, action, vmid, guestLabel, known: true };
+    const info: TaskInfo = { title: `${action} ${name || guestLabel}`, action, vmid, guestLabel };
     if (guest) {
       info.guest = guest;
       info.guestPath = `/guests/${guest.type}/${guest.vmid}`;
@@ -180,7 +178,7 @@ export function taskInfo(task: TaskLike, guests?: readonly GuestLike[] | null): 
     return info;
   }
 
-  if (!def) return { title: id ? `${action} ${id}` : action, action, known: false };
+  if (!def) return { title: id ? `${action} ${id}` : action, action };
   // Storage content tasks use "<vmid>@<storage>" as their id (observed: imgdel "9000@local").
   const owned = target === "volume" ? /^(\d{1,9})@(.+)$/.exec(id) : null;
   if (owned) {
@@ -192,7 +190,6 @@ export function taskInfo(task: TaskLike, guests?: readonly GuestLike[] | null): 
       action,
       vmid,
       guestLabel,
-      known: true,
     };
     if (guest) {
       info.guest = guest;
@@ -200,15 +197,9 @@ export function taskInfo(task: TaskLike, guests?: readonly GuestLike[] | null): 
     }
     return info;
   }
-  if (!id || target === "none") return { title: def.bare && !id ? def.bare : action, action, known: true };
+  if (!id || target === "none") return { title: def.bare && !id ? def.bare : action, action };
   const subject = target === "volume" ? volumeName(id) : id;
-  return { title: `${action} ${subject}`, action, known: true };
-}
-
-/** One-line human title of a task: "Shutdown web-01", "Backup CT 104", "Restart service
- *  pveproxy". Falls back to the raw type for tasks the table does not know. */
-export function taskTitle(task: TaskLike, guests?: readonly GuestLike[] | null): string {
-  return taskInfo(task, guests).title;
+  return { title: `${action} ${subject}`, action };
 }
 
 export type TaskOutcome = "running" | "ok" | "warning" | "error";
