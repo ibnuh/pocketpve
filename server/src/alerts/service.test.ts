@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,7 +53,6 @@ describe("store", () => {
     await Promise.all(Array.from({ length: 20 }, (_, i) => ((s.data.settings.unreachable.checks = i + 1), s.save())));
     const again = JSON.parse(await readFile(s.file, "utf8"));
     expect(again.settings.unreachable.checks).toBe(20);
-    const { readdir } = await import("node:fs/promises");
     expect(await readdir(dir)).toEqual([STORE_FILE]);
   });
 });

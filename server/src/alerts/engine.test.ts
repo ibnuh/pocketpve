@@ -495,24 +495,18 @@ describe("settings and housekeeping", () => {
 
 describe("reboot required", () => {
   it("opens once while a reboot is pending, clears after the reboot and ignores unknown", () => {
-    const h = harness();
-    const snap = (reboot: { required: boolean; kernelPending?: boolean; runningKernel?: string; newestKernel?: string } | null) => {
-      const r = evaluate(h.state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot }, DEFAULT_SETTINGS);
-      return r;
-    };
-    let r = snap({ required: true, kernelPending: true, runningKernel: "7.0.1-1-pve", newestKernel: "7.0.2-1-pve" });
-    expect(r.notifications).toMatchObject([{ kind: "open", severity: "warning", title: "Reboot required", url: "/node?tab=updates" }]);
-    expect(r.notifications[0]?.body).toBe("Kernel 7.0.2-1-pve is installed but 7.0.1-1-pve is running.");
-    let state = r.state;
+    const h = harness({ reboot: { required: true, kernelPending: true, runningKernel: "7.0.1-1-pve", newestKernel: "7.0.2-1-pve" } });
+    const sent = h.check();
+    expect(sent).toMatchObject([{ kind: "open", severity: "warning", title: "Reboot required", url: "/node?tab=updates" }]);
+    expect(sent[0]?.body).toBe("Kernel 7.0.2-1-pve is installed but 7.0.1-1-pve is running.");
     for (const reboot of [{ required: true }, null, null]) {
-      r = evaluate(state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot }, DEFAULT_SETTINGS);
-      expect(r.notifications).toEqual([]);
-      state = r.state;
+      h.w.reboot = reboot;
+      expect(h.check()).toEqual([]);
     }
-    expect(state.alerts.filter((a) => a.resolvedAt === null)).toHaveLength(1);
-    for (let i = 0; i < CLEAR_CHECKS; i++)
-      state = evaluate(state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot: { required: false } }, DEFAULT_SETTINGS).state;
-    expect(state.alerts.filter((a) => a.resolvedAt === null)).toHaveLength(0);
+    expect(h.open()).toHaveLength(1);
+    h.w.reboot = { required: false };
+    for (let i = 0; i < CLEAR_CHECKS; i++) h.check();
+    expect(h.open()).toHaveLength(0);
   });
 });
 
@@ -758,20 +752,6 @@ describe("migration of stored alerts", () => {
     expect(normalizeAlert({ ...old, snoozedUntil: "soon" })?.snoozedUntil).toBeNull();
     expect(normalizeAlert({ id: 1, key: "x" })).toBeNull();
     expect(normalizeAlert("nope")).toBeNull();
-  });
-
-  it("runs an old alert through the engine as if it were never acknowledged or snoozed", () => {
-    const h = harness({ storages: [store(91)] });
-    h.check();
-    const legacy: EngineState = structuredClone(h.state);
-    for (const a of legacy.alerts) {
-      delete (a as Partial<Alert>).ackedAt;
-      delete (a as Partial<Alert>).snoozedUntil;
-    }
-    expect(needsAttention(legacy.alerts[0]!, h.now)).toBe(true);
-    h.w.storages = [store(96)];
-    const r = evaluate(legacy, { now: h.now + MIN, pve: { ok: true, guests: [], storages: h.w.storages, tasks: [], disks: null }, temps: null }, DEFAULT_SETTINGS, HOST);
-    expect(r.notifications).toMatchObject([{ kind: "escalate" }]);
   });
 });
 

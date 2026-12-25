@@ -31,9 +31,6 @@ function harness(settings: AlertSettings = DEFAULT_SETTINGS) {
   let state: EngineState = emptyState();
   let now = T0;
   return {
-    get state() {
-      return state;
-    },
     check(forecasts: ForecastInfo[] | null): Notification[] {
       now += MIN;
       const snap: Snapshot = { now, pve: { ok: true, guests: [], storages: [], tasks: null, disks: null }, temps: null, forecasts };

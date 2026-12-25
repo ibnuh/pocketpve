@@ -70,7 +70,7 @@ export function isFailedTask(t: Pick<TaskInfo, "status">): boolean {
 
 /**
  * What a mute of this alert covers, or null when it cannot be muted (unreachable, bulk
- * tasks without a guest). Derived from the key, so alerts saved before mutes existed work.
+ * tasks without a guest). Derived from the key.
  */
 export function muteSubject(a: Pick<Alert, "rule" | "key">): string | null {
   const [prefix, ...rest] = a.key.split(":");
