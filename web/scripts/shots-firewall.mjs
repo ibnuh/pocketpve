@@ -15,15 +15,13 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, json, postBody, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/firewall");
 const EXERCISE = !!arg("exercise", false);
 const CT = Number(arg("ct", 9000));
 mkdirSync(OUT, { recursive: true });
-
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 function allowedLive(method, path, body) {
   if (method !== "PUT") return false;
@@ -64,14 +62,14 @@ const GROUP_RULES = {
 function fixtures(decoded, scenario) {
   const p = decoded.replace(/^pve\//, "");
   if (scenario === "live") return undefined;
-  if (p === "cluster/firewall/options") return { body: scenario === "empty" ? { digest: D } : { enable: 1, policy_in: "DROP", policy_out: "ACCEPT", digest: D } };
-  if (p === "cluster/firewall/groups") return { body: scenario === "empty" ? [] : GROUPS };
+  if (p === "cluster/firewall/options") return { body: { enable: 1, policy_in: "DROP", policy_out: "ACCEPT", digest: D } };
+  if (p === "cluster/firewall/groups") return { body: GROUPS };
   const g = /^cluster\/firewall\/groups\/([^/]+)$/.exec(p);
   if (g) return { body: GROUP_RULES[g[1]] ?? [] };
-  if (p === "nodes/proxmox/firewall/options") return { body: scenario === "empty" ? { digest: D } : { enable: 1, log_level_in: "nolog", digest: D } };
-  if (p === "nodes/proxmox/firewall/rules") return { body: scenario === "empty" ? [] : NODE_RULES };
+  if (p === "nodes/proxmox/firewall/options") return { body: { enable: 1, log_level_in: "nolog", digest: D } };
+  if (p === "nodes/proxmox/firewall/rules") return { body: NODE_RULES };
   const m = /^nodes\/proxmox\/(lxc|qemu)\/(\d+)\/(firewall\/.*|config)$/.exec(p);
-  if (!m || scenario === "empty") return undefined;
+  if (!m) return undefined;
   const [, , , rest] = m;
   if (rest === "config") {
     if (Number(m[2]) !== CT) return undefined;
@@ -109,12 +107,7 @@ async function install(page, state) {
       return route.fallback();
     }
     if (path.startsWith("auth/")) return route.fallback();
-    let body;
-    try {
-      body = req.postDataJSON();
-    } catch {
-      body = undefined;
-    }
+    const body = postBody(req);
     if (state.scenario === "live" && allowedLive(method, path, body)) {
       state.sent.push(`${method} ${path} ${JSON.stringify(body)}`);
       return route.fallback();
@@ -123,11 +116,6 @@ async function install(page, state) {
     if (state.scenario === "live") return json(route, { message: "blocked by shots-firewall.mjs (not on the allow-list)" }, 403);
     return json(route, null);
   });
-}
-
-async function settle(page, ms = 700) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });
@@ -166,7 +154,7 @@ async function shoot(name, path, scenario, theme, after) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(`${BASE}${path}`);
-  await settle(page);
+  await settle(page, 700);
   if (after) await after(page);
   await page.screenshot({ path: join(OUT, `${name}-${theme}.png`), fullPage: true });
   if (errors.length) console.log(`  ${name}: page errors`, errors);
@@ -214,7 +202,7 @@ if (!EXERCISE) {
     await page.screenshot({ path: join(OUT, `exercise-${label}.png`), fullPage: true });
   };
   await page.goto(`${BASE}/guests/lxc/${CT}?tab=firewall`);
-  await settle(page);
+  await settle(page, 700);
   const badge = async () => (await page.getByText(/^(enabled|disabled)$/).first().textContent())?.trim();
   console.log("start:", await badge());
   await step("1-enabled", async () => {

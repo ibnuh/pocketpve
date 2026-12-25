@@ -5,23 +5,14 @@
 // SAFETY: every non-GET /api/pve/ request is blocked. Only harmless commands are typed in the
 // node shell: `clear`, `echo ...` and `hostname`. Nothing changes the host.
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { chromePath, signIn } from "./lib.mjs";
+import { arg, checker, chromePath, signIn } from "./lib.mjs";
 
-const arg = (name, fallback) => {
-  const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
-  return hit ? hit.slice(hit.indexOf("=") + 1) : fallback;
-};
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/term-prefs");
 mkdirSync(OUT, { recursive: true });
 
-const problems = [];
-const check = (name, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `: ${detail}` : ""}`);
-  if (!ok) problems.push(name);
-};
+const { problems, check } = checker();
 
 const browser = await chromium.launch({ executablePath: chromePath() });
 const context = await browser.newContext({

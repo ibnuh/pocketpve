@@ -13,7 +13,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, json, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/config-edit");
@@ -21,7 +21,6 @@ const EXERCISE = !!arg("exercise", false);
 const CT = Number(arg("ct", 9000));
 mkdirSync(OUT, { recursive: true });
 
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 const state = { override: null, mutations: [], sent: [] };
 
 async function install(page) {
@@ -61,15 +60,6 @@ const page = await context.newPage();
 await install(page);
 const problems = [];
 
-async function login() {
-  await signIn(page, BASE);
-}
-
-async function settle(ms = 700) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
-}
-
 async function shot(name) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (overflow > 0) problems.push(`${name}: horizontal overflow of ${overflow}px`);
@@ -80,7 +70,7 @@ async function shot(name) {
 async function open(path) {
   await page.goto(`${BASE}${path}`);
   await page.getByText(/CPU/).first().waitFor({ timeout: 15_000 });
-  await settle();
+  await settle(page, 700);
 }
 
 const sheet = () => page.getByRole("dialog");
@@ -90,44 +80,44 @@ const closeSheet = async () => {
   await page.waitForTimeout(400);
 };
 
-await login();
+await signIn(page, BASE);
 
 if (!EXERCISE) {
   await open("/guests/qemu/106?tab=config");
   await shot("config-vm106");
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
-  await settle(400);
+  await settle(page, 400);
   await shot("sheet-resources-vm106");
   await stepper("Memory").getByRole("button", { name: "Increase" }).click();
   await stepper("Memory").getByRole("button", { name: "Increase" }).click();
   await stepper("Cores per socket").getByRole("button", { name: "Decrease" }).click();
-  await settle(200);
+  await settle(page, 200);
   await shot("sheet-resources-vm106-changed");
   await sheet().getByRole("button", { name: /^Save/ }).click();
-  await settle(500);
+  await settle(page, 500);
   console.log("mock mutations:", state.mutations.splice(0));
 
   // Field errors from PVE land on the field.
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
-  await settle(300);
+  await settle(page, 300);
   await stepper("Memory").getByRole("button", { name: "Increase" }).click();
   state.fieldError = { memory: "value must have a minimum value of 16" };
   await sheet().getByRole("button", { name: /^Save/ }).click();
-  await settle(400);
+  await settle(page, 400);
   await shot("sheet-resources-field-error");
   state.fieldError = undefined;
   state.mutations.splice(0);
   await closeSheet();
 
   await page.getByRole("button", { name: "Grow disk" }).click();
-  await settle(400);
+  await settle(page, 400);
   await shot("sheet-resize-vm106");
   await sheet().getByRole("radio", { name: "Custom" }).click();
   await sheet().getByLabel("Add (GiB)").fill("-3");
   await shot("sheet-resize-custom-invalid");
   await sheet().getByLabel("Add (GiB)").fill("2.5");
   await sheet().getByRole("button", { name: /^Grow/ }).click();
-  await settle(400);
+  await settle(page, 400);
   console.log("mock mutations:", state.mutations.splice(0));
 
   // A VM with memory/CPU hotplug and pending changes.
@@ -139,17 +129,17 @@ if (!EXERCISE) {
   await open("/guests/qemu/106?tab=config");
   await shot("config-pending-vm106");
   await page.getByRole("button", { name: "Revert memory" }).click();
-  await settle(300);
+  await settle(page, 300);
   console.log("mock mutations:", state.mutations.splice(0));
   await page.getByRole("button", { name: "Reboot to apply" }).click();
-  await settle(400);
+  await settle(page, 400);
   await shot("confirm-reboot-apply");
   await closeSheet();
   state.override = null;
 
   await open("/guests/qemu/103?tab=config");
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
-  await settle(300);
+  await settle(page, 300);
   await shot("sheet-resources-protected-103");
   const disabled = await sheet().getByRole("button", { name: "Increase" }).first().isDisabled();
   if (!disabled) problems.push("103: stepper not disabled");
@@ -157,11 +147,11 @@ if (!EXERCISE) {
 
   await open(`/guests/lxc/${CT}?tab=config`);
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
-  await settle(300);
+  await settle(page, 300);
   await shot("sheet-resources-ct");
   await closeSheet();
   await page.getByRole("button", { name: "Grow disk" }).click();
-  await settle(400);
+  await settle(page, 400);
   await shot("sheet-resize-ct");
   if (state.mutations.length) problems.push(`unexpected mutations: ${state.mutations.join("; ")}`);
 } else {
@@ -173,14 +163,14 @@ if (!EXERCISE) {
   try {
     await open(`/guests/lxc/${CT}?tab=config`);
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();
-    await settle(300);
+    await settle(page, 300);
     await stepper("Cores").getByRole("button", { name: "Increase" }).click();
     await stepper("Memory").getByRole("button", { name: "Increase" }).click();
     await stepper("Memory").getByRole("button", { name: "Increase" }).click();
     await shot("live-ct-edit");
     await sheet().getByRole("button", { name: /^Save/ }).click();
     await sheet().waitFor({ state: "hidden", timeout: 15_000 });
-    await settle(1500);
+    await settle(page, 1500);
     const mid = await cfgOf();
     console.log("after edit:", { cores: mid.cores, memory: mid.memory });
     if (mid.cores !== before.cores + 1 || mid.memory !== before.memory + 256) problems.push("edit did not land");
@@ -188,7 +178,7 @@ if (!EXERCISE) {
     console.log("running maxmem now:", status.maxmem / 1024 ** 2, "MiB, cpus:", status.cpus);
 
     await page.getByRole("button", { name: "Grow disk" }).click();
-    await settle(400);
+    await settle(page, 400);
     await sheet().getByRole("radio", { name: "Custom" }).click();
     await sheet().getByLabel("Add (GiB)").fill("1");
     await shot("live-ct-resize");
@@ -201,18 +191,18 @@ if (!EXERCISE) {
       await page.waitForTimeout(1000);
     }
     console.log("rootfs after grow:", grown.rootfs);
-    await settle(1500);
+    await settle(page, 1500);
     await shot("live-ct-after");
 
     // Undo cores and memory through the UI.
     await page.getByRole("button", { name: "Edit", exact: true }).first().click();
-    await settle(300);
+    await settle(page, 300);
     await stepper("Cores").getByRole("button", { name: "Decrease" }).click();
     await stepper("Memory").getByRole("button", { name: "Decrease" }).click();
     await stepper("Memory").getByRole("button", { name: "Decrease" }).click();
     await sheet().getByRole("button", { name: /^Save/ }).click();
     await sheet().waitFor({ state: "hidden", timeout: 15_000 });
-    await settle(1000);
+    await settle(page, 1000);
   } finally {
     // Safety net: put cores and memory back through the same allow-listed app route.
     const now = await cfgOf();

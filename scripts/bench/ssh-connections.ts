@@ -46,7 +46,7 @@ const freePort = async () => {
 // The mock Proxmox.
 execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
 const cert = readFileSync(join(dir, "cert.pem"));
-const { answers } = makeWorld();
+const answers = makeWorld();
 const pvePort = await portOf(
   createHttps({ key: readFileSync(join(dir, "key.pem")), cert }, (req, res) => {
     const answer = answers.get(decodeURIComponent(req.url!.replace("/api2/json/", "").split("?")[0]!));

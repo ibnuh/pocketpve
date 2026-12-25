@@ -16,7 +16,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, postBody, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = arg("only", "");
@@ -25,11 +25,6 @@ const EXERCISE = !!arg("exercise", false);
 const CT = Number(arg("ct", 9000));
 const BACKUP_STORAGE = String(arg("backup-storage", "local"));
 mkdirSync(OUT, { recursive: true });
-
-const FAKE_PID = "0000FA4E";
-const fakeUpid = (type, id) =>
-  `UPID:proxmox:${FAKE_PID}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
-const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 /** Is this mutation part of the allowed live exercise on the test container? */
 function allowedLive(method, path, body) {
@@ -54,12 +49,7 @@ async function install(page, state) {
       if (res) return json(route, res.body, res.status ?? 200);
     }
     if (path.startsWith("pve/") && method !== "GET") {
-      let body;
-      try {
-        body = req.postDataJSON();
-      } catch {
-        body = undefined;
-      }
+      const body = postBody(req);
       if (state.live && allowedLive(method, path, body)) {
         state.sent.push(`${method} ${decodeURIComponent(path)}`);
         return route.fallback();
@@ -67,7 +57,7 @@ async function install(page, state) {
       state.mutations.push(`${method} ${decodeURIComponent(path)}`);
       if (state.live) return json(route, { message: "blocked by shots-guest.mjs (not on the allow-list)" }, 403);
       const m = /nodes\/[^/]+\/(qemu|lxc)\/(\d+)\//.exec(path);
-      return json(route, path.endsWith("/config") ? null : fakeUpid("task", m?.[2] ?? ""));
+      return json(route, path.endsWith("/config") ? null : fakeUpid("proxmox", "task", m?.[2] ?? ""));
     }
     if (path.includes(`:${FAKE_PID}:`) || path.includes(encodeURIComponent(`:${FAKE_PID}:`))) {
       if (path.endsWith("/status")) return json(route, state.taskRunning ? { status: "running" } : { status: "stopped", exitstatus: "OK" });
@@ -76,15 +66,6 @@ async function install(page, state) {
     if (method !== "GET" && !path.startsWith("auth/")) return json(route, { message: "blocked by shots-guest.mjs" }, 403);
     return route.fallback();
   });
-}
-
-async function settle(page, ms = 600) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
-}
-
-async function liveLogin(page) {
-  await signIn(page, BASE);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });
@@ -552,7 +533,7 @@ try {
     const context = await browser.newContext();
     const page = await context.newPage();
     await install(page, { mutations: [], sent: [], live: false });
-    await liveLogin(page);
+    await signIn(page, BASE);
     storage = await context.storageState();
     await context.close();
   }

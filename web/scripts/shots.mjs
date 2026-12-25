@@ -13,19 +13,13 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, settle, signIn } from "./lib.mjs";
 
 const MOCK = !!arg("mock", false);
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = arg("only", "");
 const OUT = arg("out", "shots");
 mkdirSync(OUT, { recursive: true });
-
-const FAKE_PID = "0000FA4E";
-const fakeUpid = (type, id) =>
-  `UPID:${fx.NODE}:${FAKE_PID}:00ABCDEF:${Math.floor(Date.now() / 1000).toString(16).toUpperCase()}:${type}:${id}:root@pam!pocketpve:`;
-const json = (route, body, status = 200) =>
-  route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 /** state: per-page knobs the scenarios flip. */
 async function install(page, state) {
@@ -47,7 +41,7 @@ async function install(page, state) {
       state.mutations.push(`${method} ${path}`);
       const m = /nodes\/[^/]+\/(qemu|lxc)\/(\d+)\/status\/(\w+)/.exec(path);
       const type = m ? `${m[1] === "qemu" ? "qm" : "vz"}${m[3]}` : "task";
-      return json(route, fakeUpid(type, m?.[2] ?? ""));
+      return json(route, fakeUpid(fx.NODE, type, m?.[2] ?? ""));
     }
     if (path.includes(`${encodeURIComponent(`:${FAKE_PID}:`)}`) || path.includes(`:${FAKE_PID}:`)) {
       if (path.endsWith("/status")) {
@@ -76,15 +70,6 @@ async function install(page, state) {
     if (path === "host/sensors") return json(route, fx.sensors);
     return json(route, { message: `no mock for ${path}` }, 404);
   });
-}
-
-async function settle(page, ms = 500) {
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(ms);
-}
-
-async function liveLogin(page) {
-  await signIn(page, BASE);
 }
 
 const moreButton = (page, nth = 0) => page.getByRole("button", { name: /^Actions for / }).nth(nth);
@@ -232,7 +217,7 @@ async function shoot(view, sc) {
     if (!me.authenticated) {
       if (++logins > 4) throw new Error("session keeps getting lost; giving up");
       await install(page, { authed: true, mutations: [], polls: 0 });
-      await liveLogin(page);
+      await signIn(page, BASE);
       storage = await context.storageState();
       await page.unrouteAll();
     }
@@ -253,7 +238,7 @@ async function shoot(view, sc) {
     else {
       // live: take the newest task from the API (GET only)
       await page.goto(`${BASE}/tasks`);
-      await settle(page);
+      await settle(page, 500);
       path = await page.evaluate(async () => {
         const list = await (await fetch("/api/pve/cluster/tasks")).json();
         return list[0] ? `/tasks/${encodeURIComponent(list[0].upid)}` : "/tasks";
@@ -262,7 +247,7 @@ async function shoot(view, sc) {
   }
   if (!MOCK && sc.name === "guest-detail") {
     await page.goto(`${BASE}/guests`);
-    await settle(page);
+    await settle(page, 500);
     path = await page.evaluate(async () => {
       const list = await (await fetch("/api/pve/cluster/resources")).json();
       const hit = list.find((r) => (r.type === "lxc" || r.type === "qemu") && r.status === "running");
@@ -290,7 +275,7 @@ try {
     const context = await browser.newContext();
     const page = await context.newPage();
     await install(page, { authed: true, mutations: [], polls: 0 });
-    await liveLogin(page);
+    await signIn(page, BASE);
     storage = await context.storageState();
     await context.close();
   }
