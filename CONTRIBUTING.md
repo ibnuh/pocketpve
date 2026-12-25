@@ -73,6 +73,7 @@ compare before and after. `node web/scripts/perf.mjs` does the same for the othe
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 `node scripts/bench/net-drop.ts` measures how soon the app has fresh data after its connections
 died without a word, and what it sends to a server that is only slow.
+`node web/scripts/quick-bench.mjs` times the quick switcher with 20 to 5000 guests.
 
 `node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
 start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a

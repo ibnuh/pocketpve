@@ -12,6 +12,8 @@ All notable changes to PocketPVE are listed here. The format follows
   died unnoticed (the phone slept, or went from Wi-Fi to mobile data). Only reads that never
   reached the server are sent again, so a slow Proxmox host gets no extra work. Behind a reverse
   proxy with HTTP/2 it still takes 10 seconds or more, until the browser notices.
+- The quick switcher (Ctrl+K) keeps up with typing on hosts with hundreds of guests or more: each
+  key and arrow takes a small part of the time it did.
 - Searching for an IP address answers at once with the addresses read in the last hour, instead of
   waiting up to 4 seconds for silent guest agents, and goes on filling in the rest while it is open.
   "No match" appears only once every guest has answered, or after a minute.

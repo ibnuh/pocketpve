@@ -47,19 +47,37 @@ export function matchingAddress(addresses: readonly string[] | undefined, query:
 const lower = (list: readonly string[] | undefined): string[] => (list ?? []).map((s) => s.toLowerCase());
 const wordsOf = (s: string): string[] => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
+interface Words {
+  names: string[];
+  ids: string[];
+  /** Every word of the names and ids. */
+  starts: string[];
+  tags: string[];
+  node: string | undefined;
+}
+const kept = new WeakMap<Searchable, Words>();
+
+/** What a query is compared with, in lower case. Kept for as long as the entry itself, which is
+ *  never changed, only replaced: working it out is most of what a search costs. */
+function wordsFor(entry: Searchable): Words {
+  let words = kept.get(entry);
+  if (!words) {
+    const names = lower(entry.names);
+    const ids = lower(entry.ids);
+    words = { names, ids, starts: [...names, ...ids].flatMap(wordsOf), tags: lower(entry.tags), node: entry.node?.toLowerCase() };
+    kept.set(entry, words);
+  }
+  return words;
+}
+
 /** How well an entry answers the query, or undefined when some word of it matches nothing. */
 export function rankEntry(entry: Searchable, query: string): number | undefined {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return undefined;
   const whole = words.join(" ");
-  const names = lower(entry.names);
-  const ids = lower(entry.ids);
+  const { names, ids, starts, tags, node } = wordsFor(entry);
   if (names.includes(whole) || ids.includes(whole)) return EXACT;
   if (names.some((n) => n.startsWith(whole))) return PREFIX;
-  const all = [...names, ...ids];
-  const starts = all.flatMap(wordsOf);
-  const tags = lower(entry.tags);
-  const node = entry.node?.toLowerCase();
   let worst = PREFIX;
   // The weakest word decides.
   for (const w of words) {
@@ -67,7 +85,7 @@ export function rankEntry(entry: Searchable, query: string): number | undefined 
       ? PREFIX
       : starts.some((s) => s.startsWith(w))
         ? WORD
-        : all.some((s) => s.includes(w))
+        : names.some((n) => n.includes(w)) || ids.some((i) => i.includes(w))
           ? SUBSTRING
           : tags.some((t) => t.includes(w))
             ? TAG
@@ -82,7 +100,9 @@ export function rankEntry(entry: Searchable, query: string): number | undefined 
   return worst;
 }
 
-const byName = (a: Searchable, b: Searchable): number => (a.names[0] ?? "").localeCompare(b.names[0] ?? "", undefined, { numeric: true });
+// One collator for every comparison: localeCompare with options builds one per call.
+export const nameOrder = new Intl.Collator(undefined, { numeric: true });
+const byName = (a: Searchable, b: Searchable): number => nameOrder.compare(a.names[0] ?? "", b.names[0] ?? "");
 
 /** The matches, best first. Pages and hosts keep the order they were given in on a tie. */
 export function searchEntries<T extends Searchable>(entries: readonly T[], query: string): T[] {
