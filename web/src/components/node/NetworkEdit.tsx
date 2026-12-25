@@ -256,6 +256,10 @@ function PortPicker({ options, value, onChange, disabled }: { options: string[];
 
 const STAGED = "Saved as a pending change: nothing changes on the host until you apply it.";
 
+/** Proxmox's message with the field errors behind it, less `shown`, which its field names. */
+const refusal = (e: ApiError, shown?: string) =>
+  [e.message, ...Object.entries(e.errors ?? {}).flatMap(([k, v]) => (k === shown ? [] : [`${k}: ${v}`]))].join(" · ");
+
 /** Edit one interface: comment and autostart; VLAN-aware and ports for a Linux bridge. */
 export function IfaceSheet({
   node,
@@ -434,7 +438,7 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
     } catch (e) {
       if (e instanceof ApiError) {
         setErrors(e.errors ?? {});
-        setError(e.message);
+        setError(refusal(e, "iface"));
       } else setError(String(e));
     } finally {
       setBusy(false);
