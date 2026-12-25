@@ -5,6 +5,8 @@
  * backup-service.ts; the alert engine and `GET /api/backups` both use the result.
  */
 
+import { countGuests } from "./backup-skips.ts";
+
 export interface CovGuest {
   vmid: number;
   type: "qemu" | "lxc";
@@ -151,6 +153,8 @@ export interface GuestCoverage {
   /** Every backup of it sits on a disk with SMART trouble. */
   onDegradedOnly: boolean;
   ageDays: number | null;
+  /** Marked "no backup needed" (backup-skips.ts): none of the flags above is set. */
+  skipped: boolean;
 }
 
 export interface StorageCoverage {
@@ -210,6 +214,8 @@ export interface Coverage {
   unreadPools: string[];
   summary: {
     guests: number;
+    /** Marked "no backup needed": counted in `guests` and in nothing else. */
+    skipped: number;
     stale: number;
     unknown: number;
     noJob: number;
@@ -552,6 +558,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
         singleCopy: !g.template && !unread && places.size === 1,
         onDegradedOnly: !g.template && onDegradedOnly,
         ageDays,
+        skipped: false,
       };
     });
 
@@ -570,7 +577,6 @@ export function computeCoverage(input: CoverageInput): Coverage {
     }))
     .sort((a, b) => a.vmid - b.vmid);
 
-  const real = guests.filter((g) => !g.template);
   return {
     checkedAt: input.now,
     staleDays: input.staleDays,
@@ -583,12 +589,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
     complete: unread.size === 0,
     unreadPools: [...new Set(unreadPoolJobs.map((j) => j.pool!))],
     summary: {
-      guests: real.length,
-      stale: real.filter((g) => g.stale).length,
-      unknown: real.filter((g) => g.unknown).length,
-      noJob: real.filter((g) => g.noJob).length,
-      singleCopy: real.filter((g) => g.singleCopy).length,
-      onDegradedOnly: real.filter((g) => g.onDegradedOnly).length,
+      ...countGuests(guests),
       orphans: orphans.length,
       orphanBytes: orphans.reduce((s, o) => s + o.bytes, 0),
     },
@@ -605,7 +606,8 @@ export function backupsAlertInfo(c: Coverage): {
     type: g.type,
     vmid: g.vmid,
     ...(g.name ? { name: g.name } : {}),
-    template: g.template,
+    // Neither is ever too old.
+    template: g.template || g.skipped,
     lastAt: g.last?.at ?? null,
     lastStorage: g.last?.storage ?? null,
     unread: g.unread,

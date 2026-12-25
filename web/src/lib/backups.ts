@@ -8,6 +8,7 @@ import type { BackupJob } from "./node-queries.ts";
 import { sameSession } from "./host-memory.ts";
 import { useSession } from "./queries.ts";
 import type { Coverage, GuestCoverage } from "../../../server/src/backups.ts";
+import type { BackupSkip } from "../../../server/src/backup-skips.ts";
 
 // ---------------------------------------------------------------------------------------
 // Coverage: the server's own shapes (type-only, erased from the bundle)
@@ -57,6 +58,25 @@ export async function rereadCoverage(client: QueryClient): Promise<void> {
   }
 }
 
+/** Guests marked "no backup needed" on the selected host. */
+export const skipsQuery = {
+  queryKey: ["host", "backup-skips"] as const,
+  queryFn: ({ signal }: QueryFunctionContext) => app.get<{ guests: BackupSkip[] }>("backups/skipped", signal),
+};
+
+export const useBackupSkips = () => useQuery({ ...skipsQuery, staleTime: 60_000, refetchInterval: 5 * 60_000 });
+
+/** Marks guests as needing no backup, or takes the mark off. */
+export async function setSkipped(client: QueryClient, guests: readonly Pick<BackupSkip, "type" | "vmid">[], skip: boolean): Promise<void> {
+  const current = sameSession();
+  const answer = await app.post<{ guests: BackupSkip[] }>("backups/skipped", { guests: guests.map(({ type, vmid }) => ({ type, vmid })), skip });
+  if (!current()) return;
+  await client.cancelQueries({ queryKey: skipsQuery.queryKey });
+  client.setQueryData(skipsQuery.queryKey, answer);
+  // The server applies it to the coverage it has: no new read of the host.
+  await client.invalidateQueries({ queryKey: ["host", "backups"] });
+}
+
 /** What a mount point or disk left out of backups means, in words. */
 export function excludedReason(reason: string): string {
   if (reason === "disabled" || reason === "backup=no") return "backup=0: not in backups";
@@ -66,25 +86,27 @@ export function excludedReason(reason: string): string {
 
 /** "Guest needs attention" in one tone. */
 export function guestTone(g: GuestCoverage): "ok" | "warn" | "err" | "off" {
-  if (g.template) return "off";
+  if (g.template || g.skipped) return "off";
   if (g.onDegradedOnly || (g.last === null && !g.unknown)) return "err";
   if (g.stale || g.unknown || g.noJob || g.jobUnknown || g.singleCopy || g.lastAttempt?.ok === false) return "warn";
   return "ok";
 }
 
-export type GuestFilter = "all" | "attention" | "stale" | "nojob" | "single";
+export type GuestFilter = "all" | "attention" | "stale" | "nojob" | "single" | "skipped";
 
 export function filterGuests(list: GuestCoverage[], f: GuestFilter): GuestCoverage[] {
   const real = list.filter((g) => !g.template || f === "all");
   switch (f) {
     case "attention":
-      return real.filter((g) => guestTone(g) !== "ok");
+      return real.filter((g) => guestTone(g) !== "ok" && !g.skipped);
     case "stale":
       return real.filter((g) => g.stale);
     case "nojob":
       return real.filter((g) => g.noJob);
     case "single":
       return real.filter((g) => g.singleCopy || g.onDegradedOnly);
+    case "skipped":
+      return real.filter((g) => g.skipped);
     default:
       return real;
   }

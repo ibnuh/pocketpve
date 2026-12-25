@@ -176,6 +176,8 @@ const VERBS: Record<string, [string, string]> = {
   "snapshot.edit": ["edit a snapshot of", "Edited a snapshot of"],
   "backup.create": ["back up", "Backed up"],
   "backup.risky": ["back up", "Backed up"],
+  "backup.skip": ["turn off backup warnings for", "Turned off backup warnings for"],
+  "backup.unskip": ["turn on backup warnings for", "Turned on backup warnings for"],
   "guest.apt-update": ["check for updates in", "Checked for updates in"],
 };
 
@@ -446,6 +448,9 @@ function summariseCore(e: ActivityEvent): string {
       return done(e, [`${String(f.command ?? "change")} several guests`, `Asked several guests to ${String(f.command ?? "change")}`], "", f.vms ? ` (${String(f.vms)})` : "");
     case "backup.job":
       return done(e, ["change a backup job", "Changed a backup job"], "");
+    case "backup.skip":
+    case "backup.unskip":
+      return done(e, VERBS[e.action]!, f.count ? `${String(f.count)} guests` : "guests");
     case "backup.job-delete":
       return done(e, ["delete a backup job", "Deleted a backup job"], "");
     case "cluster.ha":

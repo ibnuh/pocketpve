@@ -1,10 +1,30 @@
 import { Hono } from "hono";
-import { failFrom } from "../http.ts";
+import { addAudit } from "../activity/middleware.ts";
+import { guestLabel } from "../activity/describe.ts";
+import { get } from "../alerts/service.ts";
+import type { AlertsDep } from "./alerts.ts";
+import { fail, failFrom } from "../http.ts";
 import type { AppEnv } from "../http.ts";
-import { backupHost, DEFAULT_STALE_DAYS, type BackupCoverage } from "../backup-service.ts";
+import { backupHost, DEFAULT_STALE_DAYS, mapGuests, type BackupCoverage } from "../backup-service.ts";
+import type { BackupSkip } from "../backup-skips.ts";
+import { isRecord } from "../pve.ts";
 
-/** `GET /api/backups`: backup coverage of the selected host (docs/app-api.md#backup-coverage). */
-export function backupRoutes(coverage: BackupCoverage) {
+const MAX_GUESTS = 1000;
+
+/** The guests a request names, or null when it is not a list of them. */
+function guestRefs(v: unknown): Pick<BackupSkip, "type" | "vmid">[] | null {
+  if (!Array.isArray(v) || !v.length || v.length > MAX_GUESTS) return null;
+  const out = new Map<number, Pick<BackupSkip, "type" | "vmid">>();
+  for (const g of v as unknown[]) {
+    if (!isRecord(g) || (g.type !== "qemu" && g.type !== "lxc") || typeof g.vmid !== "number" || !Number.isInteger(g.vmid) || g.vmid <= 0) return null;
+    out.set(g.vmid, { type: g.type, vmid: g.vmid });
+  }
+  return [...out.values()];
+}
+
+/** `/api/backups`: backup coverage of the selected host, and its guests that need no backup
+ *  (docs/app-api.md#backup-coverage). */
+export function backupRoutes(coverage: BackupCoverage, alerts?: AlertsDep) {
   const app = new Hono<AppEnv>();
   app.get("/", async (c) => {
     const raw = c.req.query("days");
@@ -15,6 +35,37 @@ export function backupRoutes(coverage: BackupCoverage) {
     } catch (e) {
       return failFrom(c, e);
     }
+  });
+  app.get("/skipped", (c) => c.json({ guests: coverage.skips?.list(c.var.host.id) ?? [] }));
+  // Changes nothing in Proxmox, so it works on a read-only server too, like muting an alert.
+  app.post("/skipped", async (c) => {
+    const { skips } = coverage;
+    if (!skips) return fail(c, 503, "The server cannot use its DATA_DIR (see the server log)");
+    const body: unknown = await c.req.json().catch(() => null);
+    const refs = isRecord(body) ? guestRefs(body.guests) : null;
+    if (!isRecord(body) || !refs || typeof body.skip !== "boolean") return fail(c, 400, "guests (type and vmid) and skip (true or false) are needed");
+    const { id, pve } = c.var.host;
+    let guests: BackupSkip[] = refs;
+    try {
+      if (body.skip) {
+        const present = mapGuests(await get(pve, "cluster/resources")).guests;
+        const missing = refs.find((r) => !present.some((g) => g.vmid === r.vmid && g.type === r.type));
+        if (missing) return fail(c, 404, `${guestLabel(missing)} does not exist`);
+        guests = refs.map((r) => {
+          const name = present.find((g) => g.vmid === r.vmid)?.name;
+          return name ? { ...r, name } : r;
+        });
+      }
+      await skips.set(id, guests, body.skip);
+      if (body.skip && alerts && !("unavailable" in alerts)) await alerts.closeBackupAge(id, guests);
+    } catch (e) {
+      return failFrom(c, e);
+    }
+    addAudit(c, {
+      action: body.skip ? "backup.skip" : "backup.unskip",
+      ...(guests.length === 1 ? { guest: guests[0]! } : { fields: { count: guests.length, vmids: guests.map((g) => g.vmid).join(", ").slice(0, 200) } }),
+    });
+    return c.json({ guests: skips.list(id) });
   });
   return app;
 }

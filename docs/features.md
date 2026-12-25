@@ -81,6 +81,7 @@ Sizes and counts can be typed as well as stepped. What you set in the new guest 
 | Backup jobs: create, edit, enable or disable, run now and delete, with schedule presets, the next runs in words and retention; allow the `backup` content type on a storage | default token for jobs and run now (`Sys.Modify`, `VM.Backup`; jobs not with `--strict`); `Datastore.Allocate` to change a storage's content types |
 | Delete backups of deleted guests (typed confirmation; protected backups never) | `Datastore.Allocate` |
 | [Test this backup](#testing-a-backup): restore it to a temporary guest without network, start it, then delete it | `VM.Allocate`, `VM.Backup`, `VM.PowerMgmt`, `Datastore.AllocateSpace`, the `VM.Config.*` privileges (`Disk`, `CDROM`, `CPU`, `Memory`, `Network`, `Options`, `HWType`, `Cloudinit`), `SDN.Use` on the bridges the backup names; a writable `DATA_DIR` |
+| Dismiss backup warnings for guests that need no backup (temporary ones, for example), on every device; new guests still get them | default token; a writable `DATA_DIR` |
 | Backup alerts: a guest not backed up in N days, only backups on a failing disk, a job that failed several runs in a row | default token |
 
 A job that includes a protected guest must use snapshot mode and keep its backups
