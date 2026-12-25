@@ -200,7 +200,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.route("/api/hosts", wolRoutes(deps));
   if (deps.alerts) app.route("/api/alerts", alertRoutes(deps.alerts));
   if (deps.forecasts) app.route("/api/forecast", forecastRoutes(deps.forecasts));
-  if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups));
+  if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups, deps.alerts));
   // Not on the agent allowlist (agents/service.ts), so no token reaches it.
   if (deps.restoreTests) app.route("/api/backup-tests", restoreTestRoutes(deps.restoreTests));
   app.all("/api/*", (c) => fail(c, 404, "Not found"));
