@@ -392,9 +392,11 @@ export function useNodeRrd(node: string | undefined, timeframe: RrdTimeframe = "
   });
 }
 
-/** Recent tasks of the whole cluster (running ones have no `endtime`/`status`). */
 const sortTasks = (d: PveTask[]): PveTask[] => [...d].sort((a, b) => (b.starttime ?? 0) - (a.starttime ?? 0));
 
+/** Recent tasks of the whole cluster (running ones have no `endtime`/`status`).
+ *  The shell's nav badge drives polling with `useShellPoll` (POLL_MS while a non-console task
+ *  runs, SLOW_POLL_MS otherwise), so screens that show it pass `interval: false`. */
 export function useClusterTasks({ interval = POLL_MS }: { interval?: number | false } = {}): UseQueryResult<PveTask[]> {
   return useQuery({
     ...clusterTasksQuery,
