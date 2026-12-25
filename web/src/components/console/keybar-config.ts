@@ -134,7 +134,7 @@ export function resolveKey(id: string, custom: readonly CustomKey[]): KeyDef | u
 }
 
 /** Move the entry at `index` by `delta` (-1 up/left, +1 down/right). */
-export function moveKey(keys: readonly string[], index: number, delta: number): string[] {
+export function moveKey<T>(keys: readonly T[], index: number, delta: number): T[] {
   const out = [...keys];
   const to = index + delta;
   if (index < 0 || index >= out.length || to < 0 || to >= out.length) return out;
