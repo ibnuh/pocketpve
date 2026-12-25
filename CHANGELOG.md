@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- A host with SSH but without `lm-sensors` sees about one login every ten minutes from PocketPVE
+  instead of one almost every minute.
 - A reboot check that keeps failing is logged once, with the host, not every minute.
 - Saving the temperature history writes far less to the disk: about 2 MB a day for one host instead
   of 130 MB. New samples go to `temps.log` in the data directory, and `temps.json` is rewritten about
