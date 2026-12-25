@@ -9,7 +9,10 @@
 # Node major line: package.json "engines" asks for >=24. Keep in sync with CI.
 ARG NODE_VERSION=24
 
-FROM node:${NODE_VERSION}-bookworm-slim AS pnpm
+# The stages that install and build run on the builder's own architecture: dist/ and the
+# production dependencies are plain JavaScript, the same for every platform, and pnpm and Vite
+# are many times slower under emulation. Only the runtime stage is built per platform.
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS pnpm
 # pnpm_config_store_dir points pnpm's store at the cache mount the installs below use.
 ENV CI=1 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
@@ -32,6 +35,9 @@ RUN pnpm build
 FROM pnpm AS deps
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --prod
+# This stage is shared by all platforms, so a compiled dependency would be the wrong one on some.
+RUN native="$(find node_modules -name '*.node')"; \
+    if [ -n "$native" ]; then echo "Compiled dependency, build this stage per platform: $native" >&2; exit 1; fi
 
 # --- runtime -----------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
