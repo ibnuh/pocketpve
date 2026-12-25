@@ -232,7 +232,7 @@ describe.concurrent("the turns of reads", () => {
   it("lets a write and a probe through whatever reads hang, and no more reads than there are turns", async (t) => {
     const { host, open, pve } = await holding(t);
     const hanging = Array.from({ length: 12 }, (_, i) => [agent(i), `nodes/n${i}/status`, `nodes/pve/qemu/${i}/config`]).flat().map((p) => outcome(pve.request("GET", p)));
-    await expect.poll(() => open.length).toBe(READS.slow + READS.home + READS.other);
+    await t.expect.poll(() => open.length).toBe(READS.slow + READS.home + READS.other);
     host.state.hold = (path) => !/start|version/.test(path);
     expect((await outcome(pve.request("POST", "nodes/pve/qemu/100/status/start"))).result).toBe("ok");
     expect((await outcome(pve.request("GET", "version", { probe: true }))).result).toBe("ok");
@@ -248,7 +248,7 @@ describe.concurrent("the turns of reads", () => {
   it("lets Home's reads pass when slow and unknown reads hang", async (t) => {
     const { host, open, pve } = await holding(t);
     const hanging = Array.from({ length: 8 }, (_, i) => [agent(i), `nodes/pve/unknown${i}`]).flat().map((p) => outcome(pve.request("GET", p)));
-    await expect.poll(() => open.length).toBe(READS.slow + READS.other);
+    await t.expect.poll(() => open.length).toBe(READS.slow + READS.other);
     host.state.hold = () => false;
     const home = await Promise.all(["cluster/resources", "nodes/pve/status", "cluster/tasks"].map((p) => outcome(pve.request("GET", p))));
     expect(home.map((o) => o.result)).toEqual(["ok", "ok", "ok"]);
@@ -259,7 +259,7 @@ describe.concurrent("the turns of reads", () => {
   it("counts the wait for a turn, and never sends what timed out waiting", async (t) => {
     const { host, open, pve } = await holding(t);
     const hanging = [0, 1].map((i) => outcome(pve.request("GET", agent(i))));
-    await expect.poll(() => open.length).toBe(2);
+    await t.expect.poll(() => open.length).toBe(2);
     expect((await outcome(pve.request("GET", agent(2), { timeoutMs: 200 }))).result).toBe("504 unreachable");
     host.state.hold = () => false;
     host.state.release();
@@ -292,7 +292,7 @@ describe.concurrent("the turns of reads", () => {
       host.state.hold = () => true;
       const turns = kind === "config" ? READS.other : READS.slow;
       const dropped = Array.from({ length: turns }, (_, i) => outcome(pve.request("GET", path(i))));
-      await expect.poll(() => open.length).toBe(turns);
+      await t.expect.poll(() => open.length).toBe(turns);
       host.state.hold = () => false;
       host.state.drop();
       expect((await Promise.all(dropped)).map((o) => o.result)).toEqual(dropped.map(() => "502 no-answer"));
