@@ -201,7 +201,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   });
   app.use("/api/*", agents.hostGate);
 
-  app.route("/api/pve", pveRoutes(deps, agents));
+  app.route("/api/pve", pveRoutes(deps, agents, overview.configWritten));
   app.route("/api/console", consoleRoutes(deps));
   app.route("/api/host", sensorRoutes(deps));
   app.route("/api/host/updates", ctUpdateRoutes(deps));

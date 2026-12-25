@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "./api.ts";
 import { setHostId } from "./host.ts";
-import { hostCardView, hostCardViews, hostsLine, needsAttention, onHost, overviewKey, topStorages, type HostUp, type Overview } from "./overview.ts";
+import { hostCardView, hostCardViews, hostsLine, needsAttention, onHost, overviewKey, stoppedUnchecked, topStorages, type HostUp, type Overview } from "./overview.ts";
 import { qk, queryClient } from "./queries.ts";
 import { switchHost } from "./switch-host.ts";
 
@@ -60,6 +60,11 @@ describe("needsAttention", () => {
       ["lab is unreachable", 5, true],
       ["lab stopped unexpectedly", 5, false],
     ]);
+  });
+  it("tells an unknown list of stopped guests from an empty one", () => {
+    const down = { id: "b", name: "B", ok: false as const, error: "down", alerts: null };
+    expect(stoppedUnchecked({ generatedAt: 0, hosts: [up("a"), down] })).toBe(false);
+    expect(stoppedUnchecked({ generatedAt: 0, hosts: [up("a"), up("c", { stoppedOnboot: null })] })).toBe(true);
   });
   it("is empty without data", () => {
     expect(needsAttention(undefined)).toEqual([]);

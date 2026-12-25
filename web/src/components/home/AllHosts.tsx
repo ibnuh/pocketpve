@@ -1,10 +1,10 @@
-import { ChevronRight, CircleCheck, HardDrive, RotateCw, TrendingUp } from "lucide-react";
+import { ChevronRight, CircleCheck, CircleDashed, HardDrive, RotateCw, TrendingUp } from "lucide-react";
 import { memo, useId } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatPercent, formatRelative, ratio } from "../../lib/format.ts";
-import { hostCardViews, needsAttention, setHomeView, useOverview, type AttentionItem, type HostCardView, type Usage } from "../../lib/overview.ts";
+import { hostCardViews, needsAttention, setHomeView, stoppedUnchecked, useOverview, type AttentionItem, type HostCardView, type Usage } from "../../lib/overview.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { switchHost } from "../../lib/switch-host.ts";
 import { warmHost } from "../../lib/warm-host.ts";
@@ -189,13 +189,18 @@ export function NeedsAttention() {
   // The rows themselves: a poll that only moves gauges or guest usage leaves them equal, and
   // React Query then keeps the previous array, so the section does not render.
   const items = useOverview({ select: needsAttention }).data;
+  const unchecked = useOverview({ select: stoppedUnchecked }).data;
   const now = useNow(60_000);
   if (!items) return null;
   return (
     <Section title="Needs attention">
       {items.length === 0 ? (
         <Card>
-          <EmptyState icon={<CircleCheck size={22} />} title="Nothing needs attention" />
+          {unchecked ? (
+            <EmptyState icon={<CircleDashed size={22} />} title="Stopped guests not checked yet" />
+          ) : (
+            <EmptyState icon={<CircleCheck size={22} />} title="Nothing needs attention" />
+          )}
         </Card>
       ) : (
         <Card pad="none">

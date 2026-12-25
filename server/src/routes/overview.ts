@@ -15,5 +15,5 @@ export function overviewRoutes({ hosts, alerts, forecasts }: Deps) {
   app.get("/", async (c) => c.json(await overview.read()));
   /** Reads once ahead of the first request, which then knows which hosts are down. */
   const warm = () => void (hosts.list.length > 1 && overview.read().catch((e: Error) => console.warn(`overview: ${e.message}`)));
-  return Object.assign(app, { warm, downSince: overview.downSince });
+  return Object.assign(app, { warm, downSince: overview.downSince, configWritten: overview.configWritten });
 }

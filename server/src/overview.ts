@@ -3,10 +3,10 @@
  *
  * Every host is read in parallel under one deadline (OVERVIEW_TIMEOUT_MS): cluster/resources
  * first, then the node status, the reboot-required check and the `onboot` flag of stopped
- * guests. A host that fails or misses the deadline is `{ ok: false, error }`. It is remembered
- * as down and retried in the background from then on, so a powered-off host does not make
- * every answer wait for the deadline. The whole answer is cached for OVERVIEW_TTL_MS and
- * concurrent calls share one run, so many open phones cost one round of requests.
+ * guests (read in the background, waited for only briefly). A host that fails or misses the
+ * deadline is `{ ok: false, error }`. It is remembered as down and retried in the background from
+ * then on, so a powered-off host does not make every answer wait for the deadline. The whole
+ * answer is cached for OVERVIEW_TTL_MS and concurrent calls share one run, so many open phones cost one round of requests.
  */
 import { atMost } from "./guest-find.ts";
 import { createLimit } from "./limit.ts";
@@ -31,6 +31,10 @@ export const DOWN_GRACE_MS = 150;
 export const SHARED_MAX_AGE_MS = 2500;
 /** `onboot` only changes when someone edits the guest, so it is read far less often. */
 export const ONBOOT_TTL_MS = 60_000;
+/** How long an answer waits for `onboot` reads; they go on behind it. */
+export const ONBOOT_WAIT_MS = 250;
+/** A flag older than this (nobody looked, or its reads fail) no longer proves that a guest is not set to start at boot. */
+export const ONBOOT_MAX_AGE_MS = 5 * 60_000;
 /** Storages fuller than this are listed on the host card. */
 export const STORAGE_FULL = 0.85;
 /** Config reads at a time per host (pveproxy has three workers). */
@@ -95,7 +99,7 @@ export interface OverviewHostOk {
   /** Null when unknown (no answer in time). */
   rebootRequired: boolean | null;
   storages: { storage: string; node: string; used: number; total: number }[];
-  /** Stopped guests set to start at boot, without an open "stopped unexpectedly" alert. Null when the configs could not be read in time. */
+  /** Stopped guests set to start at boot, without an open "stopped unexpectedly" alert. Null when none is known and not every config has been read: never an empty list then. */
   stoppedOnboot: { type: "qemu" | "lxc"; vmid: number; name?: string }[] | null;
   /** The growing storage that fills up first, from the hourly forecast cache; null when none grows or nothing is cached yet. */
   soonestFull: OverviewForecast | null;
@@ -148,6 +152,7 @@ export interface OverviewDeps {
   timeoutMs?: number;
   ttlMs?: number;
   graceMs?: number;
+  onbootWaitMs?: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -251,11 +256,19 @@ const downEntry = (source: OverviewSource, { error, noAnswer }: Failure, alerts:
   alerts: alertSummary(alerts, source.id),
 });
 
-export function createOverview({ hosts, openAlerts = () => null, handledGuests = () => new Set(), forecasts, now = Date.now, timeoutMs = OVERVIEW_TIMEOUT_MS, ttlMs = OVERVIEW_TTL_MS, graceMs = DOWN_GRACE_MS }: OverviewDeps) {
+export function createOverview({ hosts, openAlerts = () => null, handledGuests = () => new Set(), forecasts, now = Date.now, timeoutMs = OVERVIEW_TIMEOUT_MS, ttlMs = OVERVIEW_TTL_MS, graceMs = DOWN_GRACE_MS, onbootWaitMs = ONBOOT_WAIT_MS }: OverviewDeps) {
   let cached: { at: number; value: Overview } | null = null;
   let inflight: Promise<Overview> | null = null;
   /** `<host>/<type>/<vmid>` -> onboot flag and when it was read. */
   const onboot = new Map<string, { at: number; on: boolean }>();
+  /** Host id -> its running `onboot` reads, at most one run per host. Never rejects. */
+  const onbootRuns = new Map<string, Promise<void>>();
+  /** Guest config writes seen: a read that was under way during one may have the old flag. */
+  let configWrites = 0;
+  /** Hosts whose last summary was made while their `onboot` reads still ran. */
+  const early = new Set<string>();
+  /** Hosts whose last summary is behind: those reads found something new, or a config was written. */
+  const overtaken = new Set<string>();
   /** Host id -> why and when Proxmox last did not answer; null once it has answered again. */
   const down = new Map<string, (Failure & { at: number }) | null>();
   /** Background reads of hosts that are down, at most one per host. */
@@ -269,31 +282,72 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     for (const k of onboot.keys()) if (k.startsWith(`${hostId}/`) && !present.has(k)) onboot.delete(k);
   }
 
-  async function readOnboot(source: OverviewSource, node: string, guests: OverviewGuest[], signal: AbortSignal): Promise<boolean> {
-    const due = guests.filter((g) => {
-      const hit = onboot.get(`${source.id}/${g.type}/${g.vmid}`);
-      return !hit || now() - hit.at >= ONBOOT_TTL_MS;
-    });
-    let complete = true;
+  /**
+   * Reads the `onboot` flags of `due`, ONBOOT_CONCURRENCY at a time for the whole host. Not tied
+   * to one answer: it goes on until every guest is read. A host that cannot be reached ends it,
+   * and a cluster node that does not answer loses the rest of its guests; a later answer retries.
+   */
+  async function readOnboot(source: OverviewSource, due: { key: string; node: string; path: string }[]): Promise<void> {
+    const downBefore = down.get(source.id);
+    const silent = new Set<string>();
+    let unreachable = false;
+    let news = false;
     const limit = createLimit(ONBOOT_CONCURRENCY);
-    await Promise.all(due.map((g) => limit(async () => {
-      if (signal.aborted) {
-        complete = false;
-        return;
-      }
+    await Promise.all(due.map(({ key, node, path }) => limit(async () => {
+      const failure = down.get(source.id);
+      if (unreachable || silent.has(node) || (failure && failure !== downBefore)) return;
+      const writes = configWrites;
       try {
-        const path = `nodes/${encodeURIComponent(node)}/${g.type}/${g.vmid}/config`;
-        const { data } = await until(source.pve.request("GET", path, { timeoutMs }), signal);
-        onboot.set(`${source.id}/${g.type}/${g.vmid}`, { at: now(), on: isRecord(data) && Number(data.onboot) === 1 });
-      } catch {
-        complete = false;
+        const { data } = await source.pve.request("GET", path, { timeoutMs });
+        if (writes !== configWrites) return;
+        const on = isRecord(data) && Number(data.onboot) === 1;
+        const last = onboot.get(key);
+        if (!last || last.on !== on || now() - last.at >= ONBOOT_MAX_AGE_MS) news = true;
+        onboot.set(key, { at: now(), on });
+      } catch (e) {
+        if (!(e instanceof PveError)) return;
+        if (e.code === "unreachable") unreachable = true;
+        // 595 and up: pveproxy could not reach the cluster node it passed the request to.
+        else if (e.code === "no-answer" || e.status >= 595) silent.add(node);
       }
     })));
-    return complete;
+    if (news && early.has(source.id)) overtaken.add(source.id);
+  }
+
+  /** The stopped guests that start at boot, or null: none known, and not every guest is checked. */
+  async function stoppedAtBoot(source: OverviewSource, stopped: OverviewGuest[], resources: unknown, localNode: string, waitMs: number): Promise<OverviewHostOk["stoppedOnboot"]> {
+    const keyOf = (g: OverviewGuest) => `${source.id}/${g.type}/${g.vmid}`;
+    const age = (g: OverviewGuest) => now() - (onboot.get(keyOf(g))?.at ?? -Infinity);
+    const due = stopped.filter((g) => age(g) >= ONBOOT_TTL_MS);
+    if (due.length) {
+      let run = onbootRuns.get(source.id);
+      // Flags that are only being refreshed are waited for once, by the answer that starts it.
+      const wait = !run || due.some((g) => !onboot.has(keyOf(g)));
+      if (!run) {
+        // Each guest's config lives on its own node (a cluster); resources tell which.
+        const nodeOf = new Map(
+          (Array.isArray(resources) ? resources.filter(isRecord) : []).map((r) => [`${String(r.type)}/${String(r.vmid)}`, String(r.node ?? "")]),
+        );
+        const reads = due.map((g) => {
+          const node = nodeOf.get(`${g.type}/${g.vmid}`) || localNode;
+          return { key: keyOf(g), node, path: `nodes/${encodeURIComponent(node)}/${g.type}/${g.vmid}/config` };
+        });
+        run = readOnboot(source, reads).finally(() => onbootRuns.delete(source.id));
+        onbootRuns.set(source.id, run);
+      }
+      if (wait) await atMost(run, Math.max(0, waitMs), undefined);
+      if (onbootRuns.has(source.id)) early.add(source.id);
+    }
+    const on = stopped.filter((g) => onboot.get(keyOf(g))?.on);
+    if (!on.length && stopped.some((g) => age(g) >= ONBOOT_MAX_AGE_MS)) return null;
+    return on.map((g) => (g.name === undefined ? { type: g.type, vmid: g.vmid } : { type: g.type, vmid: g.vmid, name: g.name }));
   }
 
   async function hostSummary(source: OverviewSource, alerts: OverviewAlertInput[] | null, answered?: () => void): Promise<OverviewHost> {
+    const deadline = performance.now() + timeoutMs;
     const signal = AbortSignal.timeout(timeoutMs);
+    early.delete(source.id);
+    overtaken.delete(source.id);
     const alertInfo = alertSummary(alerts, source.id);
     let resources: unknown;
     try {
@@ -332,26 +386,9 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     const stopped = base.guestList.filter(
       (g) => g.status === "stopped" && !alerted.has(`/guests/${g.type}/${g.vmid}`) && !handled.has(`${source.id}/${g.type}/${g.vmid}`),
     );
-    let stoppedOnboot: OverviewHostOk["stoppedOnboot"] = [];
-    if (stopped.length && base.node) {
-      // Each guest's config lives on its own node (a cluster); resources tell which.
-      const nodeOf = new Map(
-        (Array.isArray(resources) ? resources.filter(isRecord) : []).map((r) => [`${String(r.type)}/${String(r.vmid)}`, String(r.node ?? "")]),
-      );
-      const byNode = new Map<string, OverviewGuest[]>();
-      for (const g of stopped) {
-        const n = nodeOf.get(`${g.type}/${g.vmid}`) || base.node;
-        byNode.set(n, [...(byNode.get(n) ?? []), g]);
-      }
-      const done = await Promise.all([...byNode].map(([n, list]) => readOnboot(source, n, list, signal)));
-      const known = stopped.filter((g) => onboot.has(`${source.id}/${g.type}/${g.vmid}`));
-      stoppedOnboot =
-        !done.every(Boolean) && known.length === 0
-          ? null
-          : known
-              .filter((g) => onboot.get(`${source.id}/${g.type}/${g.vmid}`)!.on)
-              .map((g) => (g.name === undefined ? { type: g.type, vmid: g.vmid } : { type: g.type, vmid: g.vmid, name: g.name }));
-    }
+    let stoppedOnboot: OverviewHostOk["stoppedOnboot"] = stopped.length ? null : [];
+    if (stopped.length && base.node)
+      stoppedOnboot = await stoppedAtBoot(source, stopped, resources, base.node, Math.min(onbootWaitMs, deadline - performance.now()));
     return { ...base, alerts: alertInfo, rebootRequired: reboot?.available ? reboot.required : null, stoppedOnboot, soonestFull: soonest };
   }
 
@@ -411,12 +448,20 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     return { generatedAt: now(), hosts: list };
   }
 
-  /** It says "down" for a host that has answered since, also while it was being built. */
-  const outdated = (value: Overview): boolean => value.hosts.some((h) => !h.ok && down.get(h.id) === null);
+  /** It says "down" for a host that has answered since, also while it was being built, or lacks `onboot` flags read since. */
+  const outdated = (value: Overview): boolean => overtaken.size > 0 || value.hosts.some((h) => !h.ok && down.get(h.id) === null);
 
   return {
     /** When a host last did not answer, while it is still held to be down. */
     downSince: (id: string): number | undefined => down.get(id)?.at,
+    /** A guest's config was written through the app: its `onboot` flag is read again for the next answer. */
+    configWritten(hostId: string, type: "qemu" | "lxc", vmid: number): void {
+      configWrites++;
+      const flag = onboot.get(`${hostId}/${type}/${vmid}`);
+      if (!flag) return;
+      flag.at = -Infinity;
+      overtaken.add(hostId);
+    },
     read(): Promise<Overview> {
       if (cached && now() - cached.at < ttlMs && !outdated(cached.value)) return Promise.resolve(cached.value);
       inflight ??= build()

@@ -51,8 +51,11 @@ function reply(c: Ctx, result: PveResult) {
   return sharedJson(c, result, result.data, result.status);
 }
 
-/** `agents`: the checks for agent tokens (scope, limits, approval); absent in tests without them. */
-export function pveRoutes({ config }: Deps, agents?: Agents) {
+/**
+ * `agents`: the checks for agent tokens (scope, limits, approval); absent in tests without them.
+ * `configWritten` hears of every write to a guest's config, also a failed one.
+ */
+export function pveRoutes({ config }: Deps, agents?: Agents, configWritten?: (hostId: string, type: "qemu" | "lxc", vmid: number) => void) {
   const app = new Hono<AppEnv>();
   // The last cluster/resources answer per host, for the guest names in the activity log.
   const lastResources = new WeakMap<Host, PveResult>();
@@ -78,6 +81,15 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
     const result = await host.pve.request("GET", target, { maxAgeMs: isResources ? RESOURCES_TTL_MS : 0 });
     if (isResources) lastResources.set(host, result);
     return result;
+  }
+
+  async function write(host: Host, segments: string[], method: string, target: string, form?: string): Promise<PveResult> {
+    try {
+      return await host.pve.request(method, target, form === undefined ? undefined : { form });
+    } finally {
+      const [root, , type, vmid, leaf] = segments;
+      if (root === "nodes" && (type === "qemu" || type === "lxc") && leaf === "config" && segments.length === 5) configWritten?.(host.id, type, Number(vmid));
+    }
   }
 
   app.all("/*", async (c) => {
@@ -209,9 +221,9 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
       // PVE takes DELETE parameters from the query string only.
       if (method === "DELETE") {
         const all = [query, form].filter(Boolean).join("&");
-        return reply(c, await pve.request(method, all ? `${path}?${all}` : path));
+        return reply(c, await write(host, segments, method, all ? `${path}?${all}` : path));
       }
-      return reply(c, await pve.request(method, target, { form }));
+      return reply(c, await write(host, segments, method, target, form));
     } catch (e) {
       return failFrom(c, e);
     }

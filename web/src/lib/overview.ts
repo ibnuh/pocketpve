@@ -139,6 +139,9 @@ export function useCurrentHostId(): string | undefined {
 export const onHost = (path: string, hostId: string): string =>
   `${path}${path.includes("?") ? "&" : "?"}host=${encodeURIComponent(hostId)}`;
 
+/** A host that answers does not know yet whether a stopped guest should have started at boot. */
+export const stoppedUnchecked = (overview: Overview): boolean => overview.hosts.some((h) => h.ok && h.stoppedOnboot === null);
+
 export interface AttentionItem {
   key: string;
   hostId: string;
