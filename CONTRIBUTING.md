@@ -72,6 +72,9 @@ program, a flood of output and scrolling. `--root=<other checkout>` measures ano
 compare before and after. `node web/scripts/perf.mjs` does the same for the other screens, with
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 
+`node web/scripts/guest-list-bench.mjs` (after `pnpm build`) times opening the guest list with 20, 100
+and 1,000 guests; `--check` tests that every guest stays reachable while the list fills.
+
 `node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
 start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a
 small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.

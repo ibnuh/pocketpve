@@ -16,6 +16,7 @@ import { DEFAULT_DIR, sortGuests, type GuestSort, type SortDir } from "../lib/gu
 import { useLongPress } from "../lib/hooks.ts";
 import { currentHost, getHostId, useHostId } from "../lib/host.ts";
 import { matchingAddress } from "../lib/quick-search.ts";
+import { useRowFill } from "../lib/row-fill.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
 import { useIsCluster } from "../lib/cluster-queries.ts";
@@ -47,6 +48,9 @@ import { tagStyleQuery, useTagStyle, type TagStyle } from "../lib/tag-colors.ts"
 const BulkActions = lazy(() => import("../components/guest/BulkActions.tsx"));
 const NONE: ReadonlySet<string> = new Set();
 const LIST_CARD = "rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t";
+
+/** A row with its divider, at the default text size. */
+const ROW_HEIGHT = 65;
 
 type Filter = "all" | "running" | "stopped" | "qemu" | "lxc";
 type Sort = GuestSort;
@@ -324,6 +328,8 @@ export default function GuestList() {
     return { shown: [...sortGuests(named, sort, dir), ...sortGuests(byAddress, sort, dir)], addresses };
   }, [all, dq, f, tag, sort, dir, cluster, found.guests, host]);
 
+  const limit = useRowFill(shown.length);
+
   const hosts = me?.hosts;
   const others = useMemo(() => {
     const needle = dq.trim().toLowerCase();
@@ -518,6 +524,7 @@ export default function GuestList() {
       ) : desk ? (
         <GuestTable
           guests={shown}
+          limit={limit}
           protectedIds={protectedSet}
           showNode={cluster}
           noConsole={noConsole}
@@ -534,7 +541,7 @@ export default function GuestList() {
         />
       ) : (
         <Card pad="none" className={LIST_CARD}>
-          {shown.map((g) => (
+          {shown.slice(0, limit).map((g) => (
             <GuestRow
               key={g.id}
               g={g}
@@ -550,6 +557,7 @@ export default function GuestList() {
               address={addresses.get(g.id)}
             />
           ))}
+          {shown.length > limit && <div aria-hidden style={{ height: (shown.length - limit) * ROW_HEIGHT }} />}
         </Card>
       )}
       {others.length > 0 && (
