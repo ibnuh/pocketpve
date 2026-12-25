@@ -20,6 +20,7 @@ import {
   sameCidr,
 } from "./firewall-edit.ts";
 import type { BlockResult } from "./firewall-edit.ts";
+import { flagOn } from "./firewall.ts";
 import type { FirewallAlias, FirewallIpset, FirewallIpsetEntry, FirewallOptions, FirewallRule, SecurityGroup } from "./firewall.ts";
 import { guestApi, guestKeys } from "./guest-queries.ts";
 import type { GuestRef } from "./guest-queries.ts";
@@ -204,7 +205,7 @@ export async function blockIp(g: GuestRef, label: string, cidr: string, method: 
       res.createdSet = true;
     }
     const entries = res.createdSet ? [] : await pve.get<FirewallIpsetEntry[]>(fw(g, "ipset", BLOCK_SET));
-    const excludes = (e: FirewallIpsetEntry) => e.nomatch === 1 || e.nomatch === true || e.nomatch === "1";
+    const excludes = (e: FirewallIpsetEntry) => flagOn(e.nomatch);
     const same = entries.find((e) => sameCidr(e.cidr, cidr));
     res.excluded = entries.filter((e) => excludes(e) && !sameCidr(e.cidr, cidr) && cidrContains(cidr, e.cidr)).map((e) => e.cidr);
     if (same && !excludes(same)) res.already = true;

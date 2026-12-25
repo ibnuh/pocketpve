@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { ApiError, errorMessage } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { isFirewallName, isIpOrCidr } from "../../lib/firewall-edit.ts";
+import { flagOn } from "../../lib/firewall.ts";
 import type { FirewallAlias, FirewallIpset } from "../../lib/firewall.ts";
 import {
   addIpsetEntry,
@@ -181,7 +182,7 @@ function SetEntries({
       ) : (
         <ul className="divide-y divide-line rounded-control bg-surface-2">
           {q.data.map((e) => {
-            const nomatch = e.nomatch === 1 || e.nomatch === true || e.nomatch === "1";
+            const nomatch = flagOn(e.nomatch);
             return (
               <li key={e.cidr} className="flex min-h-touch min-w-0 items-center gap-2 pl-3">
                 <span className="min-w-0 flex-1 py-1.5">
@@ -282,16 +283,14 @@ export function GuestSets({
           <Card pad="none">
             {ipsets.map((s) => (
               <Expandable key={s.name} title={<span className="font-mono">+{s.name}</span>} subtitle={s.comment ?? "IP set"}>
-                {() => (
-                  <SetEntries
-                    scope={scope}
-                    set={s}
-                    block={block}
-                    onAdd={() => setSheet({ kind: "entry", set: s.name })}
-                    onRemove={(cidr) => setPending({ kind: "entry", set: s.name, cidr })}
-                    onDelete={() => setPending({ kind: "set", set: s.name, entries: true })}
-                  />
-                )}
+                <SetEntries
+                  scope={scope}
+                  set={s}
+                  block={block}
+                  onAdd={() => setSheet({ kind: "entry", set: s.name })}
+                  onRemove={(cidr) => setPending({ kind: "entry", set: s.name, cidr })}
+                  onDelete={() => setPending({ kind: "set", set: s.name, entries: true })}
+                />
               </Expandable>
             ))}
           </Card>

@@ -27,8 +27,6 @@ import { Notice } from "../guest/shared.tsx";
 
 /** PVE's parameter names -> form fields, for `ApiError.errors`. */
 const FIELD_OF: Record<string, keyof RuleForm> = {
-  type: "type",
-  action: "action",
   macro: "macro",
   proto: "proto",
   dport: "dport",
@@ -39,7 +37,6 @@ const FIELD_OF: Record<string, keyof RuleForm> = {
   iface: "iface",
   log: "log",
   comment: "comment",
-  enable: "enable",
 };
 
 function MacroPicker({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
