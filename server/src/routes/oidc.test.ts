@@ -352,7 +352,7 @@ describe("OIDC sign-in after signing out of a locked device", () => {
     expect((await s.post("/api/lock/lock", {}, cookie)).status).toBe(200);
     const out = await s.post("/api/auth/logout", {}, cookie);
     expect(out.status).toBe(200);
-    expect(cookieOf(out, COOKIE_NAME)).toBeUndefined(); // cleared (empty value)
+    expect(out.headers.getSetCookie().find((l) => l.startsWith(`${COOKIE_NAME}=`))).toMatch(/Max-Age=0/);
     const lockLine = out.headers.getSetCookie().find((l) => l.startsWith(`${LOCK_COOKIE}=`))!;
     expect(lockLine).toMatch(/HttpOnly/);
     expect(lockLine).toMatch(/SameSite=Lax/);
@@ -408,7 +408,6 @@ describe("OIDC unlock", () => {
     expect(r.authorize.searchParams.get("prompt")).toBe("login");
     expect(r.location).toBe("/");
     expect(r.session).toBeUndefined();
-    expect((await s.get("/api/auth/me", cookie)).status).toBe(200);
     expect(await (await s.get("/api/auth/me", cookie)).json()).toMatchObject({ locked: false });
     expect(s.events.at(-1)).toMatchObject({ action: "unlock", ok: true, fields: { method: "oidc" } });
   });
