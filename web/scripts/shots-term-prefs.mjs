@@ -58,7 +58,7 @@ await page.evaluate(() => {
 });
 
 // --- Settings entry ------------------------------------------------------------------------
-await page.goto(`${BASE}/settings`);
+await page.goto(`${BASE}/settings?section=connection`);
 await page.getByRole("button", { name: /Terminal settings/ }).click();
 await page.getByRole("dialog", { name: "Terminal settings" }).waitFor();
 await page.waitForTimeout(400);

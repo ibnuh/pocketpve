@@ -614,8 +614,8 @@ try {
       await page.keyboard.press("Escape");
       await page.waitForTimeout(500);
       const cols1 = Number(/(\d+)×/.exec(await headerText(page))?.[1]);
-      const stored = await page.evaluate(() => localStorage.getItem("pp-term-font"));
-      check("font size change refits and is persisted", cols1 < cols0 && stored === "16", `cols ${cols0} -> ${cols1}, stored ${stored}`);
+      const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("pp-term-prefs") ?? "{}").fontSize);
+      check("font size change refits and is persisted", cols1 < cols0 && stored === 16, `cols ${cols0} -> ${cols1}, stored ${stored}`);
       await page.locator("[data-testid=terminal]").tap();
       await page.keyboard.type("echo font-16");
       await page.keyboard.press("Enter");
