@@ -8,7 +8,7 @@ import type { HostExtras } from "./extras-model.ts";
 import type { DemoAgents } from "./routes-agents.ts";
 
 /** Bump when the shape changes: a stored state of another version is replaced by a fresh seed. */
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 
 export interface DemoSnapshot {
   name: string;
