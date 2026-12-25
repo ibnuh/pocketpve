@@ -872,7 +872,10 @@ of kind `settings`.
 ignores `X-PocketPVE-Host`. The server reads all hosts in parallel, each under one 3 s
 deadline: `cluster/resources` first (a host that fails or misses the deadline is down), then
 `nodes/<node>/status`, the reboot-required check and, for stopped guests, their `onboot`
-flag from the guest config (read 3 at a time, cached for 60 s). `cluster/resources` and the
+flag from the guest config (read 3 at a time per host, again after 60 s, or at the next call
+after the app wrote that config). The `onboot` reads run in the background: an answer waits for
+them up to 250 ms when it starts them or when a guest has never been checked, and otherwise uses
+the last flags. When they find something new, the cached answer is dropped. `cluster/resources` and the
 node status may come from the host's shared read cache (at most 2.5 s old); the reboot
 check's last answer is used while a newer one is read over SSH. The answer is cached for 5 s
 and concurrent calls share one run.
@@ -908,8 +911,10 @@ cached answer is dropped, so the next call shows it.
   (acknowledged and snoozed alerts are neither counted nor listed); `items` the first 10 of
   those, critical first. Their `url` carries `?host=<id>` like `GET /api/alerts`.
 - `stoppedOnboot` lists stopped guests set to start at boot that do not already have an open
-  `guestStopped` alert, and whose stop is not acknowledged, snoozed or muted. It is null when no config could be read in time, and may be
-  incomplete when only some could.
+  `guestStopped` alert, and whose stop is not acknowledged, snoozed or muted. It is null (unknown)
+  when no such guest is known but not every stopped guest has been checked in the last 5 minutes, as
+  in the first answers after a start. Empty means that all were checked. A list with entries may still
+  be incomplete while the reads go on.
 - A slow node status or reboot check leaves its fields null; it does not make the host down.
 - `soonestFull` is the growing storage that fills up first, from the cached [forecasts](#storage-forecast)
   only: the overview never waits for an RRD read (it starts one in the background), so it

@@ -5,7 +5,7 @@ import { createHostRegistry, makeHost } from "./hosts.ts";
 import { signSession } from "./session.ts";
 import { PveError, type Pve, type PveResult } from "./pve.ts";
 import { unavailable, type RebootStatus } from "./reboot.ts";
-import { createOverview, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
+import { createOverview, ONBOOT_MAX_AGE_MS, ONBOOT_TTL_MS, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
 import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const GiB = 1024 ** 3;
@@ -381,6 +381,195 @@ describe("createOverview with a host that is down", () => {
   });
 });
 
+describe("createOverview: onboot reads behind the answer", () => {
+  const nodeRow = (node: string) => ({ type: "node", node, status: "online", cpu: 0.1, mem: GiB, maxmem: 8 * GiB, disk: GiB, maxdisk: 10 * GiB, uptime: 50 });
+  const stoppedCts = (count: number, node = "pve1", first = 200) =>
+    Array.from({ length: count }, (_, i) => ({ type: "lxc", vmid: first + i, node, name: `ct-${first + i}`, status: "stopped", template: 0 }));
+  /** A host with these stopped containers; `config` answers their config reads. */
+  const withStopped = (resources: unknown[], config: (vmid: number, path: string) => unknown) =>
+    host("a", (path) => {
+      if (path === "cluster/resources") return resources;
+      if (path.endsWith("/status")) return STATUS;
+      const vmid = /\/lxc\/(\d+)\/config$/.exec(path)?.[1];
+      if (vmid) return config(Number(vmid), path);
+      throw new PveError(404, `unexpected ${path}`);
+    });
+  const configReads = (source: { pve: { calls: string[] } }) => source.pve.calls.filter((p) => p.endsWith("/config")).length;
+  const listed = async (ov: { read(): Promise<{ hosts: unknown[] }> }) => (await ov.read()).hosts.map((h) => (h as OverviewHostOk).stoppedOnboot?.map((g) => g.vmid) ?? null)[0];
+  const gate = () => {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { open, opened };
+  };
+  const settled = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("answers after the short wait, says unknown, and has the whole list at the next call", async () => {
+    const g = gate();
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(8)], async () => (await g.opened, { onboot: 1 }));
+    const ov = createOverview({ hosts: [a], onbootWaitMs: 30 });
+    const started = performance.now();
+    expect(await listed(ov)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1000); // not the 3 s deadline
+    g.open();
+    await settled(5);
+    // Within the 5 s the answer is cached for: the finished reads dropped it.
+    expect(await listed(ov)).toHaveLength(8);
+    expect(configReads(a)).toBe(8);
+    const resourceReads = () => a.pve.calls.filter((p) => p === "cluster/resources").length;
+    expect(resourceReads()).toBe(2);
+    await ov.read();
+    expect(resourceReads()).toBe(2);
+  });
+
+  it("never claims an empty list while a guest is unread or its read fails", async () => {
+    const g = gate();
+    let broken = true;
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(3)], async (vmid) => {
+      if (vmid !== 202) return {};
+      await g.opened;
+      if (broken) throw new PveError(500, "configuration file does not exist");
+      return {};
+    });
+    const ov = createOverview({ hosts: [a], ttlMs: 0, onbootWaitMs: 20 });
+    expect(await listed(ov)).toBeNull(); // two known to be off, one not read
+    g.open();
+    await settled();
+    expect(await listed(ov)).toBeNull();
+    broken = false;
+    expect(await listed(ov)).toEqual([]);
+  });
+
+  it("lists the guests it knows while others are still unread", async () => {
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(2)], (vmid) => (vmid === 200 ? { onboot: 1 } : never()));
+    expect(await listed(createOverview({ hosts: [a], onbootWaitMs: 20 }))).toEqual([200]);
+  });
+
+  it("refreshes old flags behind the answer, in one run, and waits only when it starts it", async () => {
+    let t = 1000;
+    let hold = gate();
+    hold.open();
+    let on201 = 0;
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(2)], async (vmid) => (await hold.opened, { onboot: vmid === 200 ? 1 : on201 }));
+    const ov = createOverview({ hosts: [a], now: () => t, ttlMs: 0, onbootWaitMs: 300 });
+    expect(await listed(ov)).toEqual([200]);
+    t += ONBOOT_TTL_MS;
+    on201 = 1;
+    hold = gate();
+    expect(await listed(ov)).toEqual([200]);
+    const started = performance.now();
+    expect(await listed(ov)).toEqual([200]);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(configReads(a)).toBe(4);
+    hold.open();
+    await settled(5);
+    expect(await listed(ov)).toEqual([200, 201]);
+    expect(configReads(a)).toBe(4);
+  });
+
+  it("shows a quick refresh in the same answer", async () => {
+    let t = 0;
+    let on = 0;
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(1)], () => ({ onboot: on }));
+    const ov = createOverview({ hosts: [a], now: () => t, ttlMs: 0 });
+    expect(await listed(ov)).toEqual([]);
+    on = 1;
+    t += ONBOOT_TTL_MS;
+    expect(await listed(ov)).toEqual([200]);
+  });
+
+  it("does not trust an empty list from long ago", async () => {
+    let t = 0;
+    let config: () => unknown = () => ({});
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(1)], () => config());
+    const ov = createOverview({ hosts: [a], now: () => t, ttlMs: 0, onbootWaitMs: 10 });
+    expect(await listed(ov)).toEqual([]);
+    config = never;
+    t += ONBOOT_MAX_AGE_MS;
+    expect(await listed(ov)).toBeNull();
+  });
+
+  it("reads a guest again right after its config was written, and drops a read that overlapped", async () => {
+    let on = 0;
+    let hold: ReturnType<typeof gate> | null = null;
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(1)], async () => {
+      const answer = { onboot: on };
+      await hold?.opened;
+      return answer;
+    });
+    const ov = createOverview({ hosts: [a], onbootWaitMs: 20 });
+    expect(await listed(ov)).toEqual([]);
+    hold = gate();
+    ov.configWritten("a", "lxc", 200);
+    expect(await listed(ov)).toBeNull(); // this read has the old flag
+    on = 1;
+    ov.configWritten("a", "lxc", 200);
+    hold.open();
+    await settled(5);
+    hold = null;
+    expect(await listed(ov)).toEqual([200]);
+    expect(configReads(a)).toBe(3);
+  });
+
+  it("reads 3 configs at a time for the whole host, whatever the number of nodes", async () => {
+    let running = 0;
+    let most = 0;
+    const nodes = ["pve1", "pve2", "pve3"];
+    const a = withStopped([...nodes.map(nodeRow), ...nodes.flatMap((n, i) => stoppedCts(4, n, 300 + 10 * i))], async () => {
+      most = Math.max(most, ++running);
+      await settled(2);
+      running--;
+      return { onboot: 1 };
+    });
+    expect(await listed(createOverview({ hosts: [a], onbootWaitMs: 2000 }))).toHaveLength(12);
+    expect(most).toBe(3);
+    expect(a.pve.calls).toContain("nodes/pve3/lxc/320/config");
+  });
+
+  it("stops when the host cannot be reached, and reads the rest once it can", async () => {
+    let up = false;
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(12)], async (vmid) => {
+      await settled(2);
+      if (!up && vmid !== 200) throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)", undefined, "unreachable");
+      return { onboot: 1 };
+    });
+    const ov = createOverview({ hosts: [a], ttlMs: 0, onbootWaitMs: 1000 });
+    await ov.read();
+    expect(configReads(a)).toBeLessThanOrEqual(4);
+    up = true;
+    expect(await listed(ov)).toHaveLength(12);
+  });
+
+  it("stops when a later answer finds the host down", async () => {
+    const g = gate();
+    let up = true;
+    const a = host("a", async (path) => {
+      if (path === "cluster/resources") {
+        if (!up) throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)", undefined, "unreachable");
+        return [nodeRow("pve1"), ...stoppedCts(12)];
+      }
+      if (path.endsWith("/config")) return await g.opened, { onboot: 1 };
+      return STATUS;
+    });
+    const ov = createOverview({ hosts: [a], ttlMs: 0, onbootWaitMs: 10 });
+    await ov.read();
+    up = false;
+    expect((await ov.read()).hosts[0]).toMatchObject({ ok: false });
+    g.open();
+    await settled(5);
+    expect(configReads(a)).toBe(3);
+  });
+
+  it("skips the rest of a cluster node that does not answer, not the other nodes", async () => {
+    const a = withStopped([nodeRow("pve1"), nodeRow("pve2"), ...stoppedCts(10, "pve2", 200), ...stoppedCts(10, "pve1", 300)], async (_, path) => {
+      await settled(1);
+      if (path.startsWith("nodes/pve2/")) throw new PveError(504, "Proxmox did not answer in time", undefined, "no-answer");
+      return { onboot: 1 };
+    });
+    expect(await listed(createOverview({ hosts: [a], onbootWaitMs: 1000 }))).toHaveLength(10);
+    expect(a.pve.calls.filter((p) => p.startsWith("nodes/pve2/") && p.endsWith("/config"))).toHaveLength(3);
+  });
+});
+
 describe("GET /api/overview", () => {
 
   it("needs a session and answers every host whatever X-PocketPVE-Host says", async () => {
@@ -398,5 +587,23 @@ describe("GET /api/overview", () => {
     const body = (await res.json()) as { hosts: OverviewHostOk[] };
     expect(body.hosts).toHaveLength(1);
     expect(body.hosts[0]).toMatchObject({ id: "default", ok: true, alerts: null, guests: { running: 1, total: 3 } });
+  });
+
+  it("shows a start at boot change made through the app at the next call", async () => {
+    let onboot = 1;
+    const config = loadConfig(TEST_ENV);
+    const pve = fakePve((path) => (path === "nodes/pve1/lxc/101/config" ? { onboot } : healthy(path)));
+    const app = createApp({
+      config,
+      hosts: createHostRegistry(config.hosts.map((h) => makeHost(h, { pve, rebootRequired: { ...reboot(false), invalidate: () => {} } }))),
+      vnc: async () => ({ id: "x", password: "y" }),
+      distDir: "/nonexistent",
+    });
+    const headers = { cookie: `pp_session=${signSession(config.sessionKey)}`, "x-requested-with": "pocketpve", "content-type": "application/json" };
+    const listed = async () => ((await (await app.request("/api/overview", { headers })).json()) as { hosts: OverviewHostOk[] }).hosts[0]!.stoppedOnboot;
+    expect(await listed()).toHaveLength(1);
+    onboot = 0;
+    expect((await app.request("/api/pve/nodes/pve1/lxc/101/config", { method: "PUT", headers, body: '{"onboot":0}' })).status).toBe(200);
+    expect(await listed()).toEqual([]);
   });
 });
