@@ -98,7 +98,7 @@ function validateRule(r: DemoFwRule, fw: DemoFw): void {
     if (v.startsWith("+")) {
       const name = v.slice(1).replace(/^(guest|dc)\//, "");
       if (!fw.ipsets.some((s) => s.name === name) && !DC_IPSETS.some((s) => s.name === name)) errors[k] = `no such ipset '${name}'`;
-    } else if (/^[A-Za-z]/.test(v)) {
+    } else if (/^[A-Za-z]/.test(v) && !v.includes(":")) {
       const name = v.replace(/^(guest|dc)\//, "");
       if (!fw.aliases.some((a) => a.name === name) && !DC_ALIASES.some((a) => a.name === name)) errors[k] = `no such alias '${name}'`;
     } else if (!/^[0-9a-fA-F:.,/\-\s]+$/.test(v)) errors[k] = "invalid IP address or network";

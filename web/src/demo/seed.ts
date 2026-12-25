@@ -262,7 +262,7 @@ function homeHost(now: number): DemoHost {
         tmpl("local", "alpine-3.22-default_20250617_amd64.tar.xz", 3 * MiB, now - 60 * DAY),
       ],
     },
-    { storage: "local-lvm", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 794 * GiB, base: 660 * GiB, growth: 2.4 * GiB, growthT0: now, volumes: [] },
+    { storage: "local-lvm", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 794 * GiB, base: 680 * GiB, growth: 2.4 * GiB, growthT0: now, volumes: [] },
     { storage: "backup-nas", nodes: [N], plugintype: "nfs", content: "backup", shared: 1, total: 3.58 * 1024 * GiB, base: 1.1 * 1024 * GiB, growth: 6 * GiB, growthT0: now, volumes: [] },
     { storage: "sata-data", nodes: [N], plugintype: "lvmthin", content: "images,rootdir", shared: 0, total: 931 * GiB, base: 214 * GiB, growth: 0, growthT0: now, volumes: [] },
   ];
@@ -436,7 +436,7 @@ function seedAlerts(home: DemoHost, now: number): Alert[] {
   return [
     alert({ id: "home:guestStopped:lxc/120", rule: "guestStopped", severity: "warning", title: "CT 120 immich is stopped", body: "It is set to start at boot but is not running.", url: "/guests/lxc/120?host=home", host: "home", firstSeen: now - 3 * 86_400_000, subjectLabel: "CT 120 immich" }, names, now),
     alert({ id: "home:taskFailed:104", rule: "taskFailed", severity: "warning", title: "Start VM 104 failed", body: "start failed: QEMU exited with code 1", url: `/tasks/${encodeURIComponent(failedStart?.upid ?? "")}?host=home`, host: "home", firstSeen: now - 3600_000, event: true, subjectLabel: "VM 104 windows-11-ltsc" }, names, now),
-    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 83% full", body: "local-lvm on proxmox: 660 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, names, now),
+    alert({ id: "home:storage:proxmox/local-lvm", rule: "storage", severity: "warning", title: "Storage local-lvm is 87% full", body: "local-lvm on proxmox: 694 GiB of 794 GiB used.", url: "/storage/local-lvm?host=home", host: "home", firstSeen: now - 5 * 86_400_000, subjectLabel: "proxmox/local-lvm" }, names, now),
     alert({ id: "lab:rebootRequired:reboot", rule: "rebootRequired", severity: "warning", title: "lab needs a reboot", body: "A new kernel (6.17.4-1-pve) is installed.", url: "/node?host=lab", host: "lab", firstSeen: now - 2 * 86_400_000, subjectLabel: "reboot" }, names, now),
     alert({ id: "lab:temperature:nvme-pci-0400/Composite", rule: "temperature", severity: "warning", title: "nvme Composite is at 79 °C", body: "Above its high mark of 76 °C on pve2.", url: "/node?host=lab", host: "lab", firstSeen: now - 50 * 60_000, ackedAt: now - 40 * 60_000, subjectLabel: "nvme-pci-0400/Composite" }, names, now),
     alert({ id: "offsite:unreachable", rule: "unreachable", severity: "critical", title: "offsite is unreachable", body: "No answer from https://192.168.50.2:8006 for 3 checks.", url: "/?host=offsite", host: "offsite", firstSeen: now - 9 * 3600_000, mutable: false }, names, now),

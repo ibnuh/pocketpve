@@ -2,6 +2,7 @@
 import { registerExtEffect } from "./effects.ts";
 import type { DemoIface } from "./extras-model.ts";
 import { GiB, base64Utf8, hashUnit, nodeOf, nodeX, pick, syslogDate } from "./extras-util.ts";
+import { storageUsed } from "./metrics.ts";
 import { HttpError, Reply, bool, num, str } from "./router.ts";
 import type { Ctx, Router } from "./router.ts";
 
@@ -426,8 +427,9 @@ export function registerNode(r: Router): void {
   r.get("pve/nodes/:node/disks/lvmthin", (c) => {
     nodeOf(c);
     const st = c.host.storages.find((s) => s.plugintype === "lvmthin" && s.nodes.includes(c.p.node!));
-    const used = st ? Math.min(0.99, (st.base + st.growth * ((c.now - st.growthT0) / 86_400_000)) / st.total) : 0.4;
-    return [{ lv: "data", vg: "pve", lv_size: st?.total ?? 794 * GiB, used: Math.round((st?.total ?? 794 * GiB) * used), metadata_size: 8 * GiB, metadata_used: Math.round(8 * GiB * 0.21) }];
+    const size = st?.total ?? 794 * GiB;
+    const used = Math.round(st ? storageUsed(c.host, st, c.now) : size * 0.4);
+    return [{ lv: "data", vg: "pve", lv_size: size, used, metadata_size: 8 * GiB, metadata_used: Math.round(8 * GiB * 0.21) }];
   });
 
   r.get("pve/nodes/:node/network", (c) => {
