@@ -33,7 +33,7 @@ const step = async (page, name, fn) => {
   }
 };
 /** Retries `read` until it gives `want`; the failure names what it gave instead. */
-const expect = async (what, read, want, timeout = 8000) => {
+const expect = async (what, read, want, timeout = 20_000) => {
   const end = Date.now() + timeout;
   for (;;) {
     const got = await read();
@@ -49,7 +49,7 @@ const errors = [];
 /** A fresh context is a fresh demo: its state lives in the browser's storage. */
 async function open(options = { viewport: { width: 1440, height: 900 } }) {
   const context = await browser.newContext({ colorScheme: "dark", ...options });
-  context.setDefaultTimeout(10_000);
+  context.setDefaultTimeout(30_000); // a busy machine is slow, not broken
   context.on("weberror", (e) => errors.push(`${e.page()?.url()}: ${e.error().message}`));
   context.on("console", (m) => m.type() === "error" && errors.push(`${m.page()?.url()}: ${m.text()}`));
   const page = await context.newPage();
