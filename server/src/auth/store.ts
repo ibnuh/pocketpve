@@ -35,7 +35,7 @@ export interface StoredPasskey {
   backedUp: boolean;
   /** Who added it, when that was an OpenID Connect user: it works only while the rules let them in. */
   owner?: OidcIdentity;
-  /** When the provider last vouched for the owner (epoch s). Without it, `createdAt` counts. */
+  /** When the provider last vouched for the owner (epoch s). Without it, only after they sign in through the provider. */
   ownerConfirmedAt?: number;
 }
 

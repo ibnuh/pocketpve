@@ -399,7 +399,7 @@ describe("Bearer authentication", () => {
       OIDC_REDIRECT_URI: "https://pocket.example.com/api/auth/oidc/callback",
     });
     const t = setup(oidc("sub-a,sub-b"));
-    const cookie = `pp_session=${signSession(t.config.sessionKey, undefined, "oidc", "owner-sid", { sub: "sub-a", owner: { sub: "sub-a", groups: [] } })}`;
+    const cookie = `pp_session=${signSession(t.config.sessionKey, undefined, "oidc", "owner-sid", { sub: "sub-a", owner: { sub: "sub-a", groups: [] }, ownerAt: Math.floor(Date.now() / 1000) })}`;
     const made = await t.raw("POST", "/api/agents", { cookie, "x-requested-with": "pocketpve" }, { ...settings(), name: "theirs" });
     expect(made.status).toBe(201);
     const { token, secret } = (await made.json()) as { token: Record<string, unknown>; secret: string };

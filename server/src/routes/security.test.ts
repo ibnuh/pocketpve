@@ -550,11 +550,9 @@ describe("how long the OIDC provider's word about a user counts", () => {
     expect((await get(t, cookie(t, nowS(), { owner, ownerAt: nowS() - 30 * DAY }))).status).toBe(401);
   });
 
-  it("counts an older cookie without the time from its own, and keeps that", async () => {
+  it("refuses a cookie with an owner and no time from the provider", async () => {
     const t = oidc();
-    const iat = nowS() - 2 * DAY;
-    const res = await get(t, cookie(t, iat, { owner }));
-    expect(t.sessionOf(res)).toMatchObject({ ownerAt: iat, exp: iat + 30 * DAY });
+    expect((await get(t, cookie(t, nowS(), { owner }))).status).toBe(401);
   });
 
   it("leaves alone a password session, and a server without OIDC", async () => {

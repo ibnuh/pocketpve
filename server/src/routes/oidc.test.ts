@@ -501,7 +501,7 @@ describe("a passkey added by an OIDC user", () => {
     // COSE: kty EC2, alg ES256, crv P-256, x, y.
     const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
     const id = randomBytes(16).toString("base64url");
-    store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: Date.now(), lastUsedAt: null, backedUp: false, ...extra });
+    store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: Date.now(), lastUsedAt: null, backedUp: false, ...(extra.owner ? { ownerConfirmedAt: Math.floor(Date.now() / 1000) } : {}), ...extra });
     return (challenge: string, at = origin) => {
       const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin: at }));
       // rpIdHash, flags (present and verified), counter 0.
@@ -581,7 +581,7 @@ describe("a passkey added by an OIDC user", () => {
     const unowned = authenticator(t.store, {});
     const before = await t.signIn(answer);
     // The passkey sign-in is no word from the provider: the session says when that was.
-    expect(verifySession(t.config.sessionKey, cookieOf(before, COOKIE_NAME))?.ownerAt).toBe(Math.floor(t.store.data.passkeys[0]!.createdAt / 1000));
+    expect(verifySession(t.config.sessionKey, cookieOf(before, COOKIE_NAME))?.ownerAt).toBe(t.store.data.passkeys[0]!.ownerConfirmedAt);
     const out = await t.app.request("/api/security/sign-out-others", {
       method: "POST",
       headers: { host: "pocket.example.dev", origin, cookie: t.session, "x-requested-with": "pocketpve", "content-type": "application/json" },
@@ -610,10 +610,10 @@ describe("a passkey added by an OIDC user", () => {
 
   it("does not take a confirmation from the future, or one from before the sign-out", () => {
     const cfg = loadConfig(oidcEnv()).oidc;
-    const passkey = { owner, createdAt: 1_000_000, ownerConfirmedAt: undefined as number | undefined };
+    const passkey = { owner, ownerConfirmedAt: undefined as number | undefined };
     const ok = (signedOutAt: number, at?: number) => passkeyOwnerRefusal(cfg, { ...passkey, ownerConfirmedAt: at }, signedOutAt, 5000) === null;
-    // Never signed out: nothing to confirm. Without the field, `createdAt` (ms) counts.
-    expect([ok(0), ok(999), ok(1000)]).toEqual([true, true, false]);
+    // Never signed out: nothing to confirm. Without a time from the provider, never.
+    expect([ok(0), ok(0, 1000), ok(999, 1000), ok(1000, 1000)]).toEqual([false, true, true, false]);
     expect([ok(2000, 2000), ok(2000, 2001), ok(2000, 9999)]).toEqual([false, true, false]);
     // Older than the provider's word counts for, sign-out or not.
     const month = OIDC_VOUCH_TTL_S;

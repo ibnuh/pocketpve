@@ -3,7 +3,7 @@ import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkAssertion, checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
-import { ownerConfirmedAt, passkeyOwnerRefusal } from "../auth/oidc.ts";
+import { passkeyOwnerRefusal } from "../auth/oidc.ts";
 import { passkeyAddressRefusal, relyingParty, requestRpId } from "../auth/policy.ts";
 import type { Host } from "../hosts.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
@@ -210,7 +210,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     passkey.backedUp = info.credentialBackedUp;
     passkey.lastUsedAt = Date.now();
     saveQuietly(store);
-    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner, ownerAt: ownerConfirmedAt(passkey) } : {});
+    signIn(c, "passkey", passkey.owner ? { owner: passkey.owner, ownerAt: passkey.ownerConfirmedAt ?? 0 } : {});
     return c.json({ ok: true });
   });
 

@@ -110,8 +110,8 @@ and similar), set up with `OIDC_*` ([install guide](install.md#openid-connect-si
   them, however much it is used; `Max-Age` never goes past that. Their passkey is refused then
   too, with the same message. A sign-in or unlock through the provider by the same subject in
   between moves it, and the next request of each of their sessions gets a new cookie. A cookie
-  from before this counts from its own issue time. A passkey from before this counts from when
-  it was added. Password sessions, passkeys without an owner, agent tokens and servers without
+  with an OIDC user and no such time is refused, and so is their passkey until they sign in
+  through the provider once. Password sessions, passkeys without an owner, agent tokens and servers without
   OIDC have no such limit.
 - `OIDC_ONLY=1` turns password sign-in (and password unlock) off; passkeys still work. Settings actions that ask for the password again (adding a passkey, TOTP) ask for a verification in the last 5 minutes instead (`403 { need: "verify" }`).
 
