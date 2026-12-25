@@ -41,7 +41,7 @@ export function magicPacket(mac: string): Buffer {
 }
 
 /** Same rule as SSH_TARGET: a plain user@host that can never be read as an ssh option. */
-const SSH_TARGET = /^[A-Za-z_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const SSH_TARGET = /^[A-Za-z_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** Linux interface names: at most 15 characters, never starting with "-". */
 const IFACE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$/;
 

@@ -4,19 +4,10 @@ import { CHANNEL_KINDS, type ChannelKind } from "../alerts/channels/config.ts";
 import type { Alerts } from "../alerts/service.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { uaFamily } from "../activity/device.ts";
-import type { AppEnv, Ctx } from "../http.ts";
-import { fail } from "../http.ts";
+import { fail, jsonBody, type AppEnv, type Ctx } from "../http.ts";
 
 /** What the routes get: the running service, or why alerts are off (unwritable DATA_DIR, damaged file). */
 export type AlertsDep = Alerts | { unavailable: string };
-
-async function body(c: Ctx): Promise<unknown> {
-  try {
-    return await c.req.json();
-  } catch {
-    return undefined;
-  }
-}
 
 const endpointOf = (b: unknown) =>
   typeof b === "object" && b !== null && typeof (b as { endpoint?: unknown }).endpoint === "string" ? (b as { endpoint: string }).endpoint : null;
@@ -37,7 +28,7 @@ export function alertRoutes(dep: AlertsDep) {
 
   app.get("/settings", (c) => c.json(alerts.settings()));
   app.put("/settings", async (c) => {
-    const result = await alerts.updateSettings(await body(c));
+    const result = await alerts.updateSettings(await jsonBody(c));
     if ("errors" in result) return fail(c, 400, "Invalid settings", result.errors);
     return c.json(result.settings);
   });
@@ -45,7 +36,7 @@ export function alertRoutes(dep: AlertsDep) {
   // The alert id goes in the body: it holds "/", ":" and sometimes a whole UPID.
   const action = (path: string, make: (b: Record<string, unknown>) => AlertAction | string) =>
     app.post(path, async (c) => {
-      const b = await body(c);
+      const b = await jsonBody(c);
       const id = idOf(b);
       if (!id) return fail(c, 400, "Body must be { id }");
       const a = make(b as Record<string, unknown>);
@@ -64,7 +55,7 @@ export function alertRoutes(dep: AlertsDep) {
   action("/unsnooze", () => ({ type: "unsnooze" }));
   action("/dismiss", () => ({ type: "dismiss" }));
   app.post("/mute", async (c) => {
-    const id = idOf(await body(c));
+    const id = idOf(await jsonBody(c));
     if (!id) return fail(c, 400, "Body must be { id }");
     const result = await alerts.mute(id);
     if ("error" in result) return fail(c, result.status, result.error);
@@ -73,13 +64,13 @@ export function alertRoutes(dep: AlertsDep) {
 
   app.get("/push/key", (c) => c.json({ publicKey: alerts.publicKey() }));
   app.post("/push/subscription", async (c) => {
-    const result = await alerts.subscribe(await body(c), c.req.header("user-agent"));
+    const result = await alerts.subscribe(await jsonBody(c), c.req.header("user-agent"));
     if ("error" in result) return fail(c, 400, result.error);
     addAudit(c, { action: "push.subscribe", fields: { pushDevice: uaFamily(c.req.header("user-agent")) } });
     return c.json({ ok: true });
   });
   app.delete("/push/subscription", async (c) => {
-    const endpoint = endpointOf(await body(c));
+    const endpoint = endpointOf(await jsonBody(c));
     if (!endpoint) return fail(c, 400, "Body must be { endpoint }");
     const device = alerts.deviceList(endpoint).find((d) => d.current)?.device;
     const removed = await alerts.unsubscribe(endpoint);
@@ -88,7 +79,7 @@ export function alertRoutes(dep: AlertsDep) {
   });
   // POST, not GET: the endpoint is a capability and does not belong in a URL or a log line.
   app.post("/push/status", async (c) => {
-    const endpoint = endpointOf(await body(c));
+    const endpoint = endpointOf(await jsonBody(c));
     return c.json({ subscribed: endpoint ? alerts.isSubscribed(endpoint) : false, devices: alerts.devices(), list: alerts.deviceList(endpoint ?? undefined) });
   });
   // By id, so the owner can end a device they do not have at hand.
@@ -119,7 +110,7 @@ export function alertRoutes(dep: AlertsDep) {
     app.get("/channels", (c) => c.json(channels.view()));
     app.put("/channels", async (c) => {
       if (damaged()) return fail(c, 503, DAMAGED);
-      const result = await channels.updateGlobal(await body(c));
+      const result = await channels.updateGlobal(await jsonBody(c));
       if ("errors" in result) return fail(c, 400, "Invalid settings", result.errors);
       if (result.changed.length) addAudit(c, { fields: { changed: result.changed.join(", ") } });
       return c.json(result.view);
@@ -129,7 +120,7 @@ export function alertRoutes(dep: AlertsDep) {
       if (!kind) return fail(c, 404, "Unknown channel");
       addAudit(c, { fields: { channel: kind } });
       if (damaged()) return fail(c, 503, DAMAGED);
-      const result = await channels.update(kind, await body(c));
+      const result = await channels.update(kind, await jsonBody(c));
       if ("errors" in result) return fail(c, 400, "Invalid channel settings", result.errors);
       // Field names only, never values (a token is just "token").
       if (result.changed.length) addAudit(c, { fields: { changed: result.changed.sort().join(", ") } });
@@ -156,7 +147,7 @@ export function alertRoutes(dep: AlertsDep) {
     // The outage ping's URL is a secret: it is written here and only ever read back as set or not.
     app.put("/ping", async (c) => {
       if (damaged()) return fail(c, 503, DAMAGED);
-      const result = await channels.updatePing(await body(c));
+      const result = await channels.updatePing(await jsonBody(c));
       if ("errors" in result) return fail(c, 400, "Invalid ping settings", result.errors);
       if (result.changed.length) addAudit(c, { fields: { changed: result.changed.sort().join(", ") } });
       return c.json(result.view);
@@ -183,7 +174,7 @@ export function alertRoutes(dep: AlertsDep) {
   }
 
   app.post("/test", async (c) => {
-    const endpoint = endpointOf(await body(c));
+    const endpoint = endpointOf(await jsonBody(c));
     if (alerts.devices() === 0) return fail(c, 409, "No device has push notifications enabled");
     if (endpoint && !alerts.isSubscribed(endpoint)) return fail(c, 409, "This device is not subscribed; enable push first");
     return c.json(await alerts.test(endpoint ?? undefined));

@@ -85,7 +85,7 @@ export class ChallengeStore {
    */
   add(challenge: string, kind: ChallengeKind, rpId: string, origin: string, now = Date.now(), owner?: string): void {
     const entries = this.buckets[kind];
-    this.sweep(entries, now);
+    for (const [key, entry] of entries) if (entry.expires <= now) entries.delete(key);
     if (owner !== undefined) {
       const own = [...entries].filter(([, e]) => e.owner === owner).map(([key]) => key);
       for (const key of own.slice(0, Math.max(0, own.length - CHALLENGES_PER_OWNER + 1))) entries.delete(key);
@@ -113,10 +113,6 @@ export class ChallengeStore {
   /** Drops every pending challenge of one kind. */
   clear(kind: ChallengeKind): void {
     this.buckets[kind].clear();
-  }
-
-  private sweep(entries: Map<string, Challenge>, now: number): void {
-    for (const [key, entry] of entries) if (entry.expires <= now) entries.delete(key);
   }
 
   /** Challenges held, all kinds together. */

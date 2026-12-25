@@ -182,18 +182,14 @@ function coverage(c: Ctx) {
     vmid: ids(j.vmid),
     exclude: ids(j.exclude),
     ...(j.pool ? { pool: String(j.pool) } : {}),
-    ...(j.storage ? { storage: String(j.storage) } : {}),
-    ...(j.schedule ? { schedule: String(j.schedule), nextRun: nextRuns(String(j.schedule), c.now, 1)[0] } : {}),
     ...(j.node ? { node: String(j.node) } : {}),
-    ...(j.mode ? { mode: String(j.mode) } : {}),
-    ...(j.comment ? { comment: String(j.comment) } : {}),
   }));
   const vz = h.tasks.filter((t) => t.type === "vzdump");
   const runLogs: Record<string, RunResult[]> = {};
   for (const t of vz) if (!t.id && t.status !== undefined) runLogs[t.upid] = parseVzdumpLog(t.log);
   return computeCoverage({
     now: c.now,
-    guests: h.guests.map((g) => ({ vmid: g.vmid, type: g.type, name: String(g.config.name ?? g.config.hostname ?? ""), node: g.node, status: g.status, template: !!g.config.template })),
+    guests: h.guests.map((g) => ({ vmid: g.vmid, type: g.type, name: String(g.config.name ?? g.config.hostname ?? ""), node: g.node, template: !!g.config.template })),
     storages,
     volumes,
     unreadStorages: [],

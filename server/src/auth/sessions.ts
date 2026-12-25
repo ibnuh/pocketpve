@@ -12,9 +12,9 @@
  *   would let signed-out cookies in again.
  * - A failed write is logged; what was ended stays ended until the server restarts.
  */
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomic } from "../alerts/store.ts";
+import { readIfThere, writeAtomic } from "../alerts/store.ts";
 import { COOKIE_NAME, OIDC_VOUCH_TTL_S, SESSION_TTL_S, readCookies, sessionCookie, signClaims, verifySession, type Session, type SessionClaims } from "../session.ts";
 
 export const SESSIONS_FILE = "sessions.json";
@@ -81,13 +81,8 @@ export class Sessions {
   static async open(dir: string, secret: string, oidc = false): Promise<Sessions> {
     const file = join(dir, SESSIONS_FILE);
     const sessions = new Sessions(secret, file, oidc);
-    let text: string;
-    try {
-      text = await readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return sessions;
-      throw new Error(`${file} cannot be read: ${(e as Error).message}`);
-    }
+    const text = await readIfThere(file);
+    if (text === null) return sessions;
     const bad = () => new Error(`${file} is damaged; fix it, or delete it (signed-out sessions that have not expired then work again)`);
     let raw: { version?: unknown; othersBefore?: unknown; revoked?: unknown; locks?: unknown };
     try {

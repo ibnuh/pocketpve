@@ -24,16 +24,11 @@ import type { AppEnv, Ctx } from "../http.ts";
 import { fail, isHttps } from "../http.ts";
 import { LOCK_MINUTES, claimsOf, type Session } from "../session.ts";
 import { addAudit } from "../activity/middleware.ts";
-import { currentSession, keepLock } from "./auth.ts";
+import { currentSession, keepLock, tooMany } from "./auth.ts";
 
 export function lockRoutes(kit: AuthKit) {
   const { config, lock, limiter, store, challenges } = kit;
   const app = new Hono<AppEnv>();
-
-  const tooMany = (c: Ctx, wait: number, message = "Too many failed attempts, try again later") => {
-    c.header("Retry-After", String(wait));
-    return fail(c, 429, message);
-  };
 
   app.use(async (c, next) => {
     const session = currentSession(c, kit);
@@ -89,7 +84,7 @@ export function lockRoutes(kit: AuthKit) {
     const ip = requestIp(c, config);
     const body = ((await c.req.json().catch(() => null)) ?? {}) as { password?: unknown; code?: unknown; response?: unknown };
     const wait = limiter.retryAfter(ip);
-    if (wait > 0) return tooMany(c, wait);
+    if (wait > 0) return tooMany(c, wait, "Too many failed attempts, try again later");
     if (body.response !== undefined) {
       addAudit(c, { fields: { method: "passkey" } });
       const refused = await refusePasskey(c, body.response as AuthenticationResponseJSON, ip);

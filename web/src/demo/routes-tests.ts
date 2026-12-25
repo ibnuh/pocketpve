@@ -44,7 +44,7 @@ function testsOf(c: Ctx): DemoTests {
   if (!run) return t;
   const elapsed = (c.now - run.startedAt) / 1000;
   const end = (outcome: "passed" | "cancelled", message: string) => {
-    t.last = { vmid: run.vmid, sourceVmid: run.sourceVmid, volid: run.volid, at: c.now, outcome, message };
+    t.last = { volid: run.volid, at: c.now, outcome, message };
     if (outcome === "passed") {
       const agent = run.type === "qemu" && String(c.host.guests.find((g) => g.vmid === run.sourceVmid)?.config.agent ?? "").startsWith("1") ? "answered" : "none";
       t.results = [

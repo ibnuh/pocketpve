@@ -174,13 +174,7 @@ export function createAgents(deps: AgentsDeps) {
   let sweeper: NodeJS.Timeout | null = null;
 
   const hostById = (id: string) => hosts.list.find((h) => h.id === id);
-  const record = (input: ActivityInput) => {
-    try {
-      deps.activity?.record(input);
-    } catch {
-      /* the log never breaks a request */
-    }
-  };
+  const record = (input: ActivityInput) => deps.activity?.record(input);
 
   // Every status change of an approval goes to the activity log; a new one is pushed.
   approvals.onChange((a) => {
