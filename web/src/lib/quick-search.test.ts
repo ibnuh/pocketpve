@@ -39,6 +39,10 @@ describe("searchEntries", () => {
     expect(found("vm 105")).toEqual(["truenas"]);
   });
 
+  it("puts an exact id above a name that only starts with it", () => {
+    expect(searchEntries([guest(5, "110-old"), guest(110, "pihole")], "110").map((e) => e.names[0])).toEqual(["pihole", "110-old"]);
+  });
+
   it("ranks prefix, word prefix, substring, tag, node", () => {
     const list = [
       guest(1, "xx", { node: "api-node" }),
@@ -61,6 +65,13 @@ describe("searchEntries", () => {
   it("puts running guests before stopped ones, then goes by name", () => {
     const list = [guest(1, "web-c", { running: false }), guest(2, "web-b"), guest(3, "web-a", { running: false }), guest(4, "web-d")];
     expect(searchEntries(list, "web").map((e) => e.names[0])).toEqual(["web-b", "web-d", "web-a", "web-c"]);
+  });
+
+  it("reads names as people do: accents, numbers, equal names in the order given", () => {
+    const names = ["web-10", "web-é", "Web-2", "web-2", "web-f", "web-002", "web-e", "web-2"];
+    const list = names.map((n, i) => guest(200 + i, n));
+    const byLocale = [...list].sort((a, b) => a.names[0]!.localeCompare(b.names[0]!, undefined, { numeric: true }));
+    expect(searchEntries(list, "web")).toEqual(byLocale);
   });
 
   it("does not match fuzzily", () => {

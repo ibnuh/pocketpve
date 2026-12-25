@@ -230,6 +230,12 @@ describe("demo server: backups", () => {
     const cov = (await call("GET", "backups?days=2")).data;
     expect(cov.guests.find((g: { vmid: number }) => g.vmid === 110).ageDays).toBeLessThan(1);
     expect(cov.runs[0].upid).toBe(upid);
+
+    for (const j of jobs) await call("DELETE", `pve/cluster/backup/${j.id}`);
+    const { summary, guests } = (await call("GET", "backups?days=2")).data;
+    const { type, vmid } = guests.find((g: { noJob: boolean }) => g.noJob);
+    await call("POST", "backups/skipped", { guests: [{ type, vmid }], skip: true });
+    expect((await call("GET", "backups?days=2")).data.summary).toMatchObject({ skipped: 1, noJob: summary.noJob - 1 });
   });
 });
 

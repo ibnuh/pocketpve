@@ -71,6 +71,7 @@ a slow link, with a local bash and no host: opening, typing, Ctrl+C in a flood, 
 program, a flood of output and scrolling. `--root=<other checkout>` measures another build, to
 compare before and after. `node web/scripts/perf.mjs` does the same for the other screens, with
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
+`node web/scripts/quick-bench.mjs` times the quick switcher with 20 to 5000 guests.
 
 `node web/scripts/guest-list-bench.mjs` (after `pnpm build`) times opening the guest list with 20, 100
 and 1,000 guests; `--check` tests that every guest stays reachable while the list fills.

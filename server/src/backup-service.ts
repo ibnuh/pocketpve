@@ -25,6 +25,8 @@ import {
   type RunResult,
   type StorageDevice,
 } from "./backups.ts";
+import { applySkips } from "./backup-skips.ts";
+import type { BackupSkipStore } from "./backup-skip-store.ts";
 import type { Host } from "./hosts.ts";
 import { isRecord, type Pve } from "./pve.ts";
 import { runSsh } from "./sensors.ts";
@@ -133,7 +135,8 @@ interface Devices {
   note: string | null;
 }
 
-export function createBackupCoverage({ now = Date.now }: { now?: () => number } = {}) {
+/** `skips`: the guests that need no backup; null when they cannot be kept. */
+export function createBackupCoverage({ now = Date.now, skips = null }: { now?: () => number; skips?: BackupSkipStore | null } = {}) {
   const cache = new Map<string, { at: number; coverage: Coverage }>();
   const devicesCache = new Map<string, Devices>();
   const logs = new Map<string, RunResult[]>();
@@ -229,6 +232,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     const { pve } = host;
     const resources = await get(pve, "cluster/resources", 5000);
     const { guests, nodes, offlineNodes } = mapGuests(resources);
+    await skips?.prune(host.id, guests).catch((e: Error) => console.warn(`Cannot save the guests that need no backup: ${e.message}`));
     const storages = mapStorages(await get(pve, "storage"));
     const jobs = mapJobs(await get(pve, "cluster/backup"));
 
@@ -318,31 +322,38 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     });
   }
 
+  async function read(host: BackupHost, staleDays: number, maxAgeMs: number, fresh: boolean): Promise<Coverage> {
+    const key = `${host.id}\n${staleDays}`;
+    if (fresh) {
+      generations.set(host.id, generationOf(host.id) + 1);
+      devicesCache.delete(host.id);
+      for (const k of cache.keys()) if (k.startsWith(`${host.id}\n`)) cache.delete(k);
+    }
+    const generation = generationOf(host.id);
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < maxAgeMs) return hit.coverage;
+    const running = pending.get(key);
+    if (running?.generation === generation) return running.job;
+    const job: Promise<Coverage> = collect(host, staleDays, generation)
+      .then((coverage) => {
+        if (generation === generationOf(host.id)) cache.set(key, { at: now(), coverage });
+        return coverage;
+      })
+      .finally(() => {
+        if (pending.get(key)?.job === job) pending.delete(key);
+      });
+    pending.set(key, { generation, job });
+    return job;
+  }
+
   return {
+    skips,
     /** Coverage of one host, at most `maxAgeMs` old; concurrent callers share one read.
-     *  `fresh` reads anew and forgets everything read before, for every `staleDays`. */
+     *  `fresh` reads anew and forgets everything read before, for every `staleDays`.
+     *  The skipped guests are always those of now. */
     async get(host: BackupHost, { staleDays = DEFAULT_STALE_DAYS, maxAgeMs = COVERAGE_TTL_MS, fresh = false } = {}): Promise<Coverage> {
-      const key = `${host.id}\n${staleDays}`;
-      if (fresh) {
-        generations.set(host.id, generationOf(host.id) + 1);
-        devicesCache.delete(host.id);
-        for (const k of cache.keys()) if (k.startsWith(`${host.id}\n`)) cache.delete(k);
-      }
-      const generation = generationOf(host.id);
-      const hit = cache.get(key);
-      if (hit && now() - hit.at < maxAgeMs) return hit.coverage;
-      const running = pending.get(key);
-      if (running?.generation === generation) return running.job;
-      const job: Promise<Coverage> = collect(host, staleDays, generation)
-        .then((coverage) => {
-          if (generation === generationOf(host.id)) cache.set(key, { at: now(), coverage });
-          return coverage;
-        })
-        .finally(() => {
-          if (pending.get(key)?.job === job) pending.delete(key);
-        });
-      pending.set(key, { generation, job });
-      return job;
+      const coverage = await read(host, staleDays, maxAgeMs, fresh);
+      return applySkips(coverage, skips?.list(host.id) ?? []);
     },
   };
 }

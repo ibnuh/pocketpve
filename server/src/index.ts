@@ -15,6 +15,7 @@ import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { createConsoles } from "./console.ts";
 import { createStorageForecasts } from "./forecast-service.ts";
 import { createBackupCoverage } from "./backup-service.ts";
+import { BackupSkipStore } from "./backup-skip-store.ts";
 import { createRestoreTests } from "./restore-test-service.ts";
 import { FileTestStore } from "./restore-test-store.ts";
 import { createHostRegistry, makeHost, type Host } from "./hosts.ts";
@@ -92,7 +93,11 @@ const consoles = createConsoles(config, hosts, {}, activity, lock, sessions);
 // Storage fill forecasts: kept in memory, shared by the alerts, the overview and the app.
 const forecasts = createStorageForecasts();
 // Backup coverage: cached per host, shared by the alerts and the Backups screen.
-const backups = createBackupCoverage();
+const skips = await BackupSkipStore.open(resolve(config.dataDir)).catch((e: Error) => {
+  console.warn(`Backup warnings cannot be dismissed: ${e.message}`);
+  return null;
+});
+const backups = createBackupCoverage({ skips });
 
 // Alerts need a writable DATA_DIR. Without one the rest of the app still works.
 let alerts: Alerts | null = null;

@@ -1,6 +1,7 @@
 /** Node-level state of a demo host that the extra routes own (routes-extras.ts):
  *  network, firewall and services. Stored with the host; plain JSON. Things that only grow
  *  (logs) are computed from the clock instead. */
+import type { BackupSkip } from "../../../server/src/backup-skips.ts";
 import type { DemoHost } from "./model.ts";
 import type { DemoTests } from "./routes-tests.ts";
 
@@ -61,6 +62,8 @@ export interface HostExtras {
   fw: Record<string, DemoFw>;
   /** Backup jobs (`cluster/backup`), seeded on first read. */
   jobs?: Record<string, string | number>[];
+  /** Guests marked "no backup needed". */
+  skips?: BackupSkip[];
   /** Restore tests of backups, seeded on first read. */
   tests?: DemoTests;
 }
