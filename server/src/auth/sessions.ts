@@ -195,11 +195,13 @@ export class Sessions {
    * In effect at once; the promise is the save.
    */
   endOthers(sid: string, now = nowS()): Promise<void> {
-    this.othersBefore = now;
+    // A session signed in earlier in this same second may be stamped after `now` (see `stamp`).
+    const before = this.stamp(now);
+    this.othersBefore = before;
     this.spared = { sid, until: now + GRACE_S };
     for (const fn of this.listeners) {
       try {
-        fn(now);
+        fn(before);
       } catch {
         /* a listener never stops the sign-out */
       }
