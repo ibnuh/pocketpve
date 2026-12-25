@@ -10,7 +10,7 @@ function search(answers: object[]) {
   const asked = vi.fn(async () => Response.json(answers[Math.min(asked.mock.calls.length, answers.length) - 1]));
   vi.stubGlobal("fetch", asked);
   const client = new QueryClient();
-  const observer = new QueryObserver(client, addressesQuery(true, true));
+  const observer = new QueryObserver(client, addressesQuery(true, ASK_AGAIN_MS));
   const close = observer.subscribe(() => {});
   return { asked, observer, close };
 }

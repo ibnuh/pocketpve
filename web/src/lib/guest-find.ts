@@ -13,20 +13,23 @@ export type { FoundGuest };
 
 const NONE: readonly FoundGuest[] = [];
 const NO_HOSTS: readonly string[] = [];
-/** While the server is still reading addresses, the search asks again this often ... */
+/** While the server is still reading addresses, the search asks again: often at first, when the
+ *  guests that answer do so, then slower for the silent agents (3 s each, two at a time). */
+export const ASK_SOON_MS = 500;
+const ASK_SOON_FOR_MS = 5000;
 export const ASK_AGAIN_MS = 1500;
-/** ... for this long. Silent guest agents take 3 s each, two at a time. */
 const ASK_AGAIN_FOR_MS = 60_000;
 
-/** The guests of every host with their addresses. `again`: ask on while some are missing or old. */
-export const addressesQuery = (enabled: boolean, again: boolean) =>
+/** The guests of every host with their addresses. `again`: how often to ask on while some of them
+ *  are missing or old, or false. */
+export const addressesQuery = (enabled: boolean, again: number | false) =>
   queryOptions({
     queryKey: ["find", "addresses"],
     queryFn: ({ signal }) => app.get<GuestFindResult>("guests/find?addresses=1", signal),
     enabled,
     // Kept, unless some were still being read: the next search asks for the rest.
     staleTime: (q) => (q.state.data?.partial ? 0 : 60_000),
-    refetchInterval: (q) => (again && q.state.data?.partial ? ASK_AGAIN_MS : false),
+    refetchInterval: (q) => (q.state.data?.partial ? again : false),
     refetchOnWindowFocus: false,
   });
 
@@ -65,8 +68,9 @@ export function useGuestFind(query: string): {
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
+  const soon = useFor(addresses, ASK_SOON_FOR_MS);
   const again = useFor(addresses, ASK_AGAIN_FOR_MS);
-  const full = useQuery(addressesQuery(addresses, again));
+  const full = useQuery(addressesQuery(addresses, again && (soon ? ASK_SOON_MS : ASK_AGAIN_MS)));
   const data = (addresses ? full.data : undefined) ?? (several && typed ? names.data : undefined);
   const silent = data?.unanswered;
   return {

@@ -931,8 +931,8 @@ asked again only when its last answer (a refusal or a silent agent too) is 5 min
 search waits up to 4 s for guests without an answer from the last hour; for the others it waits
 0.25 s and otherwise lists the addresses from their last answer. `partial: true` means that reads
 are still under way, so some addresses are missing or up to an hour old. Asking again gets what
-has arrived since and starts no second read; the app does so every 1.5 s, for a minute at most,
-while the search is open. Addresses of stopped guests are not listed.
+has arrived since and starts no second read; the app does so while the search is open, every 0.5 s
+for 5 s and then every 1.5 s, for a minute at most. Addresses of stopped guests are not listed.
 
 ## Storage forecast
 
