@@ -1,17 +1,13 @@
 import { useEffect } from "react";
 
-interface WakeLockLike {
-  release(): Promise<void>;
-}
-
 /** Keep the screen awake while `active` (best effort: the Wake Lock API needs a secure
  *  context and is simply absent otherwise). */
 export function useWakeLock(active: boolean): void {
   useEffect(() => {
     if (!active) return;
-    const wl = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<WakeLockLike> } }).wakeLock;
+    const wl = navigator.wakeLock;
     if (!wl) return;
-    let lock: WakeLockLike | undefined;
+    let lock: WakeLockSentinel | undefined;
     let gone = false;
     const acquire = () => {
       if (document.visibilityState !== "visible") return;
