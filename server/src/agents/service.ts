@@ -10,6 +10,7 @@
  */
 import type { MiddlewareHandler } from "hono";
 import type { Activity } from "../activity/log.ts";
+import { requestIp } from "../auth/kit.ts";
 import { ownerRefusal } from "../auth/oidc.ts";
 import { summarise, type PveDescription } from "../activity/describe.ts";
 import { asUpid } from "../activity/redact.ts";
@@ -20,7 +21,7 @@ import type { Config } from "../config.ts";
 import type { Host, Hosts } from "../hosts.ts";
 import { HOST_HEADER } from "../hosts.ts";
 import type { AppEnv, Ctx } from "../http.ts";
-import { clientIp, fail } from "../http.ts";
+import { fail } from "../http.ts";
 import {
   Approvals,
   MAX_SHOWN_PARAMS,
@@ -219,7 +220,7 @@ export function createAgents(deps: AgentsDeps) {
     } else {
       const token = store.verify(bearer ?? "", now());
       if (!token) return fail(c, 401, "Invalid, revoked or expired agent token");
-      const ip = clientIp(c.env?.incoming?.socket.remoteAddress, c.env?.incoming?.headers["x-forwarded-for"], config.trustedProxies);
+      const ip = requestIp(c, config);
       const retry = rateLimit(token);
       if (retry) {
         c.header("Retry-After", String(retry));

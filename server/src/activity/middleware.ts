@@ -9,10 +9,10 @@
  */
 import type { MiddlewareHandler } from "hono";
 import type { AppLock } from "../auth/applock.ts";
+import { requestIp } from "../auth/kit.ts";
 import type { Config } from "../config.ts";
 import type { Hosts } from "../hosts.ts";
 import type { AppEnv, Ctx } from "../http.ts";
-import { clientIp } from "../http.ts";
 import type { Sessions } from "../auth/sessions.ts";
 import { COOKIE_NAME, readCookie } from "../session.ts";
 import { whoFromHeaders } from "./device.ts";
@@ -57,7 +57,7 @@ export interface ActivityDeps {
 }
 
 export function activityMiddleware(activity: Activity, { config, hosts, lock, sessions, refusals }: ActivityDeps): MiddlewareHandler<AppEnv> {
-  const ipOf = (c: Ctx) => clientIp(c.env?.incoming?.socket.remoteAddress, c.env?.incoming?.headers["x-forwarded-for"], config.trustedProxies);
+  const ipOf = (c: Ctx) => requestIp(c, config);
 
   /** One budget for the refused requests of each agent token: a read-only one must not be able
    *  to fill the log with writes it may not do. */

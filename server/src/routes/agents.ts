@@ -9,10 +9,11 @@
 import { Hono } from "hono";
 import type { Agents } from "../agents/service.ts";
 import { publicApproval } from "../agents/approvals.ts";
+import { requestIp } from "../auth/kit.ts";
 import { DEFAULT_APPROVAL, APPROVAL_KEYS, SCOPES } from "../agents/policy.ts";
 import { DEFAULT_APPROVAL_TIMEOUT_MIN, DEFAULT_RATE_PER_MIN, parseSettings, widens, type TokenSettings } from "../agents/tokens.ts";
 import { whoFromHeaders } from "../activity/device.ts";
-import { clientIp, fail, jsonBody, type AppEnv, type Ctx, type Deps } from "../http.ts";
+import { fail, jsonBody, type AppEnv, type Ctx, type Deps } from "../http.ts";
 import type { AppLock } from "../auth/applock.ts";
 
 const settingsOf = (t: TokenSettings): TokenSettings => ({
@@ -41,7 +42,7 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
   /** The owner's device and address, for the activity log. */
   const who = (c: Ctx) => ({
     ...whoFromHeaders(config.sessionKey, c.req.header("cookie"), c.req.header("user-agent")),
-    ip: clientIp(c.env?.incoming?.socket.remoteAddress, c.env?.incoming?.headers["x-forwarded-for"], config.trustedProxies),
+    ip: requestIp(c, config),
   });
 
   // Belt and braces: the token allowlist already keeps agents out of here.
