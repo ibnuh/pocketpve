@@ -8,6 +8,8 @@
  * every answer wait for the deadline. The whole answer is cached for OVERVIEW_TTL_MS and
  * concurrent calls share one run, so many open phones cost one round of requests.
  */
+import { atMost } from "./guest-find.ts";
+import { createLimit } from "./limit.ts";
 import { PveError, type Pve } from "./pve.ts";
 import type { RebootStatus } from "./reboot.ts";
 import { activeStorages, soonestFull, type StorageForecasts } from "./forecast-service.ts";
@@ -166,13 +168,6 @@ function until<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Waits for `p`, but no longer than `ms`. */
-async function atMost(p: Promise<unknown>, ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([p, new Promise<void>((resolve) => (timer = setTimeout(resolve, Math.max(0, ms)).unref()))]);
-  clearTimeout(timer);
-}
-
 const usage = (used: unknown, total: unknown): OverviewUsage | null => {
   const u = num(used);
   const t = num(total);
@@ -256,13 +251,6 @@ const downEntry = (source: OverviewSource, { error, noAnswer }: Failure, alerts:
   alerts: alertSummary(alerts, source.id),
 });
 
-async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, async () => {
-    for (let item = queue.shift(); item !== undefined; item = queue.shift()) await fn(item);
-  }));
-}
-
 export function createOverview({ hosts, openAlerts = () => null, handledGuests = () => new Set(), forecasts, now = Date.now, timeoutMs = OVERVIEW_TIMEOUT_MS, ttlMs = OVERVIEW_TTL_MS, graceMs = DOWN_GRACE_MS }: OverviewDeps) {
   let cached: { at: number; value: Overview } | null = null;
   let inflight: Promise<Overview> | null = null;
@@ -287,7 +275,8 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       return !hit || now() - hit.at >= ONBOOT_TTL_MS;
     });
     let complete = true;
-    await pool(due, ONBOOT_CONCURRENCY, async (g) => {
+    const limit = createLimit(ONBOOT_CONCURRENCY);
+    await Promise.all(due.map((g) => limit(async () => {
       if (signal.aborted) {
         complete = false;
         return;
@@ -299,7 +288,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       } catch {
         complete = false;
       }
-    });
+    })));
     return complete;
   }
 
@@ -339,12 +328,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
 
     // Guests already reported as "stopped unexpectedly" are in the alerts; do not list them twice.
     const alerted = new Set((alertInfo?.items ?? []).filter((a) => a.rule === "guestStopped").map((a) => a.url.split("?")[0]));
-    let handled: ReadonlySet<string>;
-    try {
-      handled = handledGuests();
-    } catch {
-      handled = new Set();
-    }
+    const handled = handledGuests();
     const stopped = base.guestList.filter(
       (g) => g.status === "stopped" && !alerted.has(`/guests/${g.type}/${g.vmid}`) && !handled.has(`${source.id}/${g.type}/${g.vmid}`),
     );
@@ -397,12 +381,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   }
 
   async function build(): Promise<Overview> {
-    let alerts: OverviewAlertInput[] | null = null;
-    try {
-      alerts = openAlerts();
-    } catch {
-      alerts = null;
-    }
+    const alerts = openAlerts();
     const started = performance.now();
     const results = new Map<string, OverviewHost>();
     const lastFailures = new Map<string, Failure>();
@@ -421,7 +400,7 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     }
     await Promise.all(awaited);
     if (stale.length) {
-      await atMost(Promise.all(stale.map((s) => s.run)), graceMs - (performance.now() - started));
+      await atMost(Promise.all(stale.map((s) => s.run)), Math.max(0, graceMs - (performance.now() - started)), undefined);
       await Promise.all(stale.filter((s) => alive.has(s.id)).map((s) => s.run));
     }
     const list = hosts.map((h): OverviewHost => {
