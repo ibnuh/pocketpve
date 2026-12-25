@@ -19,7 +19,7 @@ export interface EmptyStateProps {
 export function EmptyState({ icon, title, description, action, compact }: EmptyStateProps) {
   if (compact) {
     return (
-      <div className={"flex min-h-14 items-center gap-3 px-gutter py-3"}>
+      <div className="flex min-h-14 items-center gap-3 px-gutter py-3">
         <span className="flex shrink-0 text-fg-3">{icon ?? <Inbox size={18} aria-hidden />}</span>
         <div className="min-w-0 flex-1">
           <div className="text-13 text-fg-2">{title}</div>
@@ -30,7 +30,7 @@ export function EmptyState({ icon, title, description, action, compact }: EmptyS
     );
   }
   return (
-    <div className={"flex flex-col items-center px-6 py-10 text-center"}>
+    <div className="flex flex-col items-center px-6 py-10 text-center">
       <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-surface-2 text-fg-3">
         {icon ?? <Inbox size={22} aria-hidden />}
       </div>
