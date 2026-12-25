@@ -21,6 +21,8 @@ const RESOURCES_TTL_MS = 1500;
 export const CHANGES_HEADER = "X-PVE-Changes";
 /** Set to "1" when the text in CHANGES_HEADER was cut short. */
 export const CHANGES_TRUNCATED_HEADER = "X-PVE-Changes-Truncated";
+/** Response header carrying PVE's top-level `total`: how many rows a paged list has. */
+export const TOTAL_HEADER = "X-PVE-Total";
 /**
  * UTF-8 bytes of `changes` that fit the header (base64 makes 6 KiB into 8 KiB). Node clients
  * (the Vite proxy, undici) reject response headers over 16 KiB in total and nginx's default
@@ -44,6 +46,7 @@ function reply(c: Ctx, result: PveResult) {
   const upid = c.req.method !== "GET" ? asUpid(result.data) : undefined;
   if (upid) addAudit(c, { upid });
   if (result.changes !== undefined) for (const [k, v] of Object.entries(changesHeaders(result.changes))) c.header(k, v);
+  if (result.total !== undefined) c.header(TOTAL_HEADER, String(result.total));
   // Serialised and compressed once: a shared (cached) answer is sent to many clients.
   return sharedJson(c, result, result.data, result.status);
 }
@@ -117,6 +120,7 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
           if (refusal) return fail(c, 403, refusal);
           const result = await get(host, target, path === "cluster/resources");
           const data = await agents.filterPve(c, agent, segments, result.data);
+          // Without the headers: PVE's `total` counts the rows left out here too.
           if (data !== result.data) return c.json(data as object, result.status as ContentfulStatusCode);
           return reply(c, result);
         }
