@@ -194,6 +194,17 @@ describe("service and routes", () => {
     expect((await call("POST", "/api/alerts/test", {})).status).toBe(409);
   });
 
+  it("does not call a batch of resolves and reminders new alerts", async () => {
+    let pct = 50;
+    const { alerts, call, sent, store } = await setup(() => [1, 2, 3, 4].map((i) => ({ type: "storage", storage: `s${i}`, node: "pve", status: "available", disk: pct, maxdisk: 100 })));
+    store.data.settings.notifyResolved = true;
+    await call("POST", "/api/alerts/push/subscription", SUB);
+    await alerts.check();
+    for (pct of [99, 99, 50, 50]) await alerts.check();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(sent.map((s) => (s.payload as { title: string }).title)).toEqual(["4 new alerts", "4 alert updates"]);
+  });
+
   it("lists subscribed devices without endpoints or keys, and removes them by id", async () => {
     const { call, store } = await setup(() => []);
     const cookie = { cookie: `pp_session=${signSession(loadConfig(env).sessionKey)}`, "x-requested-with": "pocketpve" };

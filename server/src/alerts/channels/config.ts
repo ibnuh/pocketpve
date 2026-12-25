@@ -434,7 +434,7 @@ export function applyGlobalPatch(current: ChannelsData, patch: unknown): { appUr
   const summary = structuredClone(current.summary);
   for (const key of Object.keys(patch)) if (key !== "appUrl" && key !== "summary") errors[key] = "unknown field";
   if (patch.appUrl !== undefined) {
-    const v = typeof patch.appUrl === "string" ? patch.appUrl.trim().replace(/\/+$/, "") : null;
+    const v = typeof patch.appUrl === "string" ? patch.appUrl.trim().replace(/(?<![\s/])[\s/]+$/, "") : null;
     const problem = v === null ? "must be a string" : v ? checkUrl(v, "The app address") : null;
     if (problem) errors.appUrl = problem;
     else if (v !== appUrl) {

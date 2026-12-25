@@ -203,6 +203,17 @@ describe("validation", () => {
     expect(applyGlobalPatch(d, { summary: { channels: ["sms"] } })).toHaveProperty(["errors", "summary.channels"]);
   });
 
+  it("drops spaces around a trailing slash of the app address", () => {
+    expect(applyGlobalPatch(defaultChannelsData(), { appUrl: " https://pve.example.com / / " })).toMatchObject({ appUrl: "https://pve.example.com" });
+  });
+
+  it("loads the stored app address and summary one by one, keeping what is good", () => {
+    const data = normalizeChannelsData({ appUrl: "https://pve.example.com", summary: { enabled: true, time: "25:00", channels: ["ntfy", "matrix"] } });
+    expect(data.appUrl).toBe("https://pve.example.com");
+    expect(data.summary).toEqual({ enabled: true, time: "08:00", channels: ["ntfy"] });
+    expect(normalizeChannelsData({ appUrl: "nope", summary: { enabled: true } })).toMatchObject({ appUrl: "", summary: { enabled: true } });
+  });
+
   it("secrets: one saved before there was a server does not go to the first one set", () => {
     const patch = <K extends ChannelKind>(kind: K, c: StoredChannel<K>, p: unknown) => (applyChannelPatch(kind, c, p) as { channel: StoredChannel<K> }).channel;
     const gotify = patch("gotify", defaultChannel("gotify"), { secrets: { appToken: "tk" } });
@@ -480,6 +491,18 @@ describe("notifier", () => {
     release();
     await n.idle();
     expect(n.data.channels.gotify.last).toMatchObject({ ok: true });
+  });
+
+  it("notes no result on a channel removed while its delivery was out", async () => {
+    let release!: () => void;
+    const hang = new Promise<void>((r) => (release = r));
+    const { n } = await open(async () => (await hang, new Response(null, { status: 400 })));
+    await n.update("webhook", { url: "https://hooks.example.com/x", enabled: true });
+    n.dispatch([msg()]);
+    await n.remove("webhook");
+    release();
+    await n.idle();
+    expect(n.data.channels.webhook.last).toBeNull();
   });
 
   it("rate-limits test sends per channel and overall", async () => {
