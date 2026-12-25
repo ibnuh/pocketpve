@@ -51,6 +51,8 @@ export interface TrackedTask {
   upid: string;
   label: string;
   state: "running" | "ok" | "error";
+  /** When following began, on this device's clock: its age sets how often it is read. */
+  startedAt: number;
   /** PVE exit status text when finished ("OK" or the error). */
   exit?: string;
   /** 0-100 while a download runs, read from the wget lines in the task log. */
@@ -139,7 +141,7 @@ export function trackTask(upid: string, label: string): void {
   const parsed = parseUpid(upid);
   if (!parsed) return;
   if (store.get().some((t) => t.upid === upid)) return;
-  const item: TrackedTask = { upid, label, state: "running" };
+  const item: TrackedTask = { upid, label, state: "running", startedAt: Date.now() };
   // Keep at most five pills, dropping finished ones first: evicting a running task would
   // stop its poll, and with it the refresh when it ends.
   store.set((list) => {
