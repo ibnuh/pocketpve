@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- How much data moved in the chosen period: under the Network chart of a guest and of the node,
+  and under a guest's Disk IO chart.
+
 ### Fixed
 
 - Peaks beside the Metrics charts are the true ones: they were taken from averaged points, so
