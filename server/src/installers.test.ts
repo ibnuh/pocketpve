@@ -246,6 +246,26 @@ describe("install.sh", () => {
     expect(failed.out).toContain("tailscale serve --bg 8600");
     expect(run(1).out).not.toContain("connection test failed");
   });
+
+  // Everything that would touch the machine is stubbed, and the first write ends the run.
+  it.each(["install_native", "install_docker"])("in %s asks for settings on a first install and keeps them on an upgrade", (install) => {
+    const run = (fresh: number) =>
+      bash(
+        "install.sh",
+        `DIR="$T/opt" FRESH=${fresh}
+         id() { echo 0; }; have() { return 0; }; docker() { :; }; check_os() { :; }; apt_install() { :; }
+         collect_config() { echo asked; }; check_existing_env() { echo checked; }
+         mkdir() { echo writes; exit 0; }
+         ${install}`,
+      );
+    const first = run(1);
+    expect(first.code, first.err).toBe(0);
+    expect(first.out).toMatch(/asked\nwrites\n$/);
+    expect(first.out).not.toContain("checked");
+    const upgrade = run(0);
+    expect(upgrade.out).toMatch(/Upgrading the existing install in [^\n]*\nchecked\n[^\n]*Keeping [^\n]*\.env as it is\.\nwrites\n$/);
+    expect(upgrade.out).not.toContain("asked");
+  });
 });
 
 describe("pve-install.sh", () => {

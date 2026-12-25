@@ -561,6 +561,17 @@ check_existing_env() {
   fi
 }
 
+# A first install asks for its settings; an upgrade keeps the .env it has.
+configure() {
+  if [ "$FRESH" -eq 1 ]; then
+    collect_config
+  else
+    step "Upgrading the existing install in $DIR"
+    check_existing_env
+    info "Keeping $DIR/.env as it is."
+  fi
+}
+
 # Optional settings taken from the environment on a first install.
 optional_env_lines() {
   local name value
@@ -995,13 +1006,7 @@ install_native() {
     warn "service is created: the command to start PocketPVE is printed at the end."
   fi
 
-  if [ "$FRESH" -eq 1 ]; then
-    collect_config
-  else
-    step "Upgrading the existing install in $DIR"
-    check_existing_env
-    info "Keeping $DIR/.env as it is."
-  fi
+  configure
 
   mkdir -p "$DIR"
   # Root's alone: the service user must not be able to rename or replace what is in it.
@@ -1138,13 +1143,7 @@ install_docker() {
     image="$DEFAULT_IMAGE:$tag"
   fi
 
-  if [ "$FRESH" -eq 1 ]; then
-    collect_config
-  else
-    step "Upgrading the existing install in $DIR"
-    check_existing_env
-    info "Keeping $DIR/.env as it is."
-  fi
+  configure
 
   mkdir -p "$DIR/data/ssh" 2>/dev/null || die "Cannot create $DIR. Run as root or choose a --dir you can write to."
   printf 'mode=docker\n' >"$DIR/.pocketpve-install"
