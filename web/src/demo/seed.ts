@@ -41,6 +41,8 @@ interface GuestSpec {
   template?: boolean;
   storage?: string;
   uptimeS?: number;
+  /** A VM without the guest agent. */
+  noAgent?: boolean;
 }
 
 function guestConfig(s: GuestSpec): Record<string, string | number> {
@@ -62,7 +64,7 @@ function guestConfig(s: GuestSpec): Record<string, string | number> {
       ide2: "none,media=cdrom",
       net0: `virtio=${macFor(s.vmid)},bridge=vmbr0,firewall=1`,
       boot: "order=scsi0;ide2;net0",
-      agent: "1",
+      ...(s.noAgent ? {} : { agent: "1" }),
       numa: 0,
       smbios1: `uuid=6f1c${String(s.vmid).padStart(4, "0")}-3c2b-4d1e-9a7f-0c5e2b1d${String(s.vmid).padStart(4, "0")}`,
       vmgenid: `a1b2c3d4-${String(s.vmid).padStart(4, "0")}-4e5f-8a9b-0c1d2e3f4a5b`,
@@ -214,7 +216,7 @@ function homeHost(now: number): DemoHost {
     g("qemu", 101, "homeassistant", true, { cpu: 0.071, mem: 0.78, memGiB: 4, tags: "home", description: "Home Assistant OS. Zigbee stick passed through on USB." }),
     g("qemu", 103, "devbox", true, { cpu: 0.412, mem: 0.88, memGiB: 16, cores: 8, tags: "dev", uptimeS: 86_400 * 3 + 4000, diskGiB: 128, description: "Build machine. **Protected**: PocketPVE refuses power and config changes here." }),
     g("qemu", 104, "windows-11-ltsc", false, { memGiB: 16, cores: 8, tags: "gpu", ostype: "win11", diskGiB: 256, onboot: false }),
-    g("qemu", 105, "truenas", true, { cpu: 0.122, mem: 0.96, memGiB: 8, cores: 4, tags: "storage", diskGiB: 32 }),
+    g("qemu", 105, "truenas", true, { cpu: 0.122, mem: 0.96, memGiB: 8, cores: 4, tags: "storage", diskGiB: 32, noAgent: true }),
     g("lxc", 110, "pihole", true, { cpu: 0.004, mem: 0.21, memGiB: 0.5, ip: "10.20.0.53", tags: "dns;network", diskGiB: 4 }),
     g("lxc", 111, "nginx-proxy-manager", true, { cpu: 0.012, mem: 0.33, memGiB: 1, ip: "10.20.0.80", tags: "network" }),
     g("lxc", 112, "jellyfin", true, { cpu: 0.273, mem: 0.64, memGiB: 4, cores: 4, ip: "10.20.0.96", tags: "media", diskGiB: 16 }),

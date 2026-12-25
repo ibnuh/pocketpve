@@ -116,6 +116,40 @@ function interfacesLxc(g: DemoGuest) {
   ];
 }
 
+/** What the agent's `get-fsinfo` answers: invented, sized after the VM's disk. */
+function filesystemsQemu(g: DemoGuest) {
+  const size = Number(/size=(\d+)G/.exec(String(g.config.scsi0 ?? ""))?.[1] ?? 32) * GiB;
+  const fs = (name: string, mountpoint: string, type: string, total: number, full: number) => ({
+    name,
+    mountpoint,
+    type,
+    "total-bytes": Math.round(total),
+    "total-bytes-privileged": Math.round(total * 1.05),
+    "used-bytes": Math.round(total * full),
+    disk: [],
+  });
+  if (String(g.config.ostype ?? "").startsWith("win")) {
+    return { result: [fs("\\\\?\\Volume{0a1b2c3d-0000-0000-0000-100000000000}\\", "C:\\", "NTFS", size * 0.99, 0.71), fs("\\\\?\\Volume{0a1b2c3d-0000-0000-0000-200000000000}\\", "System Reserved", "NTFS", 0.5 * GiB, 0.8)] };
+  }
+  const root = fs("sda2", "/", "ext4", size * 0.4, 0.46);
+  const boot = fs("sda1", "/boot/efi", "vfat", 0.5 * GiB, 0.12);
+  if (g.vmid !== 103) return { result: [root, boot, fs("loop0", "/snap/core22/1122", "squashfs", 0.07 * GiB, 1)] };
+  // The build machine: enough of them to fold away, one nearly full.
+  return {
+    result: [
+      root,
+      boot,
+      fs("sdb1", "/var/lib/docker", "ext4", size * 0.3, 0.94),
+      fs("sdc1", "/srv/build-cache", "xfs", size * 0.2, 0.78),
+      fs("sdd1", "/home", "btrfs", size * 0.5, 0.33),
+      fs("sdd1", "/home/.snapshots", "btrfs", size * 0.5, 0.33),
+      fs("sde1", "/mnt/artifacts/nightly/release-candidates", "ext4", size * 0.15, 0.21),
+      fs("tmpfs", "/run", "tmpfs", 2 * GiB, 0.01),
+      fs("overlay", "/var/lib/docker/overlay2/4f2a/merged", "overlay", size * 0.3, 0.94),
+    ],
+  };
+}
+
 /** What `GET /api/guests/find?addresses=1` lists for a running guest, if it answers. */
 export function demoAddresses(g: DemoGuest): string[] {
   const silent = g.type === "qemu" && (!g.config.agent || String(g.config.agent).startsWith("0") || String(g.config.ostype) === "other");
@@ -221,14 +255,17 @@ export function registerCluster(r: Router): void {
     return migratePrecheck(c, guestAt(c));
   });
 
-  r.get("pve/nodes/:node/qemu/:vmid/agent/network-get-interfaces", (c) => {
+  /** The VM, if its agent answers; else the error PVE gives. */
+  const agentOf = (c: Ctx): DemoGuest => {
     c.p.type = "qemu";
     const g = guestAt(c);
     if (g.status !== "running") throw new HttpError(500, `VM ${g.vmid} is not running`);
     if (!g.config.agent || String(g.config.agent).startsWith("0")) throw new HttpError(500, "No QEMU guest agent configured");
     if (String(g.config.ostype) === "other") throw new HttpError(500, "QEMU guest agent is not running");
-    return interfacesQemu(g);
-  });
+    return g;
+  };
+  r.get("pve/nodes/:node/qemu/:vmid/agent/network-get-interfaces", (c) => interfacesQemu(agentOf(c)));
+  r.get("pve/nodes/:node/qemu/:vmid/agent/get-fsinfo", (c) => filesystemsQemu(agentOf(c)));
   r.get("pve/nodes/:node/lxc/:vmid/interfaces", (c) => {
     c.p.type = "lxc";
     const g = guestAt(c);

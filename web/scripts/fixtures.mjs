@@ -145,3 +145,23 @@ export const sensors = {
     { chip: "nvme-pci-0100", label: "Composite", temp: 41.9, high: 81.8, crit: 84.8 },
   ],
 };
+
+/** A VM's `agent/network-get-interfaces` and `agent/get-fsinfo`. VM 105 has no guest agent. */
+export const NO_AGENT_VMID = 105;
+export const agentInterfaces = {
+  result: [{ name: "ens18", "hardware-address": "bc:24:11:00:01:01", "ip-addresses": [{ "ip-address": "192.0.2.30", "ip-address-type": "ipv4", prefix: 24 }] }],
+};
+const fsEntry = (name, mountpoint, type, total, full) => ({ name, mountpoint, type, "total-bytes": total * GiB, "used-bytes": Math.round(total * GiB * full), disk: [] });
+export const agentFsinfo = {
+  result: [
+    fsEntry("sda2", "/", "ext4", 60, 0.46),
+    fsEntry("sda1", "/boot/efi", "vfat", 0.5, 0.12),
+    fsEntry("sdb1", "/var/lib/docker", "ext4", 100, 0.94),
+    fsEntry("sdc1", "/srv/media", "xfs", 500, 0.78),
+    fsEntry("sdd1", "/mnt/backups/offsite/weekly-archive-of-the-whole-lab", "ext4", 200, 0.31),
+    fsEntry("sde1", "/var/lib/postgresql/17/main/pg_tblspc/analytics", "ext4", 40, 0.22),
+    fsEntry("sdf1", "/opt", "ext4", 20, 0.05),
+    fsEntry("tmpfs", "/run", "tmpfs", 2, 0.01),
+    fsEntry("loop0", "/snap/core22/1122", "squashfs", 0.07, 1),
+  ],
+};

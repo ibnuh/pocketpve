@@ -53,6 +53,8 @@ const SCENARIOS = [
   // Stopped, and managed by HA: each has a line of its own that arrives late.
   load("/guests/qemu/104?tab=summary"),
   load("/guests/qemu/200?tab=summary", "lab"),
+  // A VM whose agent lists filesystems: they come last of all.
+  load("/guests/qemu/103?tab=summary"),
   ...["/guests", "/storage", "/storage/local", "/storage/local-lvm", "/storage/backup-nas", "/storage/library/iso", "/storage/library/templates", "/backups", "/tasks", "/alerts", "/activity", "/approvals", "/settings", "/settings?section=notifications", "/settings?section=security", "/settings?section=connection", "/guests/new/ct", "/guests/new/vm"].map((p) => load(p)),
   ...["qemu/100", "lxc/112"].flatMap((g) => GUEST_TABS.map((t) => load(`/guests/${g}?tab=${t}`))),
   ...NODE_TABS.map((t) => load(`/node?tab=${t}`)),
