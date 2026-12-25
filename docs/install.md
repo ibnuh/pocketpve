@@ -116,7 +116,7 @@ to the `bash` at the end of the one-liner, or download the script and run it):
 
 | Option | Effect |
 |---|---|
-| (none) | Least-privilege user, role and token. Running it again changes nothing and keeps the token. |
+| (none) | Least-privilege user, role and token. Running it again keeps the token and any privileges you added to the role. |
 | `--strict` | The same without `Sys.Modify` (see [the table](#what-each-kind-of-token-can-do)). A strict role stays strict when you run the script again. |
 | `--no-strict` | Add `Sys.Modify` to a strict role. |
 | `--vm-monitor` | PVE 8 only: add `VM.Monitor`, to show VM addresses from the guest agent. It allows [much more](#what-each-kind-of-token-can-do). Give it on every run: without it the script takes `VM.Monitor` away. Not with `--strict` or `--root`. |
@@ -161,31 +161,11 @@ Pick one of the three. All three read the same settings from a `.env` file; see 
 
 ### Option A: Docker Compose
 
-In a checkout of this repository, or in an empty directory with this file as
-`docker-compose.yml`:
+In a checkout of this repository, use its [docker-compose.yml](../docker-compose.yml); in an
+empty directory, fetch it:
 
-```yaml
-services:
-  pocketpve:
-    image: ghcr.io/ibnuh/pocketpve:latest
-    container_name: pocketpve
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      HOST: 0.0.0.0
-      PORT: "8600"
-      DATA_DIR: /data
-    ports:
-      - "127.0.0.1:8600:8600"   # this machine only; "8600:8600" exposes it to the network
-    volumes:
-      - ./data:/data          # writable by uid 1000: alerts, passkeys, activity log
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+```sh
+curl -fsSLO https://raw.githubusercontent.com/ibnuh/pocketpve/main/docker-compose.yml
 ```
 
 Next to it, a `.env` (`chmod 600 .env`):
@@ -204,9 +184,8 @@ docker compose up -d
 docker compose logs -f      # "PocketPVE on http://0.0.0.0:8600 -> https://..."
 ```
 
-The repository's [docker-compose.yml](../docker-compose.yml) is the same service with
-more comments; there the published address and port come from `POCKETPVE_BIND` and
-`POCKETPVE_PORT`.
+The port is published on `127.0.0.1:8600`; `POCKETPVE_BIND` and `POCKETPVE_PORT` in `.env`
+change that.
 
 - **Image tags.** `latest` is the newest release, `1.2.3` and `1.2` are fixed versions, and
   `edge` follows `main`. To build it yourself: `docker build -t ghcr.io/ibnuh/pocketpve:latest .`
@@ -493,6 +472,8 @@ Add the privileges for the features you use to the role:
 ```sh
 pveum role modify PocketPVE --append --privs VM.Config.Options,VM.Config.CPU,VM.Config.Memory
 ```
+
+Running `pve-setup.sh` again keeps them; `--remove` and a new run start over.
 
 If one is missing, the action fails with Proxmox's own message, which names it: `Permission
 check failed (/nodes/<node>, Sys.Modify)`. [features.md](features.md) lists what each screen
@@ -822,7 +803,8 @@ Back up first (above), and read [CHANGELOG.md](../CHANGELOG.md) for settings tha
 
 - **One-command install**: `bash pve-install.sh --uninstall` on the Proxmox host.
 - **Install script**: `bash install.sh --uninstall`. Removes the service, the install directory
-  with `.env` and the SSH key, and the `pocketpve` user. Packages from apt stay.
+  with `.env` and the SSH key, and the `pocketpve` user. Packages from apt stay. If you installed
+  with `--dir`, give the same `--dir` here (and when upgrading).
 - **Docker**: `docker compose down`, then delete the directory.
 - **On the Proxmox host**, delete the token, user and role (add `--root` for a root token), and
   remove PocketPVE's key from `/root/.ssh/authorized_keys` if you enabled the SSH features:

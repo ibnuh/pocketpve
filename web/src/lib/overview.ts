@@ -112,7 +112,7 @@ export type HostCardView =
   | (Omit<HostUp, "guestList" | "stoppedOnboot" | "soonestFull" | "uptime"> & {
       uptime: string;
       /** The storage that fills up first, when it is under the hint horizon. */
-      soonestFull: { storage: string; hint: string; level: "normal" | "warn" | "crit" } | null;
+      soonestFull: { storage: string; node: string; hint: string; level: "normal" | "warn" | "crit" } | null;
     });
 
 export function hostCardView(h: HostSummary): HostCardView {
@@ -123,7 +123,7 @@ export function hostCardView(h: HostSummary): HostCardView {
   return {
     ...rest,
     uptime: formatUptime(uptime, true),
-    soonestFull: soonestFull && hint ? { storage: soonestFull.storage, hint, level: forecastLevel(f) } : null,
+    soonestFull: soonestFull && hint ? { storage: soonestFull.storage, node: soonestFull.node, hint, level: forecastLevel(f) } : null,
   };
 }
 

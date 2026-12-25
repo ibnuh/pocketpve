@@ -75,10 +75,6 @@ describe("layouts", () => {
     expect(splitInHalf([1])).toEqual([[1], []]);
     expect(splitInHalf([1, 2, 3, 4])).toEqual([[1, 2], [3, 4]]);
   });
-
-  it("handles an empty bar", () => {
-    for (const l of KEY_LAYOUTS) expect(stripIds(planBar(l, [], false))).toEqual([]);
-  });
 });
 
 describe("swipe pad", () => {

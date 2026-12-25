@@ -37,7 +37,13 @@ export function DemoStrip() {
 export async function resetDemo(): Promise<void> {
   await demoServer().reset();
   try {
-    for (const key of Object.keys(localStorage)) if (key.startsWith("pocketpve.") || key === "pp.alerts.collapsed" || key === "pp-term-prefs") localStorage.removeItem(key);
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("pocketpve.") && key !== "pp.alerts.collapsed" && key !== "pp-term-prefs") continue;
+      localStorage.removeItem(key);
+      // Favourites and terminal settings are also held in memory, and a tab does not hear its
+      // own changes: tell them what another tab would.
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    }
   } catch {
     // storage blocked: nothing to clear
   }
@@ -122,21 +128,10 @@ export function DemoSettings() {
   );
 }
 
-/** A note where a real server is needed. */
-export function NotInDemo({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <Section title={title}>
-      <Card>
-        <p className="text-sm leading-relaxed text-fg-2">{children}</p>
-      </Card>
-    </Section>
-  );
-}
-
 /** Stands in for noVNC: there is no VM screen to show. */
-export function VncPlaceholder({ title, detail, backTo, serialPath }: { title: string; detail: string; backTo: string; serialPath: string; node?: string; vmid?: number }) {
+export function VncPlaceholder({ title, detail, backTo, serialPath, allowSwitch, currentKey }: { title: string; detail: string; backTo: string; serialPath: string; node?: string; vmid?: number; allowSwitch: boolean; currentKey: string }) {
   return (
-    <ConsoleFrame title={title} detail={detail} state="closed" backTo={backTo}>
+    <ConsoleFrame title={title} detail={detail} state="closed" backTo={backTo} allowSwitch={allowSwitch} currentKey={currentKey}>
       {() => (
         <ConsoleOverlay>
           <div className="flex items-start gap-3">

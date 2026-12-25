@@ -25,7 +25,7 @@ import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { contentLabel, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { Notice } from "../guest/shared.tsx";
-import { BottomSheet, Button, Chip, Meta, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Chip, Meta, Segmented, Select, Switch, TextField, SheetFooter } from "../ui/index.ts";
 
 const CONTENT_ITEMS: { value: DownloadContent; label: string }[] = [
   { value: "iso", label: "ISO image" },
@@ -196,14 +196,11 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
       title="Download from URL"
       subtitle={`Proxmox fetches the file onto ${storage || "a storage"} on ${node}`}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!formBlock} icon={<Download size={18} aria-hidden />} onClick={() => void submit()}>
             Download
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4 pb-2">

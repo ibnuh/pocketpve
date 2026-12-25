@@ -10,9 +10,9 @@
  *   edit it) and start again.
  */
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomic } from "../alerts/store.ts";
+import { readIfThere, writeAtomic } from "../alerts/store.ts";
 import { parseIdentity, type OidcIdentity } from "../session.ts";
 
 export const AUTH_FILE = "auth.json";
@@ -35,7 +35,7 @@ export interface StoredPasskey {
   backedUp: boolean;
   /** Who added it, when that was an OpenID Connect user: it works only while the rules let them in. */
   owner?: OidcIdentity;
-  /** When the provider last vouched for the owner (epoch s). Without it, `createdAt` counts. */
+  /** When the provider last vouched for the owner (epoch s). Without it, only after they sign in through the provider. */
   ownerConfirmedAt?: number;
 }
 
@@ -138,13 +138,8 @@ export class AuthStore {
   /** Reads `<dir>/auth.json`. Missing is fine; unreadable or damaged throws. Writes nothing. */
   static async open(dir: string): Promise<AuthStore> {
     const file = join(dir, AUTH_FILE);
-    let text: string;
-    try {
-      text = await readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return new AuthStore(file, emptyAuthData());
-      throw new Error(`${file} cannot be read: ${(e as Error).message}`);
-    }
+    const text = await readIfThere(file);
+    if (text === null) return new AuthStore(file, emptyAuthData());
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);

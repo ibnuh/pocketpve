@@ -6,7 +6,7 @@ import { guestApi } from "../../lib/guest-queries.ts";
 import type { GuestConfig, GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, TextField, SheetFooter } from "../ui/index.ts";
 import { STALE_CONFIG, isStaleConfig } from "./netconfig.ts";
 import { Notice } from "./shared.tsx";
 import { startupErrors, startupForm, startupValue } from "./startup.ts";
@@ -74,14 +74,11 @@ export default function StartupSheet({
       title="Startup order"
       subtitle={subtitle}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!block || !dirty || Object.keys(errors).length > 0} onClick={() => void save()}>
             {dirty ? "Save" : "No changes"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">

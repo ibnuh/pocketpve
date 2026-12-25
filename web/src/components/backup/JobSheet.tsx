@@ -11,6 +11,7 @@ import {
   jobToForm,
   newJobForm,
   newJobId,
+  rereadCoverage,
   touchesGuarded,
   useScheduleRuns,
   validateJob,
@@ -124,7 +125,7 @@ export function JobSheet({
   const toggleVmid = (vmid: number) => set("vmids", f.vmids.includes(vmid) ? f.vmids.filter((v) => v !== vmid) : [...f.vmids, vmid].sort((a, b) => a - b));
 
   const save = async () => {
-    const e = validateJob(f);
+    const e = validateJob(forced ? shown : f);
     setErrors(e);
     if (Object.keys(e).length) return;
     setBusy(true);
@@ -138,7 +139,7 @@ export function JobSheet({
         rethrow: true,
       });
       void client.invalidateQueries({ queryKey: ["pve", "cluster", "backup"] });
-      void client.invalidateQueries({ queryKey: ["host", "backups"] });
+      void rereadCoverage(client);
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.errors) setErrors(Object.fromEntries(Object.entries(err.errors).map(([k, v]) => [k, String(v)])));
@@ -148,9 +149,10 @@ export function JobSheet({
     }
   };
 
-  const sameDisk = (s: string) => coverage?.find((c) => c.storage === s)?.sameDeviceAs ?? [];
+  // One row per node for a storage that is not shared: any of them may carry the warning.
+  const sameDisk = (s: string) => coverage?.find((c) => c.storage === s && c.sameDeviceAs.length)?.sameDeviceAs ?? [];
   const failing = (s: string) => {
-    const d = coverage?.find((c) => c.storage === s)?.device?.disks.find((x) => x.problems.length);
+    const d = coverage?.filter((c) => c.storage === s).flatMap((c) => c.device?.disks ?? []).find((x) => x.problems.length);
     return d ? d.devpath.replace(/^\/dev\//, "") : undefined;
   };
   const guestList = (guests ?? []).filter((g) => !g.template).sort((a, b) => a.vmid - b.vmid);

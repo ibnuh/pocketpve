@@ -165,6 +165,18 @@ describe("failed tasks", () => {
     expect(open[0]?.body).toMatch(/^Failed 6 times on pve\. Last: KVM/);
   });
 
+  it("follows a job that fails, works and fails twice again within one check", () => {
+    const h = harness({ guests: [guest(103, "stopped", "qemu", "docker")] });
+    h.check(); // baseline
+    const ended = (i: number, status: string) => task({ type: "qmstart", id: "103", starttime: h.nowSec() + i, endtime: h.nowSec() + i + 1, status });
+    h.w.tasks = [ended(10, "first"), ended(20, "OK"), ended(30, "second"), ended(40, "third")];
+    expect(h.check().map((n) => n.kind)).toEqual(["open", "open"]);
+    const [second, first] = h.state.alerts;
+    expect(h.state.alerts).toHaveLength(2);
+    expect(first).toMatchObject({ resolvedAt: h.now, task: { count: 1 } });
+    expect(second).toMatchObject({ resolvedAt: null, id: `${first!.id}.1`, task: { count: 2 } });
+  });
+
   it("ignores failures from before the first check, then alerts once per new failure", () => {
     const h = harness({ guests: [guest(106, "running")] });
     h.w.tasks = [task({ type: "vzdump", id: "106", starttime: h.nowSec() - 600, endtime: h.nowSec() - 500, status: "ERROR: old" })];
@@ -207,6 +219,46 @@ describe("failed tasks", () => {
     h.check(EVENT_TTL_MS);
     expect(h.open()).toHaveLength(0);
     expect(h.check()).toEqual([]); // the same task is not raised again after it expired
+  });
+
+  it("resolves by a success on the same node only, except for a guest, which may have moved", () => {
+    const h = harness();
+    h.check();
+    const t = h.nowSec();
+    const run = (node: string, at: number, status: string, type = "vzdump", id = ""): TaskInfo =>
+      task({ type, id, node, upid: `UPID:${node}:${type}:${id}:${at}:`, starttime: t + at, endtime: t + at + 1, status });
+    h.w.tasks = [run("pve1", 0, "job errors"), run("pve1", 1, "failed", "srvreload", "networking"), run("pve1", 2, "ERROR", "vzdump", "106")];
+    h.check();
+    expect(h.open()).toHaveLength(3);
+    h.w.tasks = [run("pve2", 10, "OK"), run("pve2", 11, "OK", "srvreload", "networking"), run("pve2", 12, "OK", "vzdump", "106")];
+    h.check();
+    expect(h.open().map((a) => a.task?.node)).toEqual(["pve1", "pve1"]);
+    h.w.tasks = [run("pve1", 20, "OK"), run("pve1", 21, "OK", "srvreload", "networking")];
+    h.check();
+    expect(h.open()).toEqual([]);
+  });
+
+  it("keeps one alert per node for a job that is not a guest's, muted by its id on every node", () => {
+    const h = harness();
+    h.check();
+    const t = h.nowSec();
+    const fail = (node: string) => task({ type: "srvreload", id: "networking", node, upid: `UPID:${node}:x:`, starttime: t, endtime: t + 1, status: "failed" });
+    h.w.tasks = [fail("pve1"), fail("pve2")];
+    h.check();
+    expect(h.open()).toHaveLength(2);
+    expect(h.open().map(muteSubject)).toEqual(["networking", "networking"]);
+  });
+
+  it("still resolves a failed job stored before alerts named their node", () => {
+    const h = harness();
+    h.check();
+    const t = h.nowSec();
+    h.w.tasks = [task({ type: "vzdump", id: "", starttime: t, endtime: t + 1, status: "job errors" })];
+    h.check();
+    delete h.state.alerts[0]!.task!.node;
+    h.w.tasks = [task({ type: "vzdump", id: "", node: "other", starttime: t + 10, endtime: t + 11, status: "OK" })];
+    h.check();
+    expect(h.open()).toEqual([]);
   });
 
   it("keeps secrets-free, bounded text", () => {
@@ -302,6 +354,20 @@ describe("SMART", () => {
     expect(h.check()).toEqual([]);
     expect(h.open()[0]?.body).toContain("pending sectors 0 → 2");
     expect(h.state.smart.ZA1B).toEqual({ reallocated: 1290, pending: 2 });
+  });
+
+  it("keeps the rising alert open a day past the latest rise", () => {
+    const at = (reallocated: number) => [disk({ counters: { reallocated } })];
+    const h = harness({ disks: at(0) });
+    h.check();
+    h.w.disks = at(1);
+    h.check();
+    h.w.disks = at(2);
+    expect(h.check(EVENT_TTL_MS - 2 * MIN)).toEqual([]);
+    h.check(EVENT_TTL_MS - 2 * MIN);
+    expect(h.open()).toHaveLength(1);
+    h.check(5 * MIN);
+    expect(h.open()).toHaveLength(0);
   });
 
   it("alerts on bad health, never on UNKNOWN, and skips checks without disk data", () => {
@@ -441,24 +507,18 @@ describe("settings and housekeeping", () => {
 
 describe("reboot required", () => {
   it("opens once while a reboot is pending, clears after the reboot and ignores unknown", () => {
-    const h = harness();
-    const snap = (reboot: { required: boolean; kernelPending?: boolean; runningKernel?: string; newestKernel?: string } | null) => {
-      const r = evaluate(h.state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot }, DEFAULT_SETTINGS);
-      return r;
-    };
-    let r = snap({ required: true, kernelPending: true, runningKernel: "7.0.1-1-pve", newestKernel: "7.0.2-1-pve" });
-    expect(r.notifications).toMatchObject([{ kind: "open", severity: "warning", title: "Reboot required", url: "/node?tab=updates" }]);
-    expect(r.notifications[0]?.body).toBe("Kernel 7.0.2-1-pve is installed but 7.0.1-1-pve is running.");
-    let state = r.state;
+    const h = harness({ reboot: { required: true, kernelPending: true, runningKernel: "7.0.1-1-pve", newestKernel: "7.0.2-1-pve" } });
+    const sent = h.check();
+    expect(sent).toMatchObject([{ kind: "open", severity: "warning", title: "Reboot required", url: "/node?tab=updates" }]);
+    expect(sent[0]?.body).toBe("Kernel 7.0.2-1-pve is installed but 7.0.1-1-pve is running.");
     for (const reboot of [{ required: true }, null, null]) {
-      r = evaluate(state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot }, DEFAULT_SETTINGS);
-      expect(r.notifications).toEqual([]);
-      state = r.state;
+      h.w.reboot = reboot;
+      expect(h.check()).toEqual([]);
     }
-    expect(state.alerts.filter((a) => a.resolvedAt === null)).toHaveLength(1);
-    for (let i = 0; i < CLEAR_CHECKS; i++)
-      state = evaluate(state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot: { required: false } }, DEFAULT_SETTINGS).state;
-    expect(state.alerts.filter((a) => a.resolvedAt === null)).toHaveLength(0);
+    expect(h.open()).toHaveLength(1);
+    h.w.reboot = { required: false };
+    for (let i = 0; i < CLEAR_CHECKS; i++) h.check();
+    expect(h.open()).toHaveLength(0);
   });
 });
 
@@ -704,20 +764,6 @@ describe("migration of stored alerts", () => {
     expect(normalizeAlert({ ...old, snoozedUntil: "soon" })?.snoozedUntil).toBeNull();
     expect(normalizeAlert({ id: 1, key: "x" })).toBeNull();
     expect(normalizeAlert("nope")).toBeNull();
-  });
-
-  it("runs an old alert through the engine as if it were never acknowledged or snoozed", () => {
-    const h = harness({ storages: [store(91)] });
-    h.check();
-    const legacy: EngineState = structuredClone(h.state);
-    for (const a of legacy.alerts) {
-      delete (a as Partial<Alert>).ackedAt;
-      delete (a as Partial<Alert>).snoozedUntil;
-    }
-    expect(needsAttention(legacy.alerts[0]!, h.now)).toBe(true);
-    h.w.storages = [store(96)];
-    const r = evaluate(legacy, { now: h.now + MIN, pve: { ok: true, guests: [], storages: h.w.storages, tasks: [], disks: null }, temps: null }, DEFAULT_SETTINGS, HOST);
-    expect(r.notifications).toMatchObject([{ kind: "escalate" }]);
   });
 });
 

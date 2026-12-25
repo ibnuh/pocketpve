@@ -133,9 +133,6 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
   const flashBell = useCallback((node: HTMLDivElement | null) => {
     node?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 350, easing: "ease-out", fill: "forwards" });
   }, []);
-  const sayRef = useRef(say);
-  sayRef.current = say;
-
   /** Everything that goes to the host. */
   const transmit = useCallback((data: string) => {
     if (sock.current?.send(data) && prefsRef.current.instantEcho) guess.current?.typed(data);
@@ -273,7 +270,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           // Wait until the selection settles (drag), then copy it once.
           copyTimer = setTimeout(() => {
             const text = t.getSelection();
-            if (text) void copyText(text).then((ok) => ok && sayRef.current("Copied"));
+            if (text) void copyText(text).then((ok) => ok && say("Copied"));
           }, 450);
         });
         const bellSub = t.onBell(() => {
@@ -376,7 +373,6 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           fit.current = undefined;
           sock.current = undefined;
         };
-        if (disposed) cleanup();
       })();
     }, 0);
 
@@ -441,38 +437,29 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
   }, [connected, ready]);
 
   // --- input from the key bar -------------------------------------------------------------
-  const sendKey = useCallback(
-    (key: SpecialKey) => {
-      const t = term.current;
-      const seq = keySequence(key, modsRef.current, t?.modes.applicationCursorKeysMode ?? false);
-      if (anyMod(modsRef.current)) setMods(NO_MODS);
-      if (seq) transmit(seq);
-      t?.scrollToBottom();
-    },
-    [setMods, transmit],
-  );
-  const sendText = useCallback(
-    (text: string) => {
-      const res = applyMods(text, modsRef.current);
-      if (res.used) setMods(NO_MODS);
-      transmit(res.data);
-      term.current?.scrollToBottom();
-    },
-    [setMods, transmit],
-  );
-  const sendRaw = useCallback((data: string) => {
+  const sendKey = (key: SpecialKey) => {
+    const t = term.current;
+    const seq = keySequence(key, modsRef.current, t?.modes.applicationCursorKeysMode ?? false);
+    if (anyMod(modsRef.current)) setMods(NO_MODS);
+    if (seq) transmit(seq);
+    t?.scrollToBottom();
+  };
+  const sendText = (text: string) => {
+    const res = applyMods(text, modsRef.current);
+    if (res.used) setMods(NO_MODS);
+    transmit(res.data);
+    term.current?.scrollToBottom();
+  };
+  const sendRaw = (data: string) => {
     transmit(data);
     term.current?.scrollToBottom();
-  }, [transmit]);
-  const sendSnippet = useCallback(
-    (snip: Snippet) => {
-      setSnippetsOpen(false);
-      if (anyMod(modsRef.current)) setMods(NO_MODS);
-      transmit(snippetPayload(snip));
-      term.current?.scrollToBottom();
-    },
-    [setMods, transmit],
-  );
+  };
+  const sendSnippet = (snip: Snippet) => {
+    setSnippetsOpen(false);
+    if (anyMod(modsRef.current)) setMods(NO_MODS);
+    transmit(snippetPayload(snip));
+    term.current?.scrollToBottom();
+  };
   const barKeys = useMemo(
     () => prefs.keys.map((id) => resolveKey(id, prefs.customKeys)).filter((k): k is KeyDef => k !== undefined),
     [prefs.keys, prefs.customKeys],
@@ -483,10 +470,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     setSettingsTab(tab);
     setSettingsOpen(true);
   };
-  const toggleMod = useCallback(
-    (mod: keyof Mods) => setMods({ ...modsRef.current, [mod]: !modsRef.current[mod] }),
-    [setMods],
-  );
+  const toggleMod = (mod: keyof Mods) => setMods({ ...modsRef.current, [mod]: !modsRef.current[mod] });
 
   const paste = useCallback(async () => {
     const text = await readClipboard();
@@ -542,10 +526,6 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     if (!sock.current) return setRound((n) => n + 1);
     term.current?.write("\r\n\x1b[2m--- reconnecting ---\x1b[0m\r\n");
     sock.current.connect();
-  }, []);
-
-  const cancelAutoReconnect = useCallback(() => {
-    setRetry(undefined);
   }, []);
 
   const closed = state.status === "closed" ? state : undefined;
@@ -774,7 +754,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
                 </div>
                 {retry ? (
                   <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Button variant="secondary" full onClick={cancelAutoReconnect}>
+                    <Button variant="secondary" full onClick={() => setRetry(undefined)}>
                       Stop retrying
                     </Button>
                     <Button variant="primary" full icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>

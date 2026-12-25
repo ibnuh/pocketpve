@@ -11,7 +11,7 @@ import { useGuestConfigNow } from "../../lib/guest-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.ts";
-import { BottomSheet, Button, Meta, Segmented, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Meta, Segmented, TextField, SheetFooter } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
 
 export interface BlockTarget {
@@ -77,14 +77,11 @@ export function BlockIpSheet({
       title="Block an IP"
       subtitle={target ? <Meta items={[target.name, target.who]} /> : undefined}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="danger" full loading={busy} disabled={!!block || !target} icon={<Ban size={16} aria-hidden />} onClick={() => void submit()}>
             Block
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">

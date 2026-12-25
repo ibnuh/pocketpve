@@ -62,7 +62,7 @@ function mock(method, path, q, state, host = "home") {
   if (path === "alerts/settings") return ok(fx.alertSettings());
   if (path === "alerts/push/key") return ok({ publicKey: "BDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemo" });
   if (path === "alerts/push/status") return ok({ subscribed: true, devices: 2 });
-  if (path === "backups") return ok(host === "home" ? fx.backupCoverage() : { ...fx.backupCoverage(), guests: [], orphans: [], storages: [], runs: [], summary: { guests: 0, stale: 0, noJob: 0, singleCopy: 0, onDegradedOnly: 0, orphans: 0, orphanBytes: 0 } });
+  if (path === "backups") return ok(host === "home" ? fx.backupCoverage() : { ...fx.backupCoverage(), guests: [], orphans: [], storages: [], runs: [], summary: { guests: 0, stale: 0, unknown: 0, noJob: 0, singleCopy: 0, onDegradedOnly: 0, orphans: 0, orphanBytes: 0 } });
   if (path === "forecast/storage") return ok(host === "home" ? fx.forecast() : { storages: [] });
   if (path === "security") return ok(fx.security());
   if (path === "activity") return ok(fx.activity());
@@ -274,7 +274,7 @@ const SCENES = [
       await page.waitForTimeout(1200);
     },
   },
-  ...(await import("./scenes-extra.mjs").then((m) => m.default, () => [])),
+  ...(await import("./scenes-extra.mjs")).default,
 ];
 
 const VIEWS = [

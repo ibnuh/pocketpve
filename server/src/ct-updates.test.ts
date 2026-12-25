@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { DEFAULT_APPROVAL } from "./agents/policy.ts";
 import { AgentStore } from "./agents/tokens.ts";
@@ -16,20 +16,21 @@ import {
   CT_CONCURRENCY,
   LIST_SCRIPT,
   createCtUpdates,
-  createLimit,
   parseCtReport,
   pctCommand,
   runCt,
   shellQuote,
   type CtRun,
 } from "./ct-updates.ts";
+import { createLimit } from "./limit.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
-import type { Pve } from "./pve.ts";
+import { PveError, type Pve } from "./pve.ts";
 import { signSession } from "./session.ts";
 import { createShells, hasPython } from "./shell.ts";
 import type { ActivityInput } from "./activity/types.ts";
 import type { ActivityLog } from "./activity/log.ts";
 import { cpuTimer } from "./test-cpu.ts";
+import { pveStub } from "./test-support.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -215,11 +216,7 @@ const rows = [
 ];
 const pve: Pve = {
   request: async () => ({ status: 200, data: rows }),
-  websocket: () => {
-    throw new Error("not used");
-  },
-  localNode: async () => "pve",
-  close: async () => {},
+  ...pveStub("pve"),
 };
 
 const env = {
@@ -378,7 +375,7 @@ describe("/api/host/updates", () => {
 describe.skipIf(!hasPython())("the update terminal", () => {
   let server: Server;
   let url: string;
-  let ctx: ReturnType<typeof setup>;
+  const config = loadConfig({ ...env, SSH_TARGET: "root@pve.test" });
   let consoles: ReturnType<typeof createConsoles>;
   let readOnly: ReturnType<typeof createConsoles>;
   let roServer: Server;
@@ -392,10 +389,8 @@ describe.skipIf(!hasPython())("the update terminal", () => {
   const wsUrl = (s: Server) => `ws://127.0.0.1:${(s.address() as AddressInfo).port}/api/console/term?`;
 
   beforeAll(async () => {
-    const config = loadConfig({ ...env, SSH_TARGET: "root@pve.test" });
     const ctUpgrades = createShells({ max: 1, name: "Update", sizeWaitMs: 50 });
     const hosts = createHostRegistry([makeHost(config.hosts[0]!, { pve, ctUpgrades })]);
-    ctx = { config } as ReturnType<typeof setup>;
     consoles = createConsoles(config, hosts, {}, { record: (e) => void recorded.push(e) });
     server = await listen(consoles);
     url = wsUrl(server);
@@ -411,7 +406,7 @@ describe.skipIf(!hasPython())("the update terminal", () => {
 
   function open(query: string, base = url, headers: Record<string, string> = {}) {
     const ws = new WebSocket(base + query, {
-      headers: { cookie: `pp_session=${signSession(ctx.config.sessionKey)}`, ...headers },
+      headers: { cookie: `pp_session=${signSession(config.sessionKey)}`, ...headers },
       origin: base.replace("ws:", "http:").split("/api")[0]!,
     });
     return new Promise<{ control: { type: string; message?: string }[]; output: string; status?: number }>((resolve) => {
@@ -450,6 +445,22 @@ describe.skipIf(!hasPython())("the update terminal", () => {
       expect(res.control[0]?.message).toMatch(message);
     }
     expect(calls()).toEqual([]);
+  });
+  it("says why when the container cannot be looked up", async () => {
+    const down: Pve = { ...pve, request: async () => Promise.reject(new PveError(502, "connect ECONNREFUSED")) };
+    const hosts = createHostRegistry([makeHost(config.hosts[0]!, { pve: down, ctUpgrades: createShells({ max: 1, name: "Update" }) })]);
+    const broken = createConsoles(config, hosts);
+    const s = await listen(broken);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await open("kind=ct-upgrade&node=pve&vmid=101", wsUrl(s));
+      expect(res.control[0]?.message).toBe("Cannot look up CT 101: connect ECONNREFUSED");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("connect ECONNREFUSED"));
+    } finally {
+      warn.mockRestore();
+      broken.closeAll();
+      s.close();
+    }
   });
   it("is refused in read-only mode, for agent tokens and without a session", async () => {
     expect((await open("kind=ct-upgrade&node=pve&vmid=101", wsUrl(roServer))).status).toBe(403);

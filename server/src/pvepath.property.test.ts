@@ -7,7 +7,6 @@ import { guardDecision, mergeParams, parsePvePath } from "./pvepath.ts";
 /** Plain segments PVE uses: ids, node names, UPID-ish pieces. */
 const plainSegment = fc.stringMatching(/^[A-Za-z0-9._:@!+=,~-]{1,12}$/).filter((s) => s !== "." && s !== "..");
 
-
 describe("parsePvePath (property)", () => {
   // pvepath.ts: "Each segment is decoded exactly once and must then be plain: that rules out `..`".
 

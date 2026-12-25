@@ -114,17 +114,12 @@ const params = (body: unknown): Record<string, unknown> =>
   body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 
 const present = (v: unknown) => v !== undefined && v !== null && v !== "";
-const truthy = (v: unknown) => present(v) && !/^(0|false|no|off)$/i.test(String(v).trim());
+export const truthy = (v: unknown) => present(v) && !/^(0|false|no|off)$/i.test(String(v).trim());
 
 /** A comma/space separated id list; anything that is not plain digits becomes NaN (fails closed). */
-function idList(value: unknown): number[] {
+export function idList(value: unknown): number[] {
   const list = Array.isArray(value) ? value.map(String) : String(value).split(/[,;\s]+/);
   return list.filter((v) => v !== "").map((v) => (/^\d+$/.test(v) ? Number(v) : Number.NaN));
-}
-
-function bulkTargets(body: unknown): number[] | null {
-  const vms = params(body).vms;
-  return present(vms) ? idList(vms) : null;
 }
 
 /**
@@ -206,11 +201,6 @@ export function paramGuests(body: unknown): number[] {
   return ids;
 }
 
-/** Whether a guest config key that holds a volume names a volume of a protected guest. */
-function diskOfProtected(p: Record<string, unknown>, isProtected: (id: number) => boolean): boolean {
-  return diskVolumeOwners(p).some(isProtected);
-}
-
 /**
  * Guest agent commands that only report something and take no input. An allowlist, so that a
  * command not named here (also one a later Proxmox adds) is refused.
@@ -281,7 +271,7 @@ export function guardDecision(input: GuardInput): string | null {
     if (present(p["target-vmid"]) && idList(p["target-vmid"]).some(bad))
       return "That would change a protected guest (PROTECTED_VMIDS)";
     // Attaching a protected guest's disk to another guest.
-    if (diskOfProtected(p, isProtected)) return "That disk belongs to a protected guest (PROTECTED_VMIDS)";
+    if (diskVolumeOwners(p).some(isProtected)) return "That disk belongs to a protected guest (PROTECTED_VMIDS)";
     return null;
   }
 
@@ -289,7 +279,7 @@ export function guardDecision(input: GuardInput): string | null {
   // guest must not be handed a protected guest's disk (`scsi0=local-lvm:vm-103-disk-0`).
   if (s[0] === "nodes" && s.length === 3 && (s[2] === "qemu" || s[2] === "lxc") && method === "POST") {
     if (!present(p.vmid) || idList(p.vmid).some(bad)) return "That would overwrite a protected guest (PROTECTED_VMIDS)";
-    if (diskOfProtected(p, isProtected)) return "That disk belongs to a protected guest (PROTECTED_VMIDS)";
+    if (diskVolumeOwners(p).some(isProtected)) return "That disk belongs to a protected guest (PROTECTED_VMIDS)";
     return null;
   }
 
@@ -298,7 +288,8 @@ export function guardDecision(input: GuardInput): string | null {
     (s[0] === "cluster" && s[1] === "bulk-action" && s[2] === "guest" && s.length === 4 && BULK_DOWN.has(s[3]!));
   if (bulk) {
     // A list that names no guest (`,`) is refused too: it must not reach Proxmox as "all".
-    const targets = bulkTargets(input.body);
+    const vms = params(input.body).vms;
+    const targets = present(vms) ? idList(vms) : null;
     if (targets === null || targets.length === 0 || targets.some(bad)) return "This bulk action would include a protected guest (PROTECTED_VMIDS)";
     return null;
   }

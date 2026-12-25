@@ -10,7 +10,7 @@ import { useOnOpen } from "../../lib/hooks.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { POLL_MS, useNodeStatus } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, MeterRow, Select, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, MeterRow, Select, TextField, SheetFooter } from "../ui/index.ts";
 import {
   STORAGE_WARN_AT,
   THIN,
@@ -55,6 +55,14 @@ function splitError(e: unknown, fields: readonly string[]): { fields: Record<str
     else other.push(`${k}: ${v.trim()}`);
   }
   return other.length ? { fields: out, message: other.join(" ") } : { fields: out };
+}
+
+function ErrorText({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
+      {children}
+    </p>
+  );
 }
 
 const MEM_MIN = 16;
@@ -127,14 +135,11 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
       title="CPU and memory"
       subtitle={subtitle}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!block || invalid || changedKeys.length === 0} onClick={() => void save()}>
             {changedKeys.length ? `Save ${changedKeys.length === 1 ? "change" : `${changedKeys.length} changes`}` : "No changes"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-5">
@@ -256,11 +261,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
             disabled={disabled}
           />
         )}
-        {message && (
-          <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
-            {message}
-          </p>
-        )}
+        {message && <ErrorText>{message}</ErrorText>}
       </div>
     </BottomSheet>
   );
@@ -333,10 +334,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
       title="Grow a disk"
       subtitle={subtitle}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button
             variant={tooFull ? "danger" : "primary"}
             full
@@ -346,7 +344,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
           >
             {tooFull ? "Grow anyway" : gib !== undefined ? `Grow +${addText}` : "Grow"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">
@@ -403,11 +401,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
                 disabled={disabled}
               />
             )}
-            {amount !== "custom" && fieldError && (
-              <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
-                {fieldError}
-              </p>
-            )}
+            {amount !== "custom" && fieldError && <ErrorText>{fieldError}</ErrorText>}
 
             {disk && (
               <dl className="num grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-control bg-surface-2 p-3 text-13">
@@ -442,11 +436,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
                 ? " Afterwards, grow the partition and filesystem inside the VM."
                 : " The container's filesystem is grown automatically."}
             </Notice>
-            {message && (
-              <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
-                {message}
-              </p>
-            )}
+            {message && <ErrorText>{message}</ErrorText>}
           </>
         )}
       </div>

@@ -41,7 +41,7 @@ export function canonicalIp(value: unknown): string | undefined {
 const words = (v: unknown): string[] => (typeof v === "string" ? v.split(/[\s,;]+/).filter(Boolean) : []);
 
 function lowerDevices(i: NetIface): string[] {
-  const out = [...words(i.bridge_ports), ...words(i.slaves)];
+  const out = [...words(i.bridge_ports), ...words(i.slaves), ...words(i.ovs_ports), ...words(i.ovs_bonds), ...words(i.ovs_bridge)];
   if (i["vlan-raw-device"]) out.push(i["vlan-raw-device"]);
   const dot = /^(.+)\.\d+$/.exec(i.iface);
   if (dot?.[1]) out.push(dot[1]);
@@ -62,6 +62,8 @@ export function computeLocks(ifaces: NetIface[], ips: string[]): NetLocks {
     locked.add(name);
     const i = byName.get(name);
     if (i) lowerDevices(i).forEach(visit);
+    // An Open vSwitch port or bond names its bridge, whether or not the bridge lists it back.
+    for (const port of ifaces) if (words(port.ovs_bridge).includes(name)) visit(port.iface);
   };
   mgmt.forEach(visit);
   return { ips: [...wanted], mgmt, locked };
@@ -136,6 +138,30 @@ export interface IfaceEdit {
   /** Bridges only. */
   vlanAware?: boolean;
   ports?: string[];
+}
+
+export interface IfaceForm {
+  iface: string;
+  /** What the host last said, and what the form holds. */
+  server: Required<IfaceEdit>;
+  fields: Required<IfaceEdit>;
+  /** The host changed a field that had been edited here. */
+  conflict: boolean;
+}
+
+/** The edit form over the newest read of its interface: a field nobody touched follows the
+ *  host, an edited one stays. */
+export function followIface(form: IfaceForm | undefined, i: NetIface): IfaceForm {
+  const server = { comments: i.comments?.trim() ?? "", autostart: !!i.autostart, vlanAware: i.bridge_vlan_aware === 1, ports: words(i.bridge_ports) };
+  if (form?.iface !== i.iface) return { iface: i.iface, server, fields: server, conflict: false };
+  const fields: Record<string, unknown> = { ...form.fields };
+  let { conflict } = form;
+  const same = (a: unknown, b: unknown) => String(a) === String(b);
+  for (const k of Object.keys(server) as (keyof IfaceEdit)[]) {
+    if (same(form.fields[k], form.server[k])) fields[k] = server[k];
+    else if (!same(server[k], form.server[k]) && !same(server[k], form.fields[k])) conflict = true;
+  }
+  return { iface: i.iface, server, fields: fields as unknown as Required<IfaceEdit>, conflict };
 }
 
 /**
@@ -265,7 +291,7 @@ function hiddenTime(now: () => number) {
 
 /**
  * `PUT nodes/<node>/network`, then poll for up to a minute in view (a hidden page asks nothing:
- * every request counts as use for the app lock). The host counts as back when the
+ * every request counts as use for the app lock; nor does it while another host is selected). The host counts as back when the
  * reload task has stopped (when its status can be read at all) and a fresh read of the
  * network config answers. A dropped connection or a 5xx on the apply itself means "sent,
  * outcome unknown": it is watched the same way. Only a 4xx is a refusal.
@@ -277,7 +303,7 @@ export async function applyNetwork(node: string, diff: string, now: () => number
   const hidden = hiddenTime(now);
   const set = (patch: Partial<ApplyState>) => applyStore.set((s) => (s && s.startedAt === startedAt ? { ...s, ...patch } : s));
   applyStore.set({ host, node, phase: "sending", startedAt, diff });
-  const mine = () => applyStore.get()?.startedAt === startedAt && getHostId() === host;
+  const mine = () => applyStore.get()?.startedAt === startedAt;
 
   let upid: string | undefined;
   try {
@@ -298,14 +324,21 @@ export async function applyNetwork(node: string, diff: string, now: () => number
 
   let taskDone = !upid;
   let exit: string | undefined;
+  // Time with another host selected, when nothing can be asked: not part of the minute either.
+  let away = 0;
   while (mine()) {
-    const next = startedAt + hidden.take();
+    const next = startedAt + hidden.take() + away;
+    away = 0;
     set({ startedAt: next });
     startedAt = next;
     if (now() - startedAt >= APPLY_WAIT_MS) break;
     await sleep(POLL_EVERY_MS);
     await pageVisible();
     if (!mine()) break;
+    if (getHostId() !== host) {
+      away = POLL_EVERY_MS;
+      continue;
+    }
     try {
       if (!taskDone && upid) {
         const s = await probe((signal) => pve.get<TaskStatus>(pvePath("nodes", node, "tasks", upid, "status"), undefined, signal));

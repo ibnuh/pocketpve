@@ -8,7 +8,7 @@ import type { HostExtras } from "./extras-model.ts";
 import type { DemoAgents } from "./routes-agents.ts";
 
 /** Bump when the shape changes: a stored state of another version is replaced by a fresh seed. */
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 
 export interface DemoSnapshot {
   name: string;
@@ -93,15 +93,13 @@ export interface DemoTask {
   start: number;
   /** Planned run time in ms. */
   duration: number;
-  /** Set once finished: "OK", "WARNINGS: 1" or an error. */
+  /** Set once finished: "OK", "job errors" or another error. */
   status?: string;
   end?: number;
   /** Full log; lines are revealed in step with the progress. */
   log: string[];
   /** What happens to the world when it finishes successfully. */
   effect?: Effect;
-  /** Planned exit status (default "OK"). */
-  exit?: string;
 }
 
 /** Task effects: data, not closures, so a task survives a reload half way. */
@@ -114,13 +112,12 @@ export type Effect =
   | { k: "volume-delete"; storage: string; volid: string }
   /** The guest was added (locked) when the task started; this unlocks it. */
   | { k: "create"; type: GuestType; vmid: number; start: boolean }
-  | { k: "destroy"; type: GuestType; vmid: number }
   | { k: "resize"; type: GuestType; vmid: number; disk: string; size: string }
   | { k: "migrate"; type: GuestType; vmid: number; target: string }
   | { k: "move-disk"; type: GuestType; vmid: number; disk: string; storage: string; deleteOld: boolean }
   | { k: "download"; storage: string; volume: DemoVolume }
-  | { k: "node"; node: string; what: string }
-  | { k: "ext"; name: string; data: unknown };
+  | { k: "service"; node: string; service: string; running: boolean }
+  | { k: "network-apply"; node: string };
 
 export interface DemoHost {
   id: string;
@@ -147,7 +144,6 @@ export interface DemoHost {
 
 export interface DemoState {
   schema: number;
-  createdAt: number;
   hosts: DemoHost[];
   alerts: Alert[];
   alertSettings: AlertSettings;
@@ -157,6 +153,6 @@ export interface DemoState {
   nextActivityId: number;
   /** Signed out from Settings: the login screen shows (any password signs in again). */
   signedOut?: boolean;
-  /** Agent tokens and approvals (added later: older stored states have none). */
-  agents?: DemoAgents;
+  /** Agent tokens and approvals. */
+  agents: DemoAgents;
 }

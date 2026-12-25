@@ -2,14 +2,7 @@
 import type { DemoGuest, DemoHost, Effect } from "./model.ts";
 import type { DemoServer } from "./server.ts";
 import { guestStarted } from "./alerting.ts";
-
-type ExtEffect = (server: DemoServer, host: DemoHost, data: unknown, at: number) => void;
-const ext = new Map<string, ExtEffect>();
-
-/** Effects of the extra routes (`{ k: "ext", name, data }`). */
-export function registerExtEffect(name: string, fn: ExtEffect): void {
-  ext.set(name, fn);
-}
+import { backupVolume } from "./seed.ts";
 
 export function findGuest(host: DemoHost, type: string, vmid: number): DemoGuest | undefined {
   return host.guests.find((g) => g.type === type && g.vmid === vmid);
@@ -91,22 +84,9 @@ export function applyEffect(server: DemoServer, host: DemoHost, e: Effect, at: n
         const g = host.guests.find((x) => x.vmid === vmid);
         if (!g) return;
         delete g.lock;
-        const ext = g.type === "qemu" ? "vma.zst" : "tar.zst";
-        const d = new Date(at);
-        const p = (n: number) => String(n).padStart(2, "0");
-        const stamp = `${d.getFullYear()}_${p(d.getMonth() + 1)}_${p(d.getDate())}-${p(d.getHours())}_${p(d.getMinutes())}_${p(d.getSeconds())}`;
         const name = String(g.config.name ?? g.config.hostname ?? "");
-        st.volumes.push({
-          volid: `${e.storage}:backup/vzdump-${g.type}-${vmid}-${stamp}.${ext}`,
-          content: "backup",
-          size: e.size[i] ?? 1024 ** 3,
-          ctime: Math.floor(at / 1000),
-          format: ext,
-          vmid,
-          subtype: g.type,
-          ...(e.notes ? { notes: e.notes.replaceAll("{{guestname}}", name).replaceAll("{{vmid}}", String(vmid)).replaceAll("{{node}}", g.node).replaceAll("{{cluster}}", host.cluster ?? host.name) } : {}),
-          ...(e.protected ? { protected: 1 as const } : {}),
-        });
+        const notes = e.notes?.replaceAll("{{guestname}}", name).replaceAll("{{vmid}}", String(vmid)).replaceAll("{{node}}", g.node).replaceAll("{{cluster}}", host.cluster ?? host.name);
+        st.volumes.push(backupVolume(e.storage, g.type, vmid, at, e.size[i] ?? 1024 ** 3, notes, e.protected));
       });
       return;
     }
@@ -120,10 +100,6 @@ export function applyEffect(server: DemoServer, host: DemoHost, e: Effect, at: n
       delete g.lock;
       g.since = at;
       if (e.start) setStatus(server, host, g, "running", at);
-      return;
-    }
-    case "destroy": {
-      host.guests = host.guests.filter((g) => !(g.type === e.type && g.vmid === e.vmid));
       return;
     }
     case "resize": {
@@ -165,17 +141,17 @@ export function applyEffect(server: DemoServer, host: DemoHost, e: Effect, at: n
       st.volumes.push({ ...e.volume, ctime: Math.floor(at / 1000) });
       return;
     }
-    case "node": {
-      const n = host.nodes.find((x) => x.node === e.node);
-      if (n && e.what === "reboot") {
-        n.bootedAt = at;
-        host.rebootRequired = false;
-      }
+    case "service": {
+      const x = host.x.nodes[e.node];
+      if (x && e.service in x.services) x.services[e.service] = e.running;
       return;
     }
-    case "ext": {
-      const fn = ext.get(e.name);
-      if (fn) fn(server, host, e.data, at);
+    case "network-apply": {
+      const x = host.x.nodes[e.node];
+      if (x?.net.staged) {
+        x.net.live = x.net.staged;
+        x.net.staged = null;
+      }
       return;
     }
   }

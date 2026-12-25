@@ -17,7 +17,6 @@ export const KEYSYM = {
   PageDown: 0xff56,
   End: 0xff57,
   F1: 0xffbe,
-  ShiftLeft: 0xffe1,
   ControlLeft: 0xffe3,
   AltLeft: 0xffe9,
   SuperLeft: 0xffeb,

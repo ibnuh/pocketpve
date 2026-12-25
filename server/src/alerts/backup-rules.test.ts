@@ -79,6 +79,21 @@ describe("guest not backed up in N days", () => {
     expect(h.open()).toHaveLength(0);
   });
 
+  it("neither raises nor clears for a guest whose backups were partly not read", () => {
+    const h = harness({ ...DEFAULT_SETTINGS, backupDegraded: { enabled: false } });
+    const offline = info({ guests: info().guests.map((g) => ({ ...g, unread: true })) });
+    expect(h.check(offline)).toEqual([]);
+    h.check(info());
+    expect(h.open()).toHaveLength(2);
+    h.check(offline);
+    h.check(offline);
+    expect(h.open()).toHaveLength(2);
+    const fresh = info({ guests: offline.guests.map((g) => ({ ...g, lastAt: nowS() })) });
+    h.check(fresh);
+    h.check(fresh);
+    expect(h.open()).toHaveLength(0);
+  });
+
   it("follows the threshold and can be turned off", () => {
     const h = harness({ ...DEFAULT_SETTINGS, backupAge: { enabled: true, days: 4 }, backupDegraded: { enabled: false } });
     h.check(info());

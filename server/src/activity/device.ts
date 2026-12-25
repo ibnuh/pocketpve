@@ -44,13 +44,12 @@ export function uaFamily(ua: string | undefined): string {
 }
 
 /**
- * A 6-character id for a session: from its random `sid` (kept when the cookie rolls over),
- * else from the token. Keyed with the session key, so the id says nothing about the cookie.
+ * A 6-character id for a session, from its random `sid` (kept when the cookie rolls over).
+ * Keyed with the session key, so the id says nothing about the cookie.
  */
-export function sessionTag(key: string, token: string | undefined, session: Session | null): string | undefined {
-  const source = session?.sid ?? (session && token ? token : undefined);
-  if (!source) return undefined;
-  return createHmac("sha256", key).update(`activity\0${source}`).digest("base64url").slice(0, 6);
+export function sessionTag(key: string, session: Session | null): string | undefined {
+  if (!session) return undefined;
+  return createHmac("sha256", key).update(`activity\0${session.sid}`).digest("base64url").slice(0, 6);
 }
 
 export interface Who {
@@ -63,13 +62,13 @@ export function whoFromHeaders(key: string, cookieHeader: string | undefined, us
   // A name, not access: the signature is enough, so a sign-out is still named by its session.
   // The first cookie with a good one, since a planted one can come first.
   const token = readCookies(cookieHeader, COOKIE_NAME).find((value) => verifySession(key, value));
-  const tag = sessionTag(key, token, verifySession(key, token));
+  const tag = sessionTag(key, verifySession(key, token));
   return { device: uaFamily(userAgent), ...(tag ? { session: tag } : {}) };
 }
 
 /** The session a response just started, from its Set-Cookie (sign-in). */
 export function whoFromSetCookie(key: string, setCookie: string | null, userAgent: string | undefined): Who {
   const token = setCookie ? readCookie(setCookie.split(";")[0], COOKIE_NAME) : undefined;
-  const tag = sessionTag(key, token, verifySession(key, token));
+  const tag = sessionTag(key, verifySession(key, token));
   return { device: uaFamily(userAgent), ...(tag ? { session: tag } : {}) };
 }

@@ -3,6 +3,7 @@
  *  out by the server's own pure coverage function from the simulated hosts. */
 import { computeCoverage, parseVzdumpLog } from "../../../server/src/backups.ts";
 import type { CovJob, CovStorage, CovVolume, RunResult, StorageDevice } from "../../../server/src/backups.ts";
+import { digestOf } from "./extras-util.ts";
 import { backupJobs } from "./routes-cluster.ts";
 import type { DemoHost } from "./model.ts";
 import { HttpError, num, str } from "./router.ts";
@@ -18,54 +19,54 @@ const ids = (v: unknown): number[] =>
 
 /** The host's jobs, seeded from the defaults on first use. */
 export function jobsOf(c: Ctx): Job[] {
-  if (!c.host.x.jobs) {
-    c.host.x.jobs = backupJobs(c).map((j) => {
-      const out: Job = {};
-      for (const [k, v] of Object.entries(j)) {
-        if (k === "next-run" || v === undefined) continue;
-        out[k] = typeof v === "object" ? Object.entries(v as Record<string, unknown>).map(([a, b]) => `${a}=${String(b)}`).join(",") : (v as string | number);
-      }
-      return out;
-    });
-  }
-  return c.host.x.jobs;
+  return (c.host.x.jobs ??= backupJobs(c));
 }
 
-/** Next runs of a calendar event, for the simple shapes ("02:00", "sun 03:30", "*\/30"). */
+const EVENT_WORDS: Record<string, string> = { minutely: "*/1", hourly: "*:00", daily: "00:00", weekly: "mon 00:00", monthly: "00:00", yearly: "00:00", annually: "00:00" };
+
+/** Next runs of a calendar event, for the simple shapes ("02:00", "sun 03:30", "mon..fri",
+ *  "*\/30", "*\/2:00", "daily"). Empty for anything else. */
 export function nextRuns(schedule: string, nowMs: number, count: number): number[] {
-  const s = schedule.trim().toLowerCase();
+  const word = schedule.trim().toLowerCase();
+  const s = EVENT_WORDS[word] ?? word;
   const out: number[] = [];
   const every = /^\*\/(\d+)$/.exec(s);
   if (every) {
     const step = Number(every[1]) * 60_000;
+    if (!step) return out;
     let t = Math.ceil(nowMs / step) * step;
     while (out.length < count) out.push(Math.floor((t += step) / 1000));
     return out;
   }
-  const m = /^(?:([a-z.,]+)\s+)?(\d{1,2}):(\d{2})$/.exec(s);
+  const m = /^(?:([a-z.,]+)(?:\s+|$))?(?:(\d{1,2}|\*(?:\/\d+)?):(\d{2}))?$/.exec(s);
+  if (!m || (!m[1] && !m[2])) return out;
   const dows = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   const allowed = new Set<number>();
-  if (m?.[1]) {
-    for (const part of m[1].split(",")) {
-      const r = /^(\w{3})\.\.(\w{3})$/.exec(part);
-      if (r) {
-        let i = dows.indexOf(r[1]!);
-        const end = dows.indexOf(r[2]!);
-        for (let k = 0; k < 7 && i >= 0; k++) {
-          allowed.add(i);
-          if (i === end) break;
-          i = (i + 1) % 7;
-        }
-      } else if (dows.includes(part)) allowed.add(dows.indexOf(part));
-    }
+  for (const part of m[1]?.split(",") ?? []) {
+    const [from = "", to = from, extra] = part.split("..");
+    let i = dows.indexOf(from);
+    const end = dows.indexOf(to);
+    if (i < 0 || end < 0 || extra !== undefined) return out;
+    for (; i !== end; i = (i + 1) % 7) allowed.add(i);
+    allowed.add(end);
   }
-  const hour = m ? Number(m[2]) : 0;
-  const min = m ? Number(m[3]) : 0;
-  const d = new Date(nowMs);
-  d.setHours(hour, min, 0, 0);
+  const min = Number(m[3] ?? 0);
+  let hours = [Number(m[2] ?? 0)];
+  if (m[2]?.startsWith("*")) {
+    const step = Number(m[2].slice(2) || 1);
+    if (!step) return out;
+    hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => h % step === 0);
+  }
+  if (min > 59 || hours[0]! > 23) return out;
   for (let i = 0; i < 400 && out.length < count; i++) {
-    if (d.getTime() > nowMs && (!allowed.size || allowed.has(d.getDay()))) out.push(Math.floor(d.getTime() / 1000));
-    d.setDate(d.getDate() + 1);
+    for (const hour of hours) {
+      const d = new Date(nowMs);
+      d.setDate(d.getDate() + i);
+      d.setHours(hour, min, 0, 0);
+      if (d.getTime() <= nowMs || (allowed.size && !allowed.has(d.getDay()))) continue;
+      if ((word === "monthly" && d.getDate() !== 1) || ((word === "yearly" || word === "annually") && (d.getMonth() || d.getDate() !== 1))) continue;
+      if (out.length < count) out.push(Math.floor(d.getTime() / 1000));
+    }
   }
   return out;
 }
@@ -117,12 +118,6 @@ function storageConfigs(h: DemoHost): StorageCfg[] {
   return [...map.values()];
 }
 
-const digest = (s: string) => {
-  let h = 2166136261;
-  for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return (h >>> 0).toString(16).padStart(8, "0").repeat(5);
-};
-
 function storageEntry(h: DemoHost, cfg: StorageCfg) {
   const extra: Record<string, unknown> =
     cfg.type === "dir"
@@ -139,7 +134,7 @@ function storageEntry(h: DemoHost, cfg: StorageCfg) {
                 ? { pool: cfg.storage, krbd: 0 }
                 : {};
   const nodesKey = !cfg.shared && h.nodes.length > 1 && cfg.nodes.length < h.nodes.length ? { nodes: cfg.nodes.join(",") } : {};
-  return { storage: cfg.storage, type: cfg.type, content: cfg.content, ...(cfg.shared ? { shared: 1 } : {}), ...extra, ...nodesKey, digest: digest(JSON.stringify(cfg)) };
+  return { storage: cfg.storage, type: cfg.type, content: cfg.content, ...(cfg.shared ? { shared: 1 } : {}), ...extra, ...nodesKey, digest: digestOf(cfg) };
 }
 
 // --- coverage ---------------------------------------------------------------------------------
@@ -187,23 +182,21 @@ function coverage(c: Ctx) {
     vmid: ids(j.vmid),
     exclude: ids(j.exclude),
     ...(j.pool ? { pool: String(j.pool) } : {}),
-    ...(j.storage ? { storage: String(j.storage) } : {}),
-    ...(j.schedule ? { schedule: String(j.schedule), nextRun: nextRuns(String(j.schedule), c.now, 1)[0] } : {}),
     ...(j.node ? { node: String(j.node) } : {}),
-    ...(j.mode ? { mode: String(j.mode) } : {}),
-    ...(j.comment ? { comment: String(j.comment) } : {}),
   }));
   const vz = h.tasks.filter((t) => t.type === "vzdump");
   const runLogs: Record<string, RunResult[]> = {};
   for (const t of vz) if (!t.id && t.status !== undefined) runLogs[t.upid] = parseVzdumpLog(t.log);
   return computeCoverage({
     now: c.now,
-    guests: h.guests.map((g) => ({ vmid: g.vmid, type: g.type, name: String(g.config.name ?? g.config.hostname ?? ""), node: g.node, status: g.status, template: !!g.config.template })),
+    guests: h.guests.map((g) => ({ vmid: g.vmid, type: g.type, name: String(g.config.name ?? g.config.hostname ?? ""), node: g.node, template: !!g.config.template })),
     storages,
     volumes,
     unreadStorages: [],
+    offlineNodes: h.nodes.filter((n) => !n.online).map((n) => n.node),
     jobs,
-    pools: {},
+    // The demo has no pools: a pool job selects nothing.
+    pools: Object.fromEntries(jobs.flatMap((j) => (j.pool ? [[j.pool, []]] : []))),
     tasks: vz.map((t) => ({ upid: t.upid, node: t.node, id: t.id, ...(t.status !== undefined ? { status: t.status, endtime: Math.floor((t.end ?? t.start) / 1000) } : {}), user: t.user, starttime: Math.floor(t.start / 1000) })),
     runLogs,
     excludedVolumes: [],
@@ -217,11 +210,6 @@ export function registerBackups(r: Router): void {
   r.get("backups", coverage);
 
   r.get("pve/cluster/backup", (c) => jobsOf(c).map((j) => withNextRun(j, c.now)));
-  r.get("pve/cluster/backup/:id", (c) => {
-    const j = jobsOf(c).find((x) => x.id === c.p.id);
-    if (!j) throw new HttpError(500, `job '${c.p.id}' does not exist`);
-    return withNextRun(j, c.now);
-  });
   r.post("pve/cluster/backup", (c) => {
     const id = str(c.body.id) ?? "";
     if (!JOB_ID.test(id)) throw new HttpError(400, "Parameter verification failed.", { id: "invalid format - invalid configuration ID" });
@@ -288,7 +276,6 @@ export function registerBackups(r: Router): void {
     if (content !== undefined) for (const s of list) s.content = content;
     return null;
   });
-  r.get("pve/pools", () => []);
   r.get("pve/pools/:pool", (c) => {
     throw new HttpError(500, `pool '${c.p.pool}' does not exist`);
   });

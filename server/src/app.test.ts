@@ -9,13 +9,10 @@ import { PveError, pveErrorFrom, type Pve } from "./pve.ts";
 import { parseTermTarget, sameOrigin } from "./console.ts";
 import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const env = {
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
+  ...TEST_ENV,
   PROTECTED_VMIDS: "103",
 };
 
@@ -27,11 +24,7 @@ function setup(extra: Record<string, string> = {}, respond: () => unknown = () =
       calls.push(`${method} ${path}${options?.form ? ` [${options.form}]` : ""}`);
       return { status: 200, data: respond(), ...(changes === undefined ? {} : { changes }) };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "proxmox",
-    close: async () => {},
+    ...pveStub("proxmox"),
   };
   const app = createApp({
     config,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { HARBOR, LIGHT_ANSI, SCHEMES, appScheme, contrast, parseColor, schemeColors } from "./term-schemes.ts";
+import { HARBOR, LIGHT_ANSI, SCHEMES, appScheme, parseColor, schemeColors } from "./term-schemes.ts";
+import { contrast } from "../../lib/contrast.ts";
 
 describe("schemes", () => {
   it("are complete and parseable", () => {
@@ -8,7 +9,7 @@ describe("schemes", () => {
       if (!s.colors) continue;
       for (const [k, v] of Object.entries(s.colors)) expect(parseColor(v), `${s.id}.${k}`).toBeDefined();
       // Text must stand out from the background.
-      expect(contrast(s.colors.background, s.colors.foreground), s.id).toBeGreaterThan(4.5);
+      expect(contrast(s.colors.foreground, s.colors.background), s.id).toBeGreaterThan(4.5);
     }
   });
   it("parses colours", () => {

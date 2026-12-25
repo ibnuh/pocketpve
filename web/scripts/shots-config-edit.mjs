@@ -13,7 +13,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/config-edit");
@@ -62,17 +62,7 @@ await install(page);
 const problems = [];
 
 async function login() {
-  const pw = process.env.APP_PASSWORD;
-  if (!pw) throw new Error("APP_PASSWORD missing: run with node --env-file=.env");
-  await page.goto(`${BASE}/`);
-  const field = page.locator("#password");
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await field.or(nav).first().waitFor({ timeout: 15_000 });
-  if (await field.isVisible()) {
-    await field.fill(pw);
-    await page.getByRole("button", { name: "Sign in" }).click();
-  }
-  await nav.waitFor({ timeout: 10_000 });
+  await signIn(page, BASE);
 }
 
 async function settle(ms = 700) {

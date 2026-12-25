@@ -1,10 +1,10 @@
 /** Pure logic behind creating and cloning guests (no React, no fetch): validation and the
  *  exact request bodies sent to `POST nodes/<node>/(qemu|lxc)` and
  *  `POST nodes/<node>/(qemu|lxc)/<vmid>/clone`. Tested in create.test.ts. */
+import { isIpv4, isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
-import { isDiskKey, parseDisk, parseProps } from "./parse.ts";
-import { parseSizeBytes } from "./resources.ts";
+import { movableVolume } from "./movedisk.ts";
 
 // --- shared validation -------------------------------------------------------------------
 
@@ -20,24 +20,6 @@ export function dnsNameError(name: string, required: boolean): string | undefine
   return undefined;
 }
 
-const octets = (s: string) => s.split(".");
-
-/** `192.168.1.20` (no prefix). */
-export function isIPv4(s: string): boolean {
-  const parts = octets(s);
-  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255 && (p === "0" || !p.startsWith("0")));
-}
-
-/** A loose IPv6 check: hex groups and colons, at most one `::`. */
-export function isIPv6(s: string): boolean {
-  if (!/^[0-9a-fA-F:]+$/.test(s) || !s.includes(":")) return false;
-  const dbl = s.split("::").length - 1;
-  if (dbl > 1) return false;
-  const groups = s.split(":").filter((g) => g !== "");
-  if (groups.some((g) => g.length > 4)) return false;
-  return dbl === 1 ? groups.length < 8 : groups.length === 8;
-}
-
 /** Why `192.168.1.20/24` (or an IPv6 CIDR) is not a valid address with prefix, or undefined. */
 export function cidrError(text: string, family: 4 | 6): string | undefined {
   const t = text.trim();
@@ -45,7 +27,7 @@ export function cidrError(text: string, family: 4 | 6): string | undefined {
   const m = /^([^/]+)\/(\d{1,3})$/.exec(t);
   const example = family === 4 ? "192.168.1.20/24" : "2001:db8::20/64";
   if (!m) return `Address with prefix, like ${example}.`;
-  const ok = family === 4 ? isIPv4(m[1]!) : isIPv6(m[1]!);
+  const ok = family === 4 ? isIpv4(m[1]!) : isIpv6(m[1]!);
   const prefix = Number(m[2]);
   if (!ok || prefix > (family === 4 ? 32 : 128)) return `Address with prefix, like ${example}.`;
   return undefined;
@@ -55,7 +37,7 @@ export function cidrError(text: string, family: 4 | 6): string | undefined {
 export function gatewayError(text: string, family: 4 | 6): string | undefined {
   const t = text.trim();
   if (!t) return undefined;
-  return (family === 4 ? isIPv4(t) : isIPv6(t)) ? undefined : `Not an IPv${family} address.`;
+  return (family === 4 ? isIpv4(t) : isIpv6(t)) ? undefined : `Not an IPv${family} address.`;
 }
 
 /** PVE's minimum for a container root password. */
@@ -183,22 +165,23 @@ export const DEFAULT_NET: NetForm = {
   firewall: true,
 };
 
-export function netErrors(n: NetForm): Partial<Record<"bridge" | "address4" | "gateway4" | "address6" | "gateway6", string>> {
-  const out: Partial<Record<"bridge" | "address4" | "gateway4" | "address6" | "gateway6", string>> = {};
-  if (!n.bridge) out.bridge = "Pick a bridge.";
-  if (n.ip4 === "static") {
-    const a = cidrError(n.address4, 4);
-    const g = gatewayError(n.gateway4, 4);
-    if (a) out.address4 = a;
-    if (g) out.gateway4 = g;
-  }
-  if (n.ip6 === "static") {
-    const a = cidrError(n.address6, 6);
-    const g = gatewayError(n.gateway6, 6);
-    if (a) out.address6 = a;
-    if (g) out.gateway6 = g;
+type StaticIpErrors = Partial<Record<"address4" | "gateway4" | "address6" | "gateway6", string>>;
+
+/** The address and gateway errors of each family that is set to static. */
+export function staticIpErrors(f: Record<"ip4" | "ip6" | "address4" | "gateway4" | "address6" | "gateway6", string>): StaticIpErrors {
+  const out: StaticIpErrors = {};
+  for (const family of [4, 6] as const) {
+    if (f[`ip${family}`] !== "static") continue;
+    const a = cidrError(f[`address${family}`], family);
+    const g = gatewayError(f[`gateway${family}`], family);
+    if (a) out[`address${family}`] = a;
+    if (g) out[`gateway${family}`] = g;
   }
   return out;
+}
+
+export function netErrors(n: NetForm): StaticIpErrors & { bridge?: string } {
+  return { ...(n.bridge ? {} : { bridge: "Pick a bridge." }), ...staticIpErrors(n) };
 }
 
 /** The container's `net0`: `name=eth0,bridge=vmbr0,ip=dhcp,ip6=auto,firewall=1`. */
@@ -216,17 +199,6 @@ export function ctNet0(n: NetForm): string {
   }
   if (n.firewall) parts.push("firewall=1");
   return parts.join(",");
-}
-
-/** "DHCP", "192.168.1.20/24 via 192.168.1.1", "SLAAC", "none". */
-export function describeIp(n: NetForm, family: 4 | 6): string {
-  const mode = family === 4 ? n.ip4 : n.ip6;
-  if (mode === "dhcp") return "DHCP";
-  if (mode === "auto") return "SLAAC";
-  if (mode === "none") return "None";
-  const a = (family === 4 ? n.address4 : n.address6).trim();
-  const g = (family === 4 ? n.gateway4 : n.gateway6).trim();
-  return g ? `${a} via ${g}` : a;
 }
 
 // --- container --------------------------------------------------------------------------
@@ -359,13 +331,9 @@ export interface SourceDisk {
 export function cloneDisks(type: GuestType, cfg: Record<string, unknown> | undefined): SourceDisk[] {
   const out: SourceDisk[] = [];
   for (const [key, value] of Object.entries(cfg ?? {})) {
-    if (!isDiskKey(type, key)) continue;
-    const d = parseDisk(key, value);
-    if (d.kind === "unused" || d.kind === "cdrom" || d.kind === "cloudinit" || d.bind || !d.storage) continue;
-    const disk: SourceDisk = { key, storage: d.storage, volume: d.volume };
-    const bytes = parseSizeBytes(parseProps(value).props.size);
-    if (bytes !== undefined) disk.bytes = bytes;
-    out.push(disk);
+    // The volumes a clone copies are the ones that could be moved.
+    const disk = movableVolume(type, key, value);
+    if (disk) out.push(disk);
   }
   return out;
 }

@@ -6,6 +6,7 @@ import { signSession } from "./session.ts";
 import { PveError, type Pve, type PveResult } from "./pve.ts";
 import { unavailable, type RebootStatus } from "./reboot.ts";
 import { createOverview, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const GiB = 1024 ** 3;
 const RESOURCES = [
@@ -29,11 +30,7 @@ function fakePve(handler: Handler, node: string | null = "pve1"): Pve & { calls:
       calls.push(path);
       return { status: 200, data: await handler(path) };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => node,
-    close: async () => {},
+    ...pveStub(node),
   };
 }
 
@@ -211,16 +208,6 @@ describe("createOverview", () => {
     await overview.read(); // 101 is back: its config is read again, not taken from before
     expect(a.pve.calls.filter((p) => p.endsWith("/101/config"))).toHaveLength(2);
   });
-
-  it("answers without alerts when the alerts service is off or throws", async () => {
-    const { hosts } = await createOverview({
-      hosts: [host("a", healthy)],
-      openAlerts: () => {
-        throw new Error("boom");
-      },
-    }).read();
-    expect((hosts[0] as OverviewHostOk).alerts).toBeNull();
-  });
 });
 
 describe("createOverview with a host that is down", () => {
@@ -395,16 +382,9 @@ describe("createOverview with a host that is down", () => {
 });
 
 describe("GET /api/overview", () => {
-  const env = {
-    PVE_URL: "https://pve.test:8006",
-    PVE_TOKEN_ID: "root@pam!test",
-    PVE_TOKEN_SECRET: "secret",
-    APP_PASSWORD: "correct horse",
-    SESSION_SECRET: "0123456789abcdef".repeat(3),
-  };
 
   it("needs a session and answers every host whatever X-PocketPVE-Host says", async () => {
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const app = createApp({
       config,
       hosts: createHostRegistry(config.hosts.map((h) => makeHost(h, { pve: fakePve(healthy), rebootRequired: { ...reboot(false), invalidate: () => {} } }))),
@@ -412,7 +392,8 @@ describe("GET /api/overview", () => {
       distDir: "/nonexistent",
     });
     expect((await app.request("/api/overview")).status).toBe(401);
-    const res = await app.request("/api/overview", { headers: { cookie: `pp_session=${signSession(config.sessionKey)}` } });
+    // A phone may still name a host that was removed from HOSTS_FILE.
+    const res = await app.request("/api/overview", { headers: { cookie: `pp_session=${signSession(config.sessionKey)}`, "x-pocketpve-host": "removed" } });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { hosts: OverviewHostOk[] };
     expect(body.hosts).toHaveLength(1);

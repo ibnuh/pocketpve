@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
-import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, netWriteDecision, prefixOf } from "./netguard.ts";
+import { canonicalIp, computeLocks, createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, netWriteDecision } from "./netguard.ts";
 import type { NetIfaceConfig } from "./netguard.ts";
 import type { Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const VMBR0: NetIfaceConfig = {
   iface: "vmbr0",
@@ -36,8 +37,6 @@ describe("helpers", () => {
     expect(canonicalIp("10.20.0.179/24")).toBe("10.20.0.179");
     expect(canonicalIp("2001:DB8:0:0::1/64")).toBe("2001:db8::1");
     expect(canonicalIp("vmbr0")).toBeUndefined();
-    expect(prefixOf("255.255.255.0")).toBe("24");
-    expect(prefixOf("24")).toBe("24");
   });
   it("picks the interface writes the guard looks at", () => {
     expect(isNetIfaceWrite("DELETE", ["nodes", "pve", "network", "vmbr0"])).toBe(true);
@@ -207,11 +206,7 @@ function fakePve(over: { status?: () => unknown; network?: () => unknown } = {})
       if (path === "nodes/proxmox/network/vmbr0") return { status: 200, data: { ...VMBR0, iface: undefined } };
       return { status: 200, data: null };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "proxmox",
-    close: async () => {},
+    ...pveStub("proxmox"),
   };
   return { pve, calls };
 }
@@ -290,13 +285,7 @@ describe("SDN subnets", () => {
 
 describe("passthrough", () => {
   it("refuses at the API and never forwards the write", async () => {
-    const config = loadConfig({
-      PVE_URL: "https://pve.test:8006",
-      PVE_TOKEN_ID: "root@pam!test",
-      PVE_TOKEN_SECRET: "secret",
-      APP_PASSWORD: "correct horse",
-      SESSION_SECRET: "0123456789abcdef".repeat(3),
-    });
+    const config = loadConfig(TEST_ENV);
     const { pve, calls } = fakePve();
     const app = createApp({
       config,

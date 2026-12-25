@@ -262,7 +262,6 @@ const ICONS: Record<string, ReactNode> = {
 };
 const SHIFT_ICON = <ArrowBigUp size={17} aria-hidden />;
 const ARROW_IDS = new Set(["left", "right", "up", "down"]);
-const fixedKey = (id: string): KeyDef => BUILTIN_KEYS.get(id)!;
 
 /** Width of a fixed key in the tight one-row layouts: at least 34 px, growing to 56. */
 const TIGHT = "min-w-8.5 flex-1 basis-0 max-w-14 px-0";
@@ -310,7 +309,7 @@ export function KeyBar({ keys, layout = "classic", mods, onToggleMod, onKey, onT
       </Key>
     );
   };
-  const fixed = (id: string, opts: { fit?: string; half?: "top" | "bottom"; tight?: boolean } = {}) => render(fixedKey(id), "fixed", opts);
+  const fixed = (id: string, opts: { fit?: string; half?: "top" | "bottom"; tight?: boolean } = {}) => render(BUILTIN_KEYS.get(id)!, "fixed", opts);
 
   const keyboardKey = (fit?: string) => (
     <Key id="keyboard" label={keyboardOpen ? "Hide keyboard" : "Show keyboard"} onPress={onToggleKeyboard} fit={fit} className="text-fg-2">

@@ -3,9 +3,9 @@
  * temporary guests) and the newest result of each backup, in `<DATA_DIR>/restore-tests.json`
  * (mode 600, atomic). A damaged file is never overwritten: it may name a guest to clean up.
  */
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomic } from "./alerts/store.ts";
+import { readIfThere, writeAtomic } from "./alerts/store.ts";
 import type { TestEnd, TestResult, TestRun } from "./restore-test.ts";
 
 export const TESTS_FILE = "restore-tests.json";
@@ -60,12 +60,7 @@ export class FileTestStore implements TestStore {
   static async open(dir: string): Promise<FileTestStore> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, TESTS_FILE);
-    let text: string | null = null;
-    try {
-      text = await readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
+    const text = await readIfThere(file);
     const store = new FileTestStore(file, text === null ? emptyData() : parseData(text, file));
     await store.save(); // proves the directory is writable
     return store;

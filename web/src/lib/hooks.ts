@@ -89,8 +89,9 @@ export function useLongPress(onLongPress: () => void, ms = 450): LongPressHandle
 
   return {
     onPointerDown(e) {
-      if (e.pointerType === "mouse" && e.button !== 0) return;
+      // Before the button check: no click follows a right click to reset it.
       fired.current = false;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       start.current = { x: e.clientX, y: e.clientY };
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => {

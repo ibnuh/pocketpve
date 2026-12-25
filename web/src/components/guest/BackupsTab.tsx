@@ -1,6 +1,6 @@
-import { Archive, ArchiveRestore, Check, DatabaseBackup, ShieldCheck, ShieldOff, TestTube, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, DatabaseBackup, ShieldCheck, ShieldOff, TestTube, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, errorMessage, pve, pvePath } from "../../lib/api.ts";
+import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { resultLine, resultShort, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts";
@@ -9,7 +9,7 @@ import type { BackupVolume, NodeStorage } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
-import { isProtected, volumePath } from "../../lib/storage-queries.ts";
+import { isProtected, parseVolid, volumePath } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import {
   BottomSheet,
@@ -24,25 +24,22 @@ import {
   Section,
   Select,
   SheetAction,
+  SheetFooter,
   SkeletonRows,
   Switch,
   TextField,
 } from "../ui/index.ts";
 import { TestBackupSheet } from "../backup/TestBackup.tsx";
 import type { TestTarget } from "../backup/TestSheet.tsx";
-import { volidFile, volidStorage } from "./parse.ts";
 import { RestoreSheet } from "./RestoreSheet.tsx";
+import { BackupModeList } from "./BackupModeList.tsx";
+import { useSettled } from "../node/layout-memory.ts";
+import { BACKUP_MODES, type BackupMode } from "../../lib/bulk.ts";
 import { Notice } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
 
-type Mode = "snapshot" | "suspend" | "stop";
 type Compress = "zstd" | "gzip" | "lzo" | "0";
 
-const MODES: { value: Mode; label: string; hint: string; interrupts: boolean }[] = [
-  { value: "snapshot", label: "Snapshot", hint: "No downtime: copies a point-in-time view while the guest keeps running.", interrupts: false },
-  { value: "suspend", label: "Suspend", hint: "Pauses the guest during the copy for a more consistent result.", interrupts: true },
-  { value: "stop", label: "Stop", hint: "Shuts the guest down, backs it up, then starts it again. Most consistent, longest downtime.", interrupts: true },
-];
 const COMPRESS: { value: Compress; label: string }[] = [
   { value: "zstd", label: "ZSTD (fast and good)" },
   { value: "gzip", label: "GZIP (smaller, slow)" },
@@ -69,14 +66,15 @@ function BackupSheet({
   guestProtected: boolean;
 }) {
   const [storage, setStorage] = useState("");
-  const [mode, setMode] = useState<Mode>("snapshot");
+  const [mode, setMode] = useState<BackupMode>("snapshot");
   const [compress, setCompress] = useState<Compress>("zstd");
   const [notes, setNotes] = useState("{{guestname}}");
   const [protect, setProtect] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [confirm, setConfirm] = useState(false);
-  const first = storages.find((s) => s.storage === preferred)?.storage ?? storages[0]?.storage ?? "";
+  const usable = storages.filter((s) => s.active !== 0);
+  const first = usable.find((s) => s.storage === preferred)?.storage ?? usable[0]?.storage ?? "";
   // Reset the form when the sheet opens, not when a poll changes `first` while it is open
   // (that would wipe the user's choices and clear `busy` mid-request). Until a storage is
   // known, keep filling it in.
@@ -104,8 +102,8 @@ function BackupSheet({
   const idLabel = `${kind.short} ${g.vmid}`;
   const running = isRunning(g);
   // Locked for a protected guest whatever the state says: the server refuses anything else.
-  const sendMode: Mode = guestProtected ? "snapshot" : mode;
-  const m = MODES.find((x) => x.value === sendMode);
+  const sendMode: BackupMode = guestProtected ? "snapshot" : mode;
+  const m = BACKUP_MODES.find((x) => x.value === sendMode);
 
   const start = async () => {
     setBusy(true);
@@ -129,7 +127,7 @@ function BackupSheet({
       );
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError && e.errors ? errorMessage(e) : errorMessage(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -149,14 +147,11 @@ function BackupSheet({
         title="Back up now"
         subtitle={<Meta items={[guestName(g), idLabel]} />}
         footer={
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
+          <SheetFooter onClose={onClose} busy={busy}>
             <Button variant="primary" full loading={busy} disabled={!!block || !storage} onClick={submit}>
               Back up {idLabel}
             </Button>
-          </div>
+          </SheetFooter>
         }
       >
         <div className="space-y-4">
@@ -178,44 +173,7 @@ function BackupSheet({
               disabled: s.active === 0,
             }))}
           />
-          <div>
-            <div id="backup-mode" className="mb-1.5 text-13 font-medium text-fg-2">
-              Mode
-            </div>
-            <div role="radiogroup" aria-labelledby="backup-mode" className="divide-y divide-line overflow-hidden rounded-control border border-line-strong bg-surface-2">
-              {MODES.map((x) => {
-                const refused = guestProtected && x.value !== "snapshot";
-                const on = sendMode === x.value;
-                return (
-                  <button
-                    key={x.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    disabled={refused}
-                    onClick={() => setMode(x.value)}
-                    className="flex min-h-13 w-full items-center gap-3 px-3 py-2 text-left disabled:opacity-45"
-                  >
-                    <span
-                      className={cx(
-                        "flex size-5 shrink-0 items-center justify-center rounded-full border",
-                        on ? "border-accent bg-accent text-accent-fg" : "border-line-strong",
-                      )}
-                      aria-hidden
-                    >
-                      {on && <Check size={13} strokeWidth={3} />}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-15 font-medium">{x.label}</span>
-                      <span className="block text-13 leading-snug text-fg-2">
-                        {refused ? "Not offered for a protected guest: it would interrupt it." : x.hint}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <BackupModeList value={sendMode} onChange={setMode} locked={guestProtected} />
           <Select label="Compression" value={compress} onChange={setCompress} options={COMPRESS} />
           <TextField
             label="Notes (optional)"
@@ -278,13 +236,8 @@ export function BackupsTab({ g }: GuestTabProps) {
   // the rows already on screen down. So the first rows wait for the others, but not for long:
   // a storage that hangs must not hold back what has arrived.
   const partial = backups.isLoading && list.length > 0;
-  const [waitedEnough, setWaitedEnough] = useState(false);
-  useEffect(() => {
-    if (!partial) return;
-    const t = setTimeout(() => setWaitedEnough(true), 1000);
-    return () => clearTimeout(t);
-  }, [partial]);
-  const holding = backups.isLoading && (list.length === 0 || !waitedEnough);
+  const settled = useSettled(!partial, 1000);
+  const holding = backups.isLoading && (list.length === 0 || !settled);
   const p = list.find((b) => b.volid === picked);
   const lastP = useRef(p);
   if (p) lastP.current = p;
@@ -293,7 +246,7 @@ export function BackupsTab({ g }: GuestTabProps) {
 
   const setProtected = (b: BackupVolume, on: boolean) =>
     runTask(on ? "Backup protected" : "Backup protection removed", () =>
-      pve.put(volumePath(g.node, volidStorage(b.volid), b.volid), { protected: on ? 1 : 0 }),
+      pve.put(volumePath(g.node, parseVolid(b.volid).storage, b.volid), { protected: on ? 1 : 0 }),
     );
 
   return (
@@ -350,7 +303,7 @@ export function BackupsTab({ g }: GuestTabProps) {
                     {isProtected(b) && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
                   </span>
                   <span className="num block truncate text-13 leading-snug text-fg-2">
-                    {formatBytes(b.size)}<Gap />{volidStorage(b.volid)}
+                    {formatBytes(b.size)}<Gap />{parseVolid(b.volid).storage}
                     {b.notes?.trim() ? <><Gap />{b.notes.trim().split("\n")[0]}</> : null}
                   </span>
                   {testOf(b.volid) && <span className={cx("num block truncate text-13 leading-snug", resultTone(testOf(b.volid)!))}>{resultShort(testOf(b.volid)!, now)}</span>}
@@ -367,7 +320,7 @@ export function BackupsTab({ g }: GuestTabProps) {
         onClose={() => setSheet(false)}
         g={g}
         storages={storages}
-        preferred={list[0] ? volidStorage(list[0].volid) : undefined}
+        preferred={list[0] ? parseVolid(list[0].volid).storage : undefined}
         block={block}
         guestProtected={guestProtected}
       />
@@ -384,8 +337,8 @@ export function BackupsTab({ g }: GuestTabProps) {
             <KeyValue
               className="mb-1 border-y border-line"
               items={[
-                { label: "Storage", value: volidStorage(shown.volid), mono: true },
-                { label: "File", value: volidFile(shown.volid), mono: true, wrap: true },
+                { label: "Storage", value: parseVolid(shown.volid).storage, mono: true },
+                { label: "File", value: parseVolid(shown.volid).name, mono: true, wrap: true },
                 { label: "Format", value: shown.format, mono: true },
                 shown.notes?.trim() ? { label: "Notes", value: shown.notes.trim(), wrap: true } : null,
                 shown.verification?.state ? { label: "Verification", value: shown.verification.state } : null,
@@ -461,10 +414,10 @@ export function BackupsTab({ g }: GuestTabProps) {
         <ConfirmSheet
           open={!!del}
           onClose={() => setDel(undefined)}
-          onConfirm={() => runTask(`Delete backup of ${name}`, () => pve.del<string>(volumePath(g.node, volidStorage(d.volid), d.volid)))}
+          onConfirm={() => runTask(`Delete backup of ${name}`, () => pve.del<string>(volumePath(g.node, parseVolid(d.volid).storage, d.volid)))}
           title="Delete this backup?"
           subject={<span className="num">Backup of {formatDateTime(d.ctime)}</span>}
-          subjectDetail={<Meta items={[name, `${kind.short} ${g.vmid}`, `${formatBytes(d.size)} on ${volidStorage(d.volid)}`]} />}
+          subjectDetail={<Meta items={[name, `${kind.short} ${g.vmid}`, `${formatBytes(d.size)} on ${parseVolid(d.volid).storage}`]} />}
           message="The backup file is removed from the storage and cannot be recovered. The guest itself is not touched."
           confirmLabel="Delete backup"
           typeToConfirm={String(g.vmid)}

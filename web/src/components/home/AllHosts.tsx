@@ -42,6 +42,8 @@ type UpView = Extract<HostCardView, { ok: true }>;
 function StorageLines({ h }: { h: UpView }) {
   const f = h.soonestFull;
   const full = h.storages.map((st) => ({ key: `${st.node}/${st.storage}`, name: st.storage, pct: formatPercent(st.used / st.total, 0) }));
+  // Nodes of a cluster have storages of the same name.
+  const forecast = f ? `${f.node}/${f.storage}` : undefined;
   return (
     <>
       {full.map((st) => (
@@ -50,14 +52,14 @@ function StorageLines({ h }: { h: UpView }) {
           <span className="truncate">{st.name}</span>
           <span className="num shrink-0">
             {st.pct}
-            {f?.storage === st.name ? <><Gap />{f.hint}</> : null}
+            {f && st.key === forecast ? <><Gap />{f.hint}</> : null}
           </span>
         </span>
       ))}
-      {f && !full.some((st) => st.name === f.storage) && (
+      {f && !full.some((st) => st.key === forecast) && (
         <span className={cx("mt-1.5 flex min-w-0 items-center gap-1 text-13", f.level === "crit" ? "text-err" : f.level === "warn" ? "text-warn" : "text-fg-2")}>
           <TrendingUp size={13} className="shrink-0" aria-hidden />
-          <span className="truncate">{f.storage}</span>
+          <span className="truncate">{full.some((st) => st.name === f.storage) ? `${f.storage} on ${f.node}` : f.storage}</span>
           <span className="num shrink-0">{f.hint}</span>
         </span>
       )}

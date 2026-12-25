@@ -60,7 +60,6 @@ function runThemeJs(stored: Record<string, string> | "throws", prefersLight: boo
   const document = {
     documentElement: {
       setAttribute: (k: string, v: string) => (attrs[k] = v),
-      removeAttribute: (k: string) => delete attrs[k],
     },
     querySelector: () => ({ setAttribute: (_: string, v: string) => (themeColor = v) }),
   };

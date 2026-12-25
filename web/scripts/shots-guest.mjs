@@ -16,7 +16,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = arg("only", "");
@@ -84,17 +84,7 @@ async function settle(page, ms = 600) {
 }
 
 async function liveLogin(page) {
-  const pw = process.env.APP_PASSWORD;
-  if (!pw) throw new Error("APP_PASSWORD missing: run with node --env-file=.env");
-  await page.goto(`${BASE}/`);
-  const field = page.locator("#password");
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await field.or(nav).first().waitFor({ timeout: 15_000 });
-  if (await field.isVisible()) {
-    await field.fill(pw);
-    await page.getByRole("button", { name: "Sign in" }).click();
-  }
-  await nav.waitFor({ timeout: 10_000 });
+  await signIn(page, BASE);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });
@@ -494,7 +484,7 @@ async function exercise() {
     await open("backups");
     await page.getByRole("button", { name: "Back up now" }).click();
     await dialog().getByLabel("Storage").selectOption(BACKUP_STORAGE);
-    if ((await dialog().getByRole("radio", { name: /^Snapshot/ }).getAttribute("aria-checked")) !== "true") throw new Error("snapshot mode is not the default");
+    if (!(await dialog().getByRole("radio", { name: /^Snapshot/ }).isChecked())) throw new Error("snapshot mode is not the default");
     await shot("7-backup-sheet");
     await dialog().getByRole("button", { name: `Back up CT ${CT}` }).click();
     const p = await pill("Back up pocketpve-test", 300_000);

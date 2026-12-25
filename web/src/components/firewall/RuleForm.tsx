@@ -14,6 +14,7 @@ import {
   ruleToForm,
   ruleUpdateBody,
   validateRuleForm,
+  isIcmp,
 } from "../../lib/firewall-edit.ts";
 import type { RuleAction, RuleDirection, RuleForm, RuleFormErrors, RuleMatchMode } from "../../lib/firewall-edit.ts";
 import type { FirewallRule } from "../../lib/firewall.ts";
@@ -21,13 +22,11 @@ import { createGuestRule, updateGuestRule, useFirewallMacros, useFirewallRefs } 
 import type { FirewallRef, FirewallScope } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
-import { BottomSheet, Button, Chip, Meta, SearchInput, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Chip, Meta, SearchInput, Segmented, Select, Switch, TextField, SheetFooter } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
 
 /** PVE's parameter names -> form fields, for `ApiError.errors`. */
 const FIELD_OF: Record<string, keyof RuleForm> = {
-  type: "type",
-  action: "action",
   macro: "macro",
   proto: "proto",
   dport: "dport",
@@ -38,7 +37,6 @@ const FIELD_OF: Record<string, keyof RuleForm> = {
   iface: "iface",
   log: "log",
   comment: "comment",
-  enable: "enable",
 };
 
 function MacroPicker({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
@@ -188,7 +186,7 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
 
   const editing = !!rule;
   const ported = PORT_PROTOCOLS.includes(f.proto);
-  const icmp = f.proto === "icmp" || f.proto === "ipv6-icmp";
+  const icmp = isIcmp(f.proto);
   const body = editing ? ruleUpdateBody(f, rule) : undefined;
   const unchanged = editing && !body;
 
@@ -213,7 +211,8 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
         }
       }
       setServerErrors(fieldErrors);
-      setMessage(Object.keys(fieldErrors).length ? "Proxmox refused some fields." : errorMessage(e));
+      // Every reason, also of controls and hidden fields that show no error of their own.
+      setMessage(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -232,14 +231,11 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
       title={editing ? `Edit rule #${rule.pos}` : "Add rule"}
       subtitle={editing ? subtitle : <Meta items={[subtitle, "goes to the top"]} />}
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!block || unchanged} onClick={() => void submit()}>
             {editing ? "Save rule" : "Add rule"}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4">

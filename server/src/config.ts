@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
-import { WOL_ENV, wolFromEnv, wolFromFile, type WolConfig } from "./wol.ts";
+import { SSH_TARGET, WOL_ENV, wolFromEnv, wolFromFile, type WolConfig } from "./wol.ts";
 
 /** One Proxmox VE install (a single node or a whole cluster) with its own API token. */
 export interface HostConfig {
@@ -51,7 +51,6 @@ export interface Config {
   /** At least one; the first is used when a request names no host. */
   hosts: HostConfig[];
   appPassword: string;
-  sessionSecret: string;
   /** Signs session cookies: derived from SESSION_SECRET and APP_PASSWORD, so changing either logs every session out. */
   sessionKey: string;
   port: number;
@@ -137,8 +136,7 @@ interface RawHost {
 }
 
 /** How a host's settings are called in error messages: env variables, or keys in the hosts file. */
-type Names = Record<"url" | "tokenId" | "tokenSecret" | "caFile" | "fingerprint" | "sshTarget" | "sshPort" | "protectedVmids", string>;
-const ENV_NAMES: Names = {
+const ENV_NAMES = {
   url: "PVE_URL",
   tokenId: "PVE_TOKEN_ID",
   tokenSecret: "PVE_TOKEN_SECRET",
@@ -148,6 +146,7 @@ const ENV_NAMES: Names = {
   sshPort: "SSH_PORT",
   protectedVmids: "PROTECTED_VMIDS",
 };
+type Names = typeof ENV_NAMES;
 
 /** Validates one host. Messages name the setting, never a secret value. */
 function checkHost(raw: RawHost, n: Names, problems: string[]): HostConfig {
@@ -193,7 +192,7 @@ function checkHost(raw: RawHost, n: Names, problems: string[]): HostConfig {
 
   // The value becomes an ssh argument: a plain user@host that can never be read as an option.
   const sshTarget = raw.sshTarget || null;
-  if (sshTarget && !/^[A-Za-z_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sshTarget))
+  if (sshTarget && !SSH_TARGET.test(sshTarget))
     problems.push(`${n.sshTarget} must look like user@host (letters, digits, dot, dash and underscore only)`);
   let sshPort: number | null = null;
   if (raw.sshPort) {
@@ -309,16 +308,7 @@ export function loadHostsFile(path: string, problems: string[]): HostConfig[] {
           protectedVmids: vmids,
           wol: wolFromFile(e.wol, label, problems),
         },
-        {
-          url: `${label}: url`,
-          tokenId: `${label}: tokenId`,
-          tokenSecret: `${label}: tokenSecret`,
-          caFile: `${label}: caFile`,
-          fingerprint: `${label}: fingerprint`,
-          sshTarget: `${label}: sshTarget`,
-          sshPort: `${label}: sshPort`,
-          protectedVmids: `${label}: protectedVmids`,
-        },
+        Object.fromEntries(Object.keys(ENV_NAMES).map((key) => [key, `${label}: ${key}`])) as Names,
         problems,
       ),
     );
@@ -472,7 +462,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   return {
     hosts,
     appPassword,
-    sessionSecret,
     sessionKey: deriveSessionKey(sessionSecret, appPassword, signInPolicy(oidc, oidcOnly, require2fa)),
     port,
     host: get("HOST") ?? "127.0.0.1",

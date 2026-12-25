@@ -64,7 +64,7 @@ export interface Pve {
   close(): Promise<void>;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Turns a PVE error response into `{ message, errors }`, using the status line when the body says nothing. */
 export function pveErrorFrom(status: number, statusText: string, body: unknown): PveError {
@@ -76,16 +76,13 @@ export function pveErrorFrom(status: number, statusText: string, body: unknown):
   return new PveError(status, message, errors);
 }
 
-const SHARED = Symbol("sharedReads");
-
 /**
  * The client with a shared read cache in front (one per host, see RequestOptions.maxAgeMs):
  * the alert checker, the overview and the passthrough read cluster/resources, tasks and node
- * status, and share the answer. Every write through it drops the cache. Wrapping twice is a no-op.
+ * status, and share the answer. Every write through it drops the cache.
  */
-export function withSharedReads(pve: Pve, options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {}): Pve {
-  if ((pve as Pve & { [SHARED]?: true })[SHARED]) return pve;
-  const shared = createReadCache((path) => pve.request("GET", path), { ttlMs: SHARED_TTL_MS, maxEntries: SHARED_MAX, ...options });
+export function withSharedReads(pve: Pve): Pve {
+  const shared = createReadCache((path) => pve.request("GET", path), { ttlMs: SHARED_TTL_MS, maxEntries: SHARED_MAX });
   async function request(method: string, path: string, options: RequestOptions = {}): Promise<PveResult> {
     if (method === "GET" && options.maxAgeMs !== undefined && !options.probe) {
       const read = shared.get(path, options.maxAgeMs);
@@ -98,13 +95,7 @@ export function withSharedReads(pve: Pve, options: { ttlMs?: number; maxEntries?
       if (method !== "GET") shared.invalidate();
     }
   }
-  return Object.assign(Object.create(pve) as Pve, {
-    request,
-    localNode: () => pve.localNode(),
-    websocket: (path: string) => pve.websocket(path),
-    close: () => pve.close(),
-    [SHARED]: true,
-  });
+  return Object.assign(Object.create(pve) as Pve, { request });
 }
 
 /** `p`, or a 504 PveError after `ms` (the work itself goes on for its other callers). */

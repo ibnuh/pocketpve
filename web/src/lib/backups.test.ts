@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
 // The server's guard itself, so a form the UI allows is one the server lets through.
 import { guardDecision } from "../../../server/src/pvepath.ts";
 import type { Params } from "./api.ts";
@@ -19,6 +20,7 @@ import {
   validateJob,
   type GuestCoverage,
   type JobConfig,
+  rereadCoverage,
 } from "./backups.ts";
 
 const WEEKLY: JobConfig = {
@@ -216,7 +218,10 @@ describe("coverage helpers", () => {
     excludedBy: [],
     excludedVolumes: [],
     stale: false,
+    unread: false,
+    unknown: false,
     noJob: false,
+    jobUnknown: false,
     singleCopy: false,
     onDegradedOnly: false,
     ageDays: 0.5,
@@ -229,6 +234,9 @@ describe("coverage helpers", () => {
     expect(guestTone(g({ onDegradedOnly: true }))).toBe("err");
     expect(guestTone(g({ last: null, stale: true }))).toBe("err");
     expect(guestTone(g({ template: true, last: null }))).toBe("off");
+    // Not known is neither fine nor missing.
+    expect(guestTone(g({ last: null, unread: true, unknown: true }))).toBe("warn");
+    expect(guestTone(g({ jobUnknown: true }))).toBe("warn");
     const list = [g({ vmid: 1 }), g({ vmid: 2, stale: true }), g({ vmid: 3, noJob: true }), g({ vmid: 4, singleCopy: true }), g({ vmid: 5, template: true })];
     expect(filterGuests(list, "attention").map((x) => x.vmid)).toEqual([2, 3, 4]);
     expect(filterGuests(list, "stale").map((x) => x.vmid)).toEqual([2]);
@@ -242,5 +250,32 @@ describe("coverage helpers", () => {
     expect(excludedReason("not a volume")).toBe("bind mount: never in backups");
     expect(addBackupContent("rootdir,snippets,images,iso,vztmpl", "abc")).toEqual({ content: "rootdir,snippets,images,iso,vztmpl,backup", digest: "abc" });
     expect(addBackupContent("backup,iso")).toEqual({ content: "backup,iso" });
+  });
+});
+
+describe("keep fields that are not shown", () => {
+  it("are not checked unless retention is Keep", () => {
+    const f = { ...newJobForm("s"), keepLast: "x", keepDaily: "", keepWeekly: "" };
+    expect(validateJob({ ...f, retention: "keep" })).toHaveProperty("keepLast");
+    expect(validateJob({ ...f, retention: "never" })).toEqual({});
+    expect(validateJob({ ...f, retention: "storage" })).toEqual({});
+    expect(validateJob(effectiveForm(f, [100]))).toEqual({});
+  });
+});
+
+describe("rereadCoverage", () => {
+  it("asks the server to read anew and shows that answer", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ checkedAt: 2 }), { headers: { "content-type": "application/json" } });
+    });
+    const client = new QueryClient();
+    client.setQueryData(["host", "backups", 7], { checkedAt: 1 });
+    await rereadCoverage(client);
+    expect(urls).toEqual(["/api/backups?days=7&fresh=1"]);
+    expect(client.getQueryData(["host", "backups", 7])).toEqual({ checkedAt: 2 });
+    client.clear();
+    vi.unstubAllGlobals();
   });
 });

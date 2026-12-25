@@ -359,13 +359,6 @@ export function luminance(color: string): number | undefined {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** WCAG contrast ratio of two colours (1..21). */
-export function contrast(a: string, b: string): number {
-  const la = luminance(a) ?? 0;
-  const lb = luminance(b) ?? 0;
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-}
-
 export const isLight = (color: string): boolean => (luminance(color) ?? 0) > 0.4;
 
 /** Scheme from the app's own colours: background/foreground/accent come from the theme,

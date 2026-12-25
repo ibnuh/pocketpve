@@ -134,10 +134,13 @@ def reboot(name, say):
     g = guest(name)
     r = requests.post(f"{PP}/api/pve/nodes/{g['node']}/{g['type']}/{g['vmid']}/status/reboot", headers=H)
     if r.status_code == 202:
-        a = r.json()
+        approval = r.json()["approvalId"]
         say(f"Asked the owner to approve rebooting {name}…")
         while True:
-            a = requests.get(f"{PP}/api/agent/approvals/{a['approvalId']}?wait=60", headers=H).json()
+            res = requests.get(f"{PP}/api/agent/approvals/{approval}?wait=60", headers=H)
+            if not res.ok:  # the server restarted, or the token was revoked
+                return say(f"Not rebooted: {res.json()['message']}")
+            a = res.json()
             if a["status"] not in ("pending", "approved"):
                 break
         if a["status"] != "executed":
@@ -252,14 +255,14 @@ console websockets, the lm-sensors install.
 | `guest_status` | read | One guest's state, uptime, CPU, memory, disk, network, HA |
 | `guest_metrics` | read | Average and peak CPU, memory, network, disk IO over an hour, day or week |
 | `list_tasks` | read | Recent tasks, optionally one guest's or failed ones |
-| `task_log` | read | A task's status and log lines |
+| `task_log` | read | A task's status and the last lines of its log (how many lines were left out) |
 | `list_alerts` | read | Open, acknowledged and snoozed alerts |
 | `ack_alert`, `snooze_alert` | operate | Acknowledge or snooze an alert |
 | `start_guest`, `shutdown_guest`, `reboot_guest` | operate | Power actions (UPID or "waiting for approval") |
 | `stop_guest` | admin | Hard stop |
 | `create_snapshot`, `list_snapshots` | operate / read | Snapshots |
 | `rollback_snapshot` | admin | Roll back to a snapshot |
-| `backup_guest`, `list_backups` | operate / read | Back up now (snapshot mode, keeps old backups); list archives |
+| `backup_guest`, `list_backups` | operate / read | Back up now (snapshot mode, keeps old backups); list archives, naming storages that could not be read |
 | `storage_status` | read | Storages with used/total and the fill forecast |
 | `node_status` | read | A node's CPU, memory, root disk, load, uptime, versions |
 | `approval_status` | read | A held request's state (`wait` up to 60 s) |
@@ -273,12 +276,8 @@ REST answer: a refusal is a tool error with the server's message, and a held act
 
 - **Least privilege.** Make one token per agent, with the smallest scope that works, an
   expiry, and host and guest limits where you can. A read token cannot change anything.
-- **The same guards.** Tokens go through the same checks as the app: `READ_ONLY`,
-  `PROTECTED_VMIDS`, the management-interface guard, no Proxmox `access/*` writes, no
-  `nodes/<node>/execute`. An admin token cannot do anything your phone could not.
 - **A human in control.** Risky actions wait for you on your phone, and run only as they
   were asked for, once.
-- **No shell, ever.** See [above](#ai-agents-and-bots). The MCP server has no command tool.
 - **Audit.** Everything an agent changes is in the activity log (Settings > Activity log),
   with the token's name ("Rebooted CT 112 jellyfin on proxmox (agent “hermes”)"), as are
   approval requests, approvals, denials, expiries, and tokens made, changed and revoked.

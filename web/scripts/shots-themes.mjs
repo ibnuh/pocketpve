@@ -10,7 +10,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/themes");
@@ -54,20 +54,10 @@ const problems = [];
 const blocked = [];
 try {
   // Sign in once and reuse the session cookie.
-  const pw = process.env.APP_PASSWORD;
-  if (!pw) throw new Error("APP_PASSWORD missing: run with node --env-file=.env");
   const loginCtx = await browser.newContext();
   const lp = await loginCtx.newPage();
   await rail(lp, blocked);
-  await lp.goto(`${BASE}/`);
-  const field = lp.locator("#password");
-  const nav = lp.getByRole("navigation", { name: "Main" });
-  await field.or(nav).first().waitFor({ timeout: 15_000 });
-  if (await field.isVisible()) {
-    await field.fill(pw);
-    await lp.getByRole("button", { name: "Sign in" }).click();
-  }
-  await nav.waitFor({ timeout: 10_000 });
+  await signIn(lp, BASE);
   const guestPath = await lp.evaluate(async () => {
     const list = await (await fetch("/api/pve/cluster/resources")).json();
     const hit = list.find((r) => (r.type === "lxc" || r.type === "qemu") && r.status === "running");

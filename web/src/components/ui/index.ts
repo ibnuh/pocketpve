@@ -16,6 +16,7 @@ export { Tabs, Segmented } from "./Tabs.tsx";
 export type { TabItem, TabsProps } from "./Tabs.tsx";
 export { Chip, Tag, TagList } from "./Chip.tsx";
 export { BottomSheet, SheetAction } from "./BottomSheet.tsx";
+export { SheetFooter } from "./SheetFooter.tsx";
 export type { BottomSheetDesktopMode, BottomSheetProps, SheetActionProps } from "./BottomSheet.tsx";
 export { ConfirmSheet } from "./ConfirmSheet.tsx";
 export type { ConfirmSheetProps } from "./ConfirmSheet.tsx";

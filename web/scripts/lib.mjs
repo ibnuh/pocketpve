@@ -45,3 +45,19 @@ export async function serveDemoSite() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return { origin: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
+
+/** Opens the app at `base` and signs in with APP_PASSWORD when the server asks for it. */
+export async function signIn(page, base) {
+  await page.goto(`${base}/`);
+  const field = page.locator("#password");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await field.or(nav).first().waitFor({ timeout: 20_000 });
+  if (await field.isVisible()) {
+    const password = process.env.APP_PASSWORD;
+    if (!password) throw new Error("APP_PASSWORD missing and the server asks for a password: run with node --env-file=.env");
+    await field.fill(password);
+    // exact: "Sign in with a passkey" also matches a substring "Sign in".
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  }
+  await nav.waitFor({ timeout: 15_000 });
+}

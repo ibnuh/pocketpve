@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { memoryStore } from "./db.ts";
+import { storageUsed } from "./metrics.ts";
+import { nextRuns } from "./routes-backups.ts";
 import { DemoServer } from "./server.ts";
 import { runShellCommand } from "./shell.ts";
 
@@ -214,10 +216,11 @@ describe("demo server: backups", () => {
     expect(jobs.length).toBeGreaterThan(0);
     expect((await call("POST", "pve/cluster/backup", { id: "backup-test1", storage: "backup-nas", schedule: "03:00", vmid: "110,111", mode: "snapshot", enabled: 1 })).status).toBe(200);
     expect((await call("PUT", "pve/cluster/backup/backup-test1", { enabled: 0, delete: "schedule" })).status).toBe(200);
-    expect((await call("GET", "pve/cluster/backup/backup-test1")).data).toMatchObject({ enabled: 0, vmid: "110,111" });
-    expect((await call("GET", "pve/cluster/backup/backup-test1")).data.schedule).toBeUndefined();
+    const job = async () => ((await call("GET", "pve/cluster/backup")).data as { id: string; schedule?: string }[]).find((j) => j.id === "backup-test1");
+    expect(await job()).toMatchObject({ enabled: 0, vmid: "110,111" });
+    expect((await job())!.schedule).toBeUndefined();
     await call("DELETE", "pve/cluster/backup/backup-test1");
-    expect((await call("GET", "pve/cluster/backup/backup-test1")).status).toBe(500);
+    expect(await job()).toBeUndefined();
 
     const before = (await call("GET", "pve/nodes/proxmox/storage/backup-nas/content?content=backup")).data.length;
     const upid = (await call("POST", "pve/nodes/proxmox/vzdump", { vmid: "110,111", storage: "backup-nas", mode: "snapshot" })).data;
@@ -330,5 +333,74 @@ describe("demo server: guest editing", () => {
     const after = (await fresh.call("GET", path)).data;
     expect(after.net1).toMatch(/^name=eth1,bridge=vmbr1,ip=dhcp,hwaddr=BC:24:11:[0-9A-F:]{8},type=veth$/);
     expect((await fresh.call("GET", "activity?limit=1")).data.events[0]).toMatchObject({ ok: false });
+  });
+});
+
+describe("demo server: audit regressions", () => {
+  it("records a backup of several guests without naming one", async () => {
+    const { call } = setup();
+    expect((await call("POST", "pve/nodes/proxmox/vzdump", { vmid: "110,111", storage: "backup-nas" })).status).toBe(200);
+    const [event] = (await call("GET", "activity?limit=1")).data.events;
+    expect(event.summary).toBe("Started a backup on proxmox on home");
+    expect(event.guest).toBeUndefined();
+  });
+
+  it("checks calendar events", () => {
+    const now = Date.UTC(2026, 10, 20, 12, 0, 0);
+    for (const bad of ["foo", "*/0", "*/0:00", "mon..foo 02:00", "25:00", "02:75"]) expect(nextRuns(bad, now, 3), bad).toEqual([]);
+    const gap = (s: string) => {
+      const [a, b] = nextRuns(s, now, 2);
+      return (b! - a!) / 3600;
+    };
+    expect(gap("sun")).toBe(7 * 24);
+    expect(gap("weekly")).toBe(7 * 24);
+    expect(gap("daily")).toBe(24);
+    expect(gap("hourly")).toBe(1);
+    expect(gap("*/2:00")).toBe(2);
+    expect(gap("*/30")).toBe(0.5);
+    expect(new Date(nextRuns("monthly", now, 1)[0]! * 1000).getDate()).toBe(1);
+  });
+
+  it("takes an IPv6 firewall source that starts with a letter", async () => {
+    const { call } = setup();
+    for (const source of ["fd00:20::5", "fe80::1"]) {
+      const res = await call("POST", "pve/nodes/proxmox/lxc/112/firewall/rules", { type: "in", action: "ACCEPT", source });
+      expect(res.status, source).toBe(200);
+    }
+    expect((await call("POST", "pve/nodes/proxmox/lxc/112/firewall/rules", { type: "in", action: "ACCEPT", source: "nosuch" })).status).toBe(400);
+  });
+
+  it("unlocks the guests of a stopped task", async () => {
+    const { call } = setup();
+    const locks = async () => ((await call("GET", "pve/cluster/resources")).data as Guest[]).filter((g) => g.lock).map((g) => g.vmid);
+    const before = await locks();
+    const backup = (await call("POST", "pve/nodes/proxmox/vzdump", { vmid: "110,111", storage: "backup-nas" })).data as string;
+    expect(await locks()).toEqual(expect.arrayContaining([110, 111]));
+    await call("DELETE", `pve/nodes/proxmox/tasks/${encodeURIComponent(backup)}`);
+    expect(await locks()).toEqual(before);
+    const clone = (await call("POST", "pve/nodes/proxmox/lxc/112/clone", { newid: 9100 })).data as string;
+    await call("DELETE", `pve/nodes/proxmox/tasks/${encodeURIComponent(clone)}`);
+    expect(await locks()).toEqual(before);
+  });
+
+  it("reports the same thin pool usage on the node and the storage", async () => {
+    const { call } = setup();
+    const pool = (await call("GET", "pve/nodes/proxmox/disks/lvmthin")).data[0];
+    const list = (await call("GET", "pve/nodes/proxmox/storage")).data as { storage: string; used: number }[];
+    const storage = list.find((s) => s.storage === "local-lvm")!;
+    expect(pool.used).toBe(storage.used);
+  });
+
+  it("seeds a storage alert that its own settings would raise", async () => {
+    const { server, call } = setup();
+    await call("GET", "auth/me");
+    const home = server.state!.hosts.find((h) => h.id === "home")!;
+    const st = home.storages.find((s) => s.storage === "local-lvm")!;
+    const alert = server.state!.alerts.find((a) => a.id === "home:storage:proxmox/local-lvm")!;
+    const pct = (at: number) => (100 * storageUsed(home, st, at)) / st.total;
+    expect(pct(alert.firstSeen)).toBeGreaterThanOrEqual(server.state!.alertSettings.storage.warnPct);
+    const now = Date.UTC(2026, 10, 20, 12, 0, 0);
+    expect(alert.title).toBe(`Storage local-lvm is ${Math.round(pct(now))}% full`);
+    expect(alert.body).toContain(`${Math.round(storageUsed(home, st, now) / 1024 ** 3)} GiB of 794 GiB`);
   });
 });

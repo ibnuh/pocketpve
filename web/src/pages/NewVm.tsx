@@ -114,6 +114,11 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
   useEffect(() => {
     if (diskStores.length && !diskStores.some((d) => d.storage === storage)) fillStorage(roomiestStorage(diskStores));
   }, [storage, diskStores, fillStorage]);
+  // A draft can name an ISO that has been deleted since. Only a complete list can tell.
+  const isosKnown = !!storagesQ.data && isoQs.every((q) => q.isSuccess);
+  useEffect(() => {
+    if (isosKnown && iso && !isos.some((i) => i.volid === iso)) setIso(NO_ISO);
+  }, [isosKnown, iso, isos, setIso]);
   useEffect(() => {
     if (bridges.length && !bridges.includes(bridge)) fillBridge(bridges[0]!);
   }, [bridges, bridge, fillBridge]);

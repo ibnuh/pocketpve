@@ -5,10 +5,12 @@ import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { useBackupConfig, useGuestConfig, useNextVmid } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
+import { useOnOpen } from "../../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, Gap, KeyValue, Segmented, Select, Skeleton, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, Gap, KeyValue, Segmented, Select, SheetFooter, Skeleton, Switch, TextField } from "../ui/index.ts";
+import { dnsNameError, storagesFor } from "./create.ts";
 import { parseDisk } from "./parse.ts";
 import {
   defaultStorage,
@@ -18,9 +20,7 @@ import {
   parseBackupConfig,
   restoreBody,
   restoreFormBlock,
-  restoreNameError,
   restoreNeed,
-  restoreStorages,
   suggestVmid,
   vmidError,
 } from "./restore.ts";
@@ -90,20 +90,13 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
   const summary = useMemo(() => (config.data !== undefined ? parseBackupConfig(config.data, type) : undefined), [config.data, type]);
   const nextId = useNextVmid(open && effMode === "new");
   const storagesQ = useNodeStorages(open ? node : undefined);
-  const targets = restoreStorages(storagesQ.data, type);
+  const targets = storagesFor(storagesQ.data, diskContent(type));
   const current = useGuestConfig(open && existing ? existing : undefined);
   const currentRootfs = existing && type === "lxc" ? parseDisk("rootfs", current.data?.rootfs).storage : undefined;
   const backupFirstStorage = summary?.disks[0]?.storage;
 
   // Reset when the sheet opens; the defaults that arrive later fill in until touched.
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      wasOpen.current = false;
-      return;
-    }
-    if (wasOpen.current) return;
-    wasOpen.current = true;
+  useOnOpen(open, () => {
     // A protected guest can only be restored as a new one: start there.
     setMode(existing && !mutationBlock(me, existing.vmid) ? "replace" : "new");
     setVmidText("");
@@ -117,7 +110,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
     setStopping(false);
     setError(undefined);
     setConfirm(false);
-  }, [open, existing, me]);
+  });
 
   const suggested = suggestVmid(sourceVmid, used, nextId.data);
   useEffect(() => {
@@ -152,7 +145,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
 
   const vmid = effMode === "replace" ? existing?.vmid : /^\d+$/.test(vmidText.trim()) ? Number(vmidText.trim()) : undefined;
   const vErr = effMode === "new" ? vmidError(vmidText, used) : undefined;
-  const nErr = effMode === "new" ? restoreNameError(name) : undefined;
+  const nErr = effMode === "new" ? dnsNameError(name, false) : undefined;
   // Read-only blocks everything; a protected TARGET blocks too. The source guest being
   // protected does not matter for a new VMID: only the archive names it.
   const block = mutationBlock(me, effMode === "replace" ? existing?.vmid : vErr ? undefined : vmid);
@@ -222,10 +215,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
         title="Restore backup"
         subtitle={<span className="num">{formatDateTime(toNum(b.ctime))}<Gap />{formatBytes(archiveSize)}</span>}
         footer={
-          <div className="flex gap-3">
-            <Button full onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
+          <SheetFooter onClose={onClose} busy={busy}>
             <Button
               variant={effMode === "replace" ? "danger" : "primary"}
               full
@@ -235,7 +225,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
             >
               {effMode === "replace" ? `Replace ${label}…` : `Restore as ${label}`}
             </Button>
-          </div>
+          </SheetFooter>
         }
       >
         <div className="space-y-4 px-gutter pt-1 pb-4">

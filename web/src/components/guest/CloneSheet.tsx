@@ -4,11 +4,12 @@ import { formatBytes } from "../../lib/format.ts";
 import { useGuestConfig, useNextVmid } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
+import { useOnOpen } from "../../lib/hooks.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { toNum, useNodeStorages } from "../../lib/storage-queries.ts";
 import { waitForTask } from "../../lib/task-wait.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Segmented, Select, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Segmented, Select, Switch, TextField, SheetFooter } from "../ui/index.ts";
 import { cloneBody, cloneDisks, disksBytes, dnsNameError, linkedCloneBlock, storagesFor } from "./create.ts";
 import { diskContent, fitsStorage, vmidError } from "./restore.ts";
 import { Notice } from "./shared.tsx";
@@ -51,14 +52,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      wasOpen.current = false;
-      return;
-    }
-    if (wasOpen.current) return;
-    wasOpen.current = true;
+  useOnOpen(open, () => {
     setVmidText("");
     setVmidTouched(false);
     setName("");
@@ -68,7 +62,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
     setStart(false);
     setBusy(false);
     setError(undefined);
-  }, [open]);
+  });
 
   useEffect(() => {
     if (open && !vmidTouched && nextId.data !== undefined) setVmidText(String(nextId.data));
@@ -76,11 +70,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
 
   const disks = useMemo(() => (g ? cloneDisks(g.type, cfg.data) : []), [g, cfg.data]);
   const template = !!g?.template;
-  const linkedBlock = !template
-    ? "Only a template can be linked-cloned."
-    : !cfg.data
-      ? "Reading the template's disks…"
-      : linkedCloneBlock(g?.type ?? "qemu", true, disks, storagesQ.data);
+  const linkedBlock = template && !cfg.data ? "Reading the template's disks…" : linkedCloneBlock(g?.type ?? "qemu", template, disks, storagesQ.data);
   // A template on suitable storage starts as a linked clone, like PVE's own dialog.
   useEffect(() => {
     if (open && !modeTouched) setMode(template && !linkedBlock ? "linked" : "full");
@@ -136,14 +126,11 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
         </span>
       }
       footer={
-        <div className="flex gap-3">
-          <Button full onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <SheetFooter onClose={onClose} busy={busy}>
           <Button variant="primary" full loading={busy} disabled={!!formBlock} onClick={() => void submit()}>
             Clone to {label}
           </Button>
-        </div>
+        </SheetFooter>
       }
     >
       <div className="space-y-4 pb-2">

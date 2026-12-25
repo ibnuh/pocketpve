@@ -1,6 +1,7 @@
 /** Package updates inside containers (`/api/host/updates`). Nothing here polls: a list is
  *  read when a screen shows it, and refreshed only when asked. */
 import { useQuery } from "@tanstack/react-query";
+import { createLimit } from "../../../server/src/limit.ts";
 import { app, errorMessage } from "./api.ts";
 import { getHostId } from "./host.ts";
 import { sameSession } from "./host-memory.ts";
@@ -48,23 +49,8 @@ const oneKey = (vmid: number) => [...KEY, vmid] as const;
 /** The server re-reads a result older than this. */
 const STALE_MS = 10 * 60_000;
 
-/** At most `max` at once: the browser has few connections, and the host has better things to do. */
-export function createPool(max: number) {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(work: () => Promise<T>): Promise<T> => {
-    if (active >= max) await new Promise<void>((r) => waiting.push(r));
-    else active++;
-    try {
-      return await work();
-    } finally {
-      const next = waiting.shift();
-      if (next) next();
-      else active--;
-    }
-  };
-}
-const pool = createPool(3);
+/** A few at once: the browser has few connections, and the host has better things to do. */
+const pool = createLimit(3);
 
 export function useCtList(enabled: boolean) {
   return useQuery({

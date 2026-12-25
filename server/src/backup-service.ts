@@ -5,7 +5,7 @@
  * Requests to one host are sequential (pveproxy has three workers). `GET /api/backups` and the
  * alert checker both read from here.
  */
-import { smartCounters } from "./alerts/service.ts";
+import { get, smartCounters, str } from "./alerts/service.ts";
 import {
   computeCoverage,
   disksFor,
@@ -26,7 +26,7 @@ import {
   type StorageDevice,
 } from "./backups.ts";
 import type { Host } from "./hosts.ts";
-import type { Pve } from "./pve.ts";
+import { isRecord, type Pve } from "./pve.ts";
 import { runSsh } from "./sensors.ts";
 
 export const COVERAGE_TTL_MS = 60_000;
@@ -53,15 +53,9 @@ export function backupHost(host: Pick<Host, "id" | "pve"> & { config: Pick<Host[
   };
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number.isFinite(Number(v)) && v !== "" && v !== null && v !== undefined ? Number(v) : undefined);
 const list = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
 const enc = encodeURIComponent;
-
-async function get(pve: Pve, path: string, maxAgeMs?: number): Promise<unknown> {
-  return (await pve.request("GET", path, maxAgeMs === undefined ? {} : { maxAgeMs })).data;
-}
 
 export function mapStorages(data: unknown): CovStorage[] {
   return list(data).map((s) => ({
@@ -86,24 +80,20 @@ export function mapJobs(data: unknown): CovJob[] {
       vmid: vmidList(j.vmid),
       exclude: vmidList(j.exclude),
       ...(typeof j.pool === "string" && j.pool ? { pool: j.pool } : {}),
-      ...(typeof j.storage === "string" ? { storage: j.storage } : {}),
-      ...(typeof j.schedule === "string" ? { schedule: j.schedule } : {}),
       ...(typeof j.node === "string" && j.node ? { node: j.node } : {}),
-      ...(typeof j.mode === "string" ? { mode: j.mode } : {}),
-      ...(num(j["next-run"]) !== undefined ? { nextRun: num(j["next-run"]) } : {}),
-      ...(typeof j.comment === "string" ? { comment: j.comment } : {}),
     }));
 }
 
-export function mapGuests(resources: unknown): { guests: CovGuest[]; nodes: string[] } {
+export function mapGuests(resources: unknown): { guests: CovGuest[]; nodes: string[]; offlineNodes: string[] } {
   const guests: CovGuest[] = [];
   const nodes: string[] = [];
+  const offlineNodes: string[] = [];
   for (const r of list(resources)) {
     if ((r.type === "qemu" || r.type === "lxc") && typeof r.vmid === "number")
-      guests.push({ vmid: r.vmid, type: r.type, node: str(r.node), status: str(r.status), template: Number(r.template) === 1, ...(typeof r.name === "string" ? { name: r.name } : {}) });
-    else if (r.type === "node" && typeof r.node === "string" && (r.status === undefined || r.status === "online")) nodes.push(r.node);
+      guests.push({ vmid: r.vmid, type: r.type, node: str(r.node), template: Number(r.template) === 1, ...(typeof r.name === "string" ? { name: r.name } : {}) });
+    else if (r.type === "node" && typeof r.node === "string") (r.status === undefined || r.status === "online" ? nodes : offlineNodes).push(r.node);
   }
-  return { guests, nodes };
+  return { guests, nodes, offlineNodes };
 }
 
 export function mapVolumes(node: string, storage: string, data: unknown): CovVolume[] {
@@ -147,7 +137,10 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
   const cache = new Map<string, { at: number; coverage: Coverage }>();
   const devicesCache = new Map<string, Devices>();
   const logs = new Map<string, RunResult[]>();
-  const pending = new Map<string, Promise<Coverage>>();
+  const pending = new Map<string, { generation: number; job: Promise<Coverage> }>();
+  /** Per host, raised by a fresh read: what started before it may describe what has since changed. */
+  const generations = new Map<string, number>();
+  const generationOf = (id: string) => generations.get(id) ?? 0;
 
   async function readLog(pve: Pve, t: CovTask): Promise<RunResult[] | null> {
     const hit = logs.get(t.upid);
@@ -232,10 +225,10 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     }
   }
 
-  async function collect(host: BackupHost, staleDays: number): Promise<Coverage> {
+  async function collect(host: BackupHost, staleDays: number, generation: number): Promise<Coverage> {
     const { pve } = host;
     const resources = await get(pve, "cluster/resources", 5000);
-    const { guests, nodes } = mapGuests(resources);
+    const { guests, nodes, offlineNodes } = mapGuests(resources);
     const storages = mapStorages(await get(pve, "storage"));
     const jobs = mapJobs(await get(pve, "cluster/backup"));
 
@@ -258,8 +251,9 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
       try {
         const data = await get(pve, `pools/${enc(pool)}`);
         pools[pool] = (isRecord(data) ? list(data.members) : []).map((m) => num(m.vmid)).filter((v): v is number => v !== undefined);
-      } catch {
-        pools[pool] = [];
+      } catch (e) {
+        // A pool that is gone has no members; one that could not be read stays unknown.
+        if (/does not exist/i.test((e as Error).message)) pools[pool] = [];
       }
     }
 
@@ -303,12 +297,13 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     let devices = devicesCache.get(host.id);
     if (!devices || now() - devices.at >= DEVICES_TTL_MS) {
       devices = await readDevices(host, storages, await pve.localNode().catch(() => null));
-      devicesCache.set(host.id, devices);
+      if (generation === generationOf(host.id)) devicesCache.set(host.id, devices);
     }
 
     return computeCoverage({
       now: now(),
       guests,
+      offlineNodes,
       storages,
       volumes,
       unreadStorages: unread,
@@ -324,21 +319,29 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
   }
 
   return {
-    /** Coverage of one host, at most `maxAgeMs` old; concurrent callers share one read. */
+    /** Coverage of one host, at most `maxAgeMs` old; concurrent callers share one read.
+     *  `fresh` reads anew and forgets everything read before, for every `staleDays`. */
     async get(host: BackupHost, { staleDays = DEFAULT_STALE_DAYS, maxAgeMs = COVERAGE_TTL_MS, fresh = false } = {}): Promise<Coverage> {
       const key = `${host.id}\n${staleDays}`;
+      if (fresh) {
+        generations.set(host.id, generationOf(host.id) + 1);
+        devicesCache.delete(host.id);
+        for (const k of cache.keys()) if (k.startsWith(`${host.id}\n`)) cache.delete(k);
+      }
+      const generation = generationOf(host.id);
       const hit = cache.get(key);
-      if (!fresh && hit && now() - hit.at < maxAgeMs) return hit.coverage;
-      if (fresh) devicesCache.delete(host.id);
+      if (hit && now() - hit.at < maxAgeMs) return hit.coverage;
       const running = pending.get(key);
-      if (running) return running;
-      const job = collect(host, staleDays)
+      if (running?.generation === generation) return running.job;
+      const job: Promise<Coverage> = collect(host, staleDays, generation)
         .then((coverage) => {
-          cache.set(key, { at: now(), coverage });
+          if (generation === generationOf(host.id)) cache.set(key, { at: now(), coverage });
           return coverage;
         })
-        .finally(() => pending.delete(key));
-      pending.set(key, job);
+        .finally(() => {
+          if (pending.get(key)?.job === job) pending.delete(key);
+        });
+      pending.set(key, { generation, job });
       return job;
     },
   };

@@ -270,8 +270,6 @@ export function normalizeHost(raw: unknown): HostHistory {
           .slice(-keep);
       if (isRecord(r.cur) && typeof r.cur.t === "number" && isRecord(r.cur.acc)) h.rings[i]!.cur = r.cur as Ring["cur"];
     });
-  // Files from before `first` was kept: the minute ring's oldest bucket is the best guess.
-  h.first ??= h.rings[0]!.rows[0]?.[0] ?? h.rings[0]!.cur?.t ?? null;
   return h;
 }
 

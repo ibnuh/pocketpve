@@ -48,8 +48,8 @@ export function PolicyValue({ value, isDefault }: { value: string; isDefault: bo
 }
 
 /** On/off state of a firewall as a badge with a word. */
-export function EnabledBadge({ on, offLabel = "disabled" }: { on: boolean; offLabel?: string }) {
-  return <StatusBadge tone={on ? "ok" : "off"} label={on ? "enabled" : offLabel} />;
+export function EnabledBadge({ on }: { on: boolean }) {
+  return <StatusBadge tone={on ? "ok" : "off"} label={on ? "enabled" : "disabled"} />;
 }
 
 function RuleRow({ r, onOpen }: { r: FirewallRule; onOpen?: (r: FirewallRule) => void }) {
@@ -115,7 +115,7 @@ export function RuleSheet({
     <BottomSheet pad="none" open={!!rule} onClose={onClose} title={`Rule #${r.pos}`} subtitle={subtitle}>
       <div className="flex flex-wrap items-center gap-2 px-gutter pb-3">
         <ActionBadge action={group ? "GROUP" : r.action} />
-        <StatusBadge tone={ruleEnabled(r) ? "ok" : "off"} label={ruleEnabled(r) ? "enabled" : "disabled"} />
+        <EnabledBadge on={ruleEnabled(r)} />
       </div>
       <KeyValue
         className="border-y border-line"
@@ -136,7 +136,7 @@ export function RuleSheet({
 }
 
 /** Rows that open and close in place (security groups, IP sets). */
-export function Expandable({ title, subtitle, trailing, children }: { title: ReactNode; subtitle?: ReactNode; trailing?: ReactNode; children: (open: boolean) => ReactNode }) {
+export function Expandable({ title, subtitle, trailing, children }: { title: ReactNode; subtitle?: ReactNode; trailing?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div>
@@ -153,7 +153,7 @@ export function Expandable({ title, subtitle, trailing, children }: { title: Rea
         {trailing}
         <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform", open && "rotate-180")} aria-hidden />
       </button>
-      {open && <div className="px-gutter pb-3">{children(open)}</div>}
+      {open && <div className="px-gutter pb-3">{children}</div>}
     </div>
   );
 }
@@ -173,7 +173,7 @@ export function GroupList({ groups }: { groups: { name: string; comment?: string
       <Card pad="none">
         {groups.map((g) => (
           <Expandable key={g.name} title={<span className="font-mono">{g.name}</span>} subtitle={g.note || g.comment ? <Meta items={[g.note, g.comment]} /> : undefined}>
-            {() => <GroupRules group={g.name} onOpen={(rule) => setPicked({ group: g.name, rule })} />}
+            <GroupRules group={g.name} onOpen={(rule) => setPicked({ group: g.name, rule })} />
           </Expandable>
         ))}
       </Card>
@@ -183,8 +183,6 @@ export function GroupList({ groups }: { groups: { name: string; comment?: string
 }
 
 /** A standing note on what PocketPVE does not edit here. */
-export function ReadOnlyRulesNote({ children }: { children?: ReactNode }) {
-  return (
-    <Notice className="mt-1">{children ?? "Rules are added and edited in the Proxmox web interface (Firewall panel)."}</Notice>
-  );
+export function ReadOnlyRulesNote({ children }: { children: ReactNode }) {
+  return <Notice className="mt-1">{children}</Notice>;
 }

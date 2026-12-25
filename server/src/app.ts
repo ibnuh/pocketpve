@@ -1,9 +1,8 @@
 import { inspect } from "node:util";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { AppEnv, Deps } from "./http.ts";
 import { compressAnswers } from "./answer.ts";
-import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost } from "./http.ts";
+import { CSRF_HEADER, CSRF_VALUE, fail, forwardedHost, hostAllowed, isHttps, requestHost, type AppEnv, type Deps } from "./http.ts";
 import { HOST_HEADER } from "./hosts.ts";
 import { activityMiddleware } from "./activity/middleware.ts";
 import { logSafe } from "./activity/redact.ts";
@@ -177,6 +176,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.route("/api/activity", activityRoutes(deps.activity));
   // Every host at once, like the overview, which says which ones are down.
   const overview = overviewRoutes(deps);
+  app.route("/api/overview", overview);
   app.route("/api/guests", guestRoutes(deps, overview.downSince));
   // Every route below works on one Proxmox host: the one the request names, or the first.
   app.use("/api/*", async (c, next) => {
@@ -199,7 +199,6 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   app.route("/api/host/updates", ctUpdateRoutes(deps));
   app.route("/api/hosts", wolRoutes(deps));
   if (deps.alerts) app.route("/api/alerts", alertRoutes(deps.alerts));
-  app.route("/api/overview", overview);
   if (deps.forecasts) app.route("/api/forecast", forecastRoutes(deps.forecasts));
   if (deps.backups) app.route("/api/backups", backupRoutes(deps.backups));
   // Not on the agent allowlist (agents/service.ts), so no token reaches it.
