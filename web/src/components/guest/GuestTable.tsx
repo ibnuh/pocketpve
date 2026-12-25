@@ -16,6 +16,8 @@ import { Card, IconButton, Meter, StatusDot, TagList } from "../ui/index.ts";
 
 const TH = "h-10 px-3 text-left text-xs font-medium text-fg-2 first:pl-gutter last:pr-2";
 const TD = "px-3 py-1.5 first:pl-gutter last:pr-2";
+/** A row with its line. */
+const ROW_HEIGHT = 49;
 /** The checkbox column; the name follows it closely. */
 const SELECT_CELL = "w-12 pl-1.5 pr-0";
 
@@ -178,6 +180,8 @@ const Row = memo(
 
 export interface GuestTableProps {
   guests: GuestResource[];
+  /** Rows to draw for now (`useRowFill`); the room of the others is kept. */
+  limit: number;
   protectedIds: ReadonlySet<number>;
   showNode: boolean;
   noConsole: boolean;
@@ -197,7 +201,7 @@ export interface GuestTableProps {
 }
 
 /** The guest list at the `desk:` breakpoint: every guest on one line, sorted by its headers. */
-export function GuestTable({ guests, protectedIds, showNode, noConsole, me, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll, addresses }: GuestTableProps) {
+export function GuestTable({ guests, limit, protectedIds, showNode, noConsole, me, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll, addresses }: GuestTableProps) {
   const head = { sort, dir, onSort };
   const order = guests.filter(selectable).map((g) => g.id);
   const all = headerState(order, selected);
@@ -221,11 +225,12 @@ export function GuestTable({ guests, protectedIds, showNode, noConsole, me, sort
           </tr>
         </thead>
         <tbody>
-          {guests.map((g) => (
+          {guests.slice(0, limit).map((g) => (
             <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} address={addresses?.get(g.id)} />
           ))}
         </tbody>
       </table>
+      {guests.length > limit && <div aria-hidden style={{ height: (guests.length - limit) * ROW_HEIGHT }} />}
     </Card>
   );
 }

@@ -3,6 +3,7 @@
  *  out by the server's own pure coverage function from the simulated hosts. */
 import { computeCoverage, parseVzdumpLog } from "../../../server/src/backups.ts";
 import type { CovJob, CovStorage, CovVolume, RunResult, StorageDevice } from "../../../server/src/backups.ts";
+import { applySkips, type BackupSkip } from "../../../server/src/backup-skips.ts";
 import { digestOf } from "./extras-util.ts";
 import { backupJobs } from "./routes-cluster.ts";
 import type { DemoHost } from "./model.ts";
@@ -187,7 +188,7 @@ function coverage(c: Ctx) {
   const vz = h.tasks.filter((t) => t.type === "vzdump");
   const runLogs: Record<string, RunResult[]> = {};
   for (const t of vz) if (!t.id && t.status !== undefined) runLogs[t.upid] = parseVzdumpLog(t.log);
-  return computeCoverage({
+  const report = computeCoverage({
     now: c.now,
     guests: h.guests.map((g) => ({ vmid: g.vmid, type: g.type, name: String(g.config.name ?? g.config.hostname ?? ""), node: g.node, template: !!g.config.template })),
     storages,
@@ -204,10 +205,19 @@ function coverage(c: Ctx) {
     deviceNote: null,
     staleDays: days,
   });
+  return applySkips(report, h.x.skips ?? []);
 }
 
 export function registerBackups(r: Router): void {
   r.get("backups", coverage);
+  r.get("backups/skipped", (c) => ({ guests: c.host.x.skips ?? [] }));
+  r.post("backups/skipped", (c) => {
+    const vmids = (Array.isArray(c.body.guests) ? (c.body.guests as BackupSkip[]) : []).map((g) => g.vmid);
+    const others = (c.host.x.skips ?? []).filter((s) => !vmids.includes(s.vmid));
+    const marked = c.host.guests.filter((g) => vmids.includes(g.vmid)).map((g): BackupSkip => ({ type: g.type, vmid: g.vmid }));
+    c.host.x.skips = c.body.skip ? [...others, ...marked] : others;
+    return { guests: c.host.x.skips };
+  });
 
   r.get("pve/cluster/backup", (c) => jobsOf(c).map((j) => withNextRun(j, c.now)));
   r.post("pve/cluster/backup", (c) => {

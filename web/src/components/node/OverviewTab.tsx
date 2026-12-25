@@ -28,6 +28,9 @@ import { mutationBlock, qk, queryClient, useGuests, useNodeStatus, useRebootRequ
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
 import { NotesSheet } from "../guest/EditSheets.tsx";
+import { useBackupSkips } from "../../lib/backups.ts";
+import { isSkipped } from "../../../../server/src/backup-skips.ts";
+import { DismissSheet, type DismissGuest } from "../backup/DismissSheet.tsx";
 import { RebootBanner } from "./RebootBanner.tsx";
 import { recallHeight, rememberHeight, useSettled } from "./layout-memory.ts";
 import { RemoteNodeNote } from "../cluster/RemoteNodeNote.tsx";
@@ -391,21 +394,23 @@ const ATTENTION_MS = 1500;
  *  once and, the first time, what follows waits for them. */
 function useAttention(node: string, isLocal: boolean) {
   const missing = useNotBackedUp();
+  const skips = useBackupSkips();
   const certs = useCertificates(node);
   const now = useNow(60_000);
   const expiring = (certs.data ?? [])
     .map((c) => ({ c, days: daysUntil(c.notafter, now) }))
     .filter((x) => x.days !== undefined && x.days < 30 && x.c.filename !== "pve-root-ca.pem");
-  const guests = missing.data ?? [];
+  const guests = (missing.data ?? []).filter((g) => !isSkipped(skips.data?.guests ?? [], g));
   const local = useLocalNode();
   // The reboot check runs on the node behind SSH_TARGET (or PVE_URL): it says nothing about others.
   const { data: rebootQ, isPending: rebootPending } = useRebootRequired();
   const reboot = isLocal ? rebootQ : undefined;
-  const pending = missing.isPending || certs.isPending || (isLocal && rebootPending);
+  const pending = missing.isPending || skips.isPending || certs.isPending || (isLocal && rebootPending);
   return { guests, expiring, reboot, local, settled: useSettled(!pending, ATTENTION_MS) };
 }
 
 function Attention({ node, data: { guests, expiring, reboot, local } }: { node: string; data: ReturnType<typeof useAttention> }) {
+  const [dismiss, setDismiss] = useState(false);
   const hasExpiredCert = expiring.some(({ days }) => days !== undefined && days < 0);
   if (guests.length === 0 && expiring.length === 0 && !reboot?.required) return null;
   return (
@@ -424,11 +429,14 @@ function Attention({ node, data: { guests, expiring, reboot, local } }: { node: 
                 <span className="num">{guests.length}</span> {guests.length === 1 ? "guest is" : "guests are"} not in any backup job
               </div>
               <div className="text-13 leading-snug">
-                No scheduled backup covers them. Add them to a job or back them up by hand.{" "}
+                No scheduled backup covers them. Add them to a job, or dismiss those that need none.{" "}
                 <Link to="/backups?tab=coverage&show=nojob" className="font-medium underline">
                   Backup coverage
                 </Link>
               </div>
+              <Button size="sm" className="mt-2.5" onClick={() => setDismiss(true)}>
+                Dismiss
+              </Button>
             </div>
           </div>
           {guests.map((g) => {
@@ -443,6 +451,9 @@ function Attention({ node, data: { guests, expiring, reboot, local } }: { node: 
             );
           })}
         </Card>
+      )}
+      {dismiss && (
+        <DismissSheet guests={guests.filter((g): g is DismissGuest => g.type === "qemu" || g.type === "lxc")} onClose={() => setDismiss(false)} />
       )}
       {expiring.length > 0 && (
         <Card pad="none" tone={hasExpiredCert ? "err" : "warn"}>
