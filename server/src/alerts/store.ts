@@ -113,8 +113,10 @@ export async function readIfThere(file: string): Promise<string | null> {
   try {
     return await readFile(file, "utf8");
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error(`${file} cannot be read: ${(e as Error).message}`);
+    const { code, message } = e as NodeJS.ErrnoException;
+    if (code === "ENOENT") return null;
+    // index.ts logs the code alone when the channels file cannot be read.
+    throw Object.assign(new Error(`${file} cannot be read: ${message}`), { code });
   }
 }
 
