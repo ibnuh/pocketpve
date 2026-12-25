@@ -21,6 +21,8 @@ export function QuietHours() {
   // Optimistic like the rules; times that cannot be saved stay in the form with the reason.
   const change = (patch: Partial<AlertSettings["quietHours"]>) => {
     const next = { ...draft, ...patch };
+    // Times that cannot be saved must not keep the switch from turning off.
+    if (next.start === next.end && !next.enabled) Object.assign(next, { start: saved!.start, end: saved!.end });
     setDraft(next);
     if (next.start === next.end) return;
     update.mutate(

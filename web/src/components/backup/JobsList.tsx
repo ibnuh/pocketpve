@@ -4,7 +4,7 @@ import { useState } from "react";
 import { pve, pvePath } from "../../lib/api.ts";
 import { describeSchedule, runPlan, type JobConfig, type StorageCoverage } from "../../lib/backups.ts";
 import { formatDateTime } from "../../lib/format.ts";
-import { backupSelection, pruneSummary } from "../../lib/node-queries.ts";
+import { backupSelection, neverPrunes, pruneSummary } from "../../lib/node-queries.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Meta, Section, SheetAction, SkeletonRows, StatusBadge } from "../ui/index.ts";
@@ -95,7 +95,7 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
         ) : (
           list.map((j) => {
             const on = j.enabled !== 0;
-            const keep = j.remove !== undefined && /^(0|false)$/.test(String(j.remove)) ? "never prunes" : pruneSummary(j["prune-backups"]);
+            const keep = pruneSummary(j["prune-backups"]);
             return (
               <button
                 key={j.id}
@@ -120,7 +120,7 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
                     ) : null}
                   </span>
                   <span className="num block text-13 leading-snug text-fg-2">
-                    {<Meta items={[j.mode, keep ? `keeps ${keep}` : "storage's retention", on ? `next ${formatDateTime(j["next-run"])}` : "not scheduled"]} />}
+                    {<Meta items={[j.mode, neverPrunes(j) ? "never prunes" : keep ? `keeps ${keep}` : "storage's retention", on ? `next ${formatDateTime(j["next-run"])}` : "not scheduled"]} />}
                   </span>
                 </span>
               </button>

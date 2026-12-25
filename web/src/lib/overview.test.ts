@@ -81,7 +81,7 @@ describe("hostCardView", () => {
 
   it("keeps what the card draws and drops what it does not", () => {
     const v = hostCardView(host());
-    expect(v).toMatchObject({ id: "a", cpu: 0.1, mem: { used: 2, total: 8 }, uptime: "3d", soonestFull: { storage: "local", hint: "full in ~9 d", level: "warn" } });
+    expect(v).toMatchObject({ id: "a", cpu: 0.1, mem: { used: 2, total: 8 }, uptime: "3d", soonestFull: { storage: "local", node: "a", hint: "full in ~9 d", level: "warn" } });
     expect(v).not.toHaveProperty("guestList");
     expect(v).not.toHaveProperty("stoppedOnboot");
     // Not growing, or too far away: no line on the card.
