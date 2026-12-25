@@ -1,7 +1,7 @@
 /** Pure logic behind creating and cloning guests (no React, no fetch): validation and the
  *  exact request bodies sent to `POST nodes/<node>/(qemu|lxc)` and
  *  `POST nodes/<node>/(qemu|lxc)/<vmid>/clone`. Tested in create.test.ts. */
-import { isIpv6 } from "../../lib/firewall-edit.ts";
+import { isIpv4, isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { movableVolume } from "./movedisk.ts";
@@ -20,19 +20,6 @@ export function dnsNameError(name: string, required: boolean): string | undefine
   return undefined;
 }
 
-const octets = (s: string) => s.split(".");
-
-/** `192.168.1.20` (no prefix). */
-export function isIPv4(s: string): boolean {
-  const parts = octets(s);
-  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255 && (p === "0" || !p.startsWith("0")));
-}
-
-/** An IPv6 address without a dotted IPv4 tail, which the subnet check cannot read. */
-export function isIPv6(s: string): boolean {
-  return !s.includes(".") && isIpv6(s);
-}
-
 /** Why `192.168.1.20/24` (or an IPv6 CIDR) is not a valid address with prefix, or undefined. */
 export function cidrError(text: string, family: 4 | 6): string | undefined {
   const t = text.trim();
@@ -40,7 +27,7 @@ export function cidrError(text: string, family: 4 | 6): string | undefined {
   const m = /^([^/]+)\/(\d{1,3})$/.exec(t);
   const example = family === 4 ? "192.168.1.20/24" : "2001:db8::20/64";
   if (!m) return `Address with prefix, like ${example}.`;
-  const ok = family === 4 ? isIPv4(m[1]!) : isIPv6(m[1]!);
+  const ok = family === 4 ? isIpv4(m[1]!) : isIpv6(m[1]!);
   const prefix = Number(m[2]);
   if (!ok || prefix > (family === 4 ? 32 : 128)) return `Address with prefix, like ${example}.`;
   return undefined;
@@ -50,7 +37,7 @@ export function cidrError(text: string, family: 4 | 6): string | undefined {
 export function gatewayError(text: string, family: 4 | 6): string | undefined {
   const t = text.trim();
   if (!t) return undefined;
-  return (family === 4 ? isIPv4(t) : isIPv6(t)) ? undefined : `Not an IPv${family} address.`;
+  return (family === 4 ? isIpv4(t) : isIpv6(t)) ? undefined : `Not an IPv${family} address.`;
 }
 
 /** PVE's minimum for a container root password. */

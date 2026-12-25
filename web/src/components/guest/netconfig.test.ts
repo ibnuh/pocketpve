@@ -92,6 +92,12 @@ describe("editing", () => {
 });
 
 describe("validation", () => {
+  it("takes an IPv6 address with a dotted IPv4 tail, and places it in its subnet", () => {
+    expect(gatewayWarning("::ffff:192.0.2.10/120", "::ffff:192.0.2.1", 6)).toBeUndefined();
+    expect(gatewayWarning("::ffff:192.0.2.10/120", "::ffff:c000:201", 6)).toBeUndefined();
+    expect(gatewayWarning("::ffff:192.0.2.10/120", "::ffff:198.51.100.1", 6)).toMatch(/outside/);
+  });
+
   const base = newNicForm("lxc", "vmbr0", "eth1", false);
   const errors = (patch: Partial<NicForm>) => nicErrors("lxc", { ...base, ...patch }, { ip: true, isNew: true, names: new Set(["eth0"]) });
 

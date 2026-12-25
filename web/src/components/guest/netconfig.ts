@@ -55,8 +55,7 @@ export function macOf(type: GuestType, raw: string): string | undefined {
   const parts = splitParts(raw);
   if (type === "lxc") return get(parts, "hwaddr");
   const m = modelPart(parts);
-  const v = m && parts[m.index]!.key !== "model" ? parts[m.index]!.value : get(parts, "macaddr");
-  return v;
+  return m && parts[m.index]!.key !== "model" ? parts[m.index]!.value : get(parts, "macaddr");
 }
 
 // --- the form ------------------------------------------------------------------------
@@ -234,9 +233,16 @@ export function nicErrors(type: GuestType, f: NicForm, opts: { ip: boolean; isNe
   return out;
 }
 
-/** An address as a number: dotted IPv4, or IPv6 with `::`. Expects a valid one. */
+/** An address as a number: dotted IPv4, or IPv6 with `::` and maybe a dotted IPv4 tail.
+ *  Expects a valid one. */
 function addressBits(ip: string, family: 4 | 6): bigint {
   if (family === 4) return ip.split(".").reduce((n, o) => (n << 8n) | BigInt(o), 0n);
+  const tail4 = /[^:]*\.[^:]*$/.exec(ip)?.[0];
+  // The IPv4 tail stands for the last two groups.
+  if (tail4) {
+    const v4 = addressBits(tail4, 4);
+    return addressBits(`${ip.slice(0, -tail4.length)}${(v4 >> 16n).toString(16)}:${(v4 & 0xffffn).toString(16)}`, 6);
+  }
   const [head = "", tail] = ip.split("::");
   const groups = (s: string) => (s ? s.split(":") : []);
   const h = groups(head);
