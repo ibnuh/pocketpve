@@ -17,10 +17,7 @@ import { BottomSheet, Button, Card, Section, Segmented, TextField } from "../ui/
 type Choice = "0" | `${(typeof LOCK_CHOICES)[number]}`;
 const ITEMS: { value: Choice; label: string }[] = [
   { value: "0", label: "Off" },
-  { value: "1", label: "1" },
-  { value: "5", label: "5" },
-  { value: "15", label: "15" },
-  { value: "60", label: "60" },
+  ...LOCK_CHOICES.map((m) => ({ value: `${m}` as const, label: String(m) })),
 ];
 
 export const needsVerify = (e: unknown) => e instanceof ApiError && e.status === 403 && (e.need === "verify" || e.message === "Verify it is you first");
