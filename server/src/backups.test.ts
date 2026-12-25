@@ -12,7 +12,7 @@ import {
   type CoverageInput,
   type CovVolume,
 } from "./backups.ts";
-import { createBackupCoverage, mapIncluded, mapJobs, mapStorages, mapVolumes, type BackupHost } from "./backup-service.ts";
+import { createBackupCoverage, READS_PER_HOST, READS_PER_NODE, mapIncluded, mapJobs, mapStorages, mapVolumes, type BackupHost } from "./backup-service.ts";
 import { cpuTimer } from "./test-cpu.ts";
 
 const NOW = Date.UTC(2026, 10, 21, 8, 0, 0);
@@ -387,6 +387,55 @@ describe("coverage cache", () => {
     expect(await early).toEqual([900]);
     expect(await seen()).toEqual([]);
     expect(await seen({ staleDays: 7 })).toEqual([]);
+  });
+});
+
+describe("reading a cluster", () => {
+  /** Three nodes, two storages with one path. Later reads answer first when `reversed`. */
+  function cluster(reversed = false) {
+    const live = new Map<string, number>();
+    const load = { host: 0, node: 0 };
+    let asked = 0;
+    const answer = (path: string): unknown => {
+      const node = path.split("/")[1]!;
+      if (path === "cluster/resources")
+        return ["pve1", "pve2", "pve3"].flatMap((n, i) => [{ type: "node", node: n, status: "online" }, { type: "qemu", vmid: 100 + i, node: n }]);
+      if (path === "storage") return ["a", "b"].map((storage) => ({ storage, type: "dir", content: "backup", path: "/mnt/x" }));
+      if (path === "cluster/backup") return [{ id: "one", all: 1 }, { id: "two", all: 1 }];
+      if (path.includes("/content")) return [{ volid: "a:backup/same", vmid: 100, ctime: 5, size: 1 }];
+      if (path.includes("/tasks?")) return [1, 2, 3].map((n) => ({ upid: `UPID:${node}:${n}`, id: "", starttime: n, endtime: n, status: "OK" }));
+      if (path.includes("/log?")) return [{ t: "INFO: Finished Backup of VM 100 (00:00:01)" }];
+      return [];
+    };
+    const pve = {
+      localNode: async () => "pve1",
+      request: async (_method: string, path: string) => {
+        const node = /^nodes\/([^/]+)/.exec(path)?.[1] ?? "pve1";
+        live.set(node, (live.get(node) ?? 0) + 1);
+        load.node = Math.max(load.node, live.get(node)!);
+        load.host = Math.max(load.host, [...live.values()].reduce((a, b) => a + b));
+        await new Promise((r) => setTimeout(r, reversed ? Math.max(0, 20 - asked++) : 1));
+        live.set(node, live.get(node)! - 1);
+        if (node === "pve3") throw new Error("Proxmox did not answer in time");
+        return { status: 200, data: answer(path) };
+      },
+    };
+    return { load, host: { id: "home", pve, mounts: null } as unknown as BackupHost };
+  }
+
+  it("keeps to the limits on parallel reads, two callers together", async () => {
+    const { host, load } = cluster();
+    const coverage = createBackupCoverage();
+    await Promise.all([coverage.get(host), coverage.get(host, { staleDays: 7 })]);
+    expect(load).toEqual({ host: READS_PER_HOST, node: READS_PER_NODE });
+  });
+
+  it("answers the same whichever read comes back first", async () => {
+    const read = (reversed: boolean) => createBackupCoverage({ now: () => 1_000_000 }).get(cluster(reversed).host);
+    const c = await read(false);
+    expect(await read(true)).toEqual(c);
+    expect(c.guests[0]).toMatchObject({ count: 2, last: { node: "pve1", storage: "a" } });
+    expect(c.complete).toBe(false); // pve3 answers nothing
   });
 });
 

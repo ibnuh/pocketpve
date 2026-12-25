@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Backup coverage opens faster when it was not read in the last minute: the host is asked for up to
+  3 things at once (2 per node) instead of one after another.
 - Home keeps updating, and a Start tap goes through at once, while silent guest agents or a storage
   that is not answering hold up other reads of the same host. Both used to wait until one of those
   gave up, often 3 seconds or more. Such reads now run two at a time, guest agents one by one, so many at
