@@ -2,8 +2,8 @@
  * Collects what backup coverage needs from one host (backups.ts does the thinking) and caches it:
  * the volumes, jobs and tasks for COVERAGE_TTL_MS, the disks under the storages (SMART, and the
  * mounts read over SSH with a fixed `findmnt`) for DEVICES_TTL_MS, finished job logs for good.
- * Requests to one host are sequential (pveproxy has three workers). `GET /api/backups` and the
- * alert checker both read from here.
+ * Reads run side by side, at most READS_PER_NODE on one node and READS_PER_HOST through one host.
+ * `GET /api/backups` and the alert checker both read from here.
  */
 import { get, smartCounters, str } from "./alerts/service.ts";
 import {
@@ -26,6 +26,7 @@ import {
   type StorageDevice,
 } from "./backups.ts";
 import type { Host } from "./hosts.ts";
+import { createLimit } from "./limit.ts";
 import { isRecord, type Pve } from "./pve.ts";
 import { runSsh } from "./sensors.ts";
 
@@ -34,6 +35,10 @@ export const DEVICES_TTL_MS = 30 * 60_000;
 /** Job runs whose log is read (per node, newest first). */
 export const LOGS_PER_NODE = 4;
 export const TASK_LIMIT = 60;
+/** Proxmox answers with three workers per node: one stays free for whoever else is asking. */
+export const READS_PER_NODE = 2;
+/** The client has four connections to a host: one stays free for the other screens. */
+export const READS_PER_HOST = 3;
 export const DEFAULT_STALE_DAYS = 2;
 
 export interface BackupHost {
@@ -127,6 +132,20 @@ export function mapIncluded(data: unknown): ExcludedVolume[] {
   return out;
 }
 
+/** Runs `work` when its turn comes; `node` does the work, null for the node that the app talks to. */
+type InTurn = <T>(node: string | null, work: () => Promise<T>) => Promise<T>;
+type Read = (node: string | null, path: string, maxAgeMs?: number) => Promise<unknown>;
+
+function createTurns(): InTurn {
+  const host = createLimit(READS_PER_HOST);
+  const nodes = new Map<string | null, ReturnType<typeof createLimit>>();
+  return (node, work) => {
+    let limit = nodes.get(node);
+    if (!limit) nodes.set(node, (limit = createLimit(READS_PER_NODE)));
+    return limit(() => host(work));
+  };
+}
+
 interface Devices {
   at: number;
   list: StorageDevice[];
@@ -141,12 +160,14 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
   /** Per host, raised by a fresh read: what started before it may describe what has since changed. */
   const generations = new Map<string, number>();
   const generationOf = (id: string) => generations.get(id) ?? 0;
+  /** Per host, so that two reads of it at once share the limits. */
+  const turns = new Map<string, InTurn>();
 
-  async function readLog(pve: Pve, t: CovTask): Promise<RunResult[] | null> {
+  async function readLog(read: Read, t: CovTask): Promise<RunResult[] | null> {
     const hit = logs.get(t.upid);
     if (hit) return hit;
     try {
-      const data = await get(pve, `nodes/${enc(t.node)}/tasks/${enc(t.upid)}/log?limit=20000`);
+      const data = await read(t.node, `nodes/${enc(t.node)}/tasks/${enc(t.upid)}/log?limit=20000`);
       const lines = list(data).map((l) => str(l.t));
       const results = parseVzdumpLog(lines);
       if (typeof t.endtime === "number") {
@@ -159,14 +180,14 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     }
   }
 
-  async function readDevices(host: BackupHost, storages: CovStorage[], localNode: string | null): Promise<Devices> {
+  async function readDevices(host: BackupHost, read: Read, storages: CovStorage[], localNode: string | null): Promise<Devices> {
     const at = now();
     if (!host.mounts) return { at, list: [], note: "Disks under the storages are not known: this host has no SSH_TARGET, so its mount points cannot be read." };
     if (!localNode) return { at, list: [], note: "Disks under the storages are not known: the host's node name is unknown." };
     try {
       const mounts = parseMounts(await host.mounts());
       const node = enc(localNode);
-      const disks: DiskListEntry[] = list(await get(host.pve, `nodes/${node}/disks/list?include-partitions=1`)).map((d) => ({
+      const disks: DiskListEntry[] = list(await read(null, `nodes/${node}/disks/list?include-partitions=1`)).map((d) => ({
         devpath: str(d.devpath),
         ...(typeof d.parent === "string" ? { parent: d.parent } : {}),
         serial: str(d.serial),
@@ -175,7 +196,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
       }));
       const vgs: Record<string, string[]> = {};
       try {
-        const lvm = await get(host.pve, `nodes/${node}/disks/lvm`);
+        const lvm = await read(null, `nodes/${node}/disks/lvm`);
         for (const vg of isRecord(lvm) ? list(lvm.children) : []) vgs[str(vg.name)] = list(vg.children).map((pv) => str(pv.name));
       } catch {
         // No LVM: mapper sources stay unknown.
@@ -189,7 +210,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
         const h: DiskHealth = { devpath, serial: d.serial ?? "", health: d.health ?? "", ...(d.model ? { model: d.model } : {}) };
         if (!["", "UNKNOWN"].includes((d.health ?? "").toUpperCase())) {
           try {
-            const smart = await get(host.pve, `nodes/${node}/disks/smart?disk=${enc(devpath)}`);
+            const smart = await read(null, `nodes/${node}/disks/smart?disk=${enc(devpath)}`);
             Object.assign(h, smartCounters(smart));
             if (isRecord(smart) && typeof smart.health === "string" && smart.health) h.health = smart.health;
           } catch {
@@ -227,78 +248,102 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
 
   async function collect(host: BackupHost, staleDays: number, generation: number): Promise<Coverage> {
     const { pve } = host;
-    const resources = await get(pve, "cluster/resources", 5000);
-    const { guests, nodes, offlineNodes } = mapGuests(resources);
-    const storages = mapStorages(await get(pve, "storage"));
-    const jobs = mapJobs(await get(pve, "cluster/backup"));
+    const inTurn = turns.get(host.id) ?? createTurns();
+    turns.set(host.id, inTurn);
+    let localNode: string | null = null;
+    const read: Read = (node, path, maxAgeMs) => inTurn(node === localNode ? null : node, () => get(pve, path, maxAgeMs));
+    const first = [read(null, "cluster/resources", 5000), read(null, "storage"), read(null, "cluster/backup")] as const;
+    const local = inTurn(null, () => pve.localNode()).catch(() => null);
+    // The first one to fail, in this order, is the answer; the others may fail unheard.
+    for (const p of first) p.catch(() => {});
+    const { guests, nodes, offlineNodes } = mapGuests(await first[0]);
+    const storages = mapStorages(await first[1]);
+    const jobs = mapJobs(await first[2]);
+    localNode = await local;
 
-    const volumes: CovVolume[] = [];
+    // Everything below handles its own failures. Lists keep the order of what was asked, not of
+    // the answers: the same file seen through two storages counts for the first one.
     const unread: string[] = [];
-    const backupStores = storages.filter((s) => s.content.includes("backup") && !s.disabled);
-    for (const st of backupStores) {
-      const on = st.shared ? nodes.filter((n) => !st.nodes.length || st.nodes.includes(n)).slice(0, 1) : nodes.filter((n) => !st.nodes.length || st.nodes.includes(n));
-      for (const node of on) {
+    const readVolumes = async () => {
+      const backupStores = storages.filter((s) => s.content.includes("backup") && !s.disabled);
+      const places = backupStores.flatMap((st) => {
+        const on = nodes.filter((n) => !st.nodes.length || st.nodes.includes(n));
+        return (st.shared ? on.slice(0, 1) : on).map((node) => ({ node, storage: st.storage }));
+      });
+      const lists = await Promise.all(places.map(async ({ node, storage }) => {
         try {
-          volumes.push(...mapVolumes(node, st.storage, await get(pve, `nodes/${enc(node)}/storage/${enc(st.storage)}/content?content=backup`)));
+          return mapVolumes(node, storage, await read(node, `nodes/${enc(node)}/storage/${enc(storage)}/content?content=backup`));
         } catch {
-          unread.push(`${node}/${st.storage}`);
+          unread.push(`${node}/${storage}`);
+          return [];
         }
-      }
-    }
+      }));
+      return lists.flat();
+    };
 
     const pools: Record<string, number[]> = {};
-    for (const pool of new Set(jobs.map((j) => j.pool).filter((p): p is string => !!p))) {
+    const readPools = () => Promise.all([...new Set(jobs.map((j) => j.pool).filter((p): p is string => !!p))].map(async (pool) => {
       try {
-        const data = await get(pve, `pools/${enc(pool)}`);
+        const data = await read(null, `pools/${enc(pool)}`);
         pools[pool] = (isRecord(data) ? list(data.members) : []).map((m) => num(m.vmid)).filter((v): v is number => v !== undefined);
       } catch (e) {
         // A pool that is gone has no members; one that could not be read stays unknown.
         if (/does not exist/i.test((e as Error).message)) pools[pool] = [];
       }
-    }
+    }));
 
-    const excludedVolumes: ExcludedVolume[] = [];
-    for (const j of jobs) {
+    const readExcluded = () => Promise.all(jobs.map(async (j) => {
       try {
-        excludedVolumes.push(...mapIncluded(await get(pve, `cluster/backup/${enc(j.id)}/included_volumes`)));
+        return mapIncluded(await read(null, `cluster/backup/${enc(j.id)}/included_volumes`));
       } catch {
         // Older PVE or no permission: mount point exclusions are just not shown.
+        return [];
       }
-    }
+    }));
 
-    const tasks: CovTask[] = [];
-    for (const node of nodes) {
+    const runLogs: Record<string, RunResult[]> = {};
+    const readTasks = async (node: string): Promise<CovTask[]> => {
+      let tasks: CovTask[];
       try {
-        const data = await get(pve, `nodes/${enc(node)}/tasks?typefilter=vzdump&limit=${TASK_LIMIT}&source=all`);
-        for (const t of list(data))
-          if (typeof t.upid === "string")
-            tasks.push({
-              upid: t.upid,
-              node,
-              id: str(t.id),
-              starttime: num(t.starttime) ?? 0,
-              ...(num(t.endtime) !== undefined ? { endtime: num(t.endtime) } : {}),
-              ...(typeof t.status === "string" ? { status: t.status } : {}),
-              ...(typeof t.user === "string" ? { user: t.user } : {}),
-            });
+        const data = await read(node, `nodes/${enc(node)}/tasks?typefilter=vzdump&limit=${TASK_LIMIT}&source=all`);
+        tasks = list(data)
+          .filter((t) => typeof t.upid === "string")
+          .map((t) => ({
+            upid: str(t.upid),
+            node,
+            id: str(t.id),
+            starttime: num(t.starttime) ?? 0,
+            ...(num(t.endtime) !== undefined ? { endtime: num(t.endtime) } : {}),
+            ...(typeof t.status === "string" ? { status: t.status } : {}),
+            ...(typeof t.user === "string" ? { user: t.user } : {}),
+          }));
       } catch {
         // A node that does not answer has no history here.
+        return [];
       }
-    }
-    const runLogs: Record<string, RunResult[]> = {};
-    for (const node of nodes) {
-      const jobRuns = tasks.filter((t) => t.node === node && t.id === "").sort((a, b) => b.starttime - a.starttime).slice(0, LOGS_PER_NODE);
-      for (const t of jobRuns) {
-        const r = await readLog(pve, t);
+      const jobRuns = tasks.filter((t) => t.id === "").sort((a, b) => b.starttime - a.starttime).slice(0, LOGS_PER_NODE);
+      await Promise.all(jobRuns.map(async (t) => {
+        const r = await readLog(read, t);
         if (r) runLogs[t.upid] = r;
-      }
-    }
+      }));
+      return tasks;
+    };
 
-    let devices = devicesCache.get(host.id);
-    if (!devices || now() - devices.at >= DEVICES_TTL_MS) {
-      devices = await readDevices(host, storages, await pve.localNode().catch(() => null));
+    const devicesNow = async (): Promise<Devices> => {
+      const known = devicesCache.get(host.id);
+      if (known && now() - known.at < DEVICES_TTL_MS) return known;
+      const devices = await readDevices(host, read, storages, localNode);
       if (generation === generationOf(host.id)) devicesCache.set(host.id, devices);
-    }
+      return devices;
+    };
+
+    const [devices, volumes, , excluded, tasks] = await Promise.all([
+      devicesNow(),
+      readVolumes(),
+      readPools(),
+      readExcluded(),
+      Promise.all(nodes.map(readTasks)),
+    ]);
 
     return computeCoverage({
       now: now(),
@@ -309,9 +354,9 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
       unreadStorages: unread,
       jobs,
       pools,
-      tasks,
+      tasks: tasks.flat(),
       runLogs,
-      excludedVolumes,
+      excludedVolumes: excluded.flat(),
       devices: devices.list,
       deviceNote: devices.note,
       staleDays,

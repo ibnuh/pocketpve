@@ -392,6 +392,18 @@ function locationOf(st: StorageCoverage | undefined, volume: CovVolume): string 
   return `storage:${st.node}/${st.storage}`;
 }
 
+/** Items by key, each group in the order of the list. */
+function groupBy<K, V>(list: readonly V[], key: (v: V) => K): Map<K, V[]> {
+  const out = new Map<K, V[]>();
+  for (const v of list) {
+    const k = key(v);
+    const group = out.get(k);
+    if (group) group.push(v);
+    else out.set(k, [v]);
+  }
+  return out;
+}
+
 export function computeCoverage(input: CoverageInput): Coverage {
   const nowS = Math.floor(input.now / 1000);
   const unread = new Set(input.unreadStorages);
@@ -408,10 +420,13 @@ export function computeCoverage(input: CoverageInput): Coverage {
   const devices = new Map(input.devices.map((d) => [devKey(d.node, d.storage), d]));
   const nodes = [...new Set(input.guests.map((g) => g.node).concat(input.volumes.map((v) => v.node), input.devices.map((d) => d.node)))];
   const storages: StorageCoverage[] = [];
+  const byStorage = groupBy(input.volumes, (v) => v.storage);
   for (const st of input.storages) {
-    const on = st.shared ? [input.volumes.find((v) => v.storage === st.storage)?.node ?? st.nodes[0] ?? nodes[0] ?? ""] : st.nodes.length ? st.nodes : nodes;
+    const inStorage = byStorage.get(st.storage) ?? [];
+    const byNode = st.shared ? null : groupBy(inStorage, (v) => v.node);
+    const on = st.shared ? [inStorage[0]?.node ?? st.nodes[0] ?? nodes[0] ?? ""] : st.nodes.length ? st.nodes : nodes;
     for (const node of on) {
-      const vols = input.volumes.filter((v) => v.storage === st.storage && (st.shared || v.node === node));
+      const vols = byNode ? (byNode.get(node) ?? []) : inStorage;
       const dev = devices.get(devKey(node, st.storage));
       const disks = dev ? dev.disks.map((d) => ({ ...d, problems: diskProblems(d) })) : [];
       storages.push({
@@ -447,8 +462,13 @@ export function computeCoverage(input: CoverageInput): Coverage {
       if (b !== a && b.node === a.node && b.path && trimSlashes(b.path) === trimSlashes(a.path) && !a.sameDeviceAs.includes(b.storage))
         a.sameDeviceAs.push(b.storage);
   }
-  const storageAt = (node: string, storage: string) =>
-    storages.find((s) => s.storage === storage && (s.shared || s.node === node));
+  // The first match in list order, as `find` would give it, looked up once per place.
+  const found = new Map<string, StorageCoverage | undefined>();
+  const storageAt = (node: string, storage: string) => {
+    const k = devKey(node, storage);
+    if (!found.has(k)) found.set(k, storages.find((s) => s.storage === storage && (s.shared || s.node === node)));
+    return found.get(k);
+  };
 
   // The same file seen through two storages with one path counts once.
   const seen = new Set<string>();
@@ -505,13 +525,15 @@ export function computeCoverage(input: CoverageInput): Coverage {
       note(res.vmid, { at, ok: r.ok || res.ok, ...(!r.ok && res.error ? { error: res.error } : {}), upid: r.upid });
   }
 
+  const volumesOf = groupBy(volumes, (v) => v.vmid);
+  const excludedOf = groupBy(input.excludedVolumes, (x) => x.vmid);
   const enabledJobs = input.jobs.filter((j) => j.enabled);
   const unreadPoolJobs = enabledJobs.filter((j) => j.pool && !input.pools[j.pool]);
   const guests: GuestCoverage[] = input.guests
     .slice()
     .sort((a, b) => a.vmid - b.vmid)
     .map((g) => {
-      const mine = volumes.filter((v) => v.vmid === g.vmid).sort((a, b) => b.ctime - a.ctime);
+      const mine = (volumesOf.get(g.vmid) ?? []).slice().sort((a, b) => b.ctime - a.ctime);
       const newest = mine[0];
       const places = new Set(mine.map((v) => locationOf(storageAt(v.node, v.storage), v)));
       const stores = [...new Set(mine.map((v) => v.storage))];
@@ -524,7 +546,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
       const jobs = enabledJobs.filter((j) => jobCovers(j, g, input.pools)).map((j) => j.id);
       const excludedBy = input.jobs.filter((j) => (j.all || j.pool) && j.exclude.includes(g.vmid)).map((j) => j.id);
       const ageDays = newest ? Math.max(0, (nowS - newest.ctime) / DAY_S) : null;
-      const exVols = input.excludedVolumes.filter((x) => x.vmid === g.vmid);
+      const exVols = excludedOf.get(g.vmid) ?? [];
       const uniqueEx = [...new Map(exVols.map((x) => [x.id, { id: x.id, name: x.name, reason: x.reason }])).values()];
       const unread = !g.template && unreadNodes.has(g.node);
       const old = !g.template && (ageDays === null || ageDays > input.staleDays);
@@ -559,7 +581,9 @@ export function computeCoverage(input: CoverageInput): Coverage {
   const orphanMap = new Map<number, CovVolume[]>();
   for (const v of volumes) {
     if (v.vmid === null || known.has(v.vmid)) continue;
-    orphanMap.set(v.vmid, [...(orphanMap.get(v.vmid) ?? []), v]);
+    const mine = orphanMap.get(v.vmid);
+    if (mine) mine.push(v);
+    else orphanMap.set(v.vmid, [v]);
   }
   const orphans: Orphan[] = [...orphanMap.entries()]
     .map(([vmid, vols]) => ({

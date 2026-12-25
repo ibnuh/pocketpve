@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Backup coverage opens faster when it was not read in the last minute: the host is asked for up to
+  3 things at once (2 per node) instead of one after another.
 - A reboot check that keeps failing is logged once, with the host, not every minute.
 - Saving the temperature history writes far less to the disk: about 2 MB a day for one host instead
   of 130 MB. New samples go to `temps.log` in the data directory, and `temps.json` is rewritten about
