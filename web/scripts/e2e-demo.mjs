@@ -288,9 +288,8 @@ async function typing() {
 
 /** Back and the scrim with sheets open, with CloseWatcher and without it (Safari). */
 async function sheets(watcher) {
-  const { context, dialog, step } = await phone();
+  const { context, page: p, step } = await phone();
   await step(`e3 Back closes the sheet and typing is kept (${watcher ? "with" : "without"} CloseWatcher)`, async () => {
-    const p = await context.newPage();
     await p.addInitScript((keep) => {
       if (!keep) return void delete window.CloseWatcher;
       const Real = window.CloseWatcher;
@@ -304,6 +303,9 @@ async function sheets(watcher) {
     const sheet = p.getByRole("dialog").last(); // a menu that is sliding out is still there
     const gone = () => p.waitForFunction(() => !document.querySelector('[role="dialog"]'), null, { timeout: 5000 });
     const hashIs = async (want) => {
+      // A blocked Back lands on the previous hash first and React Router calls history.go(1)
+      // asynchronously; wait for it to return, then check it stays put.
+      await p.waitForFunction((w) => location.hash === w, want, { timeout: 5000 }).catch(() => {});
       await p.waitForTimeout(250);
       const got = new URL(p.url()).hash;
       if (got !== want) throw new Error(`at ${got}, wanted ${want}`);
@@ -342,18 +344,23 @@ async function sheets(watcher) {
     await scrim();
     await sheet.getByText("Discard changes?").waitFor({ timeout: 3000 });
     await back();
-    await p.goBack();
     await hashIs(guest);
+    if (watcher) {
+      await p.goBack();
+      await hashIs(guest);
+    }
     await sheet.getByRole("button", { name: "Keep editing" }).tap();
     if ((await note.inputValue()) !== "typed on the phone") throw new Error("the note was lost");
     await note.fill(""); // back to what it was: nothing to ask about
     await back();
     await gone();
+    await hashIs(guest);
     await p.getByRole("button", { name: "Add", exact: true }).tap();
     await note.fill("again");
     await back();
     await sheet.getByRole("button", { name: "Discard" }).tap();
     await gone();
+    await hashIs(guest);
     // With no sheet, history is as before.
     await p.goBack();
     await hashIs("#/guests");
@@ -361,16 +368,14 @@ async function sheets(watcher) {
     await hashIs(guest);
     await p.goBack();
     await hashIs("#/guests");
-    await p.close();
   });
   await context.close();
 }
 
 /** Drafts of the new guest forms. */
 async function forms() {
-  const { context, step } = await phone();
+  const { context, page: p, step } = await phone();
   await step("e4 the new guest forms keep what was set while you fetch a template or ISO", async () => {
-    const p = await context.newPage(); // drafts are in memory: its own page
     const nav = p.getByRole("navigation", { name: "Main" });
     const open = async (kind) => {
       await nav.getByRole("link", { name: "Guests" }).tap();
@@ -411,7 +416,6 @@ async function forms() {
     await p.getByRole("button", { name: "Start over" }).tap();
     if ((await p.getByLabel("Hostname").inputValue()) !== "") throw new Error("Start over kept the hostname");
     if ((await disk.inputValue()) !== "8 GiB") throw new Error(`Start over left ${await disk.inputValue()}`);
-    await p.close();
   });
   await context.close();
 }
