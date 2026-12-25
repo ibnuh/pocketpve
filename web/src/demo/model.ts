@@ -144,7 +144,6 @@ export interface DemoHost {
 
 export interface DemoState {
   schema: number;
-  createdAt: number;
   hosts: DemoHost[];
   alerts: Alert[];
   alertSettings: AlertSettings;
@@ -154,6 +153,6 @@ export interface DemoState {
   nextActivityId: number;
   /** Signed out from Settings: the login screen shows (any password signs in again). */
   signedOut?: boolean;
-  /** Agent tokens and approvals (added later: older stored states have none). */
-  agents?: DemoAgents;
+  /** Agent tokens and approvals. */
+  agents: DemoAgents;
 }

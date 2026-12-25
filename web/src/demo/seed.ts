@@ -465,7 +465,6 @@ export function seedState(now: number, _random: () => number = Math.random): Dem
   const home = homeHost(now);
   return {
     schema: SCHEMA,
-    createdAt: now,
     hosts: [home, labHost(now), offsiteHost(now)],
     alerts: seedAlerts(home, now),
     alertSettings: defaultAlertSettings(),

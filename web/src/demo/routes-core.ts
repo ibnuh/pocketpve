@@ -219,12 +219,6 @@ function rebootStatus(h: DemoHost, now: number): RebootStatus {
   };
 }
 
-/** A world saved before quiet hours existed gets the default. */
-function alertSettingsOf(state: DemoState): AlertSettings {
-  state.alertSettings.quietHours ??= { enabled: false, start: "22:00", end: "07:00" };
-  return state.alertSettings;
-}
-
 function channelsView(state: DemoState, now: number): Channels {
   const p = state.ping;
   // An enabled ping has "just been sent": nothing really leaves the browser.
@@ -320,9 +314,9 @@ export function registerCore(r: Router): void {
       return res;
     });
   }
-  r.get("alerts/settings", (c) => alertSettingsOf(c.state));
+  r.get("alerts/settings", (c) => c.state.alertSettings);
   r.put("alerts/settings", (c) => {
-    c.state.alertSettings = mergeSettings(alertSettingsOf(c.state), c.body);
+    c.state.alertSettings = mergeSettings(c.state.alertSettings, c.body);
     record(c.server, { kind: "settings", action: "alerts.settings", ok: true, fields: { keys: Object.keys(c.body).join(", ") }, summary: `Changed alert settings (${Object.keys(c.body).join(", ")})` });
     return c.state.alertSettings;
   });
