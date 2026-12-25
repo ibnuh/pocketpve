@@ -12,11 +12,12 @@
 // - --exercise mode: fail-closed allow-list. Only POST/PUT/DELETE under
 //   `nodes/<host>/lxc/<ct>/firewall/(rules|ipset|aliases)` with `X-PocketPVE-Host: <host>`
 //   pass; `firewall/options` and everything else is answered 403 locally. The run removes
-//   every rule, set and alias it made; the caller compares /etc/pve/firewall/<ct>.fw.
+//   every rule, set and alias it made (it stops before writing if the CT already has rules or
+//   a blocked IP set); the caller compares /etc/pve/firewall/<ct>.fw.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath } from "./lib.mjs";
+import { arg, chromePath, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/firewall-edit");
@@ -157,19 +158,9 @@ async function newPage(width, theme, state) {
 }
 
 async function login() {
-  const pw = process.env.APP_PASSWORD;
-  if (!pw) throw new Error("APP_PASSWORD missing: run with node --env-file=.env");
   const state = { scenario: "live", sent: [], blocked: [] };
   const { context, page } = await newPage(390, "light", state);
-  await page.goto(`${BASE}/`);
-  const field = page.locator("#password");
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await field.or(nav).first().waitFor({ timeout: 15_000 });
-  if (await field.isVisible()) {
-    await field.fill(pw);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  }
-  await nav.waitFor({ timeout: 10_000 });
+  await signIn(page, BASE);
   storage = await context.storageState();
   await context.close();
 }
@@ -325,6 +316,20 @@ if (!EXERCISE) {
   await page.goto(`${BASE}${G}`);
   await settle(page);
   await snap("start");
+
+  // The clean-up below removes every rule and the blocked set, so none may exist yet.
+  const existing = await page.evaluate(
+    async ([base, host]) => {
+      const get = async (path) => {
+        const res = await fetch(`/api/pve/${base}/${path}`, { headers: { "X-PocketPVE-Host": host } });
+        if (!res.ok) throw new Error(`cannot read firewall ${path}: ${res.status}`);
+        return res.json();
+      };
+      return { rules: (await get("rules")).length, blocked: (await get("ipset")).some((s) => s.name === "blocked") };
+    },
+    [`nodes/${HOST}/lxc/${CT}/firewall`, HOST],
+  );
+  if (existing.rules || existing.blocked) throw new Error(`CT ${CT} already has firewall rules or a blocked IP set: use a CT without them`);
 
   // 1. add, edit, move, delete a rule
   await page.getByRole("button", { name: "Add rule", exact: true }).first().click();

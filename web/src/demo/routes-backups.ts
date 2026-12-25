@@ -31,41 +31,51 @@ export function jobsOf(c: Ctx): Job[] {
   return c.host.x.jobs;
 }
 
-/** Next runs of a calendar event, for the simple shapes ("02:00", "sun 03:30", "*\/30"). */
+const EVENT_WORDS: Record<string, string> = { minutely: "*/1", hourly: "*:00", daily: "00:00", weekly: "mon 00:00", monthly: "00:00", yearly: "00:00", annually: "00:00" };
+
+/** Next runs of a calendar event, for the simple shapes ("02:00", "sun 03:30", "mon..fri",
+ *  "*\/30", "*\/2:00", "daily"). Empty for anything else. */
 export function nextRuns(schedule: string, nowMs: number, count: number): number[] {
-  const s = schedule.trim().toLowerCase();
+  const word = schedule.trim().toLowerCase();
+  const s = EVENT_WORDS[word] ?? word;
   const out: number[] = [];
   const every = /^\*\/(\d+)$/.exec(s);
   if (every) {
     const step = Number(every[1]) * 60_000;
+    if (!step) return out;
     let t = Math.ceil(nowMs / step) * step;
     while (out.length < count) out.push(Math.floor((t += step) / 1000));
     return out;
   }
-  const m = /^(?:([a-z.,]+)\s+)?(\d{1,2}):(\d{2})$/.exec(s);
+  const m = /^(?:([a-z.,]+)(?:\s+|$))?(?:(\d{1,2}|\*(?:\/\d+)?):(\d{2}))?$/.exec(s);
+  if (!m || (!m[1] && !m[2])) return out;
   const dows = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   const allowed = new Set<number>();
-  if (m?.[1]) {
-    for (const part of m[1].split(",")) {
-      const r = /^(\w{3})\.\.(\w{3})$/.exec(part);
-      if (r) {
-        let i = dows.indexOf(r[1]!);
-        const end = dows.indexOf(r[2]!);
-        for (let k = 0; k < 7 && i >= 0; k++) {
-          allowed.add(i);
-          if (i === end) break;
-          i = (i + 1) % 7;
-        }
-      } else if (dows.includes(part)) allowed.add(dows.indexOf(part));
-    }
+  for (const part of m[1]?.split(",") ?? []) {
+    const [from = "", to = from, extra] = part.split("..");
+    let i = dows.indexOf(from);
+    const end = dows.indexOf(to);
+    if (i < 0 || end < 0 || extra !== undefined) return out;
+    for (; i !== end; i = (i + 1) % 7) allowed.add(i);
+    allowed.add(end);
   }
-  const hour = m ? Number(m[2]) : 0;
-  const min = m ? Number(m[3]) : 0;
-  const d = new Date(nowMs);
-  d.setHours(hour, min, 0, 0);
+  const min = Number(m[3] ?? 0);
+  let hours = [Number(m[2] ?? 0)];
+  if (m[2]?.startsWith("*")) {
+    const step = Number(m[2].slice(2) || 1);
+    if (!step) return out;
+    hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => h % step === 0);
+  }
+  if (min > 59 || hours[0]! > 23) return out;
   for (let i = 0; i < 400 && out.length < count; i++) {
-    if (d.getTime() > nowMs && (!allowed.size || allowed.has(d.getDay()))) out.push(Math.floor(d.getTime() / 1000));
-    d.setDate(d.getDate() + 1);
+    for (const hour of hours) {
+      const d = new Date(nowMs);
+      d.setDate(d.getDate() + i);
+      d.setHours(hour, min, 0, 0);
+      if (d.getTime() <= nowMs || (allowed.size && !allowed.has(d.getDay()))) continue;
+      if ((word === "monthly" && d.getDate() !== 1) || ((word === "yearly" || word === "annually") && (d.getMonth() || d.getDate() !== 1))) continue;
+      if (out.length < count) out.push(Math.floor(d.getTime() / 1000));
+    }
   }
   return out;
 }
