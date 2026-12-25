@@ -1,6 +1,7 @@
 /** Pure logic behind creating and cloning guests (no React, no fetch): validation and the
  *  exact request bodies sent to `POST nodes/<node>/(qemu|lxc)` and
  *  `POST nodes/<node>/(qemu|lxc)/<vmid>/clone`. Tested in create.test.ts. */
+import { isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType } from "../../lib/pve-types.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { isDiskKey, parseDisk, parseProps } from "./parse.ts";
@@ -28,14 +29,9 @@ export function isIPv4(s: string): boolean {
   return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255 && (p === "0" || !p.startsWith("0")));
 }
 
-/** A loose IPv6 check: hex groups and colons, at most one `::`. */
+/** An IPv6 address without a dotted IPv4 tail, which the subnet check cannot read. */
 export function isIPv6(s: string): boolean {
-  if (!/^[0-9a-fA-F:]+$/.test(s) || !s.includes(":")) return false;
-  const dbl = s.split("::").length - 1;
-  if (dbl > 1) return false;
-  const groups = s.split(":").filter((g) => g !== "");
-  if (groups.some((g) => g.length > 4)) return false;
-  return dbl === 1 ? groups.length < 8 : groups.length === 8;
+  return !s.includes(".") && isIpv6(s);
 }
 
 /** Why `192.168.1.20/24` (or an IPv6 CIDR) is not a valid address with prefix, or undefined. */

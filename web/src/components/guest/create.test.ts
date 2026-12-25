@@ -49,6 +49,16 @@ describe("validation", () => {
     expect(isIPv6("1:2:3:4:5:6:7:8")).toBe(true);
     expect(isIPv6("1::2::3")).toBe(false);
     expect(isIPv6("12345::1")).toBe(false);
+    for (const bad of ["1:::2", ":::", "fd00:::1", ":1::2", "1::2:", "2001:db8::1:", "1:2:3:4:5:6:7:8:", ":1:2:3:4:5:6:7:8", "::ffff:192.0.2.1"]) expect(isIPv6(bad), bad).toBe(false);
+  });
+
+  it("judges every step of typing an IPv6 address", () => {
+    const full = "2001:db8::1:2";
+    const valid = ["2001:db8::", "2001:db8::1", "2001:db8::1:2"];
+    for (let n = 1; n <= full.length; n++) {
+      const typed = full.slice(0, n);
+      expect(isIPv6(typed), typed).toBe(valid.includes(typed));
+    }
   });
 
   it("wants a password, an SSH key or both", () => {

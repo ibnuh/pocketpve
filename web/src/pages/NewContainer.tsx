@@ -151,7 +151,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
   const nErrs = netErrors(netForm);
   const errors = {
     vmid: vmid.error,
-    template: ostemplate ? undefined : "Pick a template.",
+    // A draft can name a template that has been deleted since.
+    template: templates.includes(ostemplate) ? undefined : "Pick a template.",
     hostname: dnsNameError(hostname, true),
     ...cred,
     storage: storage ? undefined : "Pick a storage.",

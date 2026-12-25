@@ -70,6 +70,11 @@ describe("parseBackupConfig", () => {
     expect(s.swap).toBeUndefined();
   });
 
+  it("reads memory written as a property string", () => {
+    expect(parseBackupConfig("memory: current=4096,max=65536\n", "qemu").memory).toBe(4096);
+    expect(parseBackupConfig("memory: lots\n", "qemu").memory).toBeUndefined();
+  });
+
   it("skips lxc bind mounts and copes with junk", () => {
     const s = parseBackupConfig("rootfs: tank:subvol-1-disk-0,size=8G\nmp0: /srv/media,mp=/media\nmp1: tank:subvol-1-disk-1,mp=/data,size=2G\n", "lxc");
     expect(s.disks.map((d) => [d.key, d.mountpoint])).toEqual([

@@ -3,7 +3,9 @@
  *  `PUT config` body, predicting whether a change applies now or after a reboot, and the
  *  size math of a disk grow. Tested in resources.test.ts. */
 import type { GuestType } from "../../lib/pve-types.ts";
-import { parseProps } from "./parse.ts";
+import { parseMemoryMiB, parseProps } from "./parse.ts";
+
+export { parseMemoryMiB };
 
 const KiB = 1024;
 const MiB = 1024 ** 2;
@@ -17,13 +19,6 @@ const num = (v: unknown): number | undefined => {
 };
 
 // --- memory ---------------------------------------------------------------------------
-
-/** QEMU `memory` is "4096" or (PVE 8+) "current=4096[,max=...]"; LXC sends a number. */
-export function parseMemoryMiB(v: unknown): number | undefined {
-  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
-  const p = parseProps(v);
-  return num(p.props.current ?? p.head);
-}
 
 /** New `memory` value that keeps any other property of the original ("max=..."). */
 export function memoryValue(original: unknown, mib: number): string | number {
