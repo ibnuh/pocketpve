@@ -54,6 +54,8 @@ export function Meter({ value, label, warnAt, critAt, neutral, size = "sm", clas
 
 export interface MeterRowProps extends Omit<MeterProps, "className" | "size"> {
   label: string;
+  /** End of the label that stays in view when the label is cut short (the last part of a path). */
+  tail?: string;
   /** Leading content before the label (icon, status dot). */
   leading?: ReactNode;
   /** Muted text after the label (storage type, mount point). */
@@ -67,13 +69,20 @@ export interface MeterRowProps extends Omit<MeterProps, "className" | "size"> {
 
 /** Labelled usage line: "local-lvm  lvmthin ............ ⚠ 93%" + bar + "used / total".
  *  At warning/critical level the percentage gains an icon, so it is not colour alone. */
-export function MeterRow({ label, leading, hint, detail, detailRight, value, className, ...meter }: MeterRowProps) {
+export function MeterRow({ label, tail, leading, hint, detail, detailRight, value, className, ...meter }: MeterRowProps) {
   const level = meter.neutral ? "normal" : usageLevel(value, meter.warnAt, meter.critAt);
   return (
     <div className={cx("min-w-0", className)}>
       <div className="mb-1.5 flex items-baseline gap-2">
         {leading}
-        <span className="min-w-0 truncate text-15 font-medium">{label}</span>
+        {tail ? (
+          <span className="flex min-w-0 text-15 font-medium">
+            <span className="min-w-0 truncate">{label}</span>
+            <span className="max-w-[75%] shrink-0 truncate">{tail}</span>
+          </span>
+        ) : (
+          <span className="min-w-0 truncate text-15 font-medium">{label}</span>
+        )}
         {hint && <span className="shrink-0 text-xs text-fg-3">{hint}</span>}
         <span className={cx("num ml-auto flex shrink-0 items-center gap-1 text-15 font-semibold desk:items-baseline", TEXT[level])}>
           {level !== "normal" && (
@@ -82,7 +91,7 @@ export function MeterRow({ label, leading, hint, detail, detailRight, value, cla
           {formatPercent(value, 0)}
         </span>
       </div>
-      <Meter value={value} label={label} size="md" {...meter} />
+      <Meter value={value} label={tail ? label + tail : label} size="md" {...meter} />
       {(detail || detailRight) && (
         <div className="num mt-1.5 flex justify-between gap-3 text-xs text-fg-2">
           <span className="truncate">{detail}</span>

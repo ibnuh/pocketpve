@@ -6,6 +6,12 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A running VM with the guest agent shows how full each of its filesystems is, on its Summary tab,
+  fullest first (Proxmox VE 9: `VM.GuestAgent.Audit`, which the setup script grants; Proxmox VE 8:
+  `VM.Monitor`, its `--vm-monitor` option).
+
 ### Changed
 
 - Backup coverage opens faster when it was not read in the last minute: the host is asked for up to

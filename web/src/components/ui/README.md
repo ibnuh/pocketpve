@@ -43,7 +43,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `StatusBadge` | `<StatusBadge status={g.status} />` or `<StatusBadge tone="warn" label="read-only" />`; only exceptions get a pill, `tone="ok"` is a plain glyph and text |
 | `Meta` / `Gap` | `<Meta items={["CT 112", up && `up ${up}`]} />`: short facts on one line, with a dot between them; empty items are left out, but `0` is shown, so write `!!flag && "…"` for PVE's 0/1 flags |
 | `Meter` | `<Meter value={0.42} label="Memory" />`; pass a width in `className` (`"w-16 shrink-0"`) or it fills the row; `neutral`, `warnAt`, `critAt`, `size="md"`. No width transition: it costs a layout per frame after every poll |
-| `MeterRow` | `<MeterRow label="local-lvm" hint="lvmthin" value={ratio(used,total)} detail={formatBytesPair(used,total)} detailRight="27 GiB free" />` |
+| `MeterRow` | `<MeterRow label="local-lvm" hint="lvmthin" value={ratio(used,total)} detail={formatBytesPair(used,total)} detailRight="27 GiB free" />`; for a path, `tail` is its end, kept in view while the rest is cut (`splitPath`) |
 | `Stat` | `<Stat label="CPU" icon={<Cpu size={14}/>} value="14" unit="%" sub="IO wait 0.3%" level={usageLevel(cpu)}><Sparkline .../></Stat>` |
 | `Tabs` | `<Tabs label="Guest sections" items={[{value:"summary",label:"Summary"}]} value={tab} onChange={setTab} />` in `Page.toolbar` |
 | `Segmented` | `<Segmented label="Timeframe" items={[{value:"hour",label:"1h"}]} value={tf} onChange={setTf} />` |

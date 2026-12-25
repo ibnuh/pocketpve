@@ -3,17 +3,17 @@ import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatRate, formatRelative, rate, ratio } from "../../lib/format.ts";
-import { useGuestConfig, useGuestRrd, useGuestStatus, useGuestTasks } from "../../lib/guest-queries.ts";
+import { useGuestConfig, useGuestFilesystems, useGuestRrd, useGuestStatus, useGuestTasks } from "../../lib/guest-queries.ts";
 import type { GuestStatus } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
-import { Card, ErrorState, Gap, KeyValue, Markdown, Meter, Section, Skeleton, SkeletonRows, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
+import { Card, ErrorState, Gap, KeyValue, Markdown, Meter, MeterRow, Section, Skeleton, SkeletonRows, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
 import { useDesk } from "../../lib/media.ts";
 import { toNum } from "../../lib/storage-queries.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
-import { normaliseInterfaces, stopReason } from "./parse.ts";
-import type { GuestInterface } from "./parse.ts";
+import { normaliseInterfaces, parseFilesystems, splitPath, stopReason } from "./parse.ts";
+import type { GuestFilesystem, GuestInterface } from "./parse.ts";
 import { SectionButton, copyText, useGuestAddresses } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
 
@@ -106,6 +106,32 @@ function Addresses({ list, showAll }: { list: GuestInterface[]; showAll: boolean
   );
 }
 
+/** Shown before "Show all": the fullest come first, so what is folded away has more room. */
+const FILESYSTEMS_SHOWN = 4;
+
+function Filesystems({ list }: { list: GuestFilesystem[] }) {
+  const [all, setAll] = useState(false);
+  // Folding away a single row would save nothing: the button takes its place.
+  const folds = list.length > FILESYSTEMS_SHOWN + 1;
+  return (
+    <Section
+      title="Filesystems"
+      action={folds ? <SectionButton onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${list.length}`}</SectionButton> : undefined}
+    >
+      <Card pad="none">
+        {(folds && !all ? list.slice(0, FILESYSTEMS_SHOWN) : list).map((f) => {
+          const [head, tail] = splitPath(f.mountpoint);
+          return (
+            <div key={`${f.name} ${f.mountpoint}`} className="px-gutter py-3" title={f.mountpoint}>
+              <MeterRow label={head} tail={tail} value={f.fraction} detail={formatBytesPair(f.used, f.total)} />
+            </div>
+          );
+        })}
+      </Card>
+    </Section>
+  );
+}
+
 const STOP_WORDS = { failed: "Start failed", shutdown: "Shut down", stop: "Stopped" };
 
 /** One line above Start when a task explains why the guest is stopped. */
@@ -136,6 +162,11 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   const { paused, hasAgent, wantIps, ifQ, pending: ipsPending } = useGuestAddresses(g, gref);
   const template = !!g.template;
   const kind = GUEST_KIND[g.type];
+  // A container has a disk figure of its own. A VM's agent is asked only once it has answered
+  // for the addresses: a silent one is not made to wait for twice.
+  const wantFs = g.type === "qemu" && wantIps && ifQ.data !== undefined;
+  const fsQ = useGuestFilesystems(gref, wantFs);
+  const filesystems = useMemo(() => parseFilesystems(fsQ.data), [fsQ.data]);
 
   const samples = useSamples(s, statusQ.dataUpdatedAt);
   const prev = samples[samples.length - 2];
@@ -348,14 +379,14 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
               </div>
             ) : !wantIps ? (
               <p className="px-gutter py-4 text-sm text-fg-2">
-                {paused ? "The VM is paused." : "Enable the QEMU guest agent in this VM to see its addresses here."}
+                {paused ? "The VM is paused." : "Enable the QEMU guest agent in this VM to see its addresses and filesystems here."}
               </p>
             ) : ifQ.data !== undefined ? (
               <Addresses list={interfaces} showAll={showAll} />
             ) : (
               // Normal for a VM whose agent is not running (yet): say it quietly.
               <p className="px-gutter py-4 text-sm text-fg-2">
-                {g.type === "qemu" ? "The guest agent is not responding, so addresses are unknown." : "Addresses could not be read."}
+                {g.type === "qemu" ? "The guest agent is not responding, so addresses and filesystems are unknown." : "Addresses could not be read."}
               </p>
             )}
           </Card>
@@ -396,6 +427,10 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
     </Section>
   );
 
+  // No card until there is something to say, and nothing under it: a slow agent's answer
+  // then moves nothing.
+  const disks = wantFs && filesystems.length > 0 && <Filesystems key={g.vmid} list={filesystems} />;
+
   // Under the live numbers: its rows come one by one, and the header already has the HA state.
   const ha = <GuestHa g={g} />;
 
@@ -406,6 +441,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           <div>
             {live}
             {notesSection}
+            {disks}
           </div>
           <div>
             {controls}
@@ -421,6 +457,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           {addresses}
           {notesSection}
           {ha}
+          {disks}
           {/* Last: it is read over SSH, which takes longest, and must not push the rest down. */}
           {updates}
         </>
