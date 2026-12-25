@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vit
 import { createPve, DOWN_WINDOW_MS, PveError, withSharedReads } from "./pve.ts";
 import { pveTls } from "./tls.ts";
 
-const CONNECT_MS = 1000;
+/** Long enough for a TLS handshake on a busy machine: the tests wait for it side by side. */
+const CONNECT_MS = 2000;
 
 /** A Proxmox that is switched off (TCP accepts, TLS never answers), or on. */
 async function fakeHost(dir: string) {

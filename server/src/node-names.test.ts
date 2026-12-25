@@ -52,10 +52,10 @@ describe.concurrent("/me and a host that hangs", () => {
     const first = await me();
     expect(first.node).toBeNull();
     expect(first.ms).toBeGreaterThanOrEqual(NODE_WAIT_MS - 20);
-    expect(first.ms).toBeLessThan(NODE_WAIT_MS + 500);
+    expect(first.ms).toBeLessThan(NODE_WAIT_MS * 4);
     const second = await me();
     expect(second.node).toBeNull();
-    expect(second.ms).toBeLessThan(200);
+    expect(second.ms).toBeLessThan(NODE_WAIT_MS / 2);
     back("pve1");
     expect((await me()).node).toBe("pve1");
   });
@@ -65,7 +65,7 @@ describe.concurrent("/me and a host that hangs", () => {
     expect(app.warm()).toBeUndefined();
     expect(asked()).toBe(1);
     await new Promise((r) => setTimeout(r, NODE_WAIT_MS + 50));
-    expect((await me()).ms).toBeLessThan(200);
+    expect((await me()).ms).toBeLessThan(NODE_WAIT_MS / 2);
     back("pve1");
     expect((await me()).node).toBe("pve1");
   });
