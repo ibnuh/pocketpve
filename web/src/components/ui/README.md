@@ -25,6 +25,7 @@ palette and fails when the CSS is stale. Never hardcode a colour that a palette 
 | Headings | sentence case, never upper case: `Section` title `text-14 font-semibold text-fg`; day and group heads inside a list `text-13 font-semibold text-fg-2`; labels in menus `text-xs font-medium text-fg-3` |
 | Type | body `text-15` rows, `text-13` secondary, `text-2xs` 11 px labels. Use the named sizes (`text-10`..`text-26`, `text-xs`..`text-2xl`), never `text-[Npx]`: they follow the user's text size (`--text-scale`); **every number gets `num`** (tabular figures); ids/IPs/versions use `font-mono` |
 | Motion | `animate-sheet-in`, `animate-pop-in`, `animate-fade-in`, `animate-shimmer`, `pressable` (press feedback). Reduced motion is handled globally. |
+| Press | the browser's tap highlight is off. `pressable` for rows and tiles; anything else without an `active:` class of its own dims while pressed (`styles.css`) |
 | Chart | `--chart-1..4` CSS variables (blue, orange, aqua, yellow), assigned in fixed order; never use status colours for a series |
 
 Status is never colour alone: pair a colour with a shape (`StatusDot`), an icon or a word.

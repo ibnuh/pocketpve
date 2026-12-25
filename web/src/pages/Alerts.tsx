@@ -100,7 +100,7 @@ function QuickPill({
         e.stopPropagation();
         onClick();
       }}
-      className="pressable relative inline-flex h-8 min-w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2 px-2 text-xs font-medium text-fg-2 transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0 hover:bg-surface-3 hover:text-fg disabled:opacity-45"
+      className="pressable tap-area inline-flex h-8 min-w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2 px-2 text-xs font-medium text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg disabled:opacity-45"
     >
       {label}
     </button>
@@ -184,6 +184,7 @@ function AlertRow({
               <div className="flex items-center gap-1.5">
                 {quickPills && <div className="hidden items-center gap-1.5 sm:flex">{quickPills}</div>}
                 <IconButton
+                  className="relative z-10"
                   label={`Actions for ${name}`}
                   icon={<EllipsisVertical size={20} />}
                   onClick={(e) => {

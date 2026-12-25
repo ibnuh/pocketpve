@@ -221,7 +221,7 @@ export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value
                     disabled={!!block}
                     onClick={() => setTags(tags.filter((x) => x !== t))}
                     className={cx(
-                      "relative flex size-9 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-y-1 before:inset-x-0",
+                      "tap-area flex size-9 shrink-0 items-center justify-center rounded-full",
                       c ? "opacity-70 active:opacity-100" : "text-fg-3 active:text-fg",
                     )}
                   >

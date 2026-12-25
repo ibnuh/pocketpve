@@ -320,7 +320,7 @@ export function HostScope({ menu, more }: { menu: boolean; more: boolean }) {
         onClick={() => setOpen(true)}
         aria-label={`Host ${current.name}. Switch host`}
         aria-haspopup="dialog"
-        className="pressable relative inline-flex h-5 max-w-[140px] shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2 text-11 font-medium text-fg before:absolute before:-inset-x-2 before:-inset-y-3 hover:border-line-strong"
+        className="pressable relative inline-flex h-5 max-w-[140px] shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2 text-11 font-medium text-fg before:absolute before:-inset-x-2 before:-bottom-1.5 before:-top-6 hover:border-line-strong"
       >
         <StatusDot tone={hostTone(summary, "ok")} size={7} />
         <span className="truncate">{current.name}</span>

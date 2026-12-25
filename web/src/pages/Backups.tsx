@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveX, CircleCheck, Copy, HardDrive, Lock, RotateCw, TestTube, Trash2, TriangleAlert } from "lucide-react";
+import { Archive, ArchiveX, ChevronRight, CircleCheck, Copy, HardDrive, Lock, RotateCw, TestTube, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
@@ -11,6 +11,7 @@ import { TestsCard } from "../components/backup/TestsCard.tsx";
 import type { TestTarget } from "../components/backup/TestSheet.tsx";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { useUrlParam } from "../components/node/url.ts";
+import { cx } from "../lib/cx.ts";
 import { app, errorMessage, pve } from "../lib/api.ts";
 import { backupTestsQuery, resultLine, resultShort, resultTone, useBackupTests, type TestResult } from "../lib/backup-tests.ts";
 import {
@@ -225,7 +226,7 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
           g.lastAttempt && {
             label: "Last attempt",
             value: (
-              <Link to={`/tasks/${encodeURIComponent(g.lastAttempt.upid)}`} className="text-accent">
+              <Link to={`/tasks/${encodeURIComponent(g.lastAttempt.upid)}`} className="tap-area inline-block text-accent">
                 {g.lastAttempt.ok ? "OK" : `Failed: ${g.lastAttempt.error ?? ""}`}<Gap />{ago(g.lastAttempt.at)}
               </Link>
             ),
@@ -523,9 +524,9 @@ function Storages({ c }: { c: Coverage }) {
           const bad = s.device?.disks.filter((d) => d.problems.length) ?? [];
           const disk = s.device ? s.device.disks.map((d) => d.devpath.replace(/^\/dev\//, "")).join(" + ") : null;
           return (
-            <div key={`${s.node}/${s.storage}`} className="px-gutter py-3">
+            <div key={`${s.node}/${s.storage}`} className="pressable relative px-gutter py-3">
               <div className="flex items-center gap-2">
-                <Link to={`/storage/${encodeURIComponent(s.storage)}`} className="relative min-w-0 text-15 font-medium text-accent before:absolute before:-inset-x-2 before:-inset-y-3">
+                <Link to={`/storage/${encodeURIComponent(s.storage)}`} className="min-w-0 text-15 font-medium before:absolute before:inset-0">
                   <span className="block truncate">{s.storage}</span>
                 </Link>
                 {several && <span className="text-13 text-fg-3">{s.node}</span>}
@@ -534,20 +535,21 @@ function Storages({ c }: { c: Coverage }) {
                     {s.allowsBackup ? <StatusBadge tone="err" label="failing disk" /> : <StatusBadge tone="off" label="no backups allowed" />}
                   </span>
                 )}
+                <ChevronRight size={18} className={cx("-mr-1 shrink-0 text-fg-3", !s.degraded && s.allowsBackup && "ml-auto")} aria-hidden />
               </div>
               <p className="num mt-1 text-13 leading-snug text-fg-2">
                 {!s.allowsBackup ? `Holds ${s.content.join(", ") || "nothing"}` : !s.readable ? "backups not read" : <Meta items={[`${s.backups} ${s.backups === 1 ? "backup" : "backups"}`, formatBytes(s.bytes)]} />}
                 {disk ? ` · disk ${disk}` : s.shared ? " · shared" : " · disk unknown"}
                 {s.sameDeviceAs.length ? <><Gap />same disk as {s.sameDeviceAs.join(", ")}</> : null}
               </p>
-              {bad.length > 0 && <p tabIndex={-1} className="mt-1 select-text text-13 leading-snug text-err">{bad.map((d) => `${d.devpath.replace(/^\/dev\//, "")}: ${d.problems.join(", ")}`).join("; ")}</p>}
+              {bad.length > 0 && <p tabIndex={-1} className="relative mt-1 select-text text-13 leading-snug text-err">{bad.map((d) => `${d.devpath.replace(/^\/dev\//, "")}: ${d.problems.join(", ")}`).join("; ")}</p>}
               {!s.allowsBackup && (
                 <>
                   <p className="mt-1 text-13 leading-snug text-fg-2">
                     Backups cannot be written here until <span className="font-mono">backup</span> is one of its content types.
                     {s.sameDeviceAs.length ? ` It shares a disk with ${s.sameDeviceAs.join(", ")}, so it would not be a second copy.` : ""}
                   </p>
-                  <Button className="mt-2" size="sm" variant="secondary" disabled={!!block} onClick={() => setAllow(s)}>
+                  <Button className="relative mt-2" size="sm" variant="secondary" disabled={!!block} onClick={() => setAllow(s)}>
                     Allow backups on {s.storage}
                   </Button>
                 </>
