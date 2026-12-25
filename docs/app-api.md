@@ -210,8 +210,14 @@ its id already belongs to the host the ticket was made on. `/api/hosts/:id/*`
 ([Wake-on-LAN](#wake-on-lan)) acts on the host in its path instead.
 
 Each host has its own PVE client and certificate trust (connections kept alive, 5 s connect
-timeout), its own read cache and request dedupe, its own SSH shells and sensors, and its own protected VMIDs. Server code
+timeout), at most 10 connections, its own read cache and request dedupe, its own SSH shells and sensors, and its own protected VMIDs. Server code
 reads the request's host as `c.var.host` (`{ id, name, config, pve, sensors, shells, nodeShell, wake }`).
+
+Reads of one host stand in three lines, so that slow ones hold up nothing else (`READS` in
+`server/src/pve.ts`): two at a time for those that wait for a storage, a guest agent (one at a time), a
+disk's SMART data or another server, three for what Home polls (`cluster/resources`, `cluster/tasks`, node
+`status`), four for the rest. A write never waits for a read. Time spent in line counts towards the
+15 s a read may take, after which it is answered `504`.
 
 ## Proxmox passthrough
 
@@ -1230,3 +1236,12 @@ that browsers asked for are kept in memory (at most 24 MB).
 
 `GET /api/health` returns `{ ok: true }` without a session (but is subject to
 `APP_ALLOWED_HOSTS`, so probe it with a listed `Host`).
+
+`GET /api/health?requests=<id>,<id>` also says which of those requests arrived, answered or not:
+`{ ok: true, received: id[] }` (with `Connection: close`). An id is 16 hex digits, chosen at
+random by the client and sent with any `/api` request as `X-PocketPVE-Request`; the answer to that
+request carries the header too, which tells the client that asking works. The server remembers
+running ones and the last 2000 answered ones, in memory, and looks at 50 ids of a question. The
+app asks when a read has had no answer for 1.5 s, on a connection without the cookie: a read that
+never arrived (its connection died without a word) is sent again, at most 6 times and within its
+normal time limit. One that arrived is left alone, and a write is never sent again.

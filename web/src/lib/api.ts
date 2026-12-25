@@ -1,5 +1,6 @@
 /** Thin typed client for the PocketPVE server (see docs/app-api.md). */
 import { HOST_HEADER, getHostId } from "./host.ts";
+import { REQUEST_HEADER, follow } from "./stuck.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -130,12 +131,17 @@ const SLOW_GETS: readonly [prefix: string, ms: number][] = [
 ];
 const timeoutFor = (url: string) => SLOW_GETS.find(([prefix]) => url.startsWith(prefix))?.[1] ?? GET_TIMEOUT_MS;
 
-/** The response and its whole body. A GET is aborted after `timeoutMs`. */
+/** The response and its whole body. A GET is aborted after `timeoutMs`, and until then sent
+ *  again when its connection turns out to be dead (lib/stuck.ts). */
 async function exchange(url: string, init: RequestInit, timeoutMs: number | undefined): Promise<{ res: Response; text: string }> {
   const caller = init.signal;
   // Not AbortSignal.any / timeout(): some iPhones still in use lack them.
-  const controller = new AbortController();
-  const abort = () => controller.abort();
+  let controller = new AbortController();
+  let over = false;
+  const abort = () => {
+    over = true;
+    controller.abort();
+  };
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (timeoutMs !== undefined) {
@@ -147,8 +153,19 @@ async function exchange(url: string, init: RequestInit, timeoutMs: number | unde
     }, timeoutMs);
     init = { ...init, signal: controller.signal };
   }
+  const following = follow();
+  const read = () =>
+    following.read(
+      (id) => {
+        controller = new AbortController();
+        if (over) controller.abort();
+        return apiFetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), [REQUEST_HEADER]: id }, signal: controller.signal });
+      },
+      () => controller.abort(),
+    );
   try {
-    const res = await apiFetch(url, init);
+    // One that public/theme.js sent has no id to ask about.
+    const res = await (timeoutMs === undefined ? apiFetch(url, init) : (takeEarly(url, init) ?? read()));
     return { res, text: await res.text() };
   } catch (e) {
     if (caller?.aborted) throw new DOMException("The request was aborted", "AbortError");
@@ -160,6 +177,7 @@ async function exchange(url: string, init: RequestInit, timeoutMs: number | unde
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(0, "Cannot reach the PocketPVE server");
   } finally {
+    following.end();
     clearTimeout(timer);
     caller?.removeEventListener("abort", abort);
   }

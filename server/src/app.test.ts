@@ -130,6 +130,17 @@ describe("app guards", () => {
     expect(calls).toEqual([]);
   });
 
+  it("says without a session which named requests arrived", async () => {
+    const { app } = setup();
+    const id = "0123456789abcdef";
+    const ask = async (list: string) => (await app.request(`/api/health?requests=${list}`)).json();
+    expect(await (await app.request("/api/health")).json()).toEqual({ ok: true });
+    expect(await ask(id)).toEqual({ ok: true, received: [] });
+    const refused = await app.request("/api/pve/version", { headers: { "X-PocketPVE-Request": id } });
+    expect([refused.status, refused.headers.get("X-PocketPVE-Request")]).toEqual([401, "1"]);
+    expect(await ask(`${id},x`)).toEqual({ ok: true, received: [id] });
+  });
+
   it("never forwards a write to a protected guest", async () => {
     const { calls, send } = setup();
     for (const [method, path] of [

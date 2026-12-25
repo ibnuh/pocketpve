@@ -22,6 +22,7 @@ import { isGuest, isStorage } from "./pve-types.ts";
 import { formatUptime, shortPveVersion } from "./format.ts";
 import { withPowerTasks } from "./power-state.ts";
 import { forgetTouch, settleLock } from "./lock-pending.ts";
+import { neverResend } from "./stuck.ts";
 import { clearTrackedTasks } from "./tasks.ts";
 
 /** Live data cadence. React Query pauses interval refetching while the tab is hidden
@@ -73,6 +74,7 @@ const notMe = (q: { queryKey: QueryKey }) => q.queryKey[0] !== "me";
  *  followed tasks. */
 export function dropSessionData(client: QueryClient = queryClient): void {
   dropEarlyRequests();
+  neverResend();
   void client.cancelQueries({ predicate: notMe });
   client.removeQueries({ predicate: notMe });
   client.getMutationCache().clear();
