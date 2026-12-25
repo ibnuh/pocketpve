@@ -1,8 +1,10 @@
-import { QueryClient, QueryObserver, focusManager } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, focusManager } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getHostId, setHostId } from "./host.ts";
 import { shortPveVersion } from "./format.ts";
-import { clearSession, mutationBlock, nodeHeadline, prefetchMe, qk, shellPollCheckMs, shellPollTick } from "./queries.ts";
+import { POLL_MS, SLOW_POLL_MS, clearSession, mutationBlock, nodeHeadline, prefetchMe, qk, shellPollCheckMs, shellPollTick, useNodeStatus } from "./queries.ts";
 import type { AuthedMe, HostInfo } from "./pve-types.ts";
 
 afterEach(() => {
@@ -202,5 +204,26 @@ describe("a session found locked or signed out through auth/me", () => {
     expect(queryFn).not.toHaveBeenCalled();
     unsubscribe();
     client.clear();
+  });
+});
+
+describe("useNodeStatus", () => {
+  const probe = (node: string | undefined, options?: { interval?: number | false }, withSelect = false) => {
+    const client = new QueryClient();
+    const Probe = () => (withSelect ? useNodeStatus(node, nodeHeadline, options) : useNodeStatus(node, undefined, options), null);
+    renderToString(createElement(QueryClientProvider, { client }, createElement(Probe)));
+    const query = client.getQueryCache().find({ queryKey: qk.nodeStatus(node ?? "") });
+    const opts = query?.options as { enabled?: boolean; refetchInterval?: number | false } | undefined;
+    const out = { enabled: opts?.enabled, refetchInterval: opts?.refetchInterval };
+    client.clear();
+    return out;
+  };
+
+  it("polls at POLL_MS by default and respects a custom interval", () => {
+    expect(probe("pve")).toEqual({ enabled: true, refetchInterval: POLL_MS });
+    expect(probe("pve", {})).toEqual({ enabled: true, refetchInterval: POLL_MS });
+    expect(probe("pve", { interval: SLOW_POLL_MS }, true)).toEqual({ enabled: true, refetchInterval: SLOW_POLL_MS });
+    expect(probe("pve", { interval: false })).toEqual({ enabled: true, refetchInterval: false });
+    expect(probe(undefined, { interval: false })).toEqual({ enabled: false, refetchInterval: false });
   });
 });
