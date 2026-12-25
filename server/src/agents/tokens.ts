@@ -9,7 +9,7 @@
  * A damaged file stops the server, like auth.json: starting without it could not lose a
  * credential, but it would silently forget revocations. Missing means "no tokens".
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "../alerts/store.ts";
@@ -385,13 +385,9 @@ export class AgentStore {
   /** The live token a presented secret belongs to; null when unknown, revoked, expired or blocked. */
   verify(secret: string, now = Date.now()): AgentToken | null {
     if (!TOKEN_RE.test(secret)) return null;
-    const hash = this.hashOf(secret);
-    const t = this.byHash.get(hash);
-    if (!t) return null;
-    const a = Buffer.from(t.hash);
-    const b = Buffer.from(hash);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-    return this.status(t, now) === "active" ? t : null;
+    // Looked up by the HMAC: without the pepper a caller cannot steer it, so timing tells nothing.
+    const t = this.byHash.get(this.hashOf(secret));
+    return t && this.status(t, now) === "active" ? t : null;
   }
 
   /** A live token by id (approved requests run as the token that asked, if it is still live). */
