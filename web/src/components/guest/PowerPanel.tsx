@@ -1,14 +1,12 @@
 import { Ellipsis, Monitor, Pause, Play, Power, RotateCw, Square, SquareTerminal, Zap } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { pve } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
-import { guestApi } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import type { PowerAction } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
-import { runTask, useStarting } from "../../lib/tasks.ts";
+import { useStarting } from "../../lib/tasks.ts";
 import { BottomSheet, Button, ConfirmSheet, Meta, SheetAction, Skeleton } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
 
@@ -48,11 +46,6 @@ const ACTIONS: Record<Action, ActionDef> = {
     confirm: "The VM is frozen in memory: it stops responding until you resume it. Nothing is lost.",
   },
 };
-
-function fire(g: GuestResource, action: Action): Promise<unknown> {
-  if (action === "start" || action === "shutdown" || action === "reboot" || action === "stop") return runPowerAction(g, action);
-  return runTask(`${ACTIONS[action].label} ${guestName(g)}`, () => pve.post<string>(guestApi(g, "status", action)));
-}
 
 function Tile({ def, onClick, disabled }: { def: ActionDef; onClick: () => void; disabled: boolean }) {
   const isStop = def.danger && def.label === "Stop";
@@ -105,7 +98,7 @@ export function PowerPanel({ g, paused, hasSerial, consoleUnknown, block }: Powe
   const ask = (a: Action) => {
     setMore(false);
     if (ACTIONS[a].confirm) setConfirm(a);
-    else void fire(g, a);
+    else void runPowerAction(g, a);
   };
 
   const console_ = consoleUnknown ? (
@@ -213,7 +206,7 @@ export function PowerPanel({ g, paused, hasSerial, consoleUnknown, block }: Powe
       <ConfirmSheet
         open={!!confirm}
         onClose={() => setConfirm(undefined)}
-        onConfirm={() => fire(g, confirm ?? last.current)}
+        onConfirm={() => runPowerAction(g, confirm ?? last.current)}
         title={`${c.label} this guest?`}
         subject={guestName(g)}
         subjectDetail={`${idLabel} on ${g.node}`}

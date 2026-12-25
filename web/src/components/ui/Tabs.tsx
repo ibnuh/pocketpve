@@ -99,23 +99,19 @@ export function Tabs<T extends string>({ items, value, onChange, onPress, label,
     updateOverflow();
     measure();
 
-    const onScroll = () => updateOverflow();
-    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("scroll", updateOverflow, { passive: true });
 
-    let ro: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => {
-        updateOverflow();
-        measure();
-      });
-      ro.observe(el);
-      const btn = el.querySelectorAll<HTMLButtonElement>(":scope > button")[activeIndex];
-      if (btn) ro.observe(btn);
-    }
+    const ro = new ResizeObserver(() => {
+      updateOverflow();
+      measure();
+    });
+    ro.observe(el);
+    const btn = el.querySelectorAll<HTMLButtonElement>(":scope > button")[activeIndex];
+    if (btn) ro.observe(btn);
 
     return () => {
-      el.removeEventListener("scroll", onScroll);
-      ro?.disconnect();
+      el.removeEventListener("scroll", updateOverflow);
+      ro.disconnect();
     };
   }, [activeIndex, itemsKey, value]);
 
@@ -204,15 +200,12 @@ export function Segmented<T extends string>({ items, value, onChange, label, cla
 
     measure();
 
-    let ro: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(measure);
-      ro.observe(el);
-      const btn = el.querySelectorAll<HTMLButtonElement>(":scope > button")[activeIndex];
-      if (btn) ro.observe(btn);
-    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    const btn = el.querySelectorAll<HTMLButtonElement>(":scope > button")[activeIndex];
+    if (btn) ro.observe(btn);
 
-    return () => ro?.disconnect();
+    return () => ro.disconnect();
   }, [activeIndex, itemsKey]);
 
   return (

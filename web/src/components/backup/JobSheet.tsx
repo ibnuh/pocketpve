@@ -138,7 +138,6 @@ export function JobSheet({
       await runTask(job ? `Save backup job ${job.id}` : "Create backup job", () => (job ? pve.put(pvePath("cluster", "backup", job.id), body) : pve.post(pvePath("cluster", "backup"), body)), {
         rethrow: true,
       });
-      void client.invalidateQueries({ queryKey: ["pve", "cluster", "backup"] });
       void rereadCoverage(client);
       onClose();
     } catch (err) {

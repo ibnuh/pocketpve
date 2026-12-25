@@ -54,7 +54,7 @@ export interface UrlSync {
 
 /** The timer and echo bookkeeping of `useDebouncedUrlParam`, kept free of React so it can
  *  be tested with fake timers. `read` is the URL's current value, `write` replaces it. */
-export function createUrlSync(read: () => string, write: (value: string) => void, delayMs = URL_SYNC_MS): UrlSync {
+export function createUrlSync(read: () => string, write: (value: string) => void): UrlSync {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: string | undefined;
   let written: string | undefined;
@@ -74,7 +74,7 @@ export function createUrlSync(read: () => string, write: (value: string) => void
     change(value) {
       clearTimeout(timer);
       pending = value;
-      timer = setTimeout(flush, delayMs);
+      timer = setTimeout(flush, URL_SYNC_MS);
     },
     flush,
     cancel,
@@ -89,11 +89,11 @@ export function createUrlSync(read: () => string, write: (value: string) => void
 
 /** A text filter kept in the URL query (`?q=`) that the user types into. Writing the URL
  *  re-renders every location consumer (each visible `Link`, the whole shell), so the text
- *  lives in local state while typing and reaches the URL after `delayMs` of quiet, or at
+ *  lives in local state while typing and reaches the URL after `URL_SYNC_MS` of quiet, or at
  *  once through `flush` (wire it to the field's blur; Enter blurs `SearchInput`). The URL
  *  is read on mount, and a URL change from elsewhere (back/forward, a link) replaces the
  *  text. Filter with `useDeferredValue(value)`. */
-export function useDebouncedUrlParam(key: string, delayMs = URL_SYNC_MS): [string, (value: string) => void, () => void] {
+export function useDebouncedUrlParam(key: string): [string, (value: string) => void, () => void] {
   const [url, setUrl] = useUrlParam<string>(key, "");
   const [text, setText] = useState(url);
   const latest = useRef({ url, setUrl });
@@ -104,7 +104,6 @@ export function useDebouncedUrlParam(key: string, delayMs = URL_SYNC_MS): [strin
     createUrlSync(
       () => latest.current.url,
       (v) => latest.current.setUrl(v),
-      delayMs,
     ),
   );
 

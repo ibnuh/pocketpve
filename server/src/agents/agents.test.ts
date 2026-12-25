@@ -62,7 +62,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
   const pve: Pve = {
     request: async (method, path, options) => {
       calls.push(`${method} ${path}${options?.form ? ` [${options.form}]` : ""}`);
-      if (method === "GET" && path.startsWith("cluster/resources")) return { status: 200, data: RESOURCES };
+      if (method === "GET" && path.startsWith("cluster/resources")) return { status: 200, data: RESOURCES, total: RESOURCES.length };
       if (method === "GET" && path === "cluster/ha/rules") return { status: 200, data: haRules };
       if (method === "GET" && path === "nodes") return { status: 200, data: [{ node: "pve", status: "online" }] };
       if (method === "GET") return { status: 200, data: { status: "running" } };
@@ -668,6 +668,20 @@ describe("scopes and guards", () => {
     expect(res.status).toBe(403);
     expect(((await res.json()) as { message: string }).message).toMatch(/spans every guest/);
     expect(t.pushes).toEqual([]);
+  });
+
+  it("never tells a guest-limited token how many rows Proxmox has", async () => {
+    const t = setup();
+    const total = async (over: Partial<TokenSettings>, path: string) => {
+      const res = await (await t.token({ scope: "read", ...over })).call("GET", path);
+      return [res.status, res.headers.get("x-pve-total")];
+    };
+    const guests = { vmids: [112], tags: [] };
+    expect(await total({}, "/api/pve/cluster/resources")).toEqual([200, String(RESOURCES.length)]);
+    expect(await total({ guests }, "/api/pve/cluster/resources")).toEqual([200, null]);
+    // A limit that leaves nothing out does not tell either.
+    expect(await total({ guests: { vmids: RESOURCES.flatMap((r) => ("vmid" in r ? [Number(r.vmid)] : [])), tags: [] } }, "/api/pve/cluster/resources")).toEqual([200, null]);
+    expect(await total({ guests }, "/api/pve/nodes/pve/lxc/113/firewall/log")).toEqual([403, null]);
   });
 
   it("sums up alerts for a limited token from what it may see", async () => {

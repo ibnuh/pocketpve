@@ -1,11 +1,11 @@
 import { Camera, CornerDownRight, History, MapPin, MemoryStick, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { pve } from "../../lib/api.ts";
 import { formatDateTime, formatRelative } from "../../lib/format.ts";
 import { guestApi, useGuestSnapshots } from "../../lib/guest-queries.ts";
 import type { SnapshotInfo } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
-import { useNow } from "../../lib/hooks.ts";
+import { useNow, useLast } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField, SheetFooter } from "../ui/index.ts";
@@ -127,12 +127,8 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
   const [picked, setPicked] = useState<SnapshotInfo | undefined>();
   const [confirm, setConfirm] = useState<{ snap: SnapshotInfo; what: "rollback" | "delete" } | undefined>();
   const [startAfter, setStartAfter] = useState(false);
-  const lastPicked = useRef(picked);
-  if (picked) lastPicked.current = picked;
-  const lastConfirm = useRef(confirm);
-  if (confirm) lastConfirm.current = confirm;
-  const p = picked ?? lastPicked.current;
-  const c = confirm ?? lastConfirm.current;
+  const p = useLast(picked);
+  const c = useLast(confirm);
 
   const kind = GUEST_KIND[g.type];
   const name = guestName(g);

@@ -5,7 +5,7 @@ import { MAX_CHANGES_BYTES, changesHeaders } from "./routes/pve.ts";
 import { loadConfig } from "./config.ts";
 import { clientIp, forwardedHost, hostAllowed, isHttps, isTrustedProxy, requestHost } from "./http.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
-import { PveError, pveErrorFrom, type Pve } from "./pve.ts";
+import { PveError, pveErrorFrom, type Pve, type PveResult } from "./pve.ts";
 import { parseTermTarget, sameOrigin } from "./console.ts";
 import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
@@ -16,13 +16,13 @@ const env = {
   PROTECTED_VMIDS: "103",
 };
 
-function setup(extra: Record<string, string> = {}, respond: () => unknown = () => "UPID:x", changes?: string) {
+function setup(extra: Record<string, string> = {}, respond: () => unknown = () => "UPID:x", extras: Partial<PveResult> = {}) {
   const config = loadConfig({ ...env, ...extra });
   const calls: string[] = [];
   const pve: Pve = {
     request: async (method, path, options) => {
       calls.push(`${method} ${path}${options?.form ? ` [${options.form}]` : ""}`);
-      return { status: 200, data: respond(), ...(changes === undefined ? {} : { changes }) };
+      return { status: 200, data: respond(), ...extras };
     },
     ...pveStub("proxmox"),
   };
@@ -494,12 +494,20 @@ describe("session renewal", () => {
 
   it("forwards PVE's top-level changes as a base64 X-PVE-Changes header", async () => {
     const diff = "--- /etc/network/interfaces\n+++ /etc/network/interfaces.new\n+auto vmbr1 é\n";
-    const { send } = setup({}, () => [{ iface: "vmbr0" }], diff);
+    const { send } = setup({}, () => [{ iface: "vmbr0" }], { changes: diff });
     const r = await send("GET", "/api/pve/nodes/proxmox/network");
     expect(await r.json()).toEqual([{ iface: "vmbr0" }]);
     expect(Buffer.from(r.headers.get("x-pve-changes")!, "base64").toString("utf8")).toBe(diff);
     const plain = await setup().send("GET", "/api/pve/version");
     expect(plain.headers.get("x-pve-changes")).toBeNull();
+  });
+
+  it("forwards PVE's top-level total as X-PVE-Total", async () => {
+    const path = "/api/pve/nodes/proxmox/firewall/log?start=0&limit=500";
+    const total = async (extras?: Partial<PveResult>) => (await setup({}, () => [{ n: 1, t: "x" }], extras).send("GET", path)).headers.get("x-pve-total");
+    expect(await total({ total: 20_000 })).toBe("20000");
+    expect(await total({ total: 0 })).toBe("0");
+    expect(await total()).toBeNull();
   });
 
   it("cuts a long changes text on a character boundary and says so", () => {

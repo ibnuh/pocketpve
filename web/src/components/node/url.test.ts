@@ -8,7 +8,6 @@ function setup(initial = "") {
   const sync = createUrlSync(
     () => url,
     (v) => writes.push(v),
-    300,
   );
   const land = (v: string) => {
     url = v;

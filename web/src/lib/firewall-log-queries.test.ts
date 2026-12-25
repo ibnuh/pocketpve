@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FwLogRow } from "./firewall-log.ts";
+import { LOG_CAP, type FwLogRow } from "./firewall-log.ts";
 import { pve } from "./api.ts";
 import { useFirewallLog } from "./firewall-log-queries.ts";
 
@@ -14,16 +14,18 @@ vi.mock("react", () => ({
   useCallback: (fn: unknown) => fn,
   useEffect: (fn: () => void) => hooks.effects.push(fn),
 }));
-vi.mock("./api.ts", () => ({ pve: { get: vi.fn() } }));
+vi.mock("./api.ts", () => ({ pve: { getWithTotal: vi.fn() } }));
 
-const get = vi.mocked(pve.get);
+const get = vi.mocked(pve.getWithTotal);
 const rows = (from: number, count: number): FwLogRow[] => Array.from({ length: count }, (_, i) => ({ n: from + i, t: `0 5 - line ${from + i}` }));
-/** The log as PVE serves it: `limit` lines from line `start`. */
+/** The log as PVE serves it: `limit` lines from line `start`, and how many there are. */
 const serve = (total: number) => async (_path: string, params?: unknown) => {
   const { start, limit } = params as { start: number; limit: number };
-  return rows(start + 1, Math.max(0, Math.min(limit, total - start)));
+  return { data: rows(start + 1, Math.max(0, Math.min(limit, total - start))), total };
 };
 const lines = () => (hooks.state as { lines: { n: number }[] }).lines.map((l) => l.n);
+/** The numbers of the lines kept of a log with `total` lines. */
+const tail = (total: number) => rows(1, total).slice(-LOG_CAP).map((l) => l.n);
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 /** Mounts the hook with follow on; returns its Reload and one follow tick. */
@@ -44,21 +46,23 @@ beforeEach(() => {
 });
 
 describe("useFirewallLog after a failed load", () => {
-  it("does not append the whole log again after a failed reload", async () => {
-    get.mockImplementation(serve(3));
+  // 20,000 lines: the load skips to the end.
+  it.each([3, 20_000])("does not append the whole log again after a failed reload (%i lines)", async (total) => {
+    get.mockImplementation(serve(total));
     const log = await mount();
     get.mockRejectedValueOnce(new Error("offline"));
     log.reload();
     await settle();
     await log.tick();
-    expect(lines()).toEqual([1, 2, 3]);
+    expect(lines()).toEqual(tail(total));
   });
 
-  it("starts over when a first load failed on its second page", async () => {
-    get.mockImplementationOnce(serve(700)).mockRejectedValueOnce(new Error("offline"));
+  it.each([700, 20_000])("starts over when a first load failed on its second page (%i lines)", async (total) => {
+    get.mockImplementationOnce(serve(total)).mockRejectedValueOnce(new Error("offline"));
     const log = await mount();
-    get.mockImplementation(serve(700));
+    expect(get).toHaveBeenCalledTimes(2);
+    get.mockImplementation(serve(total));
     await log.tick();
-    expect(lines()).toEqual(Array.from({ length: 700 }, (_, i) => i + 1));
+    expect(lines()).toEqual(tail(total));
   });
 });
