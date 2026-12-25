@@ -199,14 +199,12 @@ export interface LogViewerProps {
   log: TaskLog;
   /** The task is still running: follow the end of the log. */
   running: boolean;
-  /** Suggested filename when downloading the log as text. */
-  filename?: string;
 }
 
 /** Task log: monospace, wrap toggle, line numbers, search, error/warning filtering and
  *  jump-to-error, copy, download, and "follow the end" while the task runs (released as
  *  soon as the user scrolls up). The document scrolls, as on every other page. */
-export function LogViewer({ log, running, filename = "task-log.txt" }: LogViewerProps) {
+export function LogViewer({ log, running }: LogViewerProps) {
   const { lines, count } = log;
   const [wrap, setWrap] = useState(readWrap);
   const [showLineNums, setShowLineNums] = useState(readLineNums);
@@ -399,7 +397,7 @@ export function LogViewer({ log, running, filename = "task-log.txt" }: LogViewer
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = filename;
+    a.download = "task-log.txt";
     document.body.appendChild(a);
     a.click();
     a.remove();

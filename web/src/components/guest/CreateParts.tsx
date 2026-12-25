@@ -48,17 +48,15 @@ export function PresetStrip({
   presets,
   activeId,
   onSelect,
-  label = "Quick presets",
 }: {
   presets: readonly CreatePreset[];
   activeId?: string | undefined;
   onSelect: (id: string) => void;
-  label?: string;
 }) {
   const three = presets.length === 3;
   return (
-    <Section title={label}>
-      <div className={cx("grid gap-2", three ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4")} role="group" aria-label={label}>
+    <Section title="Quick presets">
+      <div className={cx("grid gap-2", three ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4")} role="group" aria-label="Quick presets">
         {presets.map((p) => {
           const active = p.id === activeId;
           return (

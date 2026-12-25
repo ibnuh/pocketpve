@@ -23,13 +23,12 @@ import { Notice } from "../guest/shared.tsx";
 import { useLast } from "../../lib/hooks.ts";
 
 /** ACCEPT / DROP / REJECT (or a group name) as a coloured word: never colour alone. */
-export function ActionBadge({ action, muted, className }: { action: string; /** Grey: a rule that is off. */ muted?: boolean; className?: string }) {
+export function ActionBadge({ action, muted }: { action: string; /** Grey: a rule that is off. */ muted?: boolean }) {
   return (
     <span
       className={cx(
         "inline-flex h-5 shrink-0 items-center rounded-chip px-1.5 text-2xs font-semibold tracking-wide",
         TONE_SOFT[muted ? "off" : actionTone(action)],
-        className,
       )}
     >
       {action}
@@ -135,7 +134,7 @@ export function RuleSheet({
 }
 
 /** Rows that open and close in place (security groups, IP sets). */
-export function Expandable({ title, subtitle, trailing, children }: { title: ReactNode; subtitle?: ReactNode; trailing?: ReactNode; children: ReactNode }) {
+export function Expandable({ title, subtitle, children }: { title: ReactNode; subtitle?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div>
@@ -149,7 +148,6 @@ export function Expandable({ title, subtitle, trailing, children }: { title: Rea
           <span className="block truncate text-15 font-medium">{title}</span>
           {subtitle && <span className="block truncate text-13 text-fg-2">{subtitle}</span>}
         </span>
-        {trailing}
         <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform", open && "rotate-180")} aria-hidden />
       </button>
       {open && <div className="px-gutter pb-3">{children}</div>}
