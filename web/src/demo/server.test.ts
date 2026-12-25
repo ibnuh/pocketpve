@@ -4,6 +4,8 @@ import { storageUsed } from "./metrics.ts";
 import { nextRuns } from "./routes-backups.ts";
 import { DemoServer } from "./server.ts";
 import { runShellCommand } from "./shell.ts";
+import { START_CURSOR } from "../lib/firewall-log.ts";
+import { readServiceLog } from "../lib/node-queries.ts";
 
 /** A server with a hand-driven clock, no latency and a fixed random sequence. */
 function setup(store = memoryStore()) {
@@ -408,5 +410,22 @@ describe("demo server: audit regressions", () => {
     const now = Date.UTC(2026, 10, 20, 12, 0, 0);
     expect(alert.title).toBe(`Storage local-lvm is ${Math.round(pct(now))}% full`);
     expect(alert.body).toContain(`${Math.round(storageUsed(home, st, now) / 1024 ** 3)} GiB of 794 GiB`);
+  });
+});
+
+describe("demo server: a service's log", () => {
+  it("is read to its end and followed, like Proxmox's", async () => {
+    const { call, tick } = setup();
+    const read = async (start: number, limit: number) => {
+      const { data, headers } = await call("GET", `pve/nodes/proxmox/syslog?service=pveproxy&start=${start}&limit=${limit}`);
+      return { data, total: Number(headers.get("X-PVE-Total")) };
+    };
+    const opened = await readServiceLog(read, START_CURSOR);
+    expect([opened.fresh.length, opened.cursor.lastN, opened.short]).toEqual([180, 180, false]);
+    expect((await readServiceLog(read, opened.cursor)).fresh).toEqual([]);
+    tick(4 * 60_000);
+    const later = await readServiceLog(read, opened.cursor);
+    expect(later.replace).toBe(true);
+    expect(later.fresh.slice(0, -1).map((r) => r.t)).toEqual(opened.fresh.slice(1).map((r) => r.t));
   });
 });

@@ -282,12 +282,14 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
       let sawRunning = false;
       let finalPass = false;
       let failures = 0;
+      // A whole log may be waiting, of a running task too.
+      let behind: boolean = true;
       while (!abort.signal.aborted) {
         await pageVisible();
         if (abort.signal.aborted) return;
         const isRunning = runningRef.current;
         if (isRunning) sawRunning = true;
-        const limit = isRunning ? LOG_TAIL_LIMIT : LOG_BULK_LIMIT;
+        const limit: number = isRunning && !behind ? LOG_TAIL_LIMIT : LOG_BULK_LIMIT;
         let rows: TaskLogLine[];
         try {
           rows = await pve.get<TaskLogLine[]>(
@@ -313,7 +315,8 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
         if (added > 0) setCount(lines.length);
         setLoading(false);
 
-        const full = Array.isArray(rows) && rows.length >= limit;
+        const full: boolean = Array.isArray(rows) && rows.length >= limit;
+        behind = full;
         if (full) {
           if (lines.length >= capRef.current) {
             setCapped(true);

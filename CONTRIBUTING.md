@@ -92,6 +92,10 @@ screens open on a healthy one. `--only=home|sweep|healthy` runs one part, `--roo
 `node scripts/bench/ssh-connections.ts` counts the SSH connections of an idle server to an sshd of its
 own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 
+`node scripts/bench/long-logs.ts` (after `pnpm build`) measures how long a firewall, service or
+running task's log takes to open on a slow phone link. `--lines=300` for a short one,
+`--root=<other checkout>` compares.
+
 ## Project layout
 
 - `server/`: the Node server, TypeScript run directly by Node (type stripping, no build

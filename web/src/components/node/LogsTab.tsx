@@ -3,28 +3,29 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { createPortal } from "react-dom";
 import { pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
+import { START_CURSOR } from "../../lib/firewall-log.ts";
+import type { TailCursor } from "../../lib/firewall-log.ts";
 import { useVisibleInterval } from "../../lib/hooks.ts";
 import {
+  LOG_KEPT,
+  SERVICE_TAIL,
   appendLog,
   datesBefore,
   filterTerms,
   logSeverity,
   matchesTerms,
   parseLogLine,
+  readServiceLog,
   serviceName,
   splitJournal,
   useServices,
 } from "../../lib/node-queries.ts";
-import type { LogBlock, SyslogLine } from "../../lib/node-queries.ts";
+import type { LogBlock } from "../../lib/node-queries.ts";
 import { useTrackedTasks } from "../../lib/tasks.ts";
 import { EmptyState, ErrorState, Freshness, Gap, IconButton, SearchInput, Select, Skeleton } from "../ui/index.ts";
 import { useDebouncedUrlParam, useUrlParam } from "./url.ts";
 
-const TAIL = 200;
-const CAP = 500;
 const FOLLOW_MS = 3000;
-const PAGE = 5000;
-const MAX_PAGES = 8;
 
 interface Stream {
   blocks: LogBlock[];
@@ -33,7 +34,7 @@ interface Stream {
   error?: unknown;
   updatedAt: number;
   busy: boolean;
-  /** The service log was longer than we were willing to page through. */
+  /** The last read of the service log stopped before its end. */
   truncated: boolean;
 }
 const EMPTY: Stream = { blocks: [], nextId: 0, status: "loading", updatedAt: 0, busy: true, truncated: false };
@@ -45,13 +46,13 @@ function sinceDate(): string {
 }
 
 /** Tail of the system journal, or of one service's log, that only ever fetches what is
- *  new: the journal continues from its cursor and the service log from a line offset.
+ *  new: the journal continues from its cursor and the service log from its last line.
  *  Appends go through `appendLog`, so finished blocks keep their identity. */
-function useLogStream(node: string, service: string, follow: boolean) {
+export function useLogStream(node: string, service: string, follow: boolean) {
   const [state, setState] = useState<Stream>(EMPTY);
-  const pos = useRef<{ gen: number; cursor?: string; offset: number; since: string; busy: boolean }>({
+  const pos = useRef<{ gen: number; cursor?: string; tail: TailCursor; since: string; busy: boolean }>({
     gen: 0,
-    offset: 0,
+    tail: START_CURSOR,
     since: sinceDate(),
     busy: false,
   });
@@ -66,43 +67,32 @@ function useLogStream(node: string, service: string, follow: boolean) {
       try {
         let add: string[] = [];
         let truncated = false;
+        // `add` does not follow the lines on screen: it replaces them.
+        let replace = initial;
         if (!service) {
-          const params: Record<string, string | number> = !initial && p.cursor ? { startcursor: p.cursor } : { lastentries: TAIL };
+          const params: Record<string, string | number> = !initial && p.cursor ? { startcursor: p.cursor } : { lastentries: SERVICE_TAIL };
           const raw = await pve.get<string[]>(pvePath("nodes", node, "journal"), params);
           if (gen !== p.gen) return;
           const { lines, cursor } = splitJournal(Array.isArray(raw) ? raw : []);
           if (cursor) p.cursor = cursor;
           add = lines;
         } else {
-          // The service log is only readable from its start: page forward to the end once,
-          // keep the tail, then continue from the offset.
-          let pages = 0;
-          // Kept only once every page has arrived: a retry reads the lost ones again.
-          let offset = initial ? 0 : p.offset;
-          for (;;) {
-            const rows = await pve.get<SyslogLine[]>(pvePath("nodes", node, "syslog"), {
-              service,
-              since: p.since,
-              start: offset,
-              limit: PAGE,
-            });
-            if (gen !== p.gen) return;
-            const real = (Array.isArray(rows) ? rows : []).filter((r) => typeof r.t === "string" && r.t !== "-- No entries --");
-            offset += real.length;
-            add = [...add, ...real.map((r) => r.t)].slice(-CAP);
-            pages++;
-            if (real.length < PAGE) break;
-            if (pages >= MAX_PAGES) {
-              truncated = true;
-              break;
-            }
-          }
-          p.offset = offset;
-          if (initial) add = add.slice(-TAIL);
+          const end = await readServiceLog(
+            async (start, limit) => {
+              const page = await pve.getWithTotal(pvePath("nodes", node, "syslog"), { service, since: p.since, start, limit });
+              if (gen !== p.gen) throw new Error("No longer shown"); // ends the reads
+              return page;
+            },
+            initial ? START_CURSOR : p.tail,
+          );
+          p.tail = end.cursor;
+          add = end.fresh.map((r) => r.t);
+          replace = end.replace;
+          truncated = end.short;
         }
         setState((s) => {
-          const next = appendLog(initial ? [] : s.blocks, initial ? 0 : s.nextId, add, CAP);
-          return { blocks: next.blocks, nextId: next.nextId, status: "ready", updatedAt: Date.now(), busy: false, truncated: truncated || (!initial && s.truncated) };
+          const next = appendLog(replace ? [] : s.blocks, s.nextId, add, LOG_KEPT);
+          return { blocks: next.blocks, nextId: next.nextId, status: "ready", updatedAt: Date.now(), busy: false, truncated };
         });
       } catch (error) {
         if (gen !== p.gen) return;
@@ -120,7 +110,7 @@ function useLogStream(node: string, service: string, follow: boolean) {
     const p = pos.current;
     p.gen++;
     delete p.cursor;
-    p.offset = 0;
+    p.tail = START_CURSOR;
     p.busy = false;
     setState(EMPTY);
     void fetchMore(true);
