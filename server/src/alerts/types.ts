@@ -44,7 +44,7 @@ export interface Alert {
   /** Internal: event alerts (failed task, SMART counter rise) close by themselves at this time. */
   expiresAt?: number;
   /** Internal, failed tasks: `type/id/endtime` so a later success of the same job resolves it. */
-  task?: { type: string; id: string; endtime: number; /** Failures folded into this alert. */ count?: number };
+  task?: { type: string; id: string; /** Absent in alerts stored by 0.1.x. */ node?: string; endtime: number; /** Failures folded into this alert. */ count?: number };
   /** Acknowledged at (epoch ms): still open and listed, but not counted and not pushed. */
   ackedAt: number | null;
   /** The severity when it was acknowledged; rising above it ends the acknowledgement. */

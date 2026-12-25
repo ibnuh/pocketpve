@@ -630,7 +630,8 @@ alerts that can be dismissed (failed tasks, rising SMART errors); `mutable` and
 `unreachable`, `storageForecast`, `backupAge`, `backupDegraded`. Settings, push subscriptions and [notification channels](#notification-channels) are global, not per host. There is at most one open alert per subject; a push goes out
 when it opens, when it escalates to critical and, with `notifyResolved`, when it resolves
 (recovery from `unreachable` always, unless it was acknowledged or snoozed); [quiet hours](#quiet-hours) can delay delivery. Conditions resolve after 2 clear checks; a failed task
-resolves when the same job later succeeds, or after 24 h.
+resolves when the same job later succeeds (a guest's task on any node, since guests move; any
+other on the same node), or after 24 h.
 
 **What counts.** An alert *counts* (nav badge, app icon, `open`, `hosts[].open`) when it is
 unresolved, not acknowledged and not snoozed (`needsAttention` in `server/src/alerts/engine.ts`;
