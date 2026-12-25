@@ -90,7 +90,6 @@ function fresh(): World {
   return w;
 }
 
-/** Applies one op; returns the statuses before and after for the transition check. */
 function apply(w: World, op: Op): void {
   const id = "s" in op ? w.ids[op.s] : null;
   switch (op.k) {

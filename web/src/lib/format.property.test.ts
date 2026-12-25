@@ -49,9 +49,8 @@ describe("formatBytes (property)", () => {
 });
 
 describe("formatBytesPair (property)", () => {
-  // Was a live bug: formatBytesPair took the unit from the total with no rounding bump, so a
-  // total just under a 1024 boundary printed "1024 KiB" (1048064 bytes -> "0 / 1024 KiB").
-  // The pinned examples keep those inputs in every run.
+  // The unit comes from the total, so it needs the rounding bump too (1048064 bytes would print
+  // "0 / 1024 KiB"). The pinned examples keep such totals in every run.
   it("never prints 1024 or more of a unit that has a bigger one (was a live bug)", () => {
     fc.assert(
       fc.property(fc.double({ min: 0, max: 1, noNaN: true }), bytes, (share, total) => {

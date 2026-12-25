@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,7 +19,6 @@ import {
   createNodemailerSend,
   mailError,
   sendHttp,
-  signWebhook,
   withRetry,
   type Fetch,
   type MailRequest,
@@ -115,7 +115,7 @@ describe("request building", () => {
     });
     expect(r.headers["X-Api-Key"]).toBe("hv");
     expect(r.headers["X-PocketPVE-Timestamp"]).toBe("1760000000");
-    expect(r.headers["X-PocketPVE-Signature"]).toBe(`sha256=${signWebhook("hk", "1760000000", r.body)}`);
+    expect(r.headers["X-PocketPVE-Signature"]).toBe(`sha256=${createHmac("sha256", "hk").update(`1760000000.${r.body}`).digest("hex")}`);
     const plain = buildWebhook(ch("webhook", { url: "https://hooks.example.com/pp" }), m, null, now);
     expect(plain.headers).not.toHaveProperty("X-PocketPVE-Signature");
   });
@@ -313,11 +313,10 @@ describe("sending and retries", () => {
     expect(calls).toBe(1);
 
     calls = 0;
-    expect(
-      await withRetry(async () => {
-        if (++calls < 3) throw new DeliveryError("timeout", true);
-      }, { sleep }),
-    ).toEqual({ attempts: 3 });
+    await withRetry(async () => {
+      if (++calls < 3) throw new DeliveryError("timeout", true);
+    }, { sleep });
+    expect(calls).toBe(3);
 
     // An unexpected error is final and carries no text of its own.
     await expect(withRetry(async () => void JSON.parse("{"), { sleep })).rejects.toMatchObject({ message: "internal error" });

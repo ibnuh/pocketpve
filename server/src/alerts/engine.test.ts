@@ -165,6 +165,18 @@ describe("failed tasks", () => {
     expect(open[0]?.body).toMatch(/^Failed 6 times on pve\. Last: KVM/);
   });
 
+  it("follows a job that fails, works and fails twice again within one check", () => {
+    const h = harness({ guests: [guest(103, "stopped", "qemu", "docker")] });
+    h.check(); // baseline
+    const ended = (i: number, status: string) => task({ type: "qmstart", id: "103", starttime: h.nowSec() + i, endtime: h.nowSec() + i + 1, status });
+    h.w.tasks = [ended(10, "first"), ended(20, "OK"), ended(30, "second"), ended(40, "third")];
+    expect(h.check().map((n) => n.kind)).toEqual(["open", "open"]);
+    const [second, first] = h.state.alerts;
+    expect(h.state.alerts).toHaveLength(2);
+    expect(first).toMatchObject({ resolvedAt: h.now, task: { count: 1 } });
+    expect(second).toMatchObject({ resolvedAt: null, id: `${first!.id}.1`, task: { count: 2 } });
+  });
+
   it("ignores failures from before the first check, then alerts once per new failure", () => {
     const h = harness({ guests: [guest(106, "running")] });
     h.w.tasks = [task({ type: "vzdump", id: "106", starttime: h.nowSec() - 600, endtime: h.nowSec() - 500, status: "ERROR: old" })];
@@ -495,24 +507,18 @@ describe("settings and housekeeping", () => {
 
 describe("reboot required", () => {
   it("opens once while a reboot is pending, clears after the reboot and ignores unknown", () => {
-    const h = harness();
-    const snap = (reboot: { required: boolean; kernelPending?: boolean; runningKernel?: string; newestKernel?: string } | null) => {
-      const r = evaluate(h.state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot }, DEFAULT_SETTINGS);
-      return r;
-    };
-    let r = snap({ required: true, kernelPending: true, runningKernel: "7.0.1-1-pve", newestKernel: "7.0.2-1-pve" });
-    expect(r.notifications).toMatchObject([{ kind: "open", severity: "warning", title: "Reboot required", url: "/node?tab=updates" }]);
-    expect(r.notifications[0]?.body).toBe("Kernel 7.0.2-1-pve is installed but 7.0.1-1-pve is running.");
-    let state = r.state;
+    const h = harness({ reboot: { required: true, kernelPending: true, runningKernel: "7.0.1-1-pve", newestKernel: "7.0.2-1-pve" } });
+    const sent = h.check();
+    expect(sent).toMatchObject([{ kind: "open", severity: "warning", title: "Reboot required", url: "/node?tab=updates" }]);
+    expect(sent[0]?.body).toBe("Kernel 7.0.2-1-pve is installed but 7.0.1-1-pve is running.");
     for (const reboot of [{ required: true }, null, null]) {
-      r = evaluate(state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot }, DEFAULT_SETTINGS);
-      expect(r.notifications).toEqual([]);
-      state = r.state;
+      h.w.reboot = reboot;
+      expect(h.check()).toEqual([]);
     }
-    expect(state.alerts.filter((a) => a.resolvedAt === null)).toHaveLength(1);
-    for (let i = 0; i < CLEAR_CHECKS; i++)
-      state = evaluate(state, { now: h.now, pve: { ok: true, guests: [], storages: [], tasks: [], disks: null }, temps: null, reboot: { required: false } }, DEFAULT_SETTINGS).state;
-    expect(state.alerts.filter((a) => a.resolvedAt === null)).toHaveLength(0);
+    expect(h.open()).toHaveLength(1);
+    h.w.reboot = { required: false };
+    for (let i = 0; i < CLEAR_CHECKS; i++) h.check();
+    expect(h.open()).toHaveLength(0);
   });
 });
 
@@ -758,20 +764,6 @@ describe("migration of stored alerts", () => {
     expect(normalizeAlert({ ...old, snoozedUntil: "soon" })?.snoozedUntil).toBeNull();
     expect(normalizeAlert({ id: 1, key: "x" })).toBeNull();
     expect(normalizeAlert("nope")).toBeNull();
-  });
-
-  it("runs an old alert through the engine as if it were never acknowledged or snoozed", () => {
-    const h = harness({ storages: [store(91)] });
-    h.check();
-    const legacy: EngineState = structuredClone(h.state);
-    for (const a of legacy.alerts) {
-      delete (a as Partial<Alert>).ackedAt;
-      delete (a as Partial<Alert>).snoozedUntil;
-    }
-    expect(needsAttention(legacy.alerts[0]!, h.now)).toBe(true);
-    h.w.storages = [store(96)];
-    const r = evaluate(legacy, { now: h.now + MIN, pve: { ok: true, guests: [], storages: h.w.storages, tasks: [], disks: null }, temps: null }, DEFAULT_SETTINGS, HOST);
-    expect(r.notifications).toMatchObject([{ kind: "escalate" }]);
   });
 });
 

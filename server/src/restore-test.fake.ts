@@ -103,8 +103,6 @@ export class World {
     { storage: "local-lvm", volid: "local-lvm:vm-101-disk-0", vmid: 101, content: "images", ctime: 1 },
   ];
   jobs: Record<string, unknown>[] = [{ id: "backup-1", vmid: "102,103" }];
-  ha: Record<string, unknown>[] = [];
-  replication: Record<string, unknown>[] = [];
   memory = { total: 64 * GiB, available: 32 * GiB, free: 20 * GiB };
   storageAvail = 500 * GiB;
   archives: Record<string, string> = { [QEMU_VOLID]: QEMU_ARCHIVE, [LXC_VOLID]: LXC_ARCHIVE };
@@ -193,8 +191,7 @@ export class World {
         return String(id);
       }
       if (route === "cluster/backup") return this.jobs;
-      if (route === "cluster/replication") return this.replication;
-      if (route === "cluster/ha/resources") return this.ha;
+      if (route === "cluster/replication" || route === "cluster/ha/resources") return [];
       if (s[2] === "status") return { memory: this.memory };
       if (s[2] === "storage" && s.length === 3)
         return [

@@ -9,12 +9,12 @@ const numRuns = Number(process.env.FC_RUNS) || 100;
 function harness(opts: { maxEntries: number; ttlMs: number }) {
   let now = 0;
   let generation = 0;
-  const pending: { key: string; resolve: (v: Value) => void; reject: (e: Error) => void; startedAt: number; gen: number }[] = [];
-  type Value = { key: string; startedAt: number; gen: number };
+  const pending: { key: string; resolve: (v: Value) => void; reject: (e: Error) => void; gen: number }[] = [];
+  type Value = { key: string; gen: number };
   const cache = createReadCache<Value>(
     (key) =>
       new Promise<Value>((resolve, reject) => {
-        pending.push({ key, resolve, reject, startedAt: now, gen: generation });
+        pending.push({ key, resolve, reject, gen: generation });
       }),
     { ...opts, now: () => now },
   );
@@ -22,7 +22,6 @@ function harness(opts: { maxEntries: number; ttlMs: number }) {
     cache,
     pending,
     tick: (ms: number) => (now += ms),
-    now: () => now,
     invalidate: () => {
       generation++;
       cache.invalidate();
@@ -73,7 +72,7 @@ describe("createReadCache", () => {
           } else {
             const f = h.pending.splice(op.i % Math.max(1, h.pending.length), 1)[0];
             if (f) {
-              if (op.t === "resolve") f.resolve({ key: f.key, startedAt: f.startedAt, gen: f.gen });
+              if (op.t === "resolve") f.resolve({ key: f.key, gen: f.gen });
               else f.reject(new Error("boom"));
               await Promise.resolve();
               await Promise.resolve();
@@ -81,7 +80,7 @@ describe("createReadCache", () => {
           }
           expect(h.cache.size).toBeLessThanOrEqual(2); // C2
         }
-        for (const f of h.pending.splice(0)) f.resolve({ key: f.key, startedAt: f.startedAt, gen: f.gen });
+        for (const f of h.pending.splice(0)) f.resolve({ key: f.key, gen: f.gen });
         await Promise.all(checks);
       }),
       { numRuns },
@@ -104,17 +103,16 @@ describe("createReadCache", () => {
     );
   });
 
-  // C4 (fixed): freshness is monotone across callers. A maxAge 0 read used to fetch a new
-  // answer without storing it, so a later read that accepts an age got the older stored answer
-  // back. It now replaces an answer already stored for the key (and still stores nothing new).
+  // A maxAge 0 read replaces an answer already stored for the key (and stores nothing new), or a
+  // later read that accepts an age would get the older one back.
   it("C4: no read returns an answer older than one already returned for the same key", async () => {
     let now = 0;
     let n = 0;
     const cache = createReadCache(async () => n++, { ttlMs: 30_000, now: () => now });
     expect(await cache.get("k", 1000)).toBe(0); // stored
     now += 10;
-    expect(await cache.get("k", 0)).toBe(1); // fresh, not stored
+    expect(await cache.get("k", 0)).toBe(1); // fresh: replaces the stored one
     now += 10;
-    expect(await cache.get("k", 1000)).toBeGreaterThanOrEqual(1); // fails: 0 comes back
+    expect(await cache.get("k", 1000)).toBeGreaterThanOrEqual(1);
   });
 });

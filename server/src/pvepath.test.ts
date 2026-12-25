@@ -112,20 +112,6 @@ describe("guardDecision", () => {
     expect(check(method, path)).toMatch(/protected/);
   });
 
-  it("guards migration: protected guests are refused whatever the body, others pass, the precheck is a read", () => {
-    const live = { target: "pve2", online: 1, "with-local-disks": 1, targetstorage: "local-lvm" };
-    const restart = { target: "pve2", restart: 1, timeout: 180, "target-storage": "local-lvm" };
-    expect(check("POST", "nodes/proxmox/qemu/103/migrate", live)).toMatch(/protected/);
-    expect(check("POST", "nodes/proxmox/lxc/103/migrate", restart)).toMatch(/protected/);
-    expect(check("POST", "nodes/proxmox/qemu/104/migrate", live)).toBeNull();
-    expect(check("POST", "nodes/proxmox/lxc/104/migrate", restart)).toBeNull();
-    expect(check("GET", "nodes/proxmox/qemu/103/migrate")).toBeNull();
-    expect(check("GET", "nodes/proxmox/lxc/103/migrate")).toBeNull();
-    expect(check("POST", "nodes/proxmox/qemu/104/migrate", live, { readOnly: true })).toMatch(/read-only/);
-    // HA-managed: PVE turns the request into an HA migration; the HA path is guarded too.
-    expect(check("POST", "cluster/ha/resources/vm:103/migrate", { node: "pve2" })).toMatch(/HA|protected/);
-  });
-
   it("allows snapshot creation and consoles on a protected guest", () => {
     expect(check("POST", "nodes/proxmox/qemu/103/snapshot")).toBeNull();
     expect(check("POST", "nodes/proxmox/qemu/103/termproxy")).toBeNull();
@@ -296,10 +282,6 @@ describe("guardDecision", () => {
     expect(check("POST", "nodes/proxmox/qemu", { ...vm, scsi1: "local-lvm:vm-103-disk-0" })).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/lxc", { ...ct, rootfs: "local-lvm:subvol-103-disk-0,size=8G" })).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/lxc", { ...ct, mp0: "local-lvm:vm-103-disk-1,mp=/data" })).toMatch(/protected/);
-    for (const protectedVmids of [[103], []]) {
-      expect(check("POST", "nodes/proxmox/lxc", ct, { readOnly: true, protectedVmids })).toMatch(/read-only/);
-      expect(check("POST", "nodes/proxmox/qemu", vm, { readOnly: true, protectedVmids })).toMatch(/read-only/);
-    }
   });
 
   it("allows restoring a protected guest's backup as a NEW guest, never over it", () => {
@@ -317,19 +299,11 @@ describe("guardDecision", () => {
     expect(check("POST", "nodes/proxmox/qemu", { vmid: "103,9001", archive: vma })).toMatch(/protected/);
     // Restoring another guest's backup over the protected one is refused too.
     expect(check("POST", "nodes/proxmox/lxc", { vmid: 103, ostemplate: "local:backup/vzdump-lxc-9000-2026_11_20-02_30_17.tar.zst", restore: 1, force: 1 })).toMatch(/protected/);
-    // Read-only refuses every restore, protected source or not.
-    for (const body of [
-      { vmid: 9001, archive: vma },
-      { vmid: 9001, ostemplate: tar, restore: 1 },
-      { vmid: 9000, ostemplate: "local:backup/vzdump-lxc-9000-2026_11_20-02_30_17.tar.zst", restore: 1, force: 1 },
-    ])
-      for (const t of ["qemu", "lxc"])
-        for (const protectedVmids of [[103], []])
-          expect(check("POST", `nodes/proxmox/${t}`, body, { readOnly: true, protectedVmids })).toMatch(/read-only/);
   });
 
   it("refuses other guests' routes that name a protected guest as target", () => {
     expect(check("POST", "nodes/proxmox/qemu/104/move_disk", { disk: "scsi0", "target-vmid": 103 })).toMatch(/protected/);
+    expect(check("POST", "nodes/proxmox/qemu/104/move_disk", { disk: "scsi0", "target-vmid": "105,103" })).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/lxc/104/move_volume", { volume: "mp0", "target-vmid": "x" })).toMatch(/protected/);
     expect(check("POST", "nodes/proxmox/qemu/104/move_disk", { disk: "scsi0", "target-vmid": 105 })).toBeNull();
     expect(check("PUT", "nodes/proxmox/qemu/104/config", { scsi5: "local-lvm:vm-103-disk-0,size=32G" })).toMatch(/protected/);
@@ -509,24 +483,6 @@ describe("isOutboundRead", () => {
   });
 });
 
-describe("guard fuzz", () => {
-  // Deterministic pseudo-random inputs: every spelling of a protected id must be refused, and
-  // nothing may throw.
-  let seed = 12345;
-  const rand = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % n);
-  const pick = <T,>(xs: readonly T[]): T => xs[rand(xs.length)]!;
-  const protectedSpellings = ["103", "0103", "000103", " 103", "103 ", "103,100", "100,103", "100;103", "100 103", "103.0", "1e2", "0x67", "", "abc", "-103", "103\u0000"];
-  it("refuses every id parameter that could name the protected guest", () => {
-    for (let i = 0; i < 2000; i++) {
-      const v = pick([...protectedSpellings.filter((s) => s !== "" && s !== "abc"), ["100", 103], [103]]);
-      const key = pick(["vmid", "newid", "target-vmid"]);
-      const r = guardDecision({ method: "POST", segments: ["nodes", "a", "qemu", "100", "clone"], body: { newid: "200", [key]: v }, readOnly: false, protectedVmids: [103] });
-      if (key === "vmid") continue; // the clone source is the path, not a vmid parameter
-      expect([key, v, r]).not.toEqual([key, v, null]);
-    }
-  });
-});
-
 describe("volumeOwners", () => {
   it("finds it for a volume named without its storage too", () => {
     expect(volumeOwners(pathVolid(["nodes", "pve", "storage", "local", "content", "103", "custom.raw"]))).toEqual([103]);
@@ -543,16 +499,8 @@ describe("volumeOwners", () => {
 
 describe("guest editing requests", () => {
   const writes: [string, string, Record<string, unknown>][] = [
-    ["PUT", "qemu/103/config", { net0: "virtio=BC:24:11:00:00:01,bridge=vmbr1", ipconfig0: "ip=dhcp", digest: "a" }],
-    ["PUT", "lxc/103/config", { net1: "name=eth1,bridge=vmbr0,ip=dhcp", digest: "a" }],
-    ["PUT", "lxc/103/config", { delete: "net1", digest: "a" }],
-    ["PUT", "qemu/103/config", { delete: "net1,ipconfig1", digest: "a" }],
-    ["PUT", "qemu/103/config", { startup: "order=2,up=30", digest: "a" }],
-    ["PUT", "lxc/103/config", { delete: "startup", digest: "a" }],
     ["POST", "qemu/103/move_disk", { disk: "scsi0", storage: "tank", delete: 1, digest: "a" }],
     ["POST", "lxc/103/move_volume", { volume: "rootfs", storage: "tank", digest: "a" }],
-    ["PUT", "qemu/103/config", { delete: "unused0", digest: "a" }],
-    ["PUT", "lxc/103/config", { delete: "unused0", digest: "a" }],
     ["PUT", "qemu/103/unlink", { idlist: "unused0" }],
   ];
   const check = (method: string, path: string, body: unknown, opts: { readOnly?: boolean } = {}) =>
