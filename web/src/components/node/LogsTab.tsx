@@ -3,9 +3,9 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { createPortal } from "react-dom";
 import { pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
-import { useVisibleInterval } from "../../lib/hooks.ts";
 import { START_CURSOR } from "../../lib/firewall-log.ts";
 import type { TailCursor } from "../../lib/firewall-log.ts";
+import { useVisibleInterval } from "../../lib/hooks.ts";
 import {
   LOG_KEPT,
   SERVICE_TAIL,
@@ -48,7 +48,7 @@ function sinceDate(): string {
 /** Tail of the system journal, or of one service's log, that only ever fetches what is
  *  new: the journal continues from its cursor and the service log from its last line.
  *  Appends go through `appendLog`, so finished blocks keep their identity. */
-function useLogStream(node: string, service: string, follow: boolean) {
+export function useLogStream(node: string, service: string, follow: boolean) {
   const [state, setState] = useState<Stream>(EMPTY);
   const pos = useRef<{ gen: number; cursor?: string; tail: TailCursor; since: string; busy: boolean }>({
     gen: 0,
