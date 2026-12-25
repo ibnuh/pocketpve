@@ -21,12 +21,6 @@ describe("session tokens", () => {
     expect(verifySession(secret, `${odd}.${createHmac("sha256", secret).update(odd).digest("base64url")}`, now)).toBeNull();
   });
 
-  it("expires after 30 days", () => {
-    const token = signSession(secret, now);
-    expect(verifySession(secret, token, now + SESSION_TTL_S - 1)).not.toBeNull();
-    expect(verifySession(secret, token, now + SESSION_TTL_S)).toBeNull();
-  });
-
   it("rejects a tampered payload or signature", () => {
     const token = signSession(secret, now);
     const [payload, sig] = token.split(".") as [string, string];

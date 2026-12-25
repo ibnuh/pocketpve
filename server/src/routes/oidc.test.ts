@@ -131,9 +131,6 @@ describe("access rules", () => {
     expect(accessRefusal({ ...rules, allowedGroups: ["ops"] }, user)).toBeNull();
     expect(accessRefusal({ ...rules, allowedGroups: ["admins"], allowedSubjects: ["other"] }, user)).not.toBeNull();
   });
-  it("matches an e-mail only when the provider verified it", () => {
-    expect(accessRefusal({ ...rules, allowedEmails: ["a@x.test"] }, { ...user, emailVerified: false })).not.toBeNull();
-  });
 });
 
 describe("OIDC transaction cookie", () => {

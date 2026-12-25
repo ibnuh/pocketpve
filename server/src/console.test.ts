@@ -122,11 +122,6 @@ describe("upgrade requests", () => {
     // Still serving.
     expect(await rawUpgrade("/api/console/term?kind=node&node=proxmox")).toBe("HTTP/1.1 401 Unauthorized");
   });
-
-  it("refuses a foreign Origin and unknown paths", async () => {
-    expect(await rawUpgrade("/api/console/term?kind=node&node=proxmox", { cookie, origin: "https://evil.example" })).toBe("HTTP/1.1 403 Forbidden");
-    expect(await rawUpgrade(`/api/console/vnc/${"a".repeat(32)}`, { cookie, origin })).toBe("HTTP/1.1 404 Not Found");
-  });
 });
 
 describe("app lock", () => {

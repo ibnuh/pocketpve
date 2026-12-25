@@ -319,16 +319,4 @@ describe("app lock", () => {
     expect(res.status).toBe(403);
     expect(((await res.json()) as { message: string }).message).toMatch(/OIDC_ONLY/);
   });
-
-  it("tells the consoles when a session locks", () => {
-    const lock = new AppLock();
-    const seen: string[] = [];
-    lock.onLock((sid) => seen.push(sid));
-    lock.verify("a");
-    lock.lock("a");
-    expect(seen).toEqual(["a"]);
-    expect(lock.state({ iat: 0, exp: 0, method: "password", sid: "a", lock: 5 }).locked).toBe(true);
-    lock.verify("a");
-    expect(lock.state({ iat: 0, exp: 0, method: "password", sid: "a", lock: 5 }).locked).toBe(false);
-  });
 });

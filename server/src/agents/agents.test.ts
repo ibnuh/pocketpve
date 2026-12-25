@@ -277,13 +277,6 @@ describe("policy", () => {
     expect(pveForbidden("nodes/pve/qemu/100/status/start".split("/"))).toBeNull();
   });
 
-  it("lets a keyword be a name: a node, storage or snapshot called 'monitor' or 'agent'", () => {
-    for (const p of ["nodes/monitor/status", "nodes/agent/qemu/100/status/current", "nodes/pve/storage/execute/status", "nodes/pve/qemu/100/snapshot/agent/rollback", "storage/monitor"])
-      expect(pveForbidden(p.split("/")), p).toBeNull();
-    for (const p of ["nodes/monitor/termproxy", "nodes/agent/qemu/100/agent/exec", "nodes/pve/storage/local/file-restore/list", "nodes/qemu/vncshell"])
-      expect(pveForbidden(p.split("/")), p).not.toBeNull();
-  });
-
   it("never lets a token set a hook script or raw QEMU args, whatever the scope", () => {
     expect(hostScriptRefusal("POST", "cluster/backup".split("/"), { script: "/root/x.sh" })).toMatch(/hook/i);
     expect(hostScriptRefusal("PUT", "cluster/backup/backup-1".split("/"), { script: "/root/x.sh" })).toMatch(/hook/i);

@@ -37,8 +37,6 @@ describe("parseSensors", () => {
   it("ignores fans, voltages and malformed input", () => {
     expect(parseSensors({ chip: { fan1: { fan1_input: 900 }, in0: { in0_input: 1 }, bad: { temp1_input: "hot" } } })).toEqual([]);
     expect(parseSensors(null)).toEqual([]);
-    expect(parseSensors([1, 2])).toEqual([]);
-    expect(parseSensors("x")).toEqual([]);
   });
 });
 

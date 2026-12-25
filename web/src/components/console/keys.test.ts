@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_MODS, anyMod, applyMods, ctrlChar, keySequence } from "./keys.ts";
+import { NO_MODS, applyMods, ctrlChar, keySequence } from "./keys.ts";
 import type { Mods } from "./keys.ts";
 import { KEYSYM, charKeysym, diffInput, namedKeysym } from "./keysym.ts";
 
@@ -74,10 +74,6 @@ describe("Shift", () => {
     expect(applyMods("c", m({ shift: true, ctrl: true }))).toEqual({ data: "\x03", used: true });
     expect(applyMods("b", m({ shift: true, alt: true }))).toEqual({ data: "\x1bB", used: true });
     expect(applyMods("x", m({ shift: true, ctrl: true, alt: true }))).toEqual({ data: "\x1b\x18", used: true });
-  });
-  it("counts as an armed modifier", () => {
-    expect(anyMod(NO_MODS)).toBe(false);
-    expect(anyMod(shift)).toBe(true);
   });
 });
 

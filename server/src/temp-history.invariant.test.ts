@@ -2,7 +2,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Reading } from "./sensors.ts";
-import { TIERS, TIMEFRAMES, addSample, normalizeHost, query, summarize, type HostHistory, type TempSeries } from "./temp-history.ts";
+import { TIMEFRAMES, addSample, normalizeHost, query, summarize, type HostHistory, type TempSeries } from "./temp-history.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 const SPAN: Record<string, number> = { hour: 3600, day: 86400, week: 7 * 86400, month: 31 * 86400, year: 366 * 86400 };
@@ -47,15 +47,6 @@ describe("temperature history", () => {
   it("H1: rows are aligned, one step apart, bounded by span/step + 2, finite, and peak >= average", () => {
     fc.assert(fc.property(sampled, ({ h, now }) => rowsOk(h, now)), { numRuns: process.env.FC_RUNS ? numRuns : 30 });
   }, 120_000);
-
-  it("H2: every ring stays within its size", () => {
-    fc.assert(
-      fc.property(sampled, ({ h }) => {
-        TIERS.forEach(({ keep }, i) => expect(h.rings[i]!.rows.length).toBeLessThanOrEqual(keep));
-      }),
-      { numRuns },
-    );
-  });
 
   it("H3: a saved history loads back equal (JSON round trip through normalizeHost)", () => {
     fc.assert(

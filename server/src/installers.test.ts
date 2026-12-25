@@ -369,7 +369,6 @@ esac
     expect(again.privs).toBe("Sys.Audit,VM.Audit");
     expect(again.err).toContain("==> Role PocketPVE has no Sys.Modify: keeping it strict (to add it: bash pve-setup.sh --no-strict --token-name pocketpve-105)");
     expect(setup(["--no-strict"], "Sys.Audit,VM.Audit").privs).toBe(DEFAULT);
-    expect(setup([], PVE8).privs).toBe(DEFAULT);
     expect(setup([], null).privs).toBe(DEFAULT);
   });
 

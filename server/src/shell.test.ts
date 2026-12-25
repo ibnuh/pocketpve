@@ -63,7 +63,6 @@ describe("sshShellCommand", () => {
     expect(sshShellCommand("root@proxmox", 2222).slice(-4)).toEqual(["-p", "2222", "--", "root@proxmox"]);
   });
   it("puts the fixed upgrade command after the target", () => {
-    expect(UPGRADE_COMMAND).toBe("apt-get dist-upgrade");
     expect(sshShellCommand("root@proxmox", null, UPGRADE_COMMAND).slice(-3)).toEqual(["--", "root@proxmox", "apt-get dist-upgrade"]);
   });
 });

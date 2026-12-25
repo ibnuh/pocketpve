@@ -69,7 +69,7 @@ describe.concurrent("a host that is switched off", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("fails every read that waits with the first failed connect", async (t) => {
-    const { host, client } = await start(t);
+    const { client } = await start(t);
     const pve = client();
     const since = Date.now();
     const all = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => outcome(pve.request("GET", `r${i}`), since)));

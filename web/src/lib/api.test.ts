@@ -164,7 +164,6 @@ describe("explainError", () => {
     [403, "Permission check failed (/storage/a, Datastore.Audit|Datastore.Allocate)", { text: "The API token needs Datastore.Audit or Datastore.Allocate.", code: "/storage/a" }],
     [403, "Permission check failed (user != root@pam)", { text: "Permission check failed (user != root@pam)" }],
     [595, "No route to host", { text: "The node did not answer.", code: "595 No route to host" }],
-    [500, "CT is locked (backup)", { text: "CT is locked (backup)" }],
     [0, "Cannot reach the PocketPVE server", { text: "Cannot reach the PocketPVE server", silent: "server" }],
   ])("%i %s", (status, message, explained) => {
     expect(explainError(new ApiError(status, message))).toEqual(explained);

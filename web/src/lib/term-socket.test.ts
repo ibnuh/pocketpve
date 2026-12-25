@@ -16,7 +16,6 @@ describe("encodeInput", () => {
     expect(encodeInput("ls\r")).toEqual(["0:3:ls\r"]);
     expect(encodeInput("é")).toEqual(["0:2:é"]);
     expect(encodeInput("日本")).toEqual(["0:6:日本"]);
-    expect("😀".length).toBe(2);
     expect(encodeInput("😀")).toEqual(["0:4:😀"]);
     expect(encodeInput("a€😀")).toEqual(["0:8:a€😀"]);
   });

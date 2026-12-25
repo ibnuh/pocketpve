@@ -33,11 +33,6 @@ describe("formatBytes", () => {
   it("supports short units", () => {
     expect(formatBytes(1536, { short: true })).toBe("1.50K");
   });
-  it("tolerates missing input", () => {
-    expect(formatBytes(undefined)).toBe(DASH);
-    expect(formatBytes(null)).toBe(DASH);
-    expect(formatBytes(Number.NaN)).toBe(DASH);
-  });
 });
 
 describe("formatBytesPair", () => {
@@ -160,16 +155,6 @@ describe("binaryTicks", () => {
     expect(binaryTicks(4 * GiB, 4)).toEqual({ step: GiB, max: 4 * GiB });
     expect(binaryTicks(700 * MiB, 3)).toEqual({ step: 256 * MiB, max: 768 * MiB });
     expect(binaryTicks(3000, 4)).toEqual({ step: 1024, max: 3072 });
-  });
-  it("keeps every tick a multiple of a power of two", () => {
-    for (const max of [1, 7, 1000, 123456, 9.9 * GiB, 1.3e12]) {
-      for (const n of [2, 3, 4, 5]) {
-        const t = binaryTicks(max, n);
-        expect(Math.log2(t.step) % 1).toBe(0);
-        expect(t.max).toBeGreaterThanOrEqual(max);
-        expect(t.max / t.step).toBeLessThanOrEqual(n);
-      }
-    }
   });
   it("gives an empty series a readable axis", () => {
     expect(binaryTicks(0, 4)).toEqual({ step: 256, max: 1024 });

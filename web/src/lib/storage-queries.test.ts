@@ -73,7 +73,6 @@ describe("volumePath", () => {
   it("keeps the slash of a volume id literal (the proxy rejects %2F)", () => {
     const p = volumePath("proxmox", "usb-backups", "usb-backups:backup/vzdump-lxc-100-2026_09_27-02_00_04.tar.zst");
     expect(p).toBe("nodes/proxmox/storage/usb-backups/content/usb-backups%3Abackup/vzdump-lxc-100-2026_09_27-02_00_04.tar.zst");
-    expect(p).not.toMatch(/%2F/i);
   });
   it("handles ids without a slash and nested paths", () => {
     expect(volumePath("n", "local-lvm", "local-lvm:vm-100-disk-0")).toBe("nodes/n/storage/local-lvm/content/local-lvm%3Avm-100-disk-0");

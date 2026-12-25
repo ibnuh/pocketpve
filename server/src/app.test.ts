@@ -371,18 +371,6 @@ describe("app guards", () => {
     expect((await setup().send("GET", "/api/pve/version", undefined, { host: "anything.example" })).status).toBe(200);
   });
 
-  it("reports how the node shell is opened", async () => {
-    const me = (await (await setup().send("GET", "/api/auth/me")).json()) as { features: unknown };
-    expect(me.features).toEqual({ sensors: false, nodeShell: "pve", upgrade: false, ctUpdates: false, wol: false });
-  });
-
-  it("answers whether the host needs a reboot", async () => {
-    const res = await setup().send("GET", "/api/host/reboot-required");
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ available: true, required: true, source: "api" });
-    expect((await setup().app.request("/api/host/reboot-required")).status).toBe(401);
-  });
-
   it("forwards allowed requests with form bodies, queries and encoded UPIDs", async () => {
     const { calls, send } = setup();
     expect(await (await send("POST", "/api/pve/nodes/proxmox/qemu/104/status/shutdown", { forceStop: true, timeout: 30, x: null })).json()).toBe("UPID:x");

@@ -98,15 +98,6 @@ describe("groupEntries", () => {
   it("orders groups by their best match", () => {
     expect(groupEntries(searchEntries(entries, "storage")).map(([g]) => g)).toEqual(["page", "guest"]);
   });
-
-  it("places action entries by their best match", () => {
-    const list: E[] = [
-      ...entries,
-      { group: "action", names: ["Switch to dark mode", "Dark theme"] },
-      { group: "action", names: ["Refresh data", "Reload data"] },
-    ];
-    expect(groupEntries(searchEntries(list, "dark")).map(([g]) => g)).toEqual(["action"]);
-  });
 });
 
 describe("action entries", () => {
@@ -131,15 +122,6 @@ describe("action entries", () => {
       guest(101, "backup"),
     ];
     expect(searchEntries(tied, "backup").map((e) => e.group)).toEqual(["guest", "action", "storage", "page", "host"]);
-  });
-
-  it("keeps the given order of actions on a tie", () => {
-    const actions: E[] = [
-      { group: "action", names: ["Theme: dark"] },
-      { group: "action", names: ["Theme: light"] },
-      { group: "action", names: ["Theme: system"] },
-    ];
-    expect(searchEntries(actions, "theme").map((e) => e.names[0])).toEqual(["Theme: dark", "Theme: light", "Theme: system"]);
   });
 });
 

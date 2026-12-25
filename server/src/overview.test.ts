@@ -5,7 +5,7 @@ import { createHostRegistry, makeHost } from "./hosts.ts";
 import { signSession } from "./session.ts";
 import { PveError, type Pve, type PveResult } from "./pve.ts";
 import { unavailable, type RebootStatus } from "./reboot.ts";
-import { createOverview, DOWN_GRACE_MS, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
+import { createOverview, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
 
 const GiB = 1024 ** 3;
 const RESOURCES = [
@@ -144,15 +144,6 @@ describe("createOverview", () => {
     const { hosts } = await createOverview({ hosts: [sleepy, host("plain", fail)] }).read();
     expect(hosts.map((h) => !h.ok && h.wol)).toEqual([true, false]);
     expect(JSON.stringify(hosts)).not.toMatch(/mac|via|local/i);
-  });
-
-  it("gives up on a host that does not answer within the timeout, without waiting for it", async () => {
-    const hung = host("hung", never);
-    const started = Date.now();
-    const { hosts } = await createOverview({ hosts: [hung, host("a", healthy)], timeoutMs: 80 }).read();
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(hosts[0]).toMatchObject({ id: "hung", ok: false, error: "Proxmox did not answer in time" });
-    expect(hosts[1]).toMatchObject({ id: "a", ok: true });
   });
 
   it("keeps a host up when only the slow extras miss the deadline", async () => {

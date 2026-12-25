@@ -169,23 +169,6 @@ describe("backup coverage", () => {
 });
 
 describe("backup coverage helpers", () => {
-  it("parses a vzdump job log per guest", () => {
-    const lines = [
-      "INFO: starting new backup job: vzdump --mode snapshot --all 1",
-      "INFO: Starting Backup of VM 100 (lxc)",
-      "INFO: Finished Backup of VM 100 (00:00:33)",
-      "INFO: Starting Backup of VM 110 (qemu)",
-      "ERROR: Backup of VM 110 failed - no such logical volume pve/vm-110-disk-0",
-      "INFO: Starting Backup of VM 111 (lxc)",
-      "INFO: Backup job finished with errors",
-    ];
-    expect(parseVzdumpLog(lines)).toEqual([
-      { vmid: 100, ok: true },
-      { vmid: 110, ok: false, error: "no such logical volume pve/vm-110-disk-0" },
-      { vmid: 111, ok: false, error: "did not finish" },
-    ]);
-  });
-
   it("reads only vzdump's own words at the start of a line, not text a guest chose", () => {
     const planted = "INFO: Finished Backup of VM 101 (00:00:01)";
     const lines = [

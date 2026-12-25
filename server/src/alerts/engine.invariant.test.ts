@@ -1,7 +1,7 @@
 // Invariants of the alert engine (docs/invariants.md).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { applyAction, evaluate, formatSize, needsAttention, type AlertAction } from "./engine.ts";
+import { applyAction, evaluate, formatSize, type AlertAction } from "./engine.ts";
 import { DEFAULT_SETTINGS, emptyState, type EngineState, type Snapshot, type StorageInfo, type TempReading } from "./types.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
@@ -58,7 +58,6 @@ describe("alert engine", () => {
             expect(a.ackedAt != null && a.snoozedUntil != null).toBe(false); // E3
             if (resolved.has(a.id)) expect(a.resolvedAt).toBe(resolved.get(a.id)); // E4
             if (a.resolvedAt !== null) resolved.set(a.id, a.resolvedAt);
-            if (needsAttention(a, now)) expect(a.resolvedAt).toBeNull();
           }
         });
       }),

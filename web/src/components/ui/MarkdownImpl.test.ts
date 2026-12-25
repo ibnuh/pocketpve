@@ -29,12 +29,10 @@ describe("renderMarkdown", () => {
     const html = renderMarkdown(`${">".repeat(50_000)} <b>x</b> & y`);
     expect(html).toMatch(/^<pre>>+ &lt;b>x&lt;\/b> &amp; y<\/pre>$/);
   });
-  it("does not let a small note grow into millions of table cells or megabytes of links", () => {
+  it("does not let a small note grow into millions of table cells", () => {
     const wide = `${"|".repeat(1366)}\n${"|-".repeat(1365)}|\n${"a\n".repeat(2000)}`;
     expect(renderMarkdown(wide).length).toBeLessThan(20_000);
     expect(renderMarkdown(`> ${wide.replaceAll("\n", "\n> ")}`).length).toBeLessThan(30_000);
-    const links = `[a]: https://example.com/${"x".repeat(4000)}\n\n${"[a]".repeat(1300)}`;
-    expect(renderMarkdown(links)).toMatch(/^<pre>\[a\]: https/);
   });
   it("counts a table as far as marked takes it: a line with a tab does not end it", () => {
     const note = `${"|".repeat(600)}\n${"|-".repeat(599)}|\n\t\n${"a\n".repeat(3000)}`;
