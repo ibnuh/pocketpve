@@ -39,7 +39,8 @@ export const LOGS_PER_NODE = 4;
 export const TASK_LIMIT = 60;
 /** Proxmox answers with three workers per node: one stays free for whoever else is asking. */
 export const READS_PER_NODE = 2;
-/** The client has four connections to a host: one stays free for the other screens. */
+/** Through one host, whatever the number of nodes. Those that wait for a storage or a disk also take
+ *  turns with the slow reads of other screens (READS in pve.ts). */
 export const READS_PER_HOST = 3;
 export const DEFAULT_STALE_DAYS = 2;
 
