@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { HOST_HEADER, setHostId } from "./host.ts";
 import type { NetIface } from "./node-queries.ts";
 import { applyNetwork, changedIfaces, dismissApply, computeLocks, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
 
@@ -143,6 +144,37 @@ describe("applying while the page is hidden", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(done).toBe(true);
     dismissApply();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("applying while another host is selected", () => {
+  it("waits, and goes on watching once the host is selected again", async () => {
+    vi.useFakeTimers();
+    const reads: string[] = [];
+    let answers = false;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") return new Response(JSON.stringify({ data: null }));
+      reads.push((init.headers as Record<string, string>)[HOST_HEADER]!);
+      if (!answers) throw new TypeError("unreachable");
+      return new Response(JSON.stringify([]));
+    });
+    setHostId("a");
+    let done = false;
+    void applyNetwork("proxmox", "+iface vmbr1").then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(10_000);
+    setHostId("b");
+    const before = reads.length;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect([done, reads.length]).toEqual([false, before]);
+    setHostId("a");
+    answers = true;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(done).toBe(true);
+    expect(new Set(reads)).toEqual(new Set(["a"]));
+    dismissApply();
+    setHostId(null);
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
