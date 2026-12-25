@@ -12,7 +12,7 @@ import type { ActivityGuest } from "./activity/types.ts";
 import { PveError } from "./pve.ts";
 import { Sessions } from "./auth/sessions.ts";
 import type { Session } from "./session.ts";
-import { onBrowserMessage, parseTermFrame, sshShellCommand } from "./shell.ts";
+import { MAX_QUEUED_BYTES, onBrowserMessage, parseTermFrame, sshShellCommand, stop, toBuffer } from "./shell.ts";
 import { createOutput } from "./term-output.ts";
 import type { AppLock } from "./auth/applock.ts";
 
@@ -21,8 +21,6 @@ const VNC_PENDING_MS = 30_000;
 const HIGH_WATER = 4 * 1024 * 1024;
 /** Browser frames: terminal input and resizes, VNC key/pointer events. All tiny. */
 export const MAX_BROWSER_FRAME = 1024 * 1024;
-/** Input a terminal holds before it is ready, and frames held while the node is looked up. */
-const MAX_QUEUED_BYTES = 64 * 1024;
 /** Open console websockets, and VNC sessions waiting for their browser. */
 export const MAX_CONSOLES = 16;
 export const MAX_PENDING_VNC = 8;
@@ -74,9 +72,6 @@ export function sameOrigin(headers: IncomingMessage["headers"], req?: IncomingMe
   const host = headers.host?.split(",")[0]?.trim().toLowerCase();
   return host === originHost || forwardedHost({ "x-forwarded-host": headers["x-forwarded-host"] }, req, trustedProxies) === originHost;
 }
-
-const toBuffer = (data: RawData): Buffer =>
-  Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
 
 /**
  * What a terminal answers by itself when the program on the other end asks, one or more of them:
@@ -155,14 +150,13 @@ function forward(from: WebSocket, to: WebSocket, data: Buffer): void {
   if (to.bufferedAmount > HIGH_WATER && !from.isPaused) from.pause();
 }
 
-function stop(ws: WebSocket | undefined): void {
-  if (!ws) return;
-  if (ws.isPaused) ws.resume(); // paused for backpressure: let the close handshake through
-  if (ws.readyState === WebSocket.OPEN) ws.close();
-  else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
-}
-
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Tells the terminal why it gets no session, and closes it. */
+function refuse(browser: WebSocket, message: string): void {
+  if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify({ type: "error", message }));
+  stop(browser);
+}
 
 interface PendingVnc {
   label: string;
@@ -181,7 +175,6 @@ export interface ConsoleLimits {
   closeGraceMs?: number;
 }
 
-/**
 /**
  * Consoles for every host. A host's `shells`, when set, serve `kind=node` terminals for the node
  * its URL points at (the machine its SSH target reaches); every other terminal goes through PVE
@@ -325,14 +318,10 @@ export function createConsoles(
 
   /** Never falls back to termproxy: with an API token that would be a login prompt, not apt. */
   async function openUpgrade(browser: WebSocket, host: Host, node: string): Promise<void> {
-    const refuse = (message: string) => {
-      if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify({ type: "error", message }));
-      stop(browser);
-    };
     const { upgrades } = host;
-    if (!upgrades) return refuse("Upgrading from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine).");
+    if (!upgrades) return refuse(browser, "Upgrading from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine).");
     const { local, replay } = await localNodeHolding(browser, host);
-    if (local !== null && local !== node) return refuse(`Only ${local}, the node behind SSH_TARGET, can be upgraded from here.`);
+    if (local !== null && local !== node) return refuse(browser, `Only ${local}, the node behind SSH_TARGET, can be upgraded from here.`);
     upgrades.attach(browser, `upgrade nodes/${node}`);
     replay();
   }
@@ -342,13 +331,9 @@ export function createConsoles(
    * looked up in the host's own answer: the command is built from that row's id.
    */
   async function openCtUpgrade(browser: WebSocket, host: Host, node: string, vmid: number, opened: (name: string) => void): Promise<void> {
-    const refuse = (message: string) => {
-      if (browser.readyState === WebSocket.OPEN) browser.send(JSON.stringify({ type: "error", message }));
-      stop(browser);
-    };
     const { ctUpgrades, ctUpdates } = host;
-    if (!ctUpgrades) return refuse("Updating from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine).");
-    if (host.config.protectedVmids.includes(vmid)) return refuse(`CT ${vmid} is protected (PROTECTED_VMIDS): PocketPVE only reads it.`);
+    if (!ctUpgrades) return refuse(browser, "Updating from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine).");
+    if (host.config.protectedVmids.includes(vmid)) return refuse(browser, `CT ${vmid} is protected (PROTECTED_VMIDS): PocketPVE only reads it.`);
     const early = holding(browser);
     let ct;
     try {
@@ -356,12 +341,12 @@ export function createConsoles(
     } catch (e) {
       const why = (e as Error).message;
       console.warn(`console: cannot look up CT ${vmid}: ${why}`);
-      return refuse(`Cannot look up CT ${vmid}: ${why}`);
+      return refuse(browser, `Cannot look up CT ${vmid}: ${why}`);
     } finally {
       early.stop();
     }
     const args = ct && ct.node === node ? ctUpdates.upgradeArgs(ct.vmid) : null;
-    if (!ct || !args) return refuse(`CT ${vmid} is not a running container on the node behind SSH_TARGET.`);
+    if (!ct || !args) return refuse(browser, `CT ${vmid} is not a running container on the node behind SSH_TARGET.`);
     if (browser.readyState !== WebSocket.OPEN) return;
     opened(ct.name);
     const invalidate = () => ctUpdates.invalidate(ct.vmid);
@@ -458,7 +443,6 @@ export function createConsoles(
     up.on("close", () => (ready ? close() : failWith("Proxmox closed the console before it was ready")));
   }
 
-  /** Opens the upstream VNC socket right away: PVE only waits about 10 s for a client on the port. */
   /** VNC sessions being opened right now (ticket asked, upstream not open yet). */
   let openingVnc = 0;
 
@@ -554,16 +538,12 @@ export function createConsoles(
    */
   function logSession(ws: WebSocket, req: IncomingMessage, host: Host, term: string, node: string, guest: ActivityGuest | null): void {
     if (!activity) return;
-    try {
-      const who = whoFromHeaders(config.sessionKey, req.headers.cookie, req.headers["user-agent"]);
-      const ip = clientIp(req.socket.remoteAddress, req.headers["x-forwarded-for"], config.trustedProxies);
-      const common = { kind: "console" as const, ok: true, host: host.id, hostName: host.name, node, ...(guest ? { guest } : {}), ...who, ip, fields: { term } };
-      const started = Date.now();
-      activity.record({ ...common, action: "console.open" });
-      ws.once("close", () => activity.record({ ...common, action: "console.close", durationS: Math.round((Date.now() - started) / 1000) }));
-    } catch {
-      /* never let the log break a console */
-    }
+    const who = whoFromHeaders(config.sessionKey, req.headers.cookie, req.headers["user-agent"]);
+    const ip = clientIp(req.socket.remoteAddress, req.headers["x-forwarded-for"], config.trustedProxies);
+    const common = { kind: "console" as const, ok: true, host: host.id, hostName: host.name, node, ...(guest ? { guest } : {}), ...who, ip, fields: { term } };
+    const started = Date.now();
+    activity.record({ ...common, action: "console.open" });
+    ws.once("close", () => activity.record({ ...common, action: "console.close", durationS: Math.round((Date.now() - started) / 1000) }));
   }
 
   function reject(socket: Duplex, status: number, reason: string): void {

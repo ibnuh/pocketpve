@@ -10,7 +10,8 @@ import { createOutput } from "./term-output.ts";
 // so the terminal lives in a small python helper that talks plain pipes.
 
 export const PTY_HELPER = resolve(import.meta.dirname, "../helpers/pty-bridge.py");
-const MAX_QUEUED_BYTES = 64 * 1024;
+/** Input a terminal holds before it is ready, and frames held while the node is looked up. */
+export const MAX_QUEUED_BYTES = 64 * 1024;
 const MAX_STDERR = 4000;
 const MAX_DIM = 1000;
 const DEFAULT_SIZE = { cols: 80, rows: 24 };
@@ -80,8 +81,16 @@ export function hasPython(python = "python3"): boolean {
 /** The session gets what ssh needs and none of the server's secrets. */
 const shellEnv = (): NodeJS.ProcessEnv => ({ ...sshEnv(), TERM: "xterm-256color" });
 
-const toBuffer = (data: RawData): Buffer =>
+export const toBuffer = (data: RawData): Buffer =>
   Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+
+/** Closes a websocket in whatever state it is. */
+export function stop(ws: WebSocket | undefined): void {
+  if (!ws) return;
+  if (ws.isPaused) ws.resume(); // paused for backpressure: let the close handshake through
+  if (ws.readyState === WebSocket.OPEN) ws.close();
+  else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
+}
 
 /** The last thing the command said on stderr, made safe to show. */
 function lastLine(stderr: string): string {
@@ -192,9 +201,7 @@ export function createShells(options: ShellOptions): Shells {
       clearTimeout(sizeTimer);
       output.close(); // a pipe that stays paused never ends, and the child would never be forgotten
       if (child) kill(child);
-      if (browser.isPaused) browser.resume(); // paused for backpressure: let the close handshake through
-      if (browser.readyState === WebSocket.OPEN) browser.close();
-      else if (browser.readyState === WebSocket.CONNECTING) browser.terminate();
+      stop(browser);
       const secs = Math.round((Date.now() - started) / 1000);
       console.log(`console close ${label} after ${secs}s${why ? ` (${why})` : ""}`);
     };
