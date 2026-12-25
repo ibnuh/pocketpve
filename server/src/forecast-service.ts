@@ -49,7 +49,6 @@ export function createStorageForecasts({ now = Date.now, ttlMs = FORECAST_TTL_MS
     if (running) return running;
     const path = `nodes/${encodeURIComponent(r.node)}/storage/${encodeURIComponent(r.storage)}/rrddata?timeframe=month&cf=AVERAGE`;
     const job = (tails.get(host.id) ?? Promise.resolve())
-      .catch(() => undefined)
       .then(() => host.pve.request("GET", path))
       .then(({ data }) => {
         const rows = Array.isArray(data) ? data.filter(isRecord) : [];
