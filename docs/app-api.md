@@ -929,10 +929,13 @@ for 1.5 s at most. `unanswered` has the ids of the hosts left out.
 With `?addresses=1`, running guests carry their addresses (IPv4 first): containers from
 `lxc/<vmid>/interfaces`, VMs from the guest agent, without loopback, link-local and
 container-bridge addresses (`server/src/addresses.ts`); only real IP addresses count, from at most
-64 interfaces and 256 addresses a guest. They are read two at a time per host and
-each answer, a refusal or a silent agent too, is kept for 5 minutes. After 4 s the answer goes out with what has
-arrived and `partial: true`; the rest is in a later answer. Addresses of stopped guests are not
-listed.
+64 interfaces and 256 addresses a guest. They are read two at a time per host, and each guest is
+asked again only when its last answer (a refusal or a silent agent too) is 5 minutes old. The
+search waits up to 4 s for guests without an answer from the last hour; for the others it waits
+0.25 s and otherwise lists the addresses from their last answer. `partial: true` means that reads
+are still under way, so some addresses are missing or up to an hour old. Asking again gets what
+has arrived since and starts no second read; the app does so while the search is open, every 0.5 s
+for 5 s and then every 1.5 s, for a minute at most. Addresses of stopped guests are not listed.
 
 ## Storage forecast
 
