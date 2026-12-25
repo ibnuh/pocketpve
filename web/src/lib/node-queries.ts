@@ -874,6 +874,23 @@ export function parseLogLine(text: string): ParsedLogLine {
   return { date: m[1].replace(/ +/, " "), time: m[2], unit: m[3], message: m[4] ?? "" };
 }
 
+/** For each block, the date of the last line shown before it: what its date dividers follow. */
+export function datesBefore(blocks: readonly LogBlock[], terms: string[]): (string | undefined)[] {
+  let date: string | undefined;
+  return blocks.map((b) => {
+    const before = date;
+    for (let i = b.lines.length - 1; i >= 0; i--) {
+      const text = b.lines[i]!.text;
+      const d = matchesTerms(text, terms) ? parseLogLine(text).date : undefined;
+      if (d) {
+        date = d;
+        break;
+      }
+    }
+    return before;
+  });
+}
+
 /** Rough severity of a line, for a subtle highlight (never the only signal). */
 export function logSeverity(text: string): "err" | "warn" | undefined {
   if (/\b(error|failed|failure|fatal|panic|segfault|oom-kill|out of memory)\b/i.test(text)) return "err";

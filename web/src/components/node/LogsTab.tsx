@@ -5,6 +5,7 @@ import { pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import {
   appendLog,
+  datesBefore,
   filterTerms,
   logSeverity,
   matchesTerms,
@@ -143,7 +144,7 @@ function useLogStream(node: string, service: string, follow: boolean) {
 
 interface BlockProps {
   block: LogBlock;
-  /** Date of the last line before this block, to know whether a date divider is due. */
+  /** Date of the last line shown before this block, to know whether a date divider is due. */
   prevDate: string | undefined;
   terms: string[];
   wrap: boolean;
@@ -187,14 +188,6 @@ const Block = memo(
   (a, b) => a.block === b.block && a.prevDate === b.prevDate && a.wrap === b.wrap && sameTerms(a.terms, b.terms),
 );
 
-const lastDate = (b: LogBlock | undefined): string | undefined => {
-  for (let i = (b?.lines.length ?? 0) - 1; i >= 0; i--) {
-    const d = parseLogLine((b as LogBlock).lines[i]?.text ?? "").date;
-    if (d) return d;
-  }
-  return undefined;
-};
-
 const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 140;
 const toBottom = () => window.scrollTo(0, document.documentElement.scrollHeight);
 
@@ -220,6 +213,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
     return [{ value: "", label: "System journal (all units)" }, ...names];
   }, [services, service]);
 
+  const prevDates = useMemo(() => datesBefore(state.blocks, terms), [state.blocks, terms]);
   const total = useMemo(() => state.blocks.reduce((n, b) => n + b.lines.length, 0), [state.blocks]);
   const matching = useMemo(
     () => (terms.length === 0 ? total : state.blocks.reduce((n, b) => n + b.lines.filter((l) => matchesTerms(l.text, terms)).length, 0)),
@@ -312,7 +306,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
             >
               <div className={wrap ? undefined : "w-max min-w-full"}>
                 {state.blocks.map((b, i) => (
-                  <Block key={b.key} block={b} prevDate={i === 0 ? undefined : lastDate(state.blocks[i - 1])} terms={terms} wrap={wrap} />
+                  <Block key={b.key} block={b} prevDate={prevDates[i]} terms={terms} wrap={wrap} />
                 ))}
               </div>
             </div>
