@@ -95,15 +95,16 @@ export function mapJobs(data: unknown): CovJob[] {
     }));
 }
 
-export function mapGuests(resources: unknown): { guests: CovGuest[]; nodes: string[] } {
+export function mapGuests(resources: unknown): { guests: CovGuest[]; nodes: string[]; offlineNodes: string[] } {
   const guests: CovGuest[] = [];
   const nodes: string[] = [];
+  const offlineNodes: string[] = [];
   for (const r of list(resources)) {
     if ((r.type === "qemu" || r.type === "lxc") && typeof r.vmid === "number")
       guests.push({ vmid: r.vmid, type: r.type, node: str(r.node), status: str(r.status), template: Number(r.template) === 1, ...(typeof r.name === "string" ? { name: r.name } : {}) });
-    else if (r.type === "node" && typeof r.node === "string" && (r.status === undefined || r.status === "online")) nodes.push(r.node);
+    else if (r.type === "node" && typeof r.node === "string") (r.status === undefined || r.status === "online" ? nodes : offlineNodes).push(r.node);
   }
-  return { guests, nodes };
+  return { guests, nodes, offlineNodes };
 }
 
 export function mapVolumes(node: string, storage: string, data: unknown): CovVolume[] {
@@ -235,7 +236,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
   async function collect(host: BackupHost, staleDays: number): Promise<Coverage> {
     const { pve } = host;
     const resources = await get(pve, "cluster/resources", 5000);
-    const { guests, nodes } = mapGuests(resources);
+    const { guests, nodes, offlineNodes } = mapGuests(resources);
     const storages = mapStorages(await get(pve, "storage"));
     const jobs = mapJobs(await get(pve, "cluster/backup"));
 
@@ -258,8 +259,9 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
       try {
         const data = await get(pve, `pools/${enc(pool)}`);
         pools[pool] = (isRecord(data) ? list(data.members) : []).map((m) => num(m.vmid)).filter((v): v is number => v !== undefined);
-      } catch {
-        pools[pool] = [];
+      } catch (e) {
+        // A pool that is gone has no members; one that could not be read stays unknown.
+        if (/does not exist/i.test((e as Error).message)) pools[pool] = [];
       }
     }
 
@@ -309,6 +311,7 @@ export function createBackupCoverage({ now = Date.now }: { now?: () => number } 
     return computeCoverage({
       now: now(),
       guests,
+      offlineNodes,
       storages,
       volumes,
       unreadStorages: unread,

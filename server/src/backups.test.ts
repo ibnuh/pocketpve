@@ -168,6 +168,58 @@ describe("backup coverage", () => {
   });
 });
 
+describe("what could not be read", () => {
+  const twoNodes = (over: Partial<CoverageInput> = {}) =>
+    input({
+      guests: [
+        { vmid: 100, type: "lxc", name: "proxy", node: "proxmox" },
+        { vmid: 200, type: "lxc", name: "db", node: "other" },
+        { vmid: 201, type: "lxc", name: "web", node: "other" },
+      ],
+      storages: [
+        { storage: "local", type: "dir", content: ["backup"], shared: false, disabled: false, nodes: [] },
+        { storage: "nas", type: "nfs", content: ["backup"], shared: true, disabled: false, nodes: [] },
+      ],
+      volumes: [vol("nas", 201, 1)],
+      jobs: [],
+      devices: [],
+      excludedVolumes: [],
+      offlineNodes: ["other"],
+      ...over,
+    });
+
+  it("does not take a guest on an offline node for one without a backup", () => {
+    const c = computeCoverage(twoNodes());
+    expect(c.complete).toBe(true);
+    const by = (vmid: number) => c.guests.find((g) => g.vmid === vmid)!;
+    expect(by(200)).toMatchObject({ unread: true, unknown: true, stale: false, singleCopy: false });
+    expect(by(201)).toMatchObject({ unread: true, unknown: false, stale: false, singleCopy: false });
+    expect(by(100)).toMatchObject({ unread: false, unknown: false, stale: true });
+    expect(c.summary).toMatchObject({ unknown: 1, stale: 1 });
+    expect(c.storages.filter((s) => s.storage === "local").map((s) => [s.node, s.readable])).toEqual([["proxmox", true], ["other", false]]);
+    // Only shared backup storage: nothing of the node's own is missing.
+    const shared = computeCoverage(twoNodes({ storages: [{ storage: "nas", type: "nfs", content: ["backup"], shared: true, disabled: false, nodes: [] }] }));
+    expect(shared.guests.find((g) => g.vmid === 200)).toMatchObject({ unread: false, stale: true });
+  });
+
+  it("does not say a guest has no job when a pool job's pool could not be read", () => {
+    const jobs = [{ id: "prod", enabled: true, all: false, vmid: [], exclude: [100], pool: "prod" }];
+    const c = computeCoverage(twoNodes({ jobs, pools: {} }));
+    expect(c.unreadPools).toEqual(["prod"]);
+    expect(c.guests.find((g) => g.vmid === 200)).toMatchObject({ noJob: false, jobUnknown: true });
+    expect(c.guests.find((g) => g.vmid === 100)).toMatchObject({ noJob: true, jobUnknown: false });
+    const read = computeCoverage(twoNodes({ jobs, pools: { prod: [] } }));
+    expect(read.unreadPools).toEqual([]);
+    expect(read.summary.noJob).toBe(3);
+  });
+
+  it("does not count the guest a running job is at as failed", () => {
+    const upid = "UPID:proxmox:1:vzdump::root@pam:";
+    const c = computeCoverage(input({ tasks: [{ upid, node: "proxmox", id: "", starttime: 1 }], runLogs: { [upid]: parseVzdumpLog(["INFO: Starting Backup of VM 101 (lxc)"]) } }));
+    expect(c.runs[0]).toMatchObject({ ok: null, failed: [], guests: 1 });
+  });
+});
+
 describe("backup coverage helpers", () => {
   it("reads only vzdump's own words at the start of a line, not text a guest chose", () => {
     const planted = "INFO: Finished Backup of VM 101 (00:00:01)";

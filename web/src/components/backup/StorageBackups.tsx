@@ -21,13 +21,15 @@ export function StorageBackups({ storage, type, content }: { storage: string; ty
         {allows ? (
           <ListRow
             leading={<Archive size={20} className="text-fg-2" aria-hidden />}
-            title={st ? <span className="num">{st.backups} {st.backups === 1 ? "backup" : "backups"}</span> : "Backups"}
+            title={st?.readable ? <span className="num">{st.backups} {st.backups === 1 ? "backup" : "backups"}</span> : "Backups"}
             subtitle={
               failing
                 ? <span className="text-err">Disk {failing.devpath.replace(/^\/dev\//, "")}: {failing.problems.join(", ")}</span>
                 : st?.sameDeviceAs.length
                   ? `Same disk as ${st.sameDeviceAs.join(", ")}`
-                  : "Coverage of every guest, jobs and runs"
+                  : st && !st.readable
+                    ? "Its backups could not be read"
+                    : "Coverage of every guest, jobs and runs"
             }
             chevron
             to="/backups"

@@ -216,7 +216,10 @@ describe("coverage helpers", () => {
     excludedBy: [],
     excludedVolumes: [],
     stale: false,
+    unread: false,
+    unknown: false,
     noJob: false,
+    jobUnknown: false,
     singleCopy: false,
     onDegradedOnly: false,
     ageDays: 0.5,
@@ -229,6 +232,9 @@ describe("coverage helpers", () => {
     expect(guestTone(g({ onDegradedOnly: true }))).toBe("err");
     expect(guestTone(g({ last: null, stale: true }))).toBe("err");
     expect(guestTone(g({ template: true, last: null }))).toBe("off");
+    // Not known is neither fine nor missing.
+    expect(guestTone(g({ last: null, unread: true, unknown: true }))).toBe("warn");
+    expect(guestTone(g({ jobUnknown: true }))).toBe("warn");
     const list = [g({ vmid: 1 }), g({ vmid: 2, stale: true }), g({ vmid: 3, noJob: true }), g({ vmid: 4, singleCopy: true }), g({ vmid: 5, template: true })];
     expect(filterGuests(list, "attention").map((x) => x.vmid)).toEqual([2, 3, 4]);
     expect(filterGuests(list, "stale").map((x) => x.vmid)).toEqual([2]);

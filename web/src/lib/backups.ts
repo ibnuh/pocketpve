@@ -45,8 +45,8 @@ export function excludedReason(reason: string): string {
 /** "Guest needs attention" in one tone. */
 export function guestTone(g: GuestCoverage): "ok" | "warn" | "err" | "off" {
   if (g.template) return "off";
-  if (g.last === null || g.onDegradedOnly) return "err";
-  if (g.stale || g.noJob || g.singleCopy || g.lastAttempt?.ok === false) return "warn";
+  if (g.onDegradedOnly || (g.last === null && !g.unknown)) return "err";
+  if (g.stale || g.unknown || g.noJob || g.jobUnknown || g.singleCopy || g.lastAttempt?.ok === false) return "warn";
   return "ok";
 }
 

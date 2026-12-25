@@ -666,6 +666,11 @@ function checkBackupAge(run: Run, b: BackupsInfo, days: number, now: number) {
     }
     const since = g.lastAt === null ? null : nowS - g.lastAt;
     if (since !== null && since <= days * 86_400) continue; // fine: an open alert clears in the sweep
+    // An offline node's storage may hold a newer one.
+    if (g.unread) {
+      run.hold(key);
+      continue;
+    }
     const kind = g.type === "qemu" ? "VM" : "CT";
     const name = g.name || `${kind} ${g.vmid}`;
     run.raise("backupAge", key, "warning", {

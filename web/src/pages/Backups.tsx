@@ -133,6 +133,18 @@ function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => 
       <Finding key="stale" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.stale}</span> {s.stale === 1 ? "guest has" : "guests have"} no backup from the last {c.staleDays} {c.staleDays === 1 ? "day" : "days"}</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("stale")}>Show them</Button>} />,
     );
   }
+  if (s.unknown) {
+    items.push(
+      <Finding key="unknown" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.unknown}</span> {s.unknown === 1 ? "guest is" : "guests are"} on an offline node: backups there could not be read</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("attention")}>Show them</Button>} />,
+    );
+  }
+  if (c.unreadPools.length) {
+    items.push(
+      <Finding key="pools" tone="warn" icon={<TriangleAlert size={18} aria-hidden />} title={<>{c.unreadPools.length === 1 ? "Pool" : "Pools"} {c.unreadPools.join(", ")} could not be read</>}>
+        Which guests its backup job selects is not known.
+      </Finding>,
+    );
+  }
   if (s.noJob) {
     items.push(
       <Finding key="nojob" tone="warn" icon={<ArchiveX size={18} aria-hidden />} title={<><span className="num">{s.noJob}</span> {s.noJob === 1 ? "guest is" : "guests are"} not in any backup job</>} action={<Button size="sm" variant="secondary" onClick={() => onFilter("nojob")}>Show them</Button>} />,
@@ -152,6 +164,8 @@ function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => 
       </Finding>,
     );
   }
+  if (!items.length && c.guests.some((g) => g.unread))
+    items.push(<Finding key="unread" tone="warn" icon={<TriangleAlert size={18} aria-hidden />} title="Backups on an offline node could not be read" />);
   if (!items.length)
     items.push(<Finding key="ok" tone="ok" icon={<CircleCheck size={18} aria-hidden />} title="Every guest has a recent backup, in a job, in more than one place" />);
   return (
@@ -180,13 +194,14 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
       <KeyValue
         className="border-y border-line"
         items={[
-          { label: "Last backup", value: g.last ? `${formatDateTime(g.last.at)} (${ago(g.last.at)})` : "None found" },
+          { label: "Last backup", value: g.last ? `${formatDateTime(g.last.at)} (${ago(g.last.at)})` : g.unknown ? "Not known" : "None found" },
+          g.unread && { label: "Not read", value: `Storage on ${g.node}, which is offline`, wrap: true },
           g.last && { label: "Size", value: formatBytes(g.last.size) },
-          { label: "Backups", value: g.count ? <Meta items={[g.count, formatBytes(g.bytes)]} /> : "0" },
+          { label: "Backups", value: g.count ? <Meta items={[g.count, formatBytes(g.bytes)]} /> : g.unread ? "Not known" : "0" },
           { label: "Where", value: g.storages.join(", ") || "–", wrap: true },
-          { label: "Copies", value: g.copies === 0 ? "none" : g.copies === 1 ? "one place only" : `${g.copies} places` },
+          { label: "Copies", value: g.unread ? (g.copies ? `at least ${g.copies}` : "not known") : g.copies === 0 ? "none" : g.copies === 1 ? "one place only" : `${g.copies} places` },
           failing.length > 0 && { label: "Failing disk", value: failing.join(", ") },
-          { label: "Jobs", value: g.jobs.length ? g.jobs.join(", ") : g.template ? "template" : "none", mono: g.jobs.length > 0 },
+          { label: "Jobs", value: g.jobs.length ? g.jobs.join(", ") : g.template ? "template" : g.jobUnknown ? "not known" : "none", mono: g.jobs.length > 0 },
           g.excludedBy.length > 0 && { label: "Excluded by", value: g.excludedBy.join(", "), mono: true },
           g.lastAttempt && {
             label: "Last attempt",
@@ -302,7 +317,9 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
             const oneCopy = g.singleCopy && !g.onDegradedOnly;
             const flags = [
               g.last !== null && g.stale ? "old" : null,
+              g.unknown ? "node offline" : null,
               g.noJob && !g.template ? "no job" : null,
+              g.jobUnknown ? "job not known" : null,
               g.onDegradedOnly ? "failing disk" : null,
               g.lastAttempt?.ok === false ? "last run failed" : null,
               g.excludedVolumes.some((v) => v.reason === "disabled") ? "backup=0 disk" : null,
@@ -311,12 +328,12 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
             return (
               <ListRow
                 key={g.vmid}
-                leading={<StatusDot tone={tone} status={tone === "ok" ? "backed up" : tone === "off" ? "template" : "needs attention"} />}
+                leading={<StatusDot tone={tone} status={tone === "ok" ? "backed up" : tone === "off" ? "template" : g.unknown ? "not known" : "needs attention"} />}
                 title={label(g)}
                 subtitle={
                   <span className="num">
                     <span className="block truncate">
-                      <Meta items={[kind(g), ...(g.last ? [ago(g.last.at), oneCopy && "1 copy", g.last.storage] : ["no backup"])]} />
+                      <Meta items={[kind(g), ...(g.last ? [ago(g.last.at), oneCopy && "1 copy", g.last.storage] : [g.unknown ? "backups not read" : "no backup"])]} />
                     </span>
                     {tested ? <span className={`block truncate ${resultTone(tested)}`}>{resultShort(tested)}</span> : null}
                     {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
@@ -475,7 +492,7 @@ function Storages({ c }: { c: Coverage }) {
                 )}
               </div>
               <p className="num mt-1 text-13 leading-snug text-fg-2">
-                {s.allowsBackup ? <Meta items={[`${s.backups} ${s.backups === 1 ? "backup" : "backups"}`, formatBytes(s.bytes)]} /> : `Holds ${s.content.join(", ") || "nothing"}`}
+                {!s.allowsBackup ? `Holds ${s.content.join(", ") || "nothing"}` : !s.readable ? "backups not read" : <Meta items={[`${s.backups} ${s.backups === 1 ? "backup" : "backups"}`, formatBytes(s.bytes)]} />}
                 {disk ? ` · disk ${disk}` : s.shared ? " · shared" : " · disk unknown"}
                 {s.sameDeviceAs.length ? <><Gap />same disk as {s.sameDeviceAs.join(", ")}</> : null}
               </p>

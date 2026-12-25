@@ -237,7 +237,7 @@ export interface JobRunInfo {
 export interface BackupsInfo {
   /** False when a backup storage could not be read: ages are not trusted, nothing opens or clears. */
   complete: boolean;
-  guests: { type: "qemu" | "lxc"; vmid: number; name?: string; template: boolean; lastAt: number | null; lastStorage: string | null }[];
+  guests: { type: "qemu" | "lxc"; vmid: number; name?: string; template: boolean; lastAt: number | null; lastStorage: string | null; /** Some of its backups could not be read (offline node). */ unread?: boolean }[];
   /** Disks holding the only backups of some guests; null when the disks are not known. */
   degradedDisks: DegradedBackupDisk[] | null;
 }

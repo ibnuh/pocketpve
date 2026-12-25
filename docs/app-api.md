@@ -696,7 +696,8 @@ backup"); templates never count. `backupDegraded` (default on) raises one alert 
 holds the only backups of some guests and has SMART trouble (any reallocated, pending or
 uncorrectable sector, media errors: warning; SMART health failing: critical): "Only backups of
 27 guests are on failing disk sda". Both clear after 2 clear checks; a backup storage that could
-not be read holds `backupAge`, and unknown disks (no SSH, no mapping) hold `backupDegraded`.
+not be read holds `backupAge` (as does, for a guest on an offline node with backup storage of
+its own, having no recent backup elsewhere), and unknown disks (no SSH, no mapping) hold `backupDegraded`.
 Keys `backupage:<type>/<vmid>` and `backupdisk:<serial>`. A failed job run (vzdump without a
 guest) stays a `taskFailed` alert, titled "Backup job failed on <node>" and, when the job runs
 before it on that node failed too, ", 3 runs in a row".
@@ -991,9 +992,14 @@ map through their `vgname`. SMART comes from `disks/smart`. Read every 30 minute
 on other cluster nodes, or for ZFS and network storages the device is `null` (unknown, never
 "healthy") and `deviceNote` says why when nothing could be mapped.
 
-`{ checkedAt, staleDays, complete, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
+`{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
 
-- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, noJob, singleCopy, onDegradedOnly, ageDays }`.
+- `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, unread, unknown, noJob, jobUnknown, singleCopy, onDegradedOnly, ageDays }`.
+  `unread`: its node is offline and has backup storage of its own (not shared), which was not
+  read. `unknown`: `unread` and no backup newer than `days` elsewhere; such a guest is neither
+  `stale` nor backed up, and an `unread` one is never `singleCopy`. `jobUnknown`: no job selects
+  it as far as could be read, but a pool job's pool could not be; it is then not `noJob`.
+  `summary.unknown` counts the `unknown` guests.
   `last` is the newest backup volume (`ctime`, epoch s); `lastAttempt` the newest outcome in
   the task history (a one-off backup, or the guest's line in a job log: "Finished Backup of
   VM n" / "ERROR: Backup of VM n failed - why", read only from the start of a line). `copies` counts distinct places: storages on
@@ -1009,8 +1015,10 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   pending or uncorrectable sector or media error.
 - `runs[]`: vzdump tasks, newest first: `{ upid, node, starttime, endtime?, status?, user?, ok, vmid, failed: { vmid, ok, error }[], guests }`;
   `vmid` is null for a job run, `guests` the number of guests its log mentions (null when not read).
+- `unreadPools`: pools of enabled jobs that could not be read (a pool that no longer exists
+  has no members and is not listed).
 - `failStreak`: job runs in a row, newest first, that ended with an error.
-- `complete`: false when a backup storage could not be read (then ages and copies may be understated).
+- `complete`: false when a backup storage on an online node could not be read (then ages and copies may be understated).
 
 ## Backup tests
 
