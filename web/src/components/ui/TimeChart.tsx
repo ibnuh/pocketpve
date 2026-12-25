@@ -29,7 +29,6 @@ export interface TimeChartProps {
   yUnit?: "bytes" | "bytes/s";
   /** Fixed y range. Default: 0 .. auto. One axis only: never mix units in one chart. */
   yMin?: number;
-  yMax?: number;
   height?: number;
   /** Accessible summary, e.g. "CPU usage, last hour". */
   label: string;

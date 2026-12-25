@@ -33,7 +33,6 @@ export default function TimeChartImpl({
   format,
   yUnit,
   yMin = 0,
-  yMax,
   height = 180,
   label,
   syncKey,
@@ -117,7 +116,6 @@ export default function TimeChartImpl({
         x: { time: true },
         y: {
           range: (_u, _min, max) => {
-            if (yMax !== undefined) return [yMin, yMax];
             return [yMin, yUnit ? binaryTicks(max, maxTicks).max : niceTicks(yMin, max, maxTicks).max];
           },
         },
@@ -232,7 +230,7 @@ export default function TimeChartImpl({
       setIdx(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme, height, yMin, yMax, yUnit, seriesKey, syncKey]);
+  }, [theme, height, yMin, yUnit, seriesKey, syncKey]);
 
   useEffect(() => {
     plot.current?.setData(data);
