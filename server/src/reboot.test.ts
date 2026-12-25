@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Pve } from "./pve.ts";
 import {
   REBOOT_CACHE_MS,
@@ -159,5 +159,78 @@ describe("createRebootCheck", () => {
   it("reports unavailable when nothing answers", async () => {
     const check = createRebootCheck({ target: null, pve: fakePve({}) });
     expect(await check.read()).toMatchObject({ available: false, required: false, source: null });
+  });
+});
+
+describe("createRebootCheck logging", () => {
+  const setup = (target: string | null = "root@pve") => {
+    const state = { ssh: "", sshOut: report, api: "" };
+    let t = 0;
+    const api = fakePve(apiRoutes);
+    const pve: Pve = {
+      ...api,
+      request: (method, path, options) => (state.api ? Promise.reject(new Error(state.api)) : api.request(method, path, options)),
+    };
+    const ssh = async () => (state.ssh ? Promise.reject(new Error(state.ssh)) : state.sshOut);
+    const check = createRebootCheck({ target, name: "home", pve, ssh, now: () => t });
+    const lines: string[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation((line: string) => void lines.push(line));
+    const log = vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    onTestFinished(() => {
+      warn.mockRestore();
+      log.mockRestore();
+    });
+    /** One check a minute later; returns what it logged. */
+    const next = async (sshError: string, apiError = "", sshOut = report) => {
+      Object.assign(state, { ssh: sshError, sshOut, api: apiError });
+      t += REBOOT_CACHE_MS;
+      await check.read();
+      return lines.splice(0);
+    };
+    return next;
+  };
+
+  it("logs nothing when SSH works from the start", async () => {
+    const next = setup();
+    expect(await next("")).toEqual([]);
+  });
+  it("logs a lasting SSH failure once, and again when it changes", async () => {
+    const next = setup();
+    expect(await next("down")).toEqual(["reboot-required (root@pve): down; asking the API instead"]);
+    expect(await next("down")).toEqual([]);
+    expect(await next("refused")).toEqual(["reboot-required (root@pve): refused; asking the API instead"]);
+  });
+  it("logs an incomplete SSH answer once, and recovers when it succeeds", async () => {
+    const next = setup();
+    expect(await next("", "", "@@end\n")).toEqual(["reboot-required (root@pve): incomplete answer over SSH; asking the API instead"]);
+    expect(await next("", "", "@@end\n")).toEqual([]);
+    expect(await next("down")).toEqual(["reboot-required (root@pve): down; asking the API instead"]);
+    expect(await next("")).toEqual(["reboot-required (root@pve): working again"]);
+  });
+  it("logs a recovery once, and a later failure again", async () => {
+    const next = setup();
+    await next("down");
+    expect(await next("")).toEqual(["reboot-required (root@pve): working again"]);
+    expect(await next("")).toEqual([]);
+    expect(await next("down")).toHaveLength(1);
+  });
+  it("logs each problem once when SSH and the API both fail", async () => {
+    const next = setup();
+    expect(await next("down", "no API")).toEqual([
+      "reboot-required (root@pve): down; asking the API instead",
+      "reboot-required (root@pve): no API",
+    ]);
+    expect(await next("down", "no API")).toEqual([]);
+    expect(await next("refused", "no API")).toEqual(["reboot-required (root@pve): refused; asking the API instead"]);
+    expect(await next("refused", "timeout")).toEqual(["reboot-required (root@pve): timeout"]);
+    expect(await next("refused")).toEqual(["reboot-required (root@pve): the API is working again"]);
+    expect(await next("", "")).toEqual(["reboot-required (root@pve): working again"]);
+  });
+  it("names the host when there is no SSH target", async () => {
+    const next = setup(null);
+    expect(await next("")).toEqual([]);
+    expect(await next("", "no API")).toEqual(["reboot-required (home): no API"]);
+    expect(await next("", "no API")).toEqual([]);
+    expect(await next("")).toEqual(["reboot-required (home): working again"]);
   });
 });

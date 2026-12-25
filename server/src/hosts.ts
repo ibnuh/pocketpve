@@ -80,7 +80,7 @@ export function makeHost(config: HostConfig, { pve: client, sensors, installSens
     upgrades,
     ctUpdates: ctUpdates ?? createCtUpdates({ target: config.sshTarget, port: config.sshPort, pve, protectedVmids: config.protectedVmids }),
     ctUpgrades,
-    rebootRequired: rebootRequired ?? createRebootCheck({ target: config.sshTarget, port: config.sshPort, pve }),
+    rebootRequired: rebootRequired ?? createRebootCheck({ target: config.sshTarget, port: config.sshPort, name: config.id, pve }),
     wake: wake !== undefined ? wake : config.wol ? createWaker(config.wol) : null,
   };
 }

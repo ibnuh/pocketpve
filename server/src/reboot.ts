@@ -180,6 +180,8 @@ export interface RebootCheck {
 export function createRebootCheck(options: {
   target: string | null;
   port?: number | null;
+  /** Names the host in the log when there is no SSH target. */
+  name?: string;
   pve: Pve;
   /** Injected in tests. */
   ssh?: (target: string, port: number | null, script: string) => Promise<string>;
@@ -189,21 +191,40 @@ export function createRebootCheck(options: {
   let cached: { at: number; value: RebootStatus } | null = null;
   let inflight: Promise<RebootStatus> | null = null;
   let generation = 0;
+  // The alert check asks every minute: a lasting problem is logged when it starts or changes,
+  // and once more when it is over. SSH and the API are followed apart, so that one changing
+  // does not repeat the other.
+  const label = `reboot-required (${target || options.name || "host"})`;
+  let sshProblem: string | null = null;
+  let apiProblem: string | null = null;
+  const logSsh = (next: string) => {
+    if (next !== sshProblem) console.warn(`${label}: ${next}; asking the API instead`);
+    sshProblem = next;
+  };
 
   async function check(): Promise<RebootStatus> {
     if (target) {
       try {
         const parsed = parseRebootReport(await ssh(target, port, REBOOT_SCRIPT), now());
-        if (parsed) return parsed;
-        console.warn("reboot-required: incomplete answer over SSH, asking the API instead");
+        if (parsed) {
+          if (sshProblem !== null || apiProblem !== null) console.log(`${label}: working again`);
+          sshProblem = apiProblem = null;
+          return parsed;
+        }
+        logSsh("incomplete answer over SSH");
       } catch (e) {
-        console.warn(`reboot-required: ${(e as Error).message}; asking the API instead`);
+        logSsh((e as Error).message);
       }
     }
     try {
-      return await checkViaApi(pve, now);
+      const value = await checkViaApi(pve, now);
+      if (apiProblem !== null) console.log(`${label}: ${target ? "the API is " : ""}working again`);
+      apiProblem = null;
+      return value;
     } catch (e) {
-      console.warn(`reboot-required: ${(e as Error).message}`);
+      const { message } = e as Error;
+      if (message !== apiProblem) console.warn(`${label}: ${message}`);
+      apiProblem = message;
       return unavailable(now());
     }
   }

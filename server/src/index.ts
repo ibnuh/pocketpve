@@ -44,7 +44,7 @@ const hosts = createHostRegistry(
       console.warn("**********************************************************************");
     }
     const pve = createPve(h);
-    const rebootRequired = createRebootCheck({ target: h.sshTarget, port: h.sshPort, pve });
+    const rebootRequired = createRebootCheck({ target: h.sshTarget, port: h.sshPort, name: h.id, pve });
     // The node shell runs over SSH on a local pseudo terminal, which needs python3 for the helper.
     // So does the upgrade terminal: one at a time per host, and it always runs the same fixed command.
     let shells: Shells | null = null;
