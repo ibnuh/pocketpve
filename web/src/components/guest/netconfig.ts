@@ -270,7 +270,8 @@ export interface FieldChange {
   to: string;
 }
 
-function ipText(f: IpForm, family: 4 | 6): string {
+/** "DHCP", "192.168.1.20/24 via 192.168.1.1", "SLAAC", "none". */
+export function ipText(f: IpForm, family: 4 | 6): string {
   const mode = f[`ip${family}`];
   if (mode === "dhcp") return "DHCP";
   if (mode === "auto") return "SLAAC";

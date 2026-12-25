@@ -201,17 +201,6 @@ export function ctNet0(n: NetForm): string {
   return parts.join(",");
 }
 
-/** "DHCP", "192.168.1.20/24 via 192.168.1.1", "SLAAC", "none". */
-export function describeIp(n: NetForm, family: 4 | 6): string {
-  const mode = family === 4 ? n.ip4 : n.ip6;
-  if (mode === "dhcp") return "DHCP";
-  if (mode === "auto") return "SLAAC";
-  if (mode === "none") return "None";
-  const a = (family === 4 ? n.address4 : n.address6).trim();
-  const g = (family === 4 ? n.gateway4 : n.gateway6).trim();
-  return g ? `${a} via ${g}` : a;
-}
-
 // --- container --------------------------------------------------------------------------
 
 export interface CtForm {

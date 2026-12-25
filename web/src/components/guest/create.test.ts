@@ -8,7 +8,6 @@ import {
   credentialErrors,
   ctBody,
   ctNet0,
-  describeIp,
   diskSizeError,
   disksBytes,
   dnsNameError,
@@ -21,6 +20,7 @@ import {
   vmBody, templateLabel, templateOptions
 } from "./create.ts";
 import { isIpv6 } from "../../lib/firewall-edit.ts";
+import { ipText } from "./netconfig.ts";
 import type { CtForm, VmForm } from "./create.ts";
 
 const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3x me@phone";
@@ -161,8 +161,8 @@ describe("container body", () => {
     const net = { ...DEFAULT_NET, ip4: "static" as const, address4: "10.0.0.5/24", gateway4: "10.0.0.1", ip6: "static" as const, address6: "2001:db8::5/64", gateway6: "2001:db8::1", firewall: false };
     expect(ctNet0(net)).toBe("name=eth0,bridge=vmbr0,ip=10.0.0.5/24,gw=10.0.0.1,ip6=2001:db8::5/64,gw6=2001:db8::1");
     expect(ctNet0({ ...DEFAULT_NET, ip4: "none", ip6: "auto" })).toBe("name=eth0,bridge=vmbr0,ip6=auto,firewall=1");
-    expect(describeIp(net, 4)).toBe("10.0.0.5/24 via 10.0.0.1");
-    expect(describeIp({ ...DEFAULT_NET, ip6: "auto" }, 6)).toBe("SLAAC");
+    expect(ipText(net, 4)).toBe("10.0.0.5/24 via 10.0.0.1");
+    expect(ipText({ ...DEFAULT_NET, ip6: "auto" }, 6)).toBe("SLAAC");
   });
 });
 
