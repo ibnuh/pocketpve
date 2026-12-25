@@ -251,6 +251,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
   `new TextDecoder().decode(Uint8Array.from(atob(h), (c) => c.charCodeAt(0)))`.
   The text is capped at 6 KiB of UTF-8 (cut on a character boundary) so the header stays
   under proxy limits; when it was cut, `X-PVE-Changes-Truncated: 1` is set as well.
+- When PVE's response has a top-level `total` (how many rows a paged list has, whatever `start`
+  and `limit` say), it is sent in the response header `X-PVE-Total`: a whole number, 0 or more.
+  A list that was filtered for an agent token never has it.
 - Failure: the PVE status code with `{ message, errors? }` (`message` falls back to
   the HTTP status text when the body has none). `502` when PVE is unreachable, `504`
   on timeout (15 s default, 60 s for non-GET). One exception: a `401` from PVE means

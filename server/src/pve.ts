@@ -24,6 +24,8 @@ export interface PveResult {
   data: unknown;
   /** PVE's top-level `changes` (pending network configuration diff), when it sent one. */
   changes?: string;
+  /** PVE's top-level `total` (how many rows there are, whatever `start` and `limit` say). */
+  total?: number;
 }
 
 export interface RequestOptions {
@@ -224,6 +226,8 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     if (!isRecord(body)) throw new PveError(502, "Proxmox sent an unexpected response");
     const result: PveResult = { status, data: body.data ?? null };
     if (typeof body.changes === "string" && body.changes !== "") result.changes = body.changes;
+    const total = typeof body.total === "string" && /^\d+$/.test(body.total) ? Number(body.total) : body.total;
+    if (typeof total === "number" && Number.isSafeInteger(total) && total >= 0) result.total = total;
     return result;
   }
 

@@ -6,13 +6,16 @@ import {
   DEFAULT_FILTER,
   describePacket,
   holdNewer,
+  LOG_CAP,
   matchesFilter,
   parseFwLog,
   parseFwLogLine,
   parseFwTime,
   pollStart,
+  readTail,
   START_CURSOR,
 } from "./firewall-log.ts";
+import type { ReadLogPage } from "./firewall-log.ts";
 
 // Lines in the documented `VMID LOGID CHAIN TIMESTAMP POLICY: PACKET_DETAILS` form, with
 // the kernel's netfilter LOG fields; the logger lines are verbatim from a PVE 9.2 host.
@@ -189,5 +192,99 @@ describe("tail paging", () => {
   });
   it("ignores the empty-log placeholder on the first read", () => {
     expect(advanceTail(START_CURSOR, [{ n: 1, t: "no content" }])).toEqual({ reset: false, fresh: [], cursor: START_CURSOR });
+  });
+});
+
+describe("readTail", () => {
+  const file = (n: number, name = "a") => Array.from({ length: n }, (_, i) => `${name}${i + 1}`);
+  /** Answers like Proxmox. `next`: the log at each later read, to change it between two. */
+  function log(lines: string[], { total = true, next = [] as string[][] } = {}) {
+    const starts: number[] = [];
+    const read: ReadLogPage = async (start, limit) => {
+      const now = (starts.length > 0 && next[starts.length - 1]) || (starts.length > next.length && next.at(-1)) || lines;
+      starts.push(start);
+      const data = now.length ? now.slice(start, start + limit).map((t, i) => ({ n: start + i + 1, t })) : [{ n: 1, t: "no content" }];
+      return { data, total: total ? now.length || 1 : undefined };
+    };
+    return { starts, read };
+  }
+  const texts = (r: { fresh: { t: string }[] }) => r.fresh.map((x) => x.t);
+
+  it.each([
+    [0, 1, 1],
+    [400, 1, 1],
+    [500, 2, 2],
+    [501, 2, 2],
+    [2000, 2, 2],
+    [20_000, 2, 11],
+  ])("reads the end of %i lines in %i reads, or %i without a total", async (n, reads, without) => {
+    const lines = file(n);
+    for (const [total, expected] of [[true, reads], [false, without]] as const) {
+      const l = log(lines, { total });
+      const r = await readTail(l.read, START_CURSOR);
+      expect(texts(r)).toEqual(lines.slice(-LOG_CAP));
+      expect(r.cursor.lastN).toBe(n);
+      expect(l.starts).toHaveLength(expected);
+    }
+  });
+
+  it("reads the end of 50,000 lines in 2 reads, and stops near 20,000 without a total", async () => {
+    const lines = file(50_000);
+    const l = log(lines);
+    expect(texts(await readTail(l.read, START_CURSOR))).toEqual(lines.slice(-LOG_CAP));
+    expect(l.starts).toEqual([0, 48_500]);
+    const blind = log(lines, { total: false });
+    const r = await readTail(blind.read, START_CURSOR);
+    expect(blind.starts).toHaveLength(11);
+    expect(r.cursor.lastN).toBe(20_490);
+    expect(r.fresh).toHaveLength(LOG_CAP);
+  });
+
+  it.each([1, 500, 5000])("has no gap when %i lines arrive between the reads", async (more) => {
+    const later = [...file(20_000), ...file(more, "b")];
+    const r = await readTail(log(file(20_000), { next: [later] }).read, START_CURSOR);
+    expect(texts(r)).toEqual(later.slice(-LOG_CAP));
+  });
+
+  it("starts over once, without skipping, when the log is rotated before the second read", async () => {
+    const l = log(file(20_000), { next: [file(30, "b"), file(9000, "b")] });
+    const r = await readTail(l.read, START_CURSOR);
+    expect(l.starts).toEqual([0, 18_500, 0, 1999, 3998, 5997, 7996]);
+    expect(texts(r)).toEqual(file(9000, "b").slice(-LOG_CAP));
+    // Also when the second read overlaps the first.
+    expect(texts(await readTail(log(file(1200), { next: [file(30, "b")] }).read, START_CURSOR))).toEqual(file(30, "b"));
+    // Nothing logged since: that log is empty.
+    expect((await readTail(log(file(20_000), { next: [[]] }).read, START_CURSOR)).fresh).toEqual([]);
+  });
+
+  it("keeps lines to show when the log is rotated at any later read", async () => {
+    for (let at = 1; at < 12; at++) {
+      const next = [...Array<string[]>(at - 1).fill(file(50_000)), file(30, "b")];
+      const r = await readTail(log(file(50_000), { total: false, next }).read, START_CURSOR);
+      expect(texts(r)).toEqual(at < 11 ? file(30, "b") : file(20_490).slice(-LOG_CAP));
+    }
+  });
+
+  it("follows: new lines, a long absence, a rotation", async () => {
+    const lines = file(20_000);
+    const { cursor } = await readTail(log(lines).read, START_CURSOR);
+    const follow = async (now: string[]) => {
+      const l = log(now);
+      const r = await readTail(l.read, cursor);
+      return { replace: r.replace, texts: texts(r), starts: l.starts };
+    };
+    expect(await follow(lines)).toEqual({ replace: false, texts: [], starts: [19_999] });
+    const more = file(9000, "b");
+    expect(await follow([...lines, ...more.slice(0, 3)])).toEqual({ replace: false, texts: ["b1", "b2", "b3"], starts: [19_999] });
+    expect(await follow([...lines, ...more])).toEqual({ replace: true, texts: more.slice(-LOG_CAP), starts: [19_999, 27_500] });
+    expect(await follow(file(12, "b"))).toEqual({ replace: true, texts: file(12, "b"), starts: [19_999, 0] });
+    const longer = file(30_000, "b");
+    expect(await follow(longer)).toEqual({ replace: true, texts: longer.slice(-LOG_CAP), starts: [19_999, 0, 28_500] });
+  });
+
+  it("pages when the total is wrong", async () => {
+    const l = log(file(3000));
+    const r = await readTail(async (start, limit) => ({ ...(await l.read(start, limit)), total: 90_000 }), START_CURSOR);
+    expect(texts(r)).toEqual(file(3000).slice(-LOG_CAP));
   });
 });

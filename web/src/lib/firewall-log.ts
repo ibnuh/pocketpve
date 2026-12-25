@@ -223,3 +223,65 @@ export function advanceTail(c: TailCursor, rows: readonly FwLogRow[]): { reset: 
   const last = real[real.length - 1];
   return { reset: false, fresh: real, cursor: last ? { lastN: last.n, lastText: last.t } : c };
 }
+
+/** Lines kept on screen. */
+export const LOG_CAP = 1500;
+/** The first read: all of a short log, or what a follow poll finds. */
+const FIRST_PAGE = 500;
+/** More than LOG_CAP, so lines logged between two reads still fit in the last one. */
+const PAGE = 2000;
+/** Without a `total` to skip by, about 20,000 lines are read. */
+const MAX_PAGES = 11;
+
+export type ReadLogPage = (start: number, limit: number) => Promise<{ data: unknown; total: number | undefined }>;
+
+export interface TailRead {
+  /** The lines after the cursor, or the end of the log with `replace`. At most LOG_CAP. */
+  fresh: FwLogRow[];
+  cursor: TailCursor;
+  /** `fresh` does not continue the lines read before: it replaces them. */
+  replace: boolean;
+}
+
+/** Reads from the cursor to the end of the log. When `total` says that more than LOG_CAP lines
+ *  are left it skips to the last ones, otherwise it pages through them. */
+export async function readTail(read: ReadLogPage, from: TailCursor): Promise<TailRead> {
+  let cursor = from;
+  let replace = from.lastN === 0;
+  let fresh: FwLogRow[] = [];
+  let start = pollStart(cursor);
+  let limit = FIRST_PAGE;
+  let skipped = false;
+  let restarted = false;
+  for (let pages = 1; ; pages++) {
+    const { data, total } = await read(start, limit);
+    const rows = Array.isArray(data) ? (data as FwLogRow[]) : [];
+    const step = advanceTail(cursor, rows);
+    const full = rows.length >= limit;
+    limit = PAGE;
+    // Rotated: start over from line 0. After a skip there is no line to compare, but the new
+    // log ends before the place skipped to; that start does not skip again.
+    const pastEnd = rows.length === 0 && start > 0 && cursor.lastN === 0;
+    if (pastEnd || (step.reset && !restarted)) {
+      restarted = replace = true;
+      cursor = START_CURSOR;
+      fresh = [];
+      start = 0;
+      pages = 0;
+      continue;
+    }
+    if (step.reset) break;
+    cursor = step.cursor;
+    fresh = [...fresh, ...step.fresh].slice(-LOG_CAP);
+    if (!full || pages >= MAX_PAGES) break;
+    if (!skipped && total !== undefined && total - LOG_CAP > cursor.lastN) {
+      skipped = replace = true;
+      cursor = START_CURSOR;
+      fresh = [];
+      start = total - LOG_CAP;
+    } else {
+      start = pollStart(cursor);
+    }
+  }
+  return { fresh, cursor, replace };
+}
