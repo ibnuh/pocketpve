@@ -461,7 +461,16 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
       <div className="space-y-4">
         {lock && <Notice tone="info">{lock}</Notice>}
         {block && <Notice tone="blocked">{block}</Notice>}
-        <TextField label="Name" value={name} onChange={(v) => setName(v.trim())} mono error={name ? nameError : undefined} autoCapitalize="off" autoCorrect="off" />
+        <TextField
+          label="Name"
+          value={name}
+          onChange={(v) => {
+            setName(v.trim());
+            // The server's refusal was about the old name.
+            setErrors({});
+            setError(undefined);
+          }}
+          mono error={name ? nameError : undefined} autoCapitalize="off" autoCorrect="off" />
         <Switch label="Allow VLAN tags on this bridge" checked={vlanAware} onChange={setVlanAware} />
         <Switch label="Start at boot" checked={autostart} onChange={setAutostart} />
         <PortPicker options={freePorts(ifaces, locks)} value={ports} onChange={setPorts} />
