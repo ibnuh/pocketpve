@@ -9,7 +9,7 @@ import type { BackupVolume, NodeStorage } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
-import { isProtected, volumePath } from "../../lib/storage-queries.ts";
+import { isProtected, parseVolid, volumePath } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import {
   BottomSheet,
@@ -30,7 +30,6 @@ import {
 } from "../ui/index.ts";
 import { TestBackupSheet } from "../backup/TestBackup.tsx";
 import type { TestTarget } from "../backup/TestSheet.tsx";
-import { volidFile, volidStorage } from "./parse.ts";
 import { RestoreSheet } from "./RestoreSheet.tsx";
 import { Notice } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -294,7 +293,7 @@ export function BackupsTab({ g }: GuestTabProps) {
 
   const setProtected = (b: BackupVolume, on: boolean) =>
     runTask(on ? "Backup protected" : "Backup protection removed", () =>
-      pve.put(volumePath(g.node, volidStorage(b.volid), b.volid), { protected: on ? 1 : 0 }),
+      pve.put(volumePath(g.node, parseVolid(b.volid).storage, b.volid), { protected: on ? 1 : 0 }),
     );
 
   return (
@@ -351,7 +350,7 @@ export function BackupsTab({ g }: GuestTabProps) {
                     {isProtected(b) && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
                   </span>
                   <span className="num block truncate text-13 leading-snug text-fg-2">
-                    {formatBytes(b.size)}<Gap />{volidStorage(b.volid)}
+                    {formatBytes(b.size)}<Gap />{parseVolid(b.volid).storage}
                     {b.notes?.trim() ? <><Gap />{b.notes.trim().split("\n")[0]}</> : null}
                   </span>
                   {testOf(b.volid) && <span className={cx("num block truncate text-13 leading-snug", resultTone(testOf(b.volid)!))}>{resultShort(testOf(b.volid)!, now)}</span>}
@@ -368,7 +367,7 @@ export function BackupsTab({ g }: GuestTabProps) {
         onClose={() => setSheet(false)}
         g={g}
         storages={storages}
-        preferred={list[0] ? volidStorage(list[0].volid) : undefined}
+        preferred={list[0] ? parseVolid(list[0].volid).storage : undefined}
         block={block}
         guestProtected={guestProtected}
       />
@@ -385,8 +384,8 @@ export function BackupsTab({ g }: GuestTabProps) {
             <KeyValue
               className="mb-1 border-y border-line"
               items={[
-                { label: "Storage", value: volidStorage(shown.volid), mono: true },
-                { label: "File", value: volidFile(shown.volid), mono: true, wrap: true },
+                { label: "Storage", value: parseVolid(shown.volid).storage, mono: true },
+                { label: "File", value: parseVolid(shown.volid).name, mono: true, wrap: true },
                 { label: "Format", value: shown.format, mono: true },
                 shown.notes?.trim() ? { label: "Notes", value: shown.notes.trim(), wrap: true } : null,
                 shown.verification?.state ? { label: "Verification", value: shown.verification.state } : null,
@@ -462,10 +461,10 @@ export function BackupsTab({ g }: GuestTabProps) {
         <ConfirmSheet
           open={!!del}
           onClose={() => setDel(undefined)}
-          onConfirm={() => runTask(`Delete backup of ${name}`, () => pve.del<string>(volumePath(g.node, volidStorage(d.volid), d.volid)))}
+          onConfirm={() => runTask(`Delete backup of ${name}`, () => pve.del<string>(volumePath(g.node, parseVolid(d.volid).storage, d.volid)))}
           title="Delete this backup?"
           subject={<span className="num">Backup of {formatDateTime(d.ctime)}</span>}
-          subjectDetail={<Meta items={[name, `${kind.short} ${g.vmid}`, `${formatBytes(d.size)} on ${volidStorage(d.volid)}`]} />}
+          subjectDetail={<Meta items={[name, `${kind.short} ${g.vmid}`, `${formatBytes(d.size)} on ${parseVolid(d.volid).storage}`]} />}
           message="The backup file is removed from the storage and cannot be recovered. The guest itself is not touched."
           confirmLabel="Delete backup"
           typeToConfirm={String(g.vmid)}

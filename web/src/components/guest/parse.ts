@@ -4,6 +4,8 @@
 import { isMinorAddress } from "../../../../server/src/addresses.ts";
 import { isIpv4, isIpv6 } from "../../lib/firewall-edit.ts";
 import type { GuestType, PveTask } from "../../lib/pve-types.ts";
+import { toNum } from "../../lib/storage-queries.ts";
+import { formatMiB } from "./resources.ts";
 
 // --- property strings -----------------------------------------------------------------
 
@@ -236,20 +238,14 @@ const natural = (a: string, b: string): number => a.localeCompare(b, undefined, 
 
 /** QEMU `memory` is "4096" or (PVE 8+) "current=4096[,max=...]"; LXC sends a number. */
 export function parseMemoryMiB(v: unknown): number | undefined {
-  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
   const p = parseProps(v);
   const s = p.props.current ?? p.head;
   return s && Number.isFinite(Number(s)) ? Number(s) : undefined;
 }
 
 function mib(v: unknown): string | undefined {
-  const n = Number(v);
-  if (v === undefined || v === null || v === "" || !Number.isFinite(n)) return undefined;
-  if (n >= 1024) {
-    const g = n / 1024;
-    return `${Number.isInteger(g) ? g : g.toFixed(2)} GiB`;
-  }
-  return `${n} MiB`;
+  const n = toNum(v);
+  return n === undefined ? undefined : formatMiB(n);
 }
 
 /** "order=8,up=30,down=60" -> "order 8 · wait 30 s after start · 60 s shutdown timeout" */
@@ -755,21 +751,6 @@ export function stopReason(tasks: readonly PveTask[]): { task: PveTask; kind: "f
   return failed ? undefined : { task, kind: action as "shutdown" | "stop" };
 }
 
-/** The part of a volume id after "storage:" and any "backup/" folder. */
-export function volidFile(volid: string): string {
-  const afterStorage = volid.includes(":") ? volid.slice(volid.indexOf(":") + 1) : volid;
-  return afterStorage.slice(afterStorage.lastIndexOf("/") + 1);
-}
-export function volidStorage(volid: string): string {
-  return volid.includes(":") ? volid.slice(0, volid.indexOf(":")) : "";
-}
-
-/** Pressure values arrive as numbers (qemu) or strings like "0.00" (lxc), in percent. */
-export function pressureValue(v: unknown): number | undefined {
-  if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
-}
 export function formatPressure(v: number | null | undefined): string {
   if (v === undefined || v === null || !Number.isFinite(v)) return "–";
   return `${v.toFixed(v >= 10 ? 1 : 2)}%`;

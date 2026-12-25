@@ -15,10 +15,9 @@ import {
   parseNet,
   parseProps,
   pendingChanges,
-  pressureValue,
   snapshotNameError,
   taskVerb,
-  volidFile, mainAddress
+  mainAddress,
 } from "./parse.ts";
 import { isMinorAddress } from "../../../../server/src/addresses.ts";
 
@@ -381,12 +380,6 @@ describe("misc", () => {
     expect(taskVerb("vncproxy")).toBe("Console");
     expect(taskVerb("somethingnew")).toBe("somethingnew");
     expect(taskVerb(undefined)).toBe("Task");
-  });
-  it("shortens volume ids and reads pressure", () => {
-    expect(volidFile("usb-backups:backup/vzdump-qemu-106-2026_11_19-02_07_10.vma.zst")).toBe("vzdump-qemu-106-2026_11_19-02_07_10.vma.zst");
-    expect(pressureValue("0.25")).toBe(0.25);
-    expect(pressureValue(0)).toBe(0);
-    expect(pressureValue(undefined)).toBeUndefined();
   });
 });
 

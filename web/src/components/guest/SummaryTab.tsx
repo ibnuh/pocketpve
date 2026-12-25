@@ -8,10 +8,11 @@ import type { GuestStatus } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
 import { Card, ErrorState, Gap, KeyValue, Markdown, Meter, Section, Skeleton, SkeletonRows, Sparkline, Stat, TapWord, usageLevel, type KeyValueItem } from "../ui/index.ts";
 import { useDesk } from "../../lib/media.ts";
+import { toNum } from "../../lib/storage-queries.ts";
 import { EditNotesSheet } from "./EditSheets.tsx";
 import { GuestHa } from "../cluster/GuestHa.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
-import { normaliseInterfaces, pressureValue, stopReason } from "./parse.ts";
+import { normaliseInterfaces, stopReason } from "./parse.ts";
 import type { GuestInterface } from "./parse.ts";
 import { SectionButton, copyText, useGuestAddresses } from "./shared.tsx";
 import type { GuestTabProps } from "./shared.tsx";
@@ -67,7 +68,7 @@ function pressureItem(s: GuestStatus | undefined): KeyValueItem | false {
       ["RAM", s.pressurememorysome],
     ] as const
   ).flatMap(([name, some]) => {
-    const v = pressureValue(some);
+    const v = toNum(some);
     return v === undefined ? [] : [`${name} ${v ? v.toFixed(1) : "0"}%`];
   });
   return parts.length > 0 && { label: "Pressure", value: parts.join(" · "), wrap: true, grow: true };
