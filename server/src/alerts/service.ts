@@ -375,9 +375,9 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
           store.data.engines[host.id] = result.state;
           checkedAt.set(host.id, snap.now);
           changed ||= result.changed;
-          const byId = (id: string) => result.state.alerts.find((a) => a.id === id);
-          for (const note of result.notifications) notes[i]!.push({ host, note, alert: byId(note.alertId) });
-          for (const note of result.quietResolves ?? []) notes[i]!.push({ host, note, alert: byId(note.alertId), quiet: true });
+          const byId = new Map(result.state.alerts.map((a) => [a.id, a]));
+          for (const note of result.notifications) notes[i]!.push({ host, note, alert: byId.get(note.alertId) });
+          for (const note of result.quietResolves ?? []) notes[i]!.push({ host, note, alert: byId.get(note.alertId), quiet: true });
         } catch (e) {
           complete = false;
           console.error(`alerts: ${host.id}: check failed:`, e);
@@ -461,7 +461,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       const raw = hosts.flatMap((h) => engine(h.id).alerts.map((a) => ({ a, view: shown(h, a) })));
       const all = raw.map((r) => r.view);
       const counting = raw.filter((r) => needsAttention(r.a, at)).map((r) => r.view);
-      const unresolved = all.filter((a) => a.resolvedAt === null && !counting.includes(a));
+      const unresolved = raw.filter((r) => r.a.resolvedAt === null && !needsAttention(r.a, at)).map((r) => r.view);
       const status = hosts.map((h) => {
         const mine = counting.filter((a) => a.host === h.id);
         return {

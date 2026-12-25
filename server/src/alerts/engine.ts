@@ -212,16 +212,21 @@ class Run {
   private readonly now: number;
   private readonly settings: AlertSettings;
   private readonly mutes: Set<string>;
+  /** Every alert id, and the open alert of each key: looked up per guest, so not by scanning `s.alerts`. */
+  private readonly ids: Set<string>;
+  private readonly openByKey: Map<string, Alert>;
 
   constructor(s: EngineState, now: number, settings: AlertSettings, mutes: Set<string>) {
     this.s = s;
     this.now = now;
     this.settings = settings;
     this.mutes = mutes;
+    this.ids = new Set(s.alerts.map((a) => a.id));
+    this.openByKey = new Map(s.alerts.filter((a) => a.resolvedAt === null).map((a) => [a.key, a]));
   }
 
   open(key: string): Alert | undefined {
-    return this.s.alerts.find((a) => a.key === key && a.resolvedAt === null);
+    return this.openByKey.get(key);
   }
 
   push(a: Alert, kind: Notification["kind"], to: Notification[] = this.notifications) {
@@ -274,7 +279,7 @@ class Run {
     // (several checks on one timestamp) gets a `.1`, `.2`... suffix from the ids already kept.
     const base = `${key}@${this.now.toString(36)}`;
     let id = base;
-    for (let n = 1; this.s.alerts.some((a) => a.id === id); n++) id = `${base}.${n}`;
+    for (let n = 1; this.ids.has(id); n++) id = `${base}.${n}`;
     const alert: Alert = {
       id,
       key,
@@ -288,6 +293,8 @@ class Run {
       ...extra,
     };
     this.s.alerts.push(alert);
+    this.ids.add(id);
+    this.openByKey.set(key, alert);
     this.changed = true;
     this.push(alert, "open");
     return alert;
@@ -306,6 +313,7 @@ class Run {
   /** `optional`: a clear the user may want to hear about (`notify` is `notifyResolved`); when not notified it goes to `quietResolves`. */
   resolve(a: Alert, notify: boolean, optional = false) {
     a.resolvedAt = this.now;
+    this.openByKey.delete(a.key);
     delete a.clearStreak;
     this.changed = true;
     // Acknowledged and snoozed alerts stay silent to the end (also one whose snooze ran out
@@ -421,7 +429,7 @@ function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestIn
       // gives one alert with a count, not one notification per attempt. Bulk tasks (no id)
       // stay one alert per task.
       const key = t.id ? `task:${t.type}:${t.id}` : `task:${t.upid}`;
-      const previous = s.alerts.find((a) => a.key === key && a.resolvedAt === null)?.task?.count ?? 0;
+      const previous = run.open(key)?.task?.count ?? 0;
       const count = previous + 1;
       const status = clip(t.status ?? "failed", 160);
       const alert = run.raise(

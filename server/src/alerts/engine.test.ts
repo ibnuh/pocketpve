@@ -165,6 +165,18 @@ describe("failed tasks", () => {
     expect(open[0]?.body).toMatch(/^Failed 6 times on pve\. Last: KVM/);
   });
 
+  it("follows a job that fails, works and fails twice again within one check", () => {
+    const h = harness({ guests: [guest(103, "stopped", "qemu", "docker")] });
+    h.check(); // baseline
+    const ended = (i: number, status: string) => task({ type: "qmstart", id: "103", starttime: h.nowSec() + i, endtime: h.nowSec() + i + 1, status });
+    h.w.tasks = [ended(10, "first"), ended(20, "OK"), ended(30, "second"), ended(40, "third")];
+    expect(h.check().map((n) => n.kind)).toEqual(["open", "open"]);
+    const [second, first] = h.state.alerts;
+    expect(h.state.alerts).toHaveLength(2);
+    expect(first).toMatchObject({ resolvedAt: h.now, task: { count: 1 } });
+    expect(second).toMatchObject({ resolvedAt: null, id: `${first!.id}.1`, task: { count: 2 } });
+  });
+
   it("ignores failures from before the first check, then alerts once per new failure", () => {
     const h = harness({ guests: [guest(106, "running")] });
     h.w.tasks = [task({ type: "vzdump", id: "106", starttime: h.nowSec() - 600, endtime: h.nowSec() - 500, status: "ERROR: old" })];
