@@ -236,6 +236,16 @@ describe("install.sh", () => {
     const r = bash("install.sh", given.map((url) => `normalize_url '${url}'; echo`).join("\n"));
     expect(r.out.trim().split("\n")).toEqual(["https://pve.example.lan:8006", "https://[2001:db8::1]:8006", "https://[2001:db8::1]:443", "https://192.0.2.7:443"]);
   });
+
+  it.each(["summary_native", "summary_docker"])("says in %s that the Proxmox connection test failed, and only then", (summary) => {
+    const run = (healthOk: number) =>
+      bash("install.sh", `DIR=/opt/x SYSTEMD=1 PVE_HOST=pve.example.lan; hint_host() { :; }; print_access() { :; }; as_svc() { :; }; ${summary} 127.0.0.1 8600 ${healthOk}`);
+    const failed = run(0);
+    expect(failed.code, failed.err).toBe(0);
+    expect(failed.out).toMatch(/The Proxmox connection test failed: see the warning above\.[^\n]*\n\n[^\n]*Next: HTTPS/);
+    expect(failed.out).toContain("tailscale serve --bg 8600");
+    expect(run(1).out).not.toContain("connection test failed");
+  });
 });
 
 describe("pve-install.sh", () => {

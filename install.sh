@@ -1255,7 +1255,10 @@ print_access() {
 }
 
 print_https_steps() {
-  local port="$1"
+  local port="$1" health_ok="$2"
+  if [ "$health_ok" -eq 0 ]; then
+    printf '\n%sThe Proxmox connection test failed: see the warning above.%s\n' "$C_YELLOW" "$C_OFF"
+  fi
   cat <<EOF
 
 ${C_BOLD}Next: HTTPS${C_OFF} (needed to install it as an app on your phone, and to keep the
@@ -1303,10 +1306,7 @@ ${C_YELLOW}No systemd here, so nothing was started.${C_OFF} Start PocketPVE with
     $NODE_BIN --env-file=$DIR/.env server/src/index.ts
 EOF
   fi
-  if [ "$health_ok" -eq 0 ]; then
-    printf '\n%sThe Proxmox connection test failed: see the warning above.%s\n' "$C_YELLOW" "$C_OFF"
-  fi
-  print_https_steps "$port"
+  print_https_steps "$port" "$health_ok"
   target="root@$PVE_HOST"
   # The service user can rewrite this file and the line below is pasted into a root shell
   # on the Proxmox host: print nothing but a key.
@@ -1337,10 +1337,7 @@ summary_docker() {
   Upgrade    $(again_hint)
   Remove     $(remove_hint)
 EOF
-  if [ "$health_ok" -eq 0 ]; then
-    printf '\n%sThe Proxmox connection test failed: see the warning above.%s\n' "$C_YELLOW" "$C_OFF"
-  fi
-  print_https_steps "$port"
+  print_https_steps "$port" "$health_ok"
   cat <<EOF
 
 ${C_BOLD}Optional: SSH features${C_OFF} (root shell on the node, host temperatures).
