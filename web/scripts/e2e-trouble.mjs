@@ -224,7 +224,6 @@ step("4 the block goes by itself when the host is back", async (open, { attic, S
   await block(page).waitFor({ timeout: 6000 });
   attic.power(true);
   await page.getByText("files").first().waitFor({ timeout: 12_000 });
-  attic.power(false);
 });
 
 step("5 a host that stops under an open screen keeps its data on it", async (open, { home, SEVERAL }) => {
@@ -236,11 +235,9 @@ step("5 a host that stops under an open screen keeps its data on it", async (ope
   await page.getByText("files").first().waitFor();
   if (await page.getByTestId("host-down").count()) throw new Error("the block covers cached data");
   await shot(page, "5-stale");
-  home.power(true);
 });
 
 step("6 an install with one host", async (open, { attic }) => {
-  attic.power(false);
   const one = await pocketpve({ PVE_URL: attic.url, PVE_TOKEN_ID: "a@pve!t", PVE_TOKEN_SECRET: "secret", PVE_INSECURE: "1" });
   const { page, go } = await open(one);
   await go("/guests");
@@ -248,7 +245,6 @@ step("6 an install with one host", async (open, { attic }) => {
   await shot(page, "6-one-host");
   attic.power(true);
   await page.getByText("files").first().waitFor({ timeout: 12_000 });
-  attic.power(false);
 });
 
 step("7 losing PocketPVE is said, with a dead host selected too", async (open, { SEVERAL }) => {
@@ -269,7 +265,6 @@ step("8 the pill names the host that stopped answering", async (open, { home, SE
   home.power(false);
   await page.getByRole("status").getByText("home is not answering").waitFor({ timeout: 30_000 });
   await shot(page, "8-pill");
-  home.power(true);
 });
 
 step("9 a refused snapshot says what the token needs, above the buttons", async (open, { home, SEVERAL }) => {
@@ -285,7 +280,6 @@ step("9 a refused snapshot says what the token needs, above the buttons", async 
   const name = await sheet.getByRole("textbox", { name: "Name" }).boundingBox();
   const description = await sheet.getByRole("textbox", { name: /Description/ }).boundingBox();
   const at = await said.boundingBox();
-  home.state.refuse = "";
   if (!(at.y > description.y && at.y > name.y)) throw new Error("the message is not by the buttons");
 });
 
@@ -308,7 +302,6 @@ step("11 an action that got no answer is not called failed", async (open, { home
   home.state.cutWrites = true;
   await page.getByRole("button", { name: "Start", exact: true }).first().click();
   await page.getByText("No answer: Start files").waitFor({ timeout: 8000 });
-  home.state.cutWrites = false;
   await shot(page, "11-no-answer");
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await page.waitForURL("**/tasks");

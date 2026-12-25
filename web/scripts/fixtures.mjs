@@ -38,7 +38,6 @@ const g = (type, vmid, name, status, o = {}) => {
     diskwrite: running ? 1_234_567_890 : 0,
     ...(o.tags ? { tags: o.tags } : {}),
     ...(o.lock ? { lock: o.lock } : {}),
-    ...(o.template ? { template: 1 } : {}),
   };
 };
 
