@@ -15,6 +15,8 @@ All notable changes to PocketPVE are listed here. The format follows
 - The first visit after the server starts no longer keeps a small server busy for seconds: the
   build compresses the app's files, instead of the server on that visit. Building takes a few
   seconds longer.
+- A long firewall log opens at once, with two reads instead of one for every 500 lines, and one of
+  more than 20,000 lines no longer opens on old lines.
 - A failing SMART or backup read is retried every 5 minutes instead of every minute, and logged
   once until the error changes or it works again.
 - Screens hardly move while they load: placeholders are as tall as what replaces them, and late
