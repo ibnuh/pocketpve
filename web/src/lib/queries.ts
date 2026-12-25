@@ -305,7 +305,8 @@ export async function shellPollTick(client: QueryClient, queryKey: QueryKey, ms:
 }
 
 /** THE shared poll: every component reads cluster resources through this one query.
- *  Screens poll it every POLL_MS; the shell passes `interval: false` and uses `useShellPoll`. */
+ *  Screens that show live figures from it poll it every POLL_MS. The shell, and screens that only
+ *  need names, pass `interval: false`: the shell's `useShellPoll` keeps the answer recent. */
 export function useResources<T = ClusterResource[]>(
   select?: (data: ClusterResource[]) => T,
   { interval = POLL_MS, notifyOnChangeProps }: { interval?: number | false; notifyOnChangeProps?: (keyof UseQueryResult)[] } = {},
@@ -319,7 +320,7 @@ export function useResources<T = ClusterResource[]>(
   });
 }
 
-const selectGuests = (data: ClusterResource[]): GuestResource[] => data.filter(isGuest);
+export const selectGuests = (data: ClusterResource[]): GuestResource[] => data.filter(isGuest);
 const selectStorages = (data: ClusterResource[]): StorageResource[] =>
   data.filter(isStorage).sort((a, b) => a.storage.localeCompare(b.storage));
 
@@ -336,10 +337,11 @@ export function useGuest(type: string | undefined, vmid: number | undefined): Gu
 export const useNodeOffline = (node: string | undefined): boolean =>
   useResources((d) => d.some((r) => r.type === "node" && r.node === node && r.status === "offline")).data === true;
 
-/** The node the app manages: `me.node`, falling back to the first node PVE reports. */
+/** The node the app manages: `me.node`, falling back to the first node PVE reports. Only the
+ *  fallback polls: a node the session already names needs no new answers. */
 export function useNodeName(): string | undefined {
   const me = useSession();
-  const { data } = useResources((d) => d.find((r) => r.type === "node")?.node);
+  const { data } = useResources((d) => d.find((r) => r.type === "node")?.node, { interval: me?.node ? false : POLL_MS });
   return me?.node ?? data ?? undefined;
 }
 
