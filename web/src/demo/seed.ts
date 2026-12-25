@@ -5,6 +5,7 @@
  *  - "offsite": a small node that is asleep until woken (Wake-on-LAN).
  *
  *  Addresses are private or documentation ranges; nothing here names a real machine. */
+import { DEFAULT_SETTINGS } from "../../../server/src/alerts/types.ts";
 import type { Alert, AlertSettings } from "../lib/alerts.ts";
 import type { ActivityEvent } from "../lib/activity.ts";
 import type { GuestType } from "../lib/pve-types.ts";
@@ -395,20 +396,11 @@ function offsiteHost(now: number): DemoHost {
   return { ...base, x: seedExtras(base) };
 }
 
+/** The server's defaults, with marks low enough for the seeded storage and temperature alerts. */
 export const defaultAlertSettings = (): AlertSettings => ({
-  guestStopped: { enabled: true },
-  taskFailed: { enabled: true, backupsOnly: false },
-  storage: { enabled: true, warnPct: 85, critPct: 95 },
-  smart: { enabled: true },
-  temperature: { enabled: true, threshold: "high" },
-  rebootRequired: { enabled: true },
-  unreachable: { enabled: true, checks: 3 },
-  storageForecast: { enabled: true, warnDays: 14, critDays: 3 },
-  backupAge: { enabled: true, days: 2 },
-  backupDegraded: { enabled: true },
-  notifyResolved: false,
-  muted: [],
-  quietHours: { enabled: false, start: "22:00", end: "07:00" },
+  ...structuredClone(DEFAULT_SETTINGS),
+  storage: { ...DEFAULT_SETTINGS.storage, warnPct: 85 },
+  temperature: { ...DEFAULT_SETTINGS.temperature, threshold: "high" },
 });
 
 function alert(o: Partial<Alert> & Pick<Alert, "id" | "rule" | "title" | "url" | "host">, now: number): Alert {

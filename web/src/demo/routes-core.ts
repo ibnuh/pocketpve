@@ -1,6 +1,6 @@
 /** App routes of the demo (everything under /api that is not the Proxmox passthrough):
  *  session, all-hosts overview, alerts, activity, forecast, host extras, Wake-on-LAN. */
-import type { AlertSettings } from "../lib/alerts.ts";
+import { applySettingsPatch } from "../../../server/src/alerts/settings.ts";
 import type { Channels } from "../lib/channels.ts";
 import type { AuthedMe, HostInfo, Me, RebootStatus, Sensors, TempHistory, TempSeries } from "../lib/pve-types.ts";
 import { activityPage, record } from "./activity.ts";
@@ -250,23 +250,6 @@ function updatePing(state: DemoState, body: Record<string, unknown>): void {
   state.ping = next;
 }
 
-function mergeSettings(cur: AlertSettings, patch: Record<string, unknown>): AlertSettings {
-  const next = structuredClone(cur) as unknown as Record<string, unknown>;
-  for (const [k, v] of Object.entries(patch)) {
-    if (!(k in next)) continue;
-    if (k === "muted" || typeof v !== "object" || v === null) next[k] = v;
-    else next[k] = { ...(next[k] as object), ...(v as object) };
-  }
-  const s = next as unknown as AlertSettings;
-  const errors: Record<string, string> = {};
-  if (s.storage.warnPct < 50 || s.storage.warnPct > 99) errors["storage.warnPct"] = "between 50 and 99";
-  if (s.storage.critPct <= s.storage.warnPct || s.storage.critPct > 100) errors["storage.critPct"] = "above warnPct, at most 100";
-  if (s.storageForecast.critDays >= s.storageForecast.warnDays) errors["storageForecast.critDays"] = "fewer than warnDays";
-  if (s.quietHours.start === s.quietHours.end) errors["quietHours.end"] = "must differ from the start";
-  if (Object.keys(errors).length) throw new HttpError(400, "Invalid alert settings", errors);
-  return s;
-}
-
 export function registerCore(r: Router): void {
   r.get("auth/me", me);
   r.post("auth/login", (c) => {
@@ -316,7 +299,9 @@ export function registerCore(r: Router): void {
   }
   r.get("alerts/settings", (c) => c.state.alertSettings);
   r.put("alerts/settings", (c) => {
-    c.state.alertSettings = mergeSettings(c.state.alertSettings, c.body);
+    const result = applySettingsPatch(c.state.alertSettings, c.body);
+    if ("errors" in result) throw new HttpError(400, "Invalid alert settings", result.errors);
+    c.state.alertSettings = result.settings;
     record(c.server, { kind: "settings", action: "alerts.settings", ok: true, fields: { keys: Object.keys(c.body).join(", ") }, summary: `Changed alert settings (${Object.keys(c.body).join(", ")})` });
     return c.state.alertSettings;
   });
