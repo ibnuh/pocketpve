@@ -348,4 +348,5 @@ try {
 if (problems.length) {
   console.log("problems:");
   for (const p of problems) console.log(`  ${p}`);
+  process.exitCode = 1;
 }
