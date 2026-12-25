@@ -386,13 +386,11 @@ export function DisksTab({ node }: { node: string }) {
         ) : list.length === 0 ? (
           <EmptyState icon={<HardDrive size={22} aria-hidden />} title="No disks reported" />
         ) : (
-          <>
-            <Card pad="none">
-              {list.map((d) => (
-                <DiskRow key={d.devpath} d={d} warnings={warnings.get(d.devpath)} onOpen={setOpen} />
-              ))}
-            </Card>
-          </>
+          <Card pad="none">
+            {list.map((d) => (
+              <DiskRow key={d.devpath} d={d} warnings={warnings.get(d.devpath)} onOpen={setOpen} />
+            ))}
+          </Card>
         )}
       </Section>
       <After ready={(!!list && rowsSettled) || disks.isError}>
