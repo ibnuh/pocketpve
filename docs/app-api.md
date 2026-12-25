@@ -1197,8 +1197,10 @@ The SPA (`dist/`): content-hashed files under `assets/` are sent with
 `Cache-Control: public, max-age=31536000, immutable`; everything else (`index.html`, `sw.js`,
 the manifest, icons, client routes) with `Cache-Control: no-cache` and a weak `ETag` (size and
 modification time), so a revalidation is a `304`. Text files over 1 KiB are sent
-brotli- or gzip-compressed (`Vary: Accept-Encoding`); the compressed copies are made once in
-the background and kept in memory (at most 24 MB).
+brotli- or gzip-compressed (`Vary: Accept-Encoding`). `pnpm build` makes the compressed copies
+(`.br` and `.gz` next to each file; asking for one by name is a `404`). The server uses a copy only
+when it unpacks to exactly the file, and otherwise makes its own once in the background. The copies
+that browsers asked for are kept in memory (at most 24 MB).
 
 `GET /api/health` returns `{ ok: true }` without a session (but is subject to
 `APP_ALLOWED_HOSTS`, so probe it with a listed `Host`).

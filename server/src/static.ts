@@ -1,9 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
-import { promisify } from "node:util";
-import { brotliCompress, constants as zlib, gzip } from "node:zlib";
 import type { MiddlewareHandler } from "hono";
+import { compressFile, isCompressible, isPackedCopy, readBuiltCopy } from "./pack.ts";
+import type { Encoding } from "./pack.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -25,17 +25,10 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-/** Text-like files worth compressing (images and woff2 already are). */
-const COMPRESSIBLE = new Set([".html", ".js", ".mjs", ".css", ".json", ".webmanifest", ".map", ".svg", ".ico", ".ttf", ".wasm", ".txt"]);
-/** Smaller files are sent as they are: the headers would cost more than the saving. */
-const MIN_PACK_BYTES = 1024;
 /** Bigger files are not kept compressed in memory (the response compression still gzips them). */
 const MAX_PACK_FILE = 8 * 1024 * 1024;
 /** All compressed copies together stay under this (least recently used out); the whole SPA is about 2 MB. */
 export const MAX_PACKED_BYTES = 24 * 1024 * 1024;
-
-const brotli = promisify(brotliCompress);
-const gzipAsync = promisify(gzip);
 
 const fileStat = (path: string) => stat(path).then((s) => (s.isFile() ? s : null), () => null);
 
@@ -61,77 +54,79 @@ function etagMatches(header: string | undefined, etag: string): boolean {
 interface Packed {
   /** Size and mtime of the file it was made from. */
   etag: string;
-  br: Uint8Array<ArrayBuffer>;
-  gz: Uint8Array<ArrayBuffer>;
+  bytes: Uint8Array<ArrayBuffer>;
 }
 
 /**
- * Brotli and gzip copies of the SPA's files, made once in the background the first time a file
- * is asked for (until then it goes out gzipped on the fly) and dropped when the file changes.
+ * Compressed copies of the SPA's files, each encoding only once a browser asks for it. The copy
+ * made by the build is read and checked while the first request waits. A dist/ without one gets
+ * it made here in the background (until then the file goes out gzipped on the fly).
  */
 function createPackCache(maxBytes: number) {
   const packs = new Map<string, Packed>();
-  const busy = new Set<string>();
+  const loading = new Map<string, Promise<Packed | null>>();
+  const compressing = new Set<string>();
   let total = 0;
-  const sizeOf = (p: Packed) => p.br.byteLength + p.gz.byteLength;
 
-  function drop(file: string): void {
-    const old = packs.get(file);
-    if (!old) return;
-    packs.delete(file);
-    total -= sizeOf(old);
+  function drop(key: string): void {
+    total -= packs.get(key)?.bytes.byteLength ?? 0;
+    packs.delete(key);
   }
 
-  return {
-    get(file: string, etag: string): Packed | null {
-      const hit = packs.get(file);
-      if (!hit) return null;
-      if (hit.etag !== etag) {
-        drop(file);
-        return null;
-      }
-      packs.delete(file);
-      packs.set(file, hit);
-      return hit;
-    },
-    /** Compresses in the background; a request never waits for it. */
-    prepare(file: string, etag: string): void {
-      if (busy.has(file)) return;
-      busy.add(file);
-      void (async () => {
-        try {
-          const raw = await readFile(file);
-          const [br, gz] = await Promise.all([
-            brotli(raw, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: raw.byteLength } }),
-            gzipAsync(raw, { level: 9 }),
-          ]);
-          const packed: Packed = { etag, br: new Uint8Array(br), gz: new Uint8Array(gz) };
-          if (sizeOf(packed) > maxBytes) return;
-          drop(file);
-          packs.set(file, packed);
-          total += sizeOf(packed);
-          for (const [k, v] of packs) {
-            if (total <= maxBytes) break;
-            packs.delete(k);
-            total -= sizeOf(v);
-          }
-        } catch {
-          // Served uncompressed-then-gzipped as before; the next request tries again.
-        } finally {
-          busy.delete(file);
-        }
-      })();
-    },
-    get bytes() {
-      return total;
-    },
+  function keep(key: string, etag: string, copy: Uint8Array): Packed {
+    const packed: Packed = { etag, bytes: new Uint8Array(copy) };
+    drop(key);
+    if (packed.bytes.byteLength > maxBytes) return packed;
+    packs.set(key, packed);
+    total += packed.bytes.byteLength;
+    for (const old of packs.keys()) {
+      if (total <= maxBytes) break;
+      drop(old);
+    }
+    return packed;
+  }
+
+  async function compress(key: string, file: string, encoding: Encoding, etag: string): Promise<void> {
+    compressing.add(key);
+    try {
+      keep(key, etag, await compressFile(await readFile(file), encoding));
+    } catch {
+      // Served uncompressed-then-gzipped as before; the next request tries again.
+    } finally {
+      compressing.delete(key);
+    }
+  }
+
+  async function load(key: string, file: string, encoding: Encoding, etag: string): Promise<Packed | null> {
+    const built = await readBuiltCopy(file, encoding);
+    if (built) return keep(key, etag, built);
+    void compress(key, file, encoding, etag);
+    return null;
+  }
+
+  /** The copy to send, or null while there is none. Never waits for compression. */
+  return async (file: string, encoding: Encoding, etag: string): Promise<Uint8Array<ArrayBuffer> | null> => {
+    const key = `${encoding}:${file}`;
+    const hit = packs.get(key);
+    if (hit?.etag === etag) {
+      // Last in the map is last to go.
+      packs.delete(key);
+      packs.set(key, hit);
+      return hit.bytes;
+    }
+    if (compressing.has(key)) return null;
+    let pending = loading.get(key);
+    if (!pending) loading.set(key, (pending = load(key, file, encoding, etag).finally(() => loading.delete(key))));
+    const packed = await pending;
+    // Another request may have started it for an earlier version of the file.
+    return packed?.etag === etag ? packed.bytes : null;
   };
 }
 
 /** Serves the built SPA. `dist/` is looked up per request, so a later `pnpm build` is picked up. */
 export function serveSpa(distDir: string, { maxPackedBytes = MAX_PACKED_BYTES }: { maxPackedBytes?: number } = {}): MiddlewareHandler {
   const root = resolve(distDir);
-  const packs = createPackCache(maxPackedBytes);
+  const packedCopy = createPackCache(maxPackedBytes);
 
   return async (c) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") return c.json({ message: "Not found" }, 404);
@@ -143,6 +138,7 @@ export function serveSpa(distDir: string, { maxPackedBytes = MAX_PACKED_BYTES }:
     }
     let file = resolve(join(root, pathname));
     if (pathname.includes("\0") || (file !== root && !file.startsWith(root + sep))) return c.text("Not found", 404);
+    if (isPackedCopy(file)) return c.text("Not found", 404);
 
     let info = await fileStat(file);
     if (!info) {
@@ -159,7 +155,7 @@ export function serveSpa(distDir: string, { maxPackedBytes = MAX_PACKED_BYTES }:
     const hashed = file.startsWith(join(root, "assets") + sep);
     const ext = extname(file).toLowerCase();
     const etag = etagOf(info);
-    const compressible = COMPRESSIBLE.has(ext) && info.size >= MIN_PACK_BYTES;
+    const compressible = isCompressible(file, info.size);
     const headers: Record<string, string> = {
       "Content-Type": TYPES[ext] ?? "application/octet-stream",
       "Cache-Control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
@@ -170,13 +166,10 @@ export function serveSpa(distDir: string, { maxPackedBytes = MAX_PACKED_BYTES }:
     if (c.req.method === "HEAD") return c.body(null, 200, headers);
 
     if (compressible && info.size <= MAX_PACK_FILE) {
-      const packed = packs.get(file, etag);
       const accept = c.req.header("accept-encoding");
-      if (packed && acceptsEncoding(accept, "br"))
-        return c.body(packed.br, 200, { ...headers, "Content-Encoding": "br", "Content-Length": String(packed.br.byteLength) });
-      if (packed && acceptsEncoding(accept, "gzip"))
-        return c.body(packed.gz, 200, { ...headers, "Content-Encoding": "gzip", "Content-Length": String(packed.gz.byteLength) });
-      if (!packed) packs.prepare(file, etag);
+      const encoding = acceptsEncoding(accept, "br") ? "br" : acceptsEncoding(accept, "gzip") ? "gzip" : null;
+      const packed = encoding && (await packedCopy(file, encoding, etag));
+      if (packed) return c.body(packed, 200, { ...headers, "Content-Encoding": encoding, "Content-Length": String(packed.byteLength) });
     }
     return c.body(new Uint8Array(await readFile(file)), 200, headers);
   };
