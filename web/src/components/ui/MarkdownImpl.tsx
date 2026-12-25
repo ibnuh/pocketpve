@@ -11,32 +11,25 @@ const LOAD_MS = 15_000;
 /** Notes remembered, so going back to a tab does not show the placeholder again. */
 const KEPT = 8;
 
-let hooked = false;
-function purifier() {
-  if (!hooked) {
-    DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-      if (node.tagName === "A") {
-        const href = node.getAttribute("href") ?? "";
-        if (!noteLink(href, window.location.origin)) node.removeAttribute("href");
-        else if (!href.startsWith("#")) {
-          node.setAttribute("target", "_blank");
-          node.setAttribute("rel", "noopener noreferrer");
-        }
-      }
-      const src = node.getAttribute("src");
-      if (src !== null && !noteResource(src)) node.removeAttribute("src");
-      if (node.tagName === "IMG") {
-        node.setAttribute("loading", "lazy");
-        node.setAttribute("referrerpolicy", "no-referrer");
-      }
-    });
-    hooked = true;
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") {
+    const href = node.getAttribute("href") ?? "";
+    if (!noteLink(href, window.location.origin)) node.removeAttribute("href");
+    else if (!href.startsWith("#")) {
+      node.setAttribute("target", "_blank");
+      node.setAttribute("rel", "noopener noreferrer");
+    }
   }
-  return DOMPurify;
-}
+  const src = node.getAttribute("src");
+  if (src !== null && !noteResource(src)) node.removeAttribute("src");
+  if (node.tagName === "IMG") {
+    node.setAttribute("loading", "lazy");
+    node.setAttribute("referrerpolicy", "no-referrer");
+  }
+});
 
 export function sanitizeNote(html: string): string {
-  return purifier().sanitize(html, {
+  return DOMPurify.sanitize(html, {
     // Also everything else that loads or links by URL: see lib/note-urls.ts.
     // `id` and `name` would let a note stand in for a global of the page (window.CloseWatcher).
     // A note stays text inside its card: nothing that floats over the app (dialog, popover), poses
