@@ -17,14 +17,51 @@ function daily(tS: number, seed: number): number {
   return 0.5 + 0.5 * Math.sin(2 * Math.PI * (local - 0.25));
 }
 
-export const TIMEFRAMES: Record<string, number> = { hour: 60, day: 1800, week: 10_800, month: 43_200, year: 604_800 };
+/** Seconds per row and rows per answer, about what Proxmox VE 9 sends. */
+export const TIMEFRAMES: Record<string, { step: number; rows: number }> = {
+  hour: { step: 60, rows: 70 },
+  day: { step: 60, rows: 1440 },
+  week: { step: 1800, rows: 336 },
+  month: { step: 1800, rows: 1440 },
+  year: { step: 21_600, rows: 1460 },
+};
 
-/** The 70 sample times of a timeframe, aligned to its step, oldest first. */
+/** The sample times of a timeframe, aligned to its step, oldest first. */
 export function sampleTimes(timeframe: string, nowMs: number): { times: number[]; step: number } {
-  const step = TIMEFRAMES[timeframe] ?? 60;
+  const { step, rows } = TIMEFRAMES[timeframe] ?? TIMEFRAMES.hour!;
   const last = Math.floor(nowMs / 1000 / step) * step;
-  return { times: Array.from({ length: 70 }, (_, i) => last - (69 - i) * step), step };
+  return { times: Array.from({ length: rows }, (_, i) => last - (rows - 1 - i) * step), step };
 }
+
+/** What a `cf=MAX` row has over the average one: bursts inside the row's step. A minute holds
+ *  one sample, so there the two are the same. */
+function peaked(row: RrdPoint, step: number, seed: number, caps: Record<string, number>): RrdPoint {
+  if (step <= 60) return row;
+  const burst = Math.abs(wave(seed, row.time / step / 3)) ** 3;
+  const out: RrdPoint = { ...row };
+  for (const [key, weight] of Object.entries(PEAKS)) {
+    const v = out[key];
+    if (v !== undefined) out[key] = Math.min(caps[key] ?? Infinity, v * (1 + weight * burst));
+  }
+  return out;
+}
+
+/** How far a burst lifts each column; totals and limits stay as they are. */
+const PEAKS: Record<string, number> = {
+  cpu: 6,
+  iowait: 8,
+  loadavg: 3,
+  mem: 0.1,
+  memused: 0.1,
+  netin: 12,
+  netout: 9,
+  diskread: 10,
+  diskwrite: 7,
+  pressurecpusome: 5,
+  pressurecpufull: 5,
+  pressureiosome: 4,
+  pressureiofull: 4,
+};
 
 export const configMemBytes = (g: DemoGuest) => Number(g.config.memory ?? 512) * MiB;
 export const configCores = (g: DemoGuest) => Number(g.config.cores ?? 1) * Number(g.config.sockets ?? 1);
@@ -104,12 +141,12 @@ export function guestNow(g: DemoGuest, nowMs: number) {
 
 export type RrdPoint = { time: number } & Record<string, number | undefined>;
 
-export function guestRrd(g: DemoGuest, timeframe: string, nowMs: number): RrdPoint[] {
+export function guestRrd(g: DemoGuest, timeframe: string, nowMs: number, cf = "AVERAGE"): RrdPoint[] {
   const { times, step } = sampleTimes(timeframe, nowMs);
   const maxmem = configMemBytes(g);
   const maxcpu = configCores(g);
   const maxdisk = configDiskBytes(g);
-  return times.map((t): RrdPoint => {
+  const rows = times.map((t): RrdPoint => {
     if (!runningAt(g, t)) return { time: t, maxcpu, maxmem, maxdisk };
     const s = guestSample(g, t, Math.max(600, step * 2));
     return {
@@ -132,6 +169,7 @@ export function guestRrd(g: DemoGuest, timeframe: string, nowMs: number): RrdPoi
       pressurememoryfull: 0,
     };
   });
+  return cf === "MAX" ? rows.map((r) => peaked(r, step, g.vmid, { cpu: 1, mem: maxmem })) : rows;
 }
 
 /** One node's usage at `tS`: its running guests plus the host's own share. */
@@ -167,9 +205,9 @@ export function nodeNow(host: DemoHost, n: DemoNode, nowMs: number) {
   return { ...s, uptime: Math.max(1, Math.floor((nowMs - n.bootedAt) / 1000)), rootUsed: rootUsed(n) };
 }
 
-export function nodeRrd(host: DemoHost, n: DemoNode, timeframe: string, nowMs: number): RrdPoint[] {
+export function nodeRrd(host: DemoHost, n: DemoNode, timeframe: string, nowMs: number, cf = "AVERAGE"): RrdPoint[] {
   const { times, step } = sampleTimes(timeframe, nowMs);
-  return times.map((t): RrdPoint => {
+  const rows = times.map((t): RrdPoint => {
     if (t * 1000 < n.bootedAt) return { time: t };
     const s = nodeSample(host, n, t, Math.max(600, step * 2));
     return {
@@ -194,6 +232,7 @@ export function nodeRrd(host: DemoHost, n: DemoNode, timeframe: string, nowMs: n
       pressurememoryfull: 0,
     };
   });
+  return cf === "MAX" ? rows.map((r) => peaked(r, step, n.node.length, { cpu: 1, memused: n.memTotal })) : rows;
 }
 
 // --- storage ------------------------------------------------------------------------------
