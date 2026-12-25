@@ -117,6 +117,7 @@ export function createSensors(
 ): SensorsReader {
   let cached: { at: number; value: SensorsResult } | null = null;
   let inflight: Promise<SensorsResult> | null = null;
+  let generation = 0;
   // The alert check reads the sensors every minute: a lasting problem is logged when it starts
   // or changes, and once more when it is over.
   let problem: string | null = null;
@@ -130,7 +131,9 @@ export function createSensors(
   const read = function read(): Promise<SensorsResult> {
     if (!target) return Promise.resolve({ available: false, readings: [], reason: "no-ssh" });
     if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.value);
-    inflight ??= run(target, port)
+    if (inflight) return inflight;
+    const gen = generation;
+    const p: Promise<SensorsResult> = run(target, port)
       .then((out): SensorsResult => {
         const readings = parseSensors(JSON.parse(out));
         logChange(null);
@@ -142,15 +145,19 @@ export function createSensors(
       })
       .then((value) => {
         // Failures are cached as well, so a broken SSH setup is not retried on every poll.
-        cached = { at: Date.now(), value };
-        inflight = null;
+        // A read that started before invalidate() may describe the host before the install.
+        if (gen === generation) cached = { at: Date.now(), value };
+        if (inflight === p) inflight = null;
         return value;
       });
-    return inflight;
+    inflight = p;
+    return p;
   };
   return Object.assign(read, {
     invalidate: () => {
+      generation++;
       cached = null;
+      inflight = null;
     },
   });
 }

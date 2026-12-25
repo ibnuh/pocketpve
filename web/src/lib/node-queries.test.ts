@@ -22,6 +22,7 @@ import {
   parseLogLine,
   parseSmartText,
   pruneSummary,
+  datesBefore,
   serviceLevel,
   smartSummary,
   sortServices,
@@ -351,5 +352,20 @@ describe("logs", () => {
     expect(logSeverity("pvestatd[1]: command failed: exit code 1")).toBe("err");
     expect(logSeverity("sshd[1]: Connection timed out")).toBe("warn");
     expect(logSeverity("systemd[1]: Started foo.")).toBeUndefined();
+  });
+});
+
+describe("datesBefore (the log's date dividers)", () => {
+  const block = (key: number, ...texts: string[]) => ({ key, lines: texts.map((text, i) => ({ id: key * 50 + i, text })) });
+  const line = (day: number, msg: string) => `Dec ${day} 10:00:00 pve x[1]: ${msg}`;
+  const blocks = [
+    block(0, line(24, "needle"), line(25, "other")),
+    block(1, line(25, "other")),
+    block(2, line(25, "needle")),
+  ];
+
+  it("follows the lines on screen, not those the filter hides", () => {
+    expect(datesBefore(blocks, ["needle"])).toEqual([undefined, "Dec 24", "Dec 24"]);
+    expect(datesBefore(blocks, [])).toEqual([undefined, "Dec 25", "Dec 25"]);
   });
 });

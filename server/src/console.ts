@@ -350,8 +350,16 @@ export function createConsoles(
     if (!ctUpgrades) return refuse("Updating from PocketPVE needs SSH_TARGET (and python3 on the PocketPVE machine).");
     if (host.config.protectedVmids.includes(vmid)) return refuse(`CT ${vmid} is protected (PROTECTED_VMIDS): PocketPVE only reads it.`);
     const early = holding(browser);
-    const ct = await ctUpdates.find(vmid).catch(() => null);
-    early.stop();
+    let ct;
+    try {
+      ct = await ctUpdates.find(vmid);
+    } catch (e) {
+      const why = (e as Error).message;
+      console.warn(`console: cannot look up CT ${vmid}: ${why}`);
+      return refuse(`Cannot look up CT ${vmid}: ${why}`);
+    } finally {
+      early.stop();
+    }
     const args = ct && ct.node === node ? ctUpdates.upgradeArgs(ct.vmid) : null;
     if (!ct || !args) return refuse(`CT ${vmid} is not a running container on the node behind SSH_TARGET.`);
     if (browser.readyState !== WebSocket.OPEN) return;

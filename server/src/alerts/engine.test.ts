@@ -209,6 +209,46 @@ describe("failed tasks", () => {
     expect(h.check()).toEqual([]); // the same task is not raised again after it expired
   });
 
+  it("resolves by a success on the same node only, except for a guest, which may have moved", () => {
+    const h = harness();
+    h.check();
+    const t = h.nowSec();
+    const run = (node: string, at: number, status: string, type = "vzdump", id = ""): TaskInfo =>
+      task({ type, id, node, upid: `UPID:${node}:${type}:${id}:${at}:`, starttime: t + at, endtime: t + at + 1, status });
+    h.w.tasks = [run("pve1", 0, "job errors"), run("pve1", 1, "failed", "srvreload", "networking"), run("pve1", 2, "ERROR", "vzdump", "106")];
+    h.check();
+    expect(h.open()).toHaveLength(3);
+    h.w.tasks = [run("pve2", 10, "OK"), run("pve2", 11, "OK", "srvreload", "networking"), run("pve2", 12, "OK", "vzdump", "106")];
+    h.check();
+    expect(h.open().map((a) => a.task?.node)).toEqual(["pve1", "pve1"]);
+    h.w.tasks = [run("pve1", 20, "OK"), run("pve1", 21, "OK", "srvreload", "networking")];
+    h.check();
+    expect(h.open()).toEqual([]);
+  });
+
+  it("keeps one alert per node for a job that is not a guest's, muted by its id on every node", () => {
+    const h = harness();
+    h.check();
+    const t = h.nowSec();
+    const fail = (node: string) => task({ type: "srvreload", id: "networking", node, upid: `UPID:${node}:x:`, starttime: t, endtime: t + 1, status: "failed" });
+    h.w.tasks = [fail("pve1"), fail("pve2")];
+    h.check();
+    expect(h.open()).toHaveLength(2);
+    expect(h.open().map(muteSubject)).toEqual(["networking", "networking"]);
+  });
+
+  it("still resolves a failed job stored before alerts named their node", () => {
+    const h = harness();
+    h.check();
+    const t = h.nowSec();
+    h.w.tasks = [task({ type: "vzdump", id: "", starttime: t, endtime: t + 1, status: "job errors" })];
+    h.check();
+    delete h.state.alerts[0]!.task!.node;
+    h.w.tasks = [task({ type: "vzdump", id: "", node: "other", starttime: t + 10, endtime: t + 11, status: "OK" })];
+    h.check();
+    expect(h.open()).toEqual([]);
+  });
+
   it("keeps secrets-free, bounded text", () => {
     const h = harness();
     h.check();
@@ -302,6 +342,20 @@ describe("SMART", () => {
     expect(h.check()).toEqual([]);
     expect(h.open()[0]?.body).toContain("pending sectors 0 → 2");
     expect(h.state.smart.ZA1B).toEqual({ reallocated: 1290, pending: 2 });
+  });
+
+  it("keeps the rising alert open a day past the latest rise", () => {
+    const at = (reallocated: number) => [disk({ counters: { reallocated } })];
+    const h = harness({ disks: at(0) });
+    h.check();
+    h.w.disks = at(1);
+    h.check();
+    h.w.disks = at(2);
+    expect(h.check(EVENT_TTL_MS - 2 * MIN)).toEqual([]);
+    h.check(EVENT_TTL_MS - 2 * MIN);
+    expect(h.open()).toHaveLength(1);
+    h.check(5 * MIN);
+    expect(h.open()).toHaveLength(0);
   });
 
   it("alerts on bad health, never on UNKNOWN, and skips checks without disk data", () => {

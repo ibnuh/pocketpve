@@ -550,7 +550,7 @@ export const backupCoverage = () => {
       count: at ? 7 : 0, bytes: at ? size * 7 : 0, storages: at ? ["backups"] : [], copies: at ? 1 : 0,
       jobs: excluded ? [] : [jobId], excludedBy: excluded ? [jobId] : [],
       excludedVolumes: g.vmid === 112 ? [{ id: "112:mp0", name: "/tank/media", reason: "not a volume" }] : [],
-      stale, noJob: excluded, singleCopy: !!at, onDegradedOnly: false, ageDays: at ? Math.floor((t - at) / DAY) : null,
+      stale, unread: false, unknown: false, jobUnknown: false, noJob: excluded, singleCopy: !!at, onDegradedOnly: false, ageDays: at ? Math.floor((t - at) / DAY) : null,
     };
   });
   const runs = [0, 1, 2, 3].map((d) => ({
@@ -558,8 +558,8 @@ export const backupCoverage = () => {
     node: NODE, starttime: t - DAY * d - 7 * 3600, endtime: t - DAY * d - 7 * 3600 + 2400, status: "OK", user: "root@pam", ok: true, vmid: null, failed: [], guests: 14,
   }));
   return {
-    checkedAt: ms() - 3 * 60_000, staleDays: 2, complete: true, deviceNote: null, failStreak: 0,
-    summary: { guests: list.length, stale: list.filter((g) => g.stale).length, noJob: 2, singleCopy: list.filter((g) => g.singleCopy).length, onDegradedOnly: 0, orphans: 1, orphanBytes: 6.2 * GiB },
+    checkedAt: ms() - 3 * 60_000, staleDays: 2, complete: true, unreadPools: [], deviceNote: null, failStreak: 0,
+    summary: { guests: list.length, stale: list.filter((g) => g.stale).length, unknown: 0, noJob: 2, singleCopy: list.filter((g) => g.singleCopy).length, onDegradedOnly: 0, orphans: 1, orphanBytes: 6.2 * GiB },
     guests: list,
     orphans: [{ vmid: 109, volumes: [{ volid: "backups:backup/vzdump-lxc-109-demo.tar.zst", size: 6.2 * GiB, ctime: t - DAY * 40, protected: false }], bytes: 6.2 * GiB, last: t - DAY * 40 }],
     storages: [

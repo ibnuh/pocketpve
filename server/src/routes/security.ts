@@ -352,6 +352,8 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
         return () => void Object.assign(d, { totp, recovery });
       });
     } catch (e) {
+      // Nothing was turned on: the secret in the authenticator app stays good for another try.
+      if (!pendingTotp.has(pendingKey(c))) pendingTotp.set(pendingKey(c), pending);
       return writeFailed(c, e);
     }
     tightened(c, couldBefore);

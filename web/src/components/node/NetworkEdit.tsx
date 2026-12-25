@@ -10,6 +10,7 @@ import {
   applyNetwork,
   changedIfaces,
   dismissApply,
+  followIface,
   freePorts,
   ifacePutBody,
   lockReason,
@@ -18,6 +19,7 @@ import {
   portsOf,
   revertNetwork,
   useApplyState,
+  type IfaceForm,
   type NetLocks,
 } from "../../lib/network.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
@@ -254,6 +256,10 @@ function PortPicker({ options, value, onChange, disabled }: { options: string[];
 
 const STAGED = "Saved as a pending change: nothing changes on the host until you apply it.";
 
+/** Proxmox's message with the field errors behind it, less `shown`, which its field names. */
+const refusal = (e: ApiError, shown?: string) =>
+  [e.message, ...Object.entries(e.errors ?? {}).flatMap(([k, v]) => (k === shown ? [] : [`${k}: ${v}`]))].join(" · ");
+
 /** Edit one interface: comment and autostart; VLAN-aware and ports for a Linux bridge. */
 export function IfaceSheet({
   node,
@@ -270,23 +276,17 @@ export function IfaceSheet({
 }) {
   const me = useSession();
   const block = mutationBlock(me);
-  const [comments, setComments] = useState("");
-  const [autostart, setAutostart] = useState(false);
-  const [vlanAware, setVlanAware] = useState(false);
-  const [ports, setPorts] = useState<string[]>([]);
+  const [form, setForm] = useState<IfaceForm>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // A poll hands in a new object while the sheet is open: it must not undo what was typed.
+  useEffect(() => setForm((f) => (iface ? followIface(f, iface) : undefined)), [iface]);
   useEffect(() => {
-    if (!iface) return;
-    setComments(iface.comments?.trim() ?? "");
-    setAutostart(!!iface.autostart);
-    setVlanAware(iface.bridge_vlan_aware === 1);
-    setPorts(portsOf(iface));
     setError(undefined);
     setBusy(false);
-  }, [iface]);
+  }, [iface?.iface]);
 
   if (!iface) return <BottomSheet open={false} onClose={onClose} />;
   const lock = lockReason(iface.iface, locks);
@@ -294,6 +294,9 @@ export function IfaceSheet({
   // No usable lock information: nothing may change (the server would refuse anyway).
   const frozen = !!lock && !hardLocked;
   const bridge = iface.type === "bridge";
+  const current = form?.iface === iface.iface ? form : followIface(undefined, iface);
+  const { comments, autostart, vlanAware, ports } = current.fields;
+  const set = (patch: Partial<IfaceForm["fields"]>) => setForm({ ...current, fields: { ...current.fields, ...patch } });
   const deletable = !hardLocked && !frozen && (bridge || iface.type === "vlan" || iface.type === "bond");
 
   const save = async () => {
@@ -304,7 +307,7 @@ export function IfaceSheet({
       await runTask(`Stage changes to ${iface.iface}`, () => pve.put(pvePath("nodes", node, "network", iface.iface), ifacePutBody(iface, edit)), { rethrow: true });
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError ? [e.message, ...Object.entries(e.errors ?? {}).map(([k, v]) => `${k}: ${v}`)].join(" · ") : String(e));
+      setError(e instanceof ApiError ? refusal(e) : String(e));
     } finally {
       setBusy(false);
     }
@@ -334,12 +337,13 @@ export function IfaceSheet({
         <div className="space-y-4">
           {lock && <Notice tone={hardLocked ? "blocked" : "info"}>{lock}</Notice>}
           {block && <Notice tone="blocked">{block}</Notice>}
-          <TextField label="Comment" value={comments} onChange={setComments} disabled={frozen} maxLength={200} />
+          {current.conflict && <Notice tone="info">This interface changed on the host while you were editing. What you changed here is kept.</Notice>}
+          <TextField label="Comment" value={comments} onChange={(v) => set({ comments: v })} disabled={frozen} maxLength={200} />
           <Switch
             label="Autostart"
             description="Bring the interface up at boot"
             checked={hardLocked ? !!iface.autostart : autostart}
-            onChange={setAutostart}
+            onChange={(v) => set({ autostart: v })}
             disabled={hardLocked || frozen}
           />
           {bridge && (
@@ -348,13 +352,13 @@ export function IfaceSheet({
                 label="VLAN aware"
                 description="Guests on this bridge can use VLAN tags"
                 checked={hardLocked ? iface.bridge_vlan_aware === 1 : vlanAware}
-                onChange={setVlanAware}
+                onChange={(v) => set({ vlanAware: v })}
                 disabled={hardLocked || frozen}
               />
               <PortPicker
                 options={hardLocked || frozen ? [] : freePorts(ifaces, locks, iface.iface)}
                 value={hardLocked ? portsOf(iface) : ports}
-                onChange={setPorts}
+                onChange={(v) => set({ ports: v })}
                 disabled={hardLocked || frozen}
               />
             </>
@@ -434,7 +438,7 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
     } catch (e) {
       if (e instanceof ApiError) {
         setErrors(e.errors ?? {});
-        setError(e.message);
+        setError(refusal(e, "iface"));
       } else setError(String(e));
     } finally {
       setBusy(false);
@@ -457,7 +461,20 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
       <div className="space-y-4">
         {lock && <Notice tone="info">{lock}</Notice>}
         {block && <Notice tone="blocked">{block}</Notice>}
-        <TextField label="Name" value={name} onChange={(v) => setName(v.trim())} mono error={name ? nameError : undefined} autoCapitalize="off" autoCorrect="off" />
+        <TextField
+          label="Name"
+          value={name}
+          onChange={(v) => {
+            setName(v.trim());
+            // The server's refusal was about the old name.
+            setErrors({});
+            setError(undefined);
+          }}
+          mono
+          error={name ? nameError : undefined}
+          autoCapitalize="off"
+          autoCorrect="off"
+        />
         <Switch label="Allow VLAN tags on this bridge" checked={vlanAware} onChange={setVlanAware} />
         <Switch label="Start at boot" checked={autostart} onChange={setAutostart} />
         <PortPicker options={freePorts(ifaces, locks)} value={ports} onChange={setPorts} />

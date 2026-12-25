@@ -1,3 +1,4 @@
+import { describeTask } from "./tasks.ts";
 import { describe, expect, it } from "vitest";
 import { outcomeLabel, taskInfo, taskOutcome, taskTitle, taskUser } from "./task-names.ts";
 import { isUpid, parseUpid } from "./tasks.ts";
@@ -127,5 +128,15 @@ describe("parseUpid", () => {
     expect(parseUpid("XPID:proxmox:00013286:011C4769:6AFF287D:vzcreate:9000:root@pam:")).toBeUndefined();
     expect(isUpid("UPID:proxmox:00013286:011C4769:6AFF287D:vzcreate:9000:root@pam:")).toBe(true);
     expect(isUpid(null)).toBe(false);
+  });
+});
+
+describe("describeTask (Home, the task pill)", () => {
+  it.each([
+    ["vzmigrate", "104", "Migrate CT 104"],
+    ["qmtemplate", "106", "Convert to template VM 106"],
+    ["wipedisk", "sdb", "Wipe disk sdb"],
+  ])("names %s as the Tasks page does", (type, id, title) => {
+    expect(describeTask(type, id)).toBe(title);
   });
 });

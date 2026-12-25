@@ -79,10 +79,11 @@ export function muteSubject(a: Pick<Alert, "rule" | "key">): string | null {
     case "guestStopped":
       return prefix === "guest" && tail ? tail : null;
     case "taskFailed": {
-      // `task:<type>:<id>`; `task:<upid>` (a bulk task) has no subject.
-      if (prefix !== "task" || tail.startsWith("UPID:")) return null;
-      const i = tail.indexOf(":");
-      return i > 0 && i < tail.length - 1 ? tail.slice(i + 1) : null;
+      // `task:<type>:<id>` or `nodetask:<node>:<type>:<id>`; `task:<upid>` (a bulk task) has no subject.
+      if ((prefix !== "task" && prefix !== "nodetask") || tail.startsWith("UPID:")) return null;
+      const typed = prefix === "nodetask" ? rest.slice(1).join(":") : tail;
+      const i = typed.indexOf(":");
+      return i > 0 && i < typed.length - 1 ? typed.slice(i + 1) : null;
     }
     case "storage":
       return prefix === "storage" && tail ? tail : null;
@@ -330,6 +331,7 @@ class Run {
   }
 }
 
+const isGuestId = (id: string) => /^\d+$/.test(id);
 const guestKey = (g: Pick<GuestInfo, "type" | "vmid">) => `${g.type}/${g.vmid}`;
 const guestLabel = (g: GuestInfo) => `${g.name || (g.type === "qemu" ? "VM" : "CT")} (${g.type === "qemu" ? "VM" : "CT"} ${g.vmid})`;
 
@@ -420,7 +422,8 @@ function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestIn
       // One alert per job (type + guest): a script retrying a failing start every few minutes
       // gives one alert with a count, not one notification per attempt. Bulk tasks (no id)
       // stay one alert per task.
-      const key = t.id ? `task:${t.type}:${t.id}` : `task:${t.upid}`;
+      // A guest may have moved to another node; anything else with one id on two nodes is two things.
+      const key = !t.id ? `task:${t.upid}` : isGuestId(t.id) ? `task:${t.type}:${t.id}` : `nodetask:${t.node}:${t.type}:${t.id}`;
       const previous = s.alerts.find((a) => a.key === key && a.resolvedAt === null)?.task?.count ?? 0;
       const count = previous + 1;
       const status = clip(t.status ?? "failed", 160);
@@ -433,17 +436,17 @@ function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestIn
           body: count > 1 ? `Failed ${count} times on ${t.node}. Last: ${status}` : `${status} (on ${t.node})`,
           url: `/tasks/${encodeURIComponent(t.upid)}`,
         },
-        { expiresAt: now + EVENT_TTL_MS, task: { type: t.type, id: t.id, endtime, count } },
+        { expiresAt: now + EVENT_TTL_MS, task: { type: t.type, id: t.id, node: t.node, endtime, count } },
       );
       if (!alert) continue; // muted
       // A repeat keeps the alert open for another TTL and remembers the latest attempt.
       alert.expiresAt = now + EVENT_TTL_MS;
-      alert.task = { type: t.type, id: t.id, endtime, count };
+      alert.task = { type: t.type, id: t.id, node: t.node, endtime, count };
       run.changed = true;
     } else {
-      // A later success of the same job (same type and guest) settles the earlier failure.
+      // A later success of the same job (type and guest, or type, id and node) settles the earlier failure.
       for (const a of s.alerts) {
-        if (a.rule === "taskFailed" && a.resolvedAt === null && a.task && a.task.type === t.type && a.task.id === t.id && a.task.endtime < endtime)
+        if (a.rule === "taskFailed" && a.resolvedAt === null && a.task && a.task.type === t.type && a.task.id === t.id && a.task.endtime < endtime && (isGuestId(t.id) || !a.task.node || a.task.node === t.node))
           run.resolve(a, settings.notifyResolved, true);
       }
     }
@@ -606,13 +609,16 @@ function checkSmart(run: Run, s: EngineState, disks: DiskInfo[], enabled: boolea
     if (enabled && rises.length) {
       // One open "rising" alert per disk: later rises update it without another push.
       const incKey = `smartinc:${id}`;
-      run.raise(
-        "smart",
-        incKey,
-        "warning",
-        { title: `Disk ${name}: SMART errors rising`, body: `${d.model ?? "Disk"} ${name}: ${rises.join(", ")}.`, url: "/node?tab=disks" },
-        { expiresAt: now + EVENT_TTL_MS },
-      );
+      const alert = run.raise("smart", incKey, "warning", {
+        title: `Disk ${name}: SMART errors rising`,
+        body: `${d.model ?? "Disk"} ${name}: ${rises.join(", ")}.`,
+        url: "/node?tab=disks",
+      }, { expiresAt: now + EVENT_TTL_MS });
+      if (alert) {
+        // Another rise: the window starts again.
+        alert.expiresAt = now + EVENT_TTL_MS;
+        run.changed = true;
+      }
     }
     const merged = { ...prev };
     for (const [field, v] of Object.entries(d.counters)) if (typeof v === "number") merged[field as keyof typeof merged] = v;
@@ -660,6 +666,11 @@ function checkBackupAge(run: Run, b: BackupsInfo, days: number, now: number) {
     }
     const since = g.lastAt === null ? null : nowS - g.lastAt;
     if (since !== null && since <= days * 86_400) continue; // fine: an open alert clears in the sweep
+    // An offline node's storage may hold a newer one.
+    if (g.unread) {
+      run.hold(key);
+      continue;
+    }
     const kind = g.type === "qemu" ? "VM" : "CT";
     const name = g.name || `${kind} ${g.vmid}`;
     run.raise("backupAge", key, "warning", {

@@ -120,7 +120,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
     return { ...made, call: as(made.secret) };
   };
   const writes = () => calls.filter((c) => !c.startsWith("GET"));
-  return { app, config, calls, haRules, writes, events, pushes, agentStore, owner, stale, lock, raw, as, token };
+  return { app, config, pve, calls, haRules, writes, events, pushes, agentStore, owner, stale, lock, raw, as, token };
 }
 
 afterEach(() => {
@@ -1225,6 +1225,62 @@ describe("MCP", () => {
     expect(start.description).toBeTruthy();
     expect(start.inputSchema.properties).toHaveProperty("vmid");
     await client.close();
+  });
+
+  /** Calls one tool with a read token, against a host that answers `answer` for some paths. */
+  async function readTool(name: string, args: Record<string, unknown>, answer: (path: string) => unknown) {
+    const t = setup();
+    const usual = t.pve.request;
+    t.pve.request = async (method, path, options) => {
+      const data = answer(path);
+      if (data === undefined) return usual(method, path, options);
+      if (data instanceof Error) throw data;
+      return { status: 200, data };
+    };
+    const { secret } = await t.token({ scope: "read" });
+    const client = await connect(t, secret);
+    const res = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    await client.close();
+    expect(res.isError, res.content[0]!.text).toBeFalsy();
+    return JSON.parse(res.content[0]!.text) as Record<string, any>;
+  }
+
+  it("task_log gives the end of a long log and says what it left out", async () => {
+    const all = Array.from({ length: 12_000 }, (_, i) => ({ n: i + 1, t: `line ${i + 1}` }));
+    // As Proxmox pages a task log: `start` lines skipped, at most `limit` (default 50) given.
+    const log = (path: string) => {
+      if (!path.includes("/log")) return undefined;
+      const q = new URLSearchParams(path.split("?")[1]);
+      const start = Number(q.get("start") ?? 0);
+      return all.slice(start, start + Number(q.get("limit") ?? 50));
+    };
+    const long = await readTool("task_log", { upid: UPID, limit: 3 }, log);
+    expect(long).toMatchObject({ lines: ["line 11998", "line 11999", "line 12000"], totalLines: 12_000, omittedLines: 11_997 });
+    all.length = 2;
+    const short = await readTool("task_log", { upid: UPID }, log);
+    expect(short).toMatchObject({ lines: ["line 1", "line 2"], totalLines: 2 });
+    expect(short).not.toHaveProperty("omittedLines");
+  });
+
+  it("list_backups names a storage it could not read, and tries a shared one on the next node", async () => {
+    const archive = { volid: "pbs:backup/vm/113/x", vmid: 113, size: 1, ctime: 2 };
+    const data = await readTool("list_backups", { vmid: 113 }, (path) => {
+      if (path === "nodes") return [{ node: "pve1", status: "online" }, { node: "pve2", status: "online" }];
+      if (/^nodes\/pve\d\/storage\?/.test(path)) return [{ storage: "pbs", shared: 1, active: 1 }, { storage: "nfs", active: 1 }];
+      if (path.startsWith("nodes/pve1/storage/pbs/") || path.includes("/storage/nfs/")) return path.startsWith("nodes/pve1/") ? new Error("timed out") : [];
+      if (path.startsWith("nodes/pve2/storage/pbs/")) return [archive];
+      return undefined;
+    });
+    expect(data.count).toBe(1);
+    // Only nfs on pve1 stayed unread: the shared storage was read through pve2.
+    expect(data.unreadable).toEqual([{ node: "pve1", storage: "nfs", error: expect.any(String) }]);
+  });
+
+  it("list_tasks finds the tasks whose id names a storage too", async () => {
+    const data = await readTool("list_tasks", { vmid: 113 }, (path) =>
+      path.startsWith("cluster/tasks") ? [{ upid: "a", id: "113@local", type: "prunebackups" }, { upid: "b", id: "1130", type: "vzdump" }] : undefined,
+    );
+    expect(data.tasks.map((x: { upid: string }) => x.upid)).toEqual(["a"]);
   });
 
   it("calls list_guests through a read token", async () => {

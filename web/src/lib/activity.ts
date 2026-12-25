@@ -77,7 +77,10 @@ export function useActivity(filter: ActivityFilter) {
 export function dayLabel(ms: number, nowMs: number): string {
   const key = (t: number) => new Date(t).toDateString();
   if (key(ms) === key(nowMs)) return "Today";
-  if (key(ms) === key(nowMs - 86_400_000)) return "Yesterday";
+  // By the calendar: a day around a clock change is not 24 hours long.
+  const yesterday = new Date(nowMs);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (key(ms) === yesterday.toDateString()) return "Yesterday";
   const d = new Date(ms);
   return d.toLocaleDateString(undefined, {
     weekday: "short",

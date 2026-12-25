@@ -212,8 +212,10 @@ function coverage(c: Ctx) {
     storages,
     volumes,
     unreadStorages: [],
+    offlineNodes: h.nodes.filter((n) => !n.online).map((n) => n.node),
     jobs,
-    pools: {},
+    // The demo has no pools: a pool job selects nothing.
+    pools: Object.fromEntries(jobs.flatMap((j) => (j.pool ? [[j.pool, []]] : []))),
     tasks: vz.map((t) => ({ upid: t.upid, node: t.node, id: t.id, ...(t.status !== undefined ? { status: t.status, endtime: Math.floor((t.end ?? t.start) / 1000) } : {}), user: t.user, starttime: Math.floor(t.start / 1000) })),
     runLogs,
     excludedVolumes: [],

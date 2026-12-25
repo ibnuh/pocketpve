@@ -29,13 +29,14 @@ export interface RebootStatus {
 /** Kernel image packages: `proxmox-kernel-7.0.14-30-pve-signed` -> `7.0.14-30-pve`. Meta
  *  packages (`proxmox-kernel-7.0`), headers and the helper are not images and give null. */
 export function kernelOfPackage(name: string): string | null {
-  const m = /^(?:proxmox|pve)-kernel-(\d+(?:\.\d+)*-\d+-pve)(?:-signed)?$/.exec(name);
+  const m = /^(?:proxmox|pve)-kernel-(\d+(?:\.\d+)*-\d+(?:-bpo\d+)?-pve)(?:-signed)?$/.exec(name);
   return m ? m[1]! : null;
 }
 
 /** Compares kernel releases (`6.8.12-9-pve` < `6.8.12-10-pve`) by their numbers, not as text. */
 export function compareKernels(a: string, b: string): number {
-  const nums = (s: string) => (s.match(/\d+/g) ?? []).map(Number);
+  // `-bpo12` says which Debian it was built for, not which kernel is newer.
+  const nums = (s: string) => (s.replace(/-bpo\d+/, "").match(/\d+/g) ?? []).map(Number);
   const x = nums(a);
   const y = nums(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {

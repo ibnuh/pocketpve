@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { DEFAULT_APPROVAL } from "./agents/policy.ts";
 import { AgentStore } from "./agents/tokens.ts";
@@ -24,7 +24,7 @@ import {
   type CtRun,
 } from "./ct-updates.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
-import type { Pve } from "./pve.ts";
+import { PveError, type Pve } from "./pve.ts";
 import { signSession } from "./session.ts";
 import { createShells, hasPython } from "./shell.ts";
 import type { ActivityInput } from "./activity/types.ts";
@@ -450,6 +450,22 @@ describe.skipIf(!hasPython())("the update terminal", () => {
       expect(res.control[0]?.message).toMatch(message);
     }
     expect(calls()).toEqual([]);
+  });
+  it("says why when the container cannot be looked up", async () => {
+    const down: Pve = { ...pve, request: async () => Promise.reject(new PveError(502, "connect ECONNREFUSED")) };
+    const hosts = createHostRegistry([makeHost(ctx.config.hosts[0]!, { pve: down, ctUpgrades: createShells({ max: 1, name: "Update" }) })]);
+    const broken = createConsoles(ctx.config, hosts);
+    const s = await listen(broken);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await open("kind=ct-upgrade&node=pve&vmid=101", wsUrl(s));
+      expect(res.control[0]?.message).toBe("Cannot look up CT 101: connect ECONNREFUSED");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("connect ECONNREFUSED"));
+    } finally {
+      warn.mockRestore();
+      broken.closeAll();
+      s.close();
+    }
   });
   it("is refused in read-only mode, for agent tokens and without a session", async () => {
     expect((await open("kind=ct-upgrade&node=pve&vmid=101", wsUrl(roServer))).status).toBe(403);

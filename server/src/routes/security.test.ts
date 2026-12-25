@@ -153,6 +153,19 @@ describe("security settings", () => {
     expect((await t.login({ password: "correct horse", code })).status).toBe(401);
   });
 
+  it("keeps the enrolment when turning two-factor on cannot be saved", async () => {
+    const t = setup();
+    const res = await t.send("/api/security/totp/setup", { password: "correct horse" });
+    const { secret } = (await res.json()) as { secret: string };
+    const save = t.store.save;
+    t.store.save = async () => {
+      throw new Error("ENOSPC");
+    };
+    expect((await t.send("/api/security/totp/enable", { code: totpCode(secret) })).status).toBe(500);
+    t.store.save = save;
+    expect((await t.send("/api/security/totp/enable", { code: totpCode(secret) })).status).toBe(200);
+  });
+
   it("does not accept a recovery code it cannot save as used", async () => {
     const t = setup();
     const { recoveryCodes } = await enrol(t);
@@ -447,10 +460,10 @@ describe("passkey sign-in", () => {
     const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), xy(jwk.x!), Buffer.from("225820", "hex"), xy(jwk.y!)]);
     const id = randomBytes(16).toString("base64url");
     store.data.passkeys.push({ id, publicKey: cose.toString("base64url"), counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "key", createdAt: 1, lastUsedAt: null, backedUp: false });
-    return (challenge: string) => {
+    return (challenge: string, flags = 0x05) => {
       const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
-      // rpIdHash, flags (present and verified), counter 0.
-      const data = Buffer.concat([createHash("sha256").update("pocket.example.dev").digest(), Buffer.from([0x05, 0, 0, 0, 0])]);
+      // rpIdHash, flags (present and verified by default), counter 0.
+      const data = Buffer.concat([createHash("sha256").update("pocket.example.dev").digest(), Buffer.from([flags, 0, 0, 0, 0])]);
       const signature = sign("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), privateKey);
       return {
         id,
@@ -461,6 +474,19 @@ describe("passkey sign-in", () => {
       };
     };
   }
+
+  it("notes on unlock that the passkey has been backed up since", async () => {
+    const t = setup();
+    const answer = authenticator(t.store);
+    const headers = { cookie: "", origin };
+    const challengeOf = async (res: Response) => ((await res.json()) as { challenge: string }).challenge;
+    const login = await t.send("/api/auth/passkey/login", { response: answer(await challengeOf(await t.send("/api/auth/passkey/options", {}, headers))) }, headers);
+    const signedIn = { cookie: login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), origin };
+    const challenge = await challengeOf(await t.send("/api/lock/passkey/options", {}, signedIn));
+    // Flags: present, verified, eligible for backup, backed up.
+    expect((await t.send("/api/lock/unlock", { response: answer(challenge, 0x1d) }, signedIn)).status).toBe(200);
+    expect(t.store.data.passkeys[0]!.backedUp).toBe(true);
+  });
 
   it("works once, however many challenges were asked for since", async () => {
     const t = setup();

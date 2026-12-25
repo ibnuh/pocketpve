@@ -608,6 +608,7 @@ export default function QuickSwitcher({ open = true, onClose }: { open?: boolean
           subjectDetail={`${GUEST_KIND[c.guest.type].short} ${c.guest.vmid} on ${c.guest.node}`}
           message={c.def.confirm}
           confirmLabel={`${c.def.label} ${GUEST_KIND[c.guest.type].short} ${c.guest.vmid}`}
+          tone={c.def.destructive ? "danger" : "default"}
           blocked={mutationBlock(me, c.guest.vmid)}
         />
       )}

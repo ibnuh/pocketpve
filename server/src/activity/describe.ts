@@ -303,7 +303,7 @@ function summariseCore(e: ActivityEvent): string {
       : e.action === "guest.delete-disk" && f.keys ? ` (${String(f.keys)}${f.also ? `; also changes ${String(f.also)}` : ""})`
       : e.action === "guest.restore" && truthy(String(f.force ?? "")) ? ", overwriting what is there"
       : e.action === "backup.risky" ? riskyBackup(f)
-      : e.action === "guest.move-disk" && f.storage ? ` (${String(f.disk ?? f.volume ?? "disk")} to ${String(f.storage)}${/^(1|true)$/.test(String(f.delete ?? "")) ? ", old copy deleted" : ""})`
+      : e.action === "guest.move-disk" && f.storage ? ` (${String(f.disk ?? f.volume ?? "disk")} to ${String(f.storage)}${truthy(String(f.delete ?? "")) ? ", old copy deleted" : ""})`
       : e.action === "guest.migrate" && f.target ? ` to ${String(f.target)}`
       : e.action === "guest.remote-migrate" ? ` to another cluster${truthy(String(f.delete ?? "")) ? ", deleted here" : ""}`
       : "";

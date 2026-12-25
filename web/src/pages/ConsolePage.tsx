@@ -139,7 +139,8 @@ export default function ConsolePage() {
   const detail = kind === "qemu" ? `${short} · ${mode === "vnc" ? "display" : "serial"}` : ctUpgrade ? `CT ${vmid} · ${short}` : short;
   const self = `/console/${kind}${vmid !== undefined ? `/${vmid}` : ""}`;
   const allowSwitch = kind !== "upgrade" && !ctUpgrade;
-  const currentKey = kind === "node" ? "node" : kind === "upgrade" || ctUpgrade ? kind : `${kind}/${vmid}`;
+  // The switcher's "node" row is the local node's shell: another node's shell is not it.
+  const currentKey = kind === "node" ? (picked.isLocal ? "node" : `node/${node}`) : kind === "upgrade" || ctUpgrade ? kind : `${kind}/${vmid}`;
 
   const waiting = (
     <ConsoleFrame title={title} detail={detail} state="connecting" backTo={backTo} allowSwitch={allowSwitch} currentKey={currentKey}>
