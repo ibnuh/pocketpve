@@ -7,6 +7,7 @@ import { createOverview, type OverviewHostOk } from "./overview.ts";
 import { PveError, type Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const GiB = 1024 ** 3;
 const NOW = 1_800_000_000;
@@ -39,11 +40,7 @@ function fakePve(): Pve & { calls: string[] } {
       if (m?.[1] === "flat") return { status: 200, data: rrd(0, 10) };
       throw new PveError(404, `unexpected ${path}`);
     },
-    websocket: () => {
-      throw new Error("unused");
-    },
-    localNode: async () => "pve1",
-    close: async () => {},
+    ...pveStub("pve1"),
   };
 }
 
@@ -61,16 +58,9 @@ describe("forecast helpers", () => {
 });
 
 describe("GET /api/forecast/storage", () => {
-  const env = {
-    PVE_URL: "https://pve.test:8006",
-    PVE_TOKEN_ID: "root@pam!test",
-    PVE_TOKEN_SECRET: "secret",
-    APP_PASSWORD: "correct horse",
-    SESSION_SECRET: "0123456789abcdef".repeat(3),
-  };
 
   it("answers the selected host's active storages from the cache", async () => {
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const pve = fakePve();
     const forecasts = createStorageForecasts({ now: () => NOW * 1000 });
     const app = createApp({

@@ -6,6 +6,7 @@ import { signSession } from "./session.ts";
 import { PveError, type Pve, type PveResult } from "./pve.ts";
 import { unavailable, type RebootStatus } from "./reboot.ts";
 import { createOverview, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
+import { pveStub, TEST_ENV } from "./test-support.ts";
 
 const GiB = 1024 ** 3;
 const RESOURCES = [
@@ -29,11 +30,7 @@ function fakePve(handler: Handler, node: string | null = "pve1"): Pve & { calls:
       calls.push(path);
       return { status: 200, data: await handler(path) };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => node,
-    close: async () => {},
+    ...pveStub(node),
   };
 }
 
@@ -395,16 +392,9 @@ describe("createOverview with a host that is down", () => {
 });
 
 describe("GET /api/overview", () => {
-  const env = {
-    PVE_URL: "https://pve.test:8006",
-    PVE_TOKEN_ID: "root@pam!test",
-    PVE_TOKEN_SECRET: "secret",
-    APP_PASSWORD: "correct horse",
-    SESSION_SECRET: "0123456789abcdef".repeat(3),
-  };
 
   it("needs a session and answers every host whatever X-PocketPVE-Host says", async () => {
-    const config = loadConfig(env);
+    const config = loadConfig(TEST_ENV);
     const app = createApp({
       config,
       hosts: createHostRegistry(config.hosts.map((h) => makeHost(h, { pve: fakePve(healthy), rebootRequired: { ...reboot(false), invalidate: () => {} } }))),

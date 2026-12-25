@@ -17,6 +17,7 @@ import { AgentStore, approvalPolicy } from "../agents/tokens.ts";
 import { REFUSALS_MAX, REFUSALS_WINDOW_MS, RefusalBudget } from "./refusals.ts";
 import { MAX_VALUE, asUpid, capValue, changedKeys, pickFields, PVE_FIELDS } from "./redact.ts";
 import type { ActivityEvent, ActivityInput } from "./types.ts";
+import { pveStub } from "../test-support.ts";
 
 const UPID = "UPID:proxmox:000A1B2C:0123ABCD:6566A1B2:vzstop:112:root@pam!pocketpve:";
 
@@ -232,9 +233,9 @@ describe("device", () => {
     const key = "k".repeat(64);
     const a = signSession(key, 1000, "password", "sid-1");
     const b = signSession(key, 2000, "password", "sid-1");
-    const tag = sessionTag(key, a, verifySession(key, a, 1000));
+    const tag = sessionTag(key, verifySession(key, a, 1000));
     expect(tag).toHaveLength(6);
-    expect(sessionTag(key, b, verifySession(key, b, 2000))).toBe(tag);
+    expect(sessionTag(key, verifySession(key, b, 2000))).toBe(tag);
     expect(a).not.toContain(tag!);
   });
 });
@@ -400,11 +401,7 @@ describe("activity through the app", () => {
         if (method === "GET" && path === "cluster/resources") return { status: 200, data: [{ type: "lxc", vmid: 112, name: "media", node: "pve" }] };
         return { status: 200, data: answer };
       },
-      websocket: () => {
-        throw new Error("not used");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     };
     const activity = await ActivityLog.open(dir);
     const app = createApp({

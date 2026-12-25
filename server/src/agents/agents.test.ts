@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createApp } from "../app.ts";
@@ -20,13 +21,13 @@ import { Approvals } from "./approvals.ts";
 import { describePve } from "../activity/describe.ts";
 import { DEFAULT_APPROVAL, actionPolicy, agentAction, alertGuest, filterListing, guestTargets, hostScriptRefusal, isReadPath, needsApproval, pveForbidden, vzdumpRefusal, taskGuest } from "./policy.ts";
 import type { AlertsDep } from "../routes/alerts.ts";
+import { ownerAgentRoutes } from "../routes/agents.ts";
+import type { AppEnv, Deps } from "../http.ts";
+import type { Agents } from "./service.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const env = {
-  PVE_URL: "https://pve.test:8006",
-  PVE_TOKEN_ID: "root@pam!test",
-  PVE_TOKEN_SECRET: "secret",
-  APP_PASSWORD: "correct horse",
-  SESSION_SECRET: "0123456789abcdef".repeat(3),
+  ...TEST_ENV,
   PROTECTED_VMIDS: "103",
 };
 
@@ -50,6 +51,10 @@ const settings = (over: Partial<TokenSettings> = {}): TokenSettings => ({
   ...over,
 });
 
+/** The request environment the Node server would hand over, from an agent's address. */
+const from = (path: string) => ({ incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage });
+const NO_APPROVAL = Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"];
+
 function setup(extra: Record<string, string> = {}, alertList?: object, agentStore = AgentStore.memory(), temporary: number[] = []) {
   const haRules: object[] = [];
   const config = loadConfig({ ...env, ...extra });
@@ -63,11 +68,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
       if (method === "GET") return { status: 200, data: { status: "running" } };
       return { status: 200, data: UPID };
     },
-    websocket: () => {
-      throw new Error("not used");
-    },
-    localNode: async () => "pve",
-    close: async () => {},
+    ...pveStub("pve"),
   };
   const events: ActivityInput[] = [];
   const pushes: { title: string; body: string; url: string }[] = [];
@@ -104,7 +105,7 @@ function setup(extra: Record<string, string> = {}, alertList?: object, agentStor
     app.request(
       path,
       { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) },
-      { incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+      from(path),
     );
   /** As the owner's browser session. */
   const owner = (method: string, path: string, body?: unknown) => raw(method, path, { cookie, "x-requested-with": "pocketpve" }, body);
@@ -395,7 +396,7 @@ describe("Bearer authentication", () => {
       OIDC_REDIRECT_URI: "https://pocket.example.com/api/auth/oidc/callback",
     });
     const t = setup(oidc("sub-a,sub-b"));
-    const cookie = `pp_session=${signSession(t.config.sessionKey, undefined, "oidc", "owner-sid", { sub: "sub-a", owner: { sub: "sub-a", groups: [] } })}`;
+    const cookie = `pp_session=${signSession(t.config.sessionKey, undefined, "oidc", "owner-sid", { sub: "sub-a", owner: { sub: "sub-a", groups: [] }, ownerAt: Math.floor(Date.now() / 1000) })}`;
     const made = await t.raw("POST", "/api/agents", { cookie, "x-requested-with": "pocketpve" }, { ...settings(), name: "theirs" });
     expect(made.status).toBe(201);
     const { token, secret } = (await made.json()) as { token: Record<string, unknown>; secret: string };
@@ -718,7 +719,7 @@ describe("scopes and guards", () => {
   });
 
   /** A write whose body arrives only after `meanwhile` has run. */
-  async function slowly(t: ReturnType<typeof setup>, secret: string, path: string, body: unknown, meanwhile: () => Promise<unknown>) {
+  async function slowly(t: ReturnType<typeof setup>, headers: Record<string, string>, path: string, body: unknown, meanwhile: () => Promise<unknown>, method = "POST") {
     const text = JSON.stringify(body);
     let send!: () => void;
     const gate = new Promise<void>((r) => (send = r));
@@ -727,8 +728,8 @@ describe("scopes and guards", () => {
     const slow = t.app.request(
       path,
       {
-        method: "POST",
-        headers: { "content-type": "application/json", "content-length": String(text.length), authorization: `Bearer ${secret}` },
+        method,
+        headers: { "content-type": "application/json", "content-length": String(text.length), ...headers },
         body: new ReadableStream(
           {
             async pull(c) {
@@ -742,7 +743,7 @@ describe("scopes and guards", () => {
         ),
         duplex: "half",
       } as RequestInit,
-      { incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+      from(path),
     );
     await reading;
     await meanwhile();
@@ -767,7 +768,7 @@ describe("scopes and guards", () => {
       for (const [status, change] of changes) {
         const t = setup();
         const { token, secret } = await t.token({ scope: "admin" });
-        const res = await slowly(t, secret, path, body, () => change(t, token));
+        const res = await slowly(t, { authorization: `Bearer ${secret}` }, path, body, () => change(t, token));
         expect(res.status, `${path} ${status}`).toBe(status);
         expect(t.writes(), path).toEqual([]);
         expect(t.pushes, path).toEqual([]);
@@ -778,31 +779,9 @@ describe("scopes and guards", () => {
   it("judges a slowly sent token change against the settings at the time of the write", async () => {
     const t = setup();
     const { token } = await t.token({ scope: "admin" });
-    const text = JSON.stringify({ name: "renamed" });
-    let send!: () => void;
-    const gate = new Promise<void>((r) => (send = r));
-    let started!: () => void;
-    const reading = new Promise<void>((r) => (started = r));
-    const slow = t.app.request(`/api/agents/${token.id}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json", "content-length": String(text.length), cookie: `pp_session=${signSession(t.config.sessionKey, undefined, "password", "stale-sid")}`, "x-requested-with": "pocketpve" },
-      body: new ReadableStream(
-        {
-          async pull(c) {
-            started();
-            await gate;
-            c.enqueue(new TextEncoder().encode(text));
-            c.close();
-          },
-        },
-        { highWaterMark: 0 },
-      ),
-      duplex: "half",
-    } as RequestInit);
-    await reading;
-    expect((await t.owner("PUT", `/api/agents/${token.id}`, { scope: "read" })).status).toBe(200);
-    send();
-    expect((await slow).status).toBe(200);
+    const headers = { cookie: `pp_session=${signSession(t.config.sessionKey, undefined, "password", "stale-sid")}`, "x-requested-with": "pocketpve" };
+    const meanwhile = async () => expect((await t.owner("PUT", `/api/agents/${token.id}`, { scope: "read" })).status).toBe(200);
+    expect((await slowly(t, headers, `/api/agents/${token.id}`, { name: "renamed" }, meanwhile, "PUT")).status).toBe(200);
     expect(token).toMatchObject({ name: "renamed", scope: "read" });
   });
 
@@ -832,7 +811,7 @@ describe("scopes and guards", () => {
 
   it("the server guards still apply under an admin token", async () => {
     const t = setup();
-    const { call } = await t.token({ scope: "admin", approval: Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"] });
+    const { call } = await t.token({ scope: "admin", approval: NO_APPROVAL });
     const res = await call("POST", "/api/pve/nodes/pve/qemu/103/status/stop");
     expect(res.status).toBe(403);
     expect(((await res.json()) as { message: string }).message).toMatch(/protected/i);
@@ -846,8 +825,7 @@ describe("scopes and guards", () => {
 
   it("an admin token can never set a hook script or raw QEMU args (refused, not held)", async () => {
     const t = setup();
-    const noApproval = Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"];
-    for (const approval of [noApproval, { ...DEFAULT_APPROVAL }]) {
+    for (const approval of [NO_APPROVAL, { ...DEFAULT_APPROVAL }]) {
       const { call } = await t.token({ name: `admin-${t.pushes.length}-${Math.random()}`, scope: "admin", approval });
       for (const [method, path, body] of [
         ["PUT", "/api/pve/nodes/pve/qemu/113/config", { hookscript: "local:snippets/x.sh" }],
@@ -904,10 +882,9 @@ describe("scopes and guards", () => {
     expect((await call("POST", "/api/pve/nodes/pve/vzdump", { all: 1 })).status).toBe(403);
     const list = (await (await call("GET", "/api/pve/cluster/resources")).json()) as { vmid?: number }[];
     expect(list.map((r) => r.vmid).filter(Boolean)).toEqual([112, 113]);
-    const other = await t.token({ hosts: ["elsewhere"] as string[] }).catch(() => null);
-    expect(other).not.toBeNull(); // the store does not check ids; the routes do
-    expect((await other!.call("GET", "/api/pve/version")).status).toBe(403);
-    expect((await other!.call("GET", "/api/overview")).status).toBe(403);
+    const other = await t.token({ hosts: ["elsewhere"] as string[] }); // the store does not check ids; the routes do
+    expect((await other.call("GET", "/api/pve/version")).status).toBe(403);
+    expect((await other.call("GET", "/api/overview")).status).toBe(403);
     // Spanning every guest: no overview, alerts only about its guests, no alert actions.
     expect((await call("GET", "/api/overview")).status).toBe(403);
     const alerts = (await (await call("GET", "/api/alerts")).json()) as { open: { id: string }[] };
@@ -1069,9 +1046,7 @@ describe("approvals", () => {
     const started = Date.now();
     const path = `/api/agent/approvals/${id}?wait=60`;
     const poll = Promise.resolve(
-      t.app.request(path, { method: "GET", headers: { authorization: `Bearer ${secret}` }, signal: ac.signal }, {
-        incoming: { url: path, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage,
-      }),
+      t.app.request(path, { method: "GET", headers: { authorization: `Bearer ${secret}` }, signal: ac.signal }, from(path)),
     );
     setTimeout(() => ac.abort(), 20);
     await poll.catch(() => {}); // an answer or an abort: either ends the wait
@@ -1108,6 +1083,19 @@ describe("approvals", () => {
 });
 
 describe("owner routes", () => {
+  it("refuse an agent on their own, also without the allowlist in front", async () => {
+    const config = loadConfig(env);
+    const app = new Hono<AppEnv>();
+    app.use(async (c, next) => {
+      c.set("agent", {} as never);
+      await next();
+    });
+    const agents = { store: AgentStore.memory(), approvals: new Approvals() } as unknown as Agents;
+    app.route("/api", ownerAgentRoutes({ config, hosts: { list: [] } } as unknown as Deps, agents, new AppLock()));
+    for (const path of ["/api/agents", "/api/agents/abc", "/api/approvals", "/api/approvals/abc/approve"])
+      for (const method of ["GET", "POST"]) expect((await app.request(path, { method })).status, `${method} ${path}`).toBe(403);
+  });
+
   it("creates a token, shows the secret once, and lists it without", async () => {
     const t = setup();
     const res = await t.owner("POST", "/api/agents", { name: "hermes", scope: "read" });
@@ -1182,7 +1170,7 @@ describe("MCP", () => {
       requestInit: { headers: { authorization: `Bearer ${secret}` } },
       fetch: async (url, init) => {
         const u = new URL(String(url));
-        return t.app.request(u.pathname, init as RequestInit, { incoming: { url: u.pathname, headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage });
+        return t.app.request(u.pathname, init as RequestInit, from(u.pathname));
       },
     });
     await client.connect(transport);
@@ -1351,7 +1339,7 @@ describe("MCP", () => {
     const res = await t.app.request(
       "/api/mcp",
       { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{nope" },
-      { incoming: { url: "/api/mcp", headers: {}, socket: { remoteAddress: "10.0.0.9" } } as unknown as IncomingMessage },
+      from("/api/mcp"),
     );
     expect(res.status).toBe(400);
   });
@@ -1365,7 +1353,6 @@ describe("MCP", () => {
 
 describe("back up now with more than a plain backup", () => {
   const plain = { vmid: "112", mode: "snapshot", remove: "0" };
-  const none = Object.fromEntries(Object.keys(DEFAULT_APPROVAL).map((k) => [k, false])) as TokenSettings["approval"];
   const vzdump = "nodes/pve/vzdump".split("/");
 
   it("counts only harmless parameters as a plain backup", () => {
@@ -1380,9 +1367,9 @@ describe("back up now with more than a plain backup", () => {
   });
 
   it("makes stop wait like stopping a task, and a protected backup wait whatever the policy", () => {
-    expect(needsApproval({ ...none, config: true }, "backup.risky", { stop: "1" })).toBe(true);
-    expect(needsApproval(none, "backup.create", { protected: "1" })).toBe(true);
-    expect(needsApproval(none, "backup.create", { protected: "0" })).toBe(false);
+    expect(needsApproval({ ...NO_APPROVAL, config: true }, "backup.risky", { stop: "1" })).toBe(true);
+    expect(needsApproval(NO_APPROVAL, "backup.create", { protected: "1" })).toBe(true);
+    expect(needsApproval(NO_APPROVAL, "backup.create", { protected: "0" })).toBe(false);
   });
 
   it("holds or refuses them at the API", async () => {

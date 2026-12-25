@@ -9,6 +9,7 @@ import { createHostRegistry, makeHost } from "./hosts.ts";
 import type { Pve } from "./pve.ts";
 import { unavailable } from "./reboot.ts";
 import { signSession } from "./session.ts";
+import { pveStub } from "./test-support.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pocketpve-hosts-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }));
@@ -140,11 +141,8 @@ function setup({ localNode = async (id) => `node-${id}` }: { localNode?: (id: st
           calls.push(`${h.id} ${method} ${path}`);
           return { status: 200, data: path === "cluster/resources" ? [{ host: h.id }] : `UPID:${h.id}` };
         },
-        websocket: () => {
-          throw new Error("not used");
-        },
+        ...pveStub(h.id),
         localNode: () => localNode(h.id),
-        close: async () => {},
       };
       return makeHost(h, {
         pve,

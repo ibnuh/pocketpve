@@ -8,9 +8,9 @@ import { createHostRegistry, makeHost } from "../hosts.ts";
 import type { Pve } from "../pve.ts";
 import { guardDecision } from "../pvepath.ts";
 import { unavailable } from "../reboot.ts";
-import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, type Scope } from "./policy.ts";
-import { DEFAULT_APPROVAL } from "./policy.ts";
+import { APPROVAL_KEYS, SCOPES, filterListing, guestTargets, isReadPath, needsApproval, pveForbidden, rowAllowed, scopeAllows, actionPolicy, DEFAULT_APPROVAL, type Scope } from "./policy.ts";
 import { AgentStore, widens, type TokenSettings } from "./tokens.ts";
+import { pveStub, TEST_ENV } from "../test-support.ts";
 
 const numRuns = Number(process.env.FC_RUNS) || 100;
 
@@ -132,24 +132,14 @@ describe("A1 end to end", () => {
   /** The full app with a mock Proxmox client; an admin token limited to guest 101 whose
    *  "config" actions do not wait for approval. Returns the writes Proxmox received. */
   async function run(method: string, path: string, body: unknown) {
-    const config = loadConfig({
-      PVE_URL: "https://pve.test:8006",
-      PVE_TOKEN_ID: "root@pam!test",
-      PVE_TOKEN_SECRET: "secret",
-      APP_PASSWORD: "correct horse battery",
-      SESSION_SECRET: "0123456789abcdef".repeat(3),
-    });
+    const config = loadConfig(TEST_ENV);
     const writes: string[] = [];
     const pve: Pve = {
       request: async (m, p, o) => {
         if (m !== "GET") writes.push(`${m} ${p} [${o?.form ?? ""}]`);
         return { status: 200, data: m === "GET" ? [] : "UPID:pve:0:0:0:qmmove:101:root@pam!test:" };
       },
-      websocket: () => {
-        throw new Error("not used");
-      },
-      localNode: async () => "pve",
-      close: async () => {},
+      ...pveStub("pve"),
     };
     const agentStore = AgentStore.memory();
     const made = await agentStore.create({
@@ -198,10 +188,11 @@ describe("A1 end to end", () => {
 });
 
 describe("pveForbidden", () => {
+  const keyword = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
+
   it("A2: every console/shell/agent endpoint is forbidden, whatever the letter case", () => {
-    const word = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
     fc.assert(
-      fc.property(word, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, t, upper) => {
+      fc.property(keyword, fc.constantFrom("qemu", "lxc"), fc.boolean(), (w, t, upper) => {
         const s = upper ? w.toUpperCase() : w;
         expect(pveForbidden(["nodes", "pve", t, "101", s])).not.toBeNull();
         expect(pveForbidden(["nodes", "pve", s])).not.toBeNull();
@@ -217,7 +208,6 @@ describe("pveForbidden", () => {
     expect(pveForbidden(["nodes", "monitor", "status"])).toBeNull();
   });
 
-  const keyword = fc.constantFrom("termproxy", "vncproxy", "spiceproxy", "vncwebsocket", "vncshell", "spiceshell", "mtunnel", "mtunnelwebsocket", "monitor", "sendkey", "agent", "execute", "file-restore");
   it("A3: a node, storage, snapshot or volume named after a keyword is reachable", () => {
     fc.assert(
       fc.property(keyword, fc.constantFrom("qemu", "lxc"), (w, t) => {

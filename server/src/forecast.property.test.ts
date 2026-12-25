@@ -26,7 +26,7 @@ const series = fc
   });
 
 describe("forecastStorage (property)", () => {
-  // forecast.test.ts "reads numbers sent as strings": PVE sends some RRD numbers as strings.
+  // PVE sends some RRD numbers as strings.
   it("gives the same forecast whether PVE sends the numbers as numbers or as strings", () => {
     fc.assert(
       fc.property(series, fc.constantFrom("time", "used", "total", "all"), (rows, which) => {

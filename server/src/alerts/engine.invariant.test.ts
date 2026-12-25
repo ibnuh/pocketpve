@@ -65,9 +65,7 @@ describe("alert engine", () => {
     );
   });
 
-  // E2b (was a counterexample): ids were `key@now`, so an alert that opened, cleared and
-  // reopened with the same `now` repeated an id. Shrunk: 96 %, 0 %, 0 %, 96 % at one `now`.
-  // A repeated id now gets a `.n` suffix.
+  // Shrunk: 96 %, 0 %, 0 %, 96 % at one `now`; a repeated id gets a `.n` suffix.
   it("E2b: alert ids stay unique when checks share a timestamp", () => {
     let s = emptyState();
     for (const p of [96, 0, 0, 96]) s = evaluate(s, snap(T0, [storage("local", p)]), DEFAULT_SETTINGS, "h").state;
@@ -99,10 +97,7 @@ describe("alert engine", () => {
     );
   });
 
-  // E5b: after a critical alert, a fill in the hold band (warn-2 .. warn) keeps it critical,
-  // while a higher fill (warn .. crit-2) downgrades it to warning. Shrunk: 96% then 88% vs 92.9%.
-  // Reachable from real PVE data; the alert text says "critical" for a storage that is less
-  // full than one already shown as "warning".
+  // The alert text would call the less full storage "critical". Shrunk: 96 %, then 88 % against 92.9 %.
   it("E5b: after 96%, a storage at 88% is not shown more severe than one at 92.9% (was a counterexample)", () => {
     const s = evaluate(emptyState(), snap(T0, [storage("local", 96)]), DEFAULT_SETTINGS, "h").state;
     const sev = (p: number) => evaluate(s, snap(T0 + 60_000, [storage("local", p)]), DEFAULT_SETTINGS, "h").state.alerts.find((x) => x.resolvedAt === null)?.severity;

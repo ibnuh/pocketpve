@@ -10,6 +10,7 @@ import {
   newestKernel,
   parseRebootReport,
 } from "./reboot.ts";
+import { pveStub } from "./test-support.ts";
 
 // Captured from a PVE 9 host running 7.0.14-28 with 7.0.14-30 installed.
 const report = `@@kernel 7.0.14-28-pve
@@ -104,11 +105,7 @@ function fakePve(routes: Record<string, unknown>, local: string | null = "pve1")
       if (!(path in routes)) throw new Error(`unexpected ${path}`);
       return { status: 200, data: routes[path] };
     }),
-    websocket: () => {
-      throw new Error("no");
-    },
-    localNode: async () => local,
-    close: async () => {},
+    ...pveStub(local),
   };
 }
 
