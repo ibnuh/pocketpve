@@ -14,7 +14,6 @@ import {
   parseProps,
   pendingChanges,
   snapshotNameError,
-  taskVerb,
   mainAddress,
 } from "./parse.ts";
 import { isMinorAddress } from "../../../../server/src/addresses.ts";
@@ -336,18 +335,6 @@ describe("pendingChanges", () => {
       { key: "net1", from: undefined, to: "virtio,bridge=vmbr0" },
     ]);
     expect(pendingChanges(undefined)).toEqual([]);
-  });
-});
-
-describe("misc", () => {
-  it("names task types", () => {
-    expect(taskVerb("qmstart")).toBe("Start");
-    expect(taskVerb("vzshutdown")).toBe("Shutdown");
-    expect(taskVerb("vzdump")).toBe("Backup");
-    expect(taskVerb("qmdelsnapshot")).toBe("Delete snapshot");
-    expect(taskVerb("vncproxy")).toBe("Console");
-    expect(taskVerb("somethingnew")).toBe("somethingnew");
-    expect(taskVerb(undefined)).toBe("Task");
   });
 });
 

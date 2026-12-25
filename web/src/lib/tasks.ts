@@ -131,13 +131,13 @@ async function poll(upid: string, node: string, failures = 0): Promise<void> {
 
 /** Follow a PVE task until it stops. Shows the progress pill above the bottom nav and
  *  refreshes PVE queries when it finishes. Safe to call twice with the same UPID. */
-export function trackTask(upid: string, label?: string): void {
+export function trackTask(upid: string, label: string): void {
   const parsed = parseUpid(upid);
   if (!parsed) return;
   if (store.get().some((t) => t.upid === upid)) return;
   const item: TrackedTask = {
     upid,
-    label: label ?? describeTask(parsed.type, parsed.id),
+    label,
     state: "running",
     startedAt: Date.now(),
   };

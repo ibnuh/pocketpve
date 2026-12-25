@@ -637,58 +637,6 @@ export function mainAddress(list: readonly GuestInterface[]): string | undefined
 
 // --- misc -----------------------------------------------------------------------------
 
-const TASK_VERBS: Record<string, string> = {
-  start: "Start",
-  stop: "Stop",
-  shutdown: "Shutdown",
-  reboot: "Reboot",
-  reset: "Reset",
-  suspend: "Suspend",
-  pause: "Pause",
-  resume: "Resume",
-  snapshot: "Snapshot",
-  rollback: "Rollback",
-  delsnapshot: "Delete snapshot",
-  clone: "Clone",
-  migrate: "Migrate",
-  destroy: "Destroy",
-  create: "Create",
-  restore: "Restore",
-  config: "Configure",
-  template: "Convert to template",
-  move: "Move volume",
-  resize: "Resize disk",
-};
-const TASK_TYPES: Record<string, string> = {
-  vzdump: "Backup",
-  vncproxy: "Console",
-  termproxy: "Console",
-  vncshell: "Shell",
-  spiceproxy: "SPICE console",
-  resize: "Resize disk",
-  move_volume: "Move volume",
-  move_disk: "Move disk",
-  imgdel: "Erase data",
-  imgcopy: "Copy data",
-  qmigrate: "Migrate",
-  vzmigrate: "Migrate",
-  qmmove: "Move disk",
-  qmtemplate: "Convert to template",
-  vztemplate: "Convert to template",
-  hastart: "HA start",
-  hastop: "HA stop",
-};
-
-/** "qmstart" -> "Start", "vzdump" -> "Backup". The guest is implied by the screen. */
-export function taskVerb(type: string | undefined): string {
-  if (!type) return "Task";
-  const direct = TASK_TYPES[type];
-  if (direct) return direct;
-  const m = /^(?:qm|vz)(.+)$/.exec(type);
-  const verb = m?.[1] ? TASK_VERBS[m[1]] : undefined;
-  return verb ?? type;
-}
-
 /** The task that explains why a guest is stopped: its failed start, or the shutdown or stop
  *  that was its last power action. Undefined when the newest one says neither (it went
  *  down from inside, or nothing is in the history). */
