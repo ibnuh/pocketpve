@@ -40,6 +40,13 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm build:demo
+      # Not a job of their own: each job is billed as at least a minute, and these take 3 seconds.
+      # Also after a failure above, to see both results in one run.
+      - name: Shell scripts
+        if: ${{ !cancelled() && matrix.node == 24 }}
+        run: |
+          shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh
+          bash -n install.sh && bash -n scripts/pve-setup.sh && bash -n scripts/pve-install.sh
 
   browser:
     name: Browser tests
@@ -112,16 +119,3 @@ jobs:
       - run: CHROME_PATH="$(command -v google-chrome)" pnpm bench:shift --seeds=1 --max=0.025 --jobs=6 --only="$OPEN "
         env:
           OPEN: ${{ matrix.open }}
-
-  scripts:
-    name: Shell scripts
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: shellcheck
-        run: shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh
-      - name: Syntax
-        run: bash -n install.sh && bash -n scripts/pve-setup.sh && bash -n scripts/pve-install.sh
