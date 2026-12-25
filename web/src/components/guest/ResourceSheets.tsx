@@ -8,7 +8,7 @@ import type { GuestConfig, GuestRef } from "../../lib/guest-queries.ts";
 import { isRunning } from "../../lib/guests.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
-import { useNodeStatus } from "../../lib/queries.ts";
+import { POLL_MS, useNodeStatus } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, MeterRow, Select, TextField } from "../ui/index.ts";
 import {
@@ -64,7 +64,8 @@ const CPU_FALLBACK = 128;
 
 export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name, block }: SheetProps) {
   const type = gref.type;
-  const node = useNodeStatus(gref.node).data;
+  // Keep enabled while closed so host limits are ready when the sheet opens; poll only while open.
+  const node = useNodeStatus(gref.node, undefined, { interval: open ? POLL_MS : false }).data;
   const limits = { cpus: node?.cpuinfo?.cpus, memMiB: node?.memory?.total ? Math.floor(node.memory.total / 1024 ** 2) : undefined };
   const [form, setForm] = useState<ResourceForm>(() => formFromConfig(type, cfg));
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
