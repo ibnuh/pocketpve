@@ -183,7 +183,6 @@ h3 { font-size: 1.3rem; line-height: 1.2; letter-spacing: -0.015em; font-weight:
 .code pre .nb { white-space: nowrap; }
 .code pre code { padding: 0 !important; background: none !important; font-size: inherit; overflow-wrap: inherit !important; }
 .code pre .c { color: var(--fg-3); }
-.code pre .p { color: var(--fg-3); user-select: none; }
 /* Copy: a small icon inside the box, top right, as on most install pages. The word only shows as
    feedback after a click. */
 .copy { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 36px; height: 36px; padding: 0 9px; border: 0; border-radius: 8px; background: none; color: var(--fg-3); font-size: 12.5px; font-weight: 600; }
