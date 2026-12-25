@@ -52,6 +52,18 @@ describe("serveSpa", () => {
     expect((await get("/favicon.ico")).status).toBe(404);
   });
 
+  it("serves a client route with a dot in it to a navigation, and never for a missing script, style or image", async () => {
+    const navigate = (path: string) => app.request(path, { headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" } });
+    for (const path of ["/storage/nas.local", "/tasks/UPID:pve:1:2:3:download:debian-12.iso:root@pam:", "/tasks/UPID:pve:1:2:3:vzstart:100:john.doe@pve:"]) {
+      const res = await navigate(path);
+      expect([path, res.status, res.headers.get("content-type")]).toEqual([path, 200, "text/html; charset=utf-8"]);
+      expect((await get(path)).status).toBe(404);
+    }
+    for (const path of ["/assets/missing-000.js", "/missing.css", "/icons/missing.PNG", "/favicon.ico"]) {
+      expect([path, (await navigate(path)).status]).toEqual([path, 404]);
+    }
+  });
+
   it("does not leave the dist directory", async () => {
     for (const path of ["/%2e%2e/outside.txt", "/..%2foutside.txt", "/assets/%2e%2e/%2e%2e/outside.txt"]) {
       const res = await get(path);
@@ -149,7 +161,7 @@ describe("serveSpa with the copies made by the build", () => {
 
   it("follows Accept-Encoding, refusals included", async () => {
     const spa = await fresh();
-    for (const [accept, encoding] of [["gzip", "gzip"], ["br;q=0, gzip", "gzip"], ["gzip;q=0, br;q=0.5", "br"], ["br;q=0, gzip;q=0", null], ["identity", null], ["deflate", null]] as const) {
+    for (const [accept, encoding] of [["gzip", "gzip"], ["br;q=0, gzip", "gzip"], ["gzip;q=0, br;q=0.5", "br"], ["br;q=0, gzip;q=0", null], ["identity", null], ["deflate", null], ["br ;q=1, gzip ;q=1", "br"], ["gzip ;q=0", null]] as const) {
       const res = await ask(spa, "/assets/big-abc.js", { "accept-encoding": accept });
       const body = Buffer.from(await res.arrayBuffer());
       expect([accept, encodingOf(res)]).toEqual([accept, encoding]);

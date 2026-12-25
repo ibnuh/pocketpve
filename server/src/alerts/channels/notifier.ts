@@ -301,7 +301,8 @@ export class Notifier {
         run = (async () => {
           for (const m of list) {
             const r = await this.deliver(kind, ch, m);
-            this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
+            // Removed or turned off while this was out: nothing to note on it.
+            if (this.data.channels[kind].enabled) this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
             if (!r.ok) this.warn(`alerts: ${kind} delivery failed: ${r.detail}`);
           }
         })().catch((e: unknown) => this.warn(`alerts: ${kind}: ${(e as Error)?.name ?? "error"}`));

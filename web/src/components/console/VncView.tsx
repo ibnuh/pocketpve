@@ -126,6 +126,9 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath 
     let authFailed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     setConn({ status: "connecting" });
+    // A new session holds no key.
+    modsRef.current = NO_MODS;
+    setModsState(NO_MODS);
 
     // Deferred a tick: StrictMode's throw-away first mount must not request a ticket.
     const starter = setTimeout(() => {

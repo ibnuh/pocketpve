@@ -13,9 +13,14 @@ import { z } from "zod";
 import { HOST_HEADER } from "../hosts.ts";
 import type { AppEnv, Deps } from "../http.ts";
 import { fail } from "../http.ts";
+import { taskGuest } from "./policy.ts";
 import { INTERNAL_ORIGIN, type AgentPrincipal, type Agents } from "./service.ts";
 
 export const MCP_SERVER_NAME = "pocketpve";
+
+/** Lines of a task log asked for at a time, and how many such pages at most. */
+const LOG_PAGE = 5000;
+const LOG_MAX_PAGES = 200;
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -249,7 +254,7 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
       const h = await hostOf(a.host);
       const rows = ((await read("/api/pve/cluster/tasks", h)) as Json[]).filter(isRecord);
       const tasks = rows
-        .filter((t) => a.vmid === undefined || String(t.id) === String(a.vmid))
+        .filter((t) => a.vmid === undefined || taskGuest(t.id) === a.vmid)
         .filter((t) => !a.failedOnly || (typeof t.status === "string" && t.status !== "OK" && t.endtime))
         .sort((x, y) => Number(y.starttime ?? 0) - Number(x.starttime ?? 0))
         .slice(0, a.limit)
@@ -260,7 +265,7 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
 
   tool(
     "task_log",
-    "The status and log lines of one task, by UPID (from list_tasks or from an action's result).",
+    "The status and the last log lines of one task, by UPID (from list_tasks or from an action's result).",
     { host, upid: z.string().regex(/^UPID:[^\s/]{1,400}$/).describe("Task id, starting with UPID:"), limit: z.number().int().min(1).max(1000).default(200) },
     true,
     async (a) => {
@@ -268,8 +273,29 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
       const node = a.upid.split(":")[1] ?? "";
       const base = `/api/pve/nodes/${enc(node)}/tasks/${enc(a.upid)}`;
       const status = (await read(`${base}/status`, h)) as Json;
-      const log = ((await read(`${base}/log?limit=${a.limit}`, h)) as Json[]).filter(isRecord).map((l) => String(l.t ?? ""));
-      return text({ host: h, upid: a.upid, status: status.status, exitstatus: status.exitstatus, type: status.type, lines: log });
+      // Proxmox pages a log from its start: read to the end, keeping only the last lines.
+      let lines: string[] = [];
+      let total = 0;
+      let complete = false;
+      for (let page = 0; page < LOG_MAX_PAGES && !complete; page++) {
+        const rows = ((await read(`${base}/log?start=${total}&limit=${LOG_PAGE}`, h)) as Json[]).filter(isRecord);
+        const fresh = rows.filter((l) => Number(l.n) > total);
+        if (fresh.length) total = Number(fresh.at(-1)!.n);
+        lines = [...lines, ...fresh.map((l) => String(l.t ?? ""))].slice(-a.limit);
+        complete = rows.length < LOG_PAGE || !fresh.length;
+      }
+      const omitted = total - lines.length;
+      return text({
+        host: h,
+        upid: a.upid,
+        status: status.status,
+        exitstatus: status.exitstatus,
+        type: status.type,
+        totalLines: total,
+        ...(omitted > 0 ? { omittedLines: omitted, note: `The first ${omitted} lines were left out.` } : {}),
+        ...(complete ? {} : { note: `The log goes on past line ${total}; these are not its last lines.` }),
+        lines,
+      });
     },
   );
 
@@ -360,7 +386,8 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
 
   tool(
     "list_backups",
-    "List backup archives on the host's backup storages, optionally for one guest, newest first.",
+    "List backup archives on the host's backup storages, optionally for one guest, newest first. " +
+      "Storages that could not be read are named in `unreadable`: their archives are missing from the answer.",
     { host, vmid: vmid.optional(), storage: z.string().max(100).optional().describe("Only this storage") },
     true,
     async (a) => {
@@ -368,19 +395,35 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal): McpSe
       const nodes = ((await read("/api/pve/nodes", h)) as Json[]).filter(isRecord).filter((n) => n.status === "online");
       const out: Json[] = [];
       const seen = new Set<string>();
+      let unreadable: { node: string; storage: string; shared: boolean; error: string }[] = [];
       for (const n of nodes) {
         const node = String(n.node);
         const storages = ((await read(`/api/pve/nodes/${enc(node)}/storage?content=backup`, h)) as Json[]).filter(isRecord).filter((s) => s.active !== 0);
         for (const s of storages) {
           const id = String(s.storage);
           if ((a.storage && id !== a.storage) || (s.shared && seen.has(id))) continue;
-          seen.add(id);
-          const rows = (await read(`/api/pve/nodes/${enc(node)}/storage/${enc(id)}/content?content=backup${a.vmid ? `&vmid=${a.vmid}` : ""}`, h).catch(() => [])) as Json[];
+          let rows: Json[];
+          try {
+            rows = (await read(`/api/pve/nodes/${enc(node)}/storage/${enc(id)}/content?content=backup${a.vmid ? `&vmid=${a.vmid}` : ""}`, h)) as Json[];
+          } catch (e) {
+            unreadable.push({ node, storage: id, shared: !!s.shared, error: (e as Error).message });
+            continue;
+          }
+          if (s.shared) {
+            seen.add(id);
+            // Another node could not read it, this one did.
+            unreadable = unreadable.filter((u) => !(u.shared && u.storage === id));
+          }
           for (const r of rows.filter(isRecord)) out.push({ volid: r.volid, storage: id, node, vmid: r.vmid, sizeBytes: r.size, ctime: r.ctime, protected: r.protected ? true : undefined, notes: r.notes || undefined });
         }
       }
       out.sort((x, y) => Number(y.ctime ?? 0) - Number(x.ctime ?? 0));
-      return text({ host: h, count: out.length, backups: out.slice(0, 200) });
+      return text({
+        host: h,
+        count: out.length,
+        ...(unreadable.length ? { unreadable: unreadable.map(({ shared: _, ...u }) => u) } : {}),
+        backups: out.slice(0, 200),
+      });
     },
   );
 

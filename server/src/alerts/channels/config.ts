@@ -434,7 +434,7 @@ export function applyGlobalPatch(current: ChannelsData, patch: unknown): { appUr
   const summary = structuredClone(current.summary);
   for (const key of Object.keys(patch)) if (key !== "appUrl" && key !== "summary") errors[key] = "unknown field";
   if (patch.appUrl !== undefined) {
-    const v = typeof patch.appUrl === "string" ? patch.appUrl.trim().replace(/\/+$/, "") : null;
+    const v = typeof patch.appUrl === "string" ? patch.appUrl.trim().replace(/(?<![\s/])[\s/]+$/, "") : null;
     const problem = v === null ? "must be a string" : v ? checkUrl(v, "The app address") : null;
     if (problem) errors.appUrl = problem;
     else if (v !== appUrl) {
@@ -512,10 +512,12 @@ function normalizePing(raw: unknown): StoredPing {
 export function normalizeChannelsData(raw: unknown): ChannelsData {
   const out = defaultChannelsData();
   if (!isRecord(raw)) return out;
-  const g = applyGlobalPatch(out, { appUrl: raw.appUrl ?? "", summary: raw.summary ?? {} });
-  if ("appUrl" in g) {
-    out.appUrl = g.appUrl;
-    out.summary = g.summary;
+  // One field at a time, so one bad value does not reset the others.
+  const summary = isRecord(raw.summary) ? { ...raw.summary } : {};
+  if (Array.isArray(summary.channels)) summary.channels = summary.channels.filter((k) => CHANNEL_KINDS.includes(k as ChannelKind));
+  for (const patch of [{ appUrl: raw.appUrl ?? "" }, ...Object.entries(summary).map(([k, v]) => ({ summary: { [k]: v } }))]) {
+    const g = applyGlobalPatch(out, patch);
+    if ("appUrl" in g) Object.assign(out, { appUrl: g.appUrl, summary: g.summary });
   }
   if (typeof raw.summaryLastDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.summaryLastDate)) out.summaryLastDate = raw.summaryLastDate;
   out.summaryLast = normalizeLast(raw.summaryLast);

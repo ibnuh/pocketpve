@@ -241,6 +241,14 @@ const BIOS: Record<string, string> = { ovmf: "OVMF (UEFI)", seabios: "SeaBIOS" }
 const yesNo = (v: unknown): string => (truthy(String(v)) ? "Yes" : "No");
 const natural = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true });
 
+/** QEMU `memory` is "4096" or (PVE 8+) "current=4096[,max=...]"; LXC sends a number. */
+export function parseMemoryMiB(v: unknown): number | undefined {
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  const p = parseProps(v);
+  const s = p.props.current ?? p.head;
+  return s && Number.isFinite(Number(s)) ? Number(s) : undefined;
+}
+
 function mib(v: unknown): string | undefined {
   const n = Number(v);
   if (v === undefined || v === null || v === "" || !Number.isFinite(n)) return undefined;
@@ -334,7 +342,7 @@ export function buildConfigView(type: GuestType, cfg: Record<string, unknown>): 
   // Memory
   const balloon = take("balloon");
   push("Memory", [
-    row("Memory", mib(take("memory"))),
+    row("Memory", mib(parseMemoryMiB(take("memory")))),
     has(balloon) && { label: "Ballooning", value: Number(balloon) === 0 ? "Off" : `minimum ${mib(balloon)}` },
     row("Shares", take("shares")),
     type === "lxc" && row("Swap", mib(take("swap"))),

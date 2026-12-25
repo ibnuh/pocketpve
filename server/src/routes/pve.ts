@@ -147,7 +147,12 @@ export function pveRoutes({ config }: Deps, agents?: Agents) {
       if (typeof params === "string") return fail(c, 400, params);
       const described = describePve(method, segments, params);
       if (described.guest) {
-        const info = guestInfo(host, described.guest.vmid);
+        let info = guestInfo(host, described.guest.vmid);
+        // A vzdump names no guest type: read the list once, or a container is logged as a VM.
+        if (!info.type && described.action === "backup.create") {
+          await get(host, "cluster/resources", true).catch(() => {});
+          info = guestInfo(host, described.guest.vmid);
+        }
         described.guest = { ...described.guest, ...(info.type ? { type: info.type } : {}), ...(info.name ? { name: info.name } : {}) };
       }
       addAudit(c, { ...described, method, path: path.slice(0, 200) });

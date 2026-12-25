@@ -107,6 +107,24 @@ describe("createSensors", () => {
   });
 });
 
+describe("invalidate", () => {
+  it("neither caches nor joins a read that began before it", async () => {
+    const reads: ((e: Error | string) => void)[] = [];
+    const read = createSensors("root@host", () => new Promise((resolve, reject) => reads.push((v) => (typeof v === "string" ? resolve(v) : reject(v)))));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const before = read();
+    read.invalidate();
+    const after = read();
+    expect(reads).toHaveLength(2);
+    reads[1]!(JSON.stringify(sample));
+    expect((await after).available).toBe(true);
+    reads[0]!(new SshError("not found", 127));
+    expect((await before).reason).toBe("not-installed");
+    expect((await read()).available).toBe(true);
+    vi.restoreAllMocks();
+  });
+});
+
 describe("createSensorsInstaller", () => {
   it("runs one install at a time and re-reads sensors afterwards", async () => {
     let installed = false;

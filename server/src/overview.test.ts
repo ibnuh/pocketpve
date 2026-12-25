@@ -412,7 +412,8 @@ describe("GET /api/overview", () => {
       distDir: "/nonexistent",
     });
     expect((await app.request("/api/overview")).status).toBe(401);
-    const res = await app.request("/api/overview", { headers: { cookie: `pp_session=${signSession(config.sessionKey)}` } });
+    // A phone may still name a host that was removed from HOSTS_FILE.
+    const res = await app.request("/api/overview", { headers: { cookie: `pp_session=${signSession(config.sessionKey)}`, "x-pocketpve-host": "removed" } });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { hosts: OverviewHostOk[] };
     expect(body.hosts).toHaveLength(1);

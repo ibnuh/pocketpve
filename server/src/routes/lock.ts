@@ -93,6 +93,7 @@ export function lockRoutes(kit: AuthKit) {
     limiter.forgive(ip, counted);
     passkey.counter = verified.authenticationInfo.newCounter;
     passkey.lastUsedAt = Date.now();
+    passkey.backedUp = verified.authenticationInfo.credentialBackedUp;
     saveQuietly(store);
     return null;
   }

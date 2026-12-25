@@ -23,6 +23,8 @@ export const PROTOCOLS = ["", "tcp", "udp", "icmp", "ipv6-icmp", "sctp", "dccp",
 /** Protocols that have ports: dport / sport only make sense with these. */
 export const PORT_PROTOCOLS = ["tcp", "udp", "sctp", "dccp", "udplite"];
 
+export const isIcmp = (proto: string): boolean => proto === "icmp" || proto === "ipv6-icmp" || proto === "icmpv6";
+
 export interface RuleForm {
   type: RuleDirection;
   action: RuleAction;
@@ -205,7 +207,7 @@ export function validateRuleForm(
     if (f.dport.trim()) e.dport = ported ? portsError(f.dport) : "Ports need TCP, UDP, SCTP or DCCP";
     if (f.sport.trim()) e.sport = ported ? portsError(f.sport) : "Ports need TCP, UDP, SCTP or DCCP";
     if (f.icmpType.trim()) {
-      if (proto !== "icmp" && proto !== "ipv6-icmp" && proto !== "icmpv6") e.icmpType = "An ICMP type needs protocol icmp or ipv6-icmp";
+      if (!isIcmp(proto)) e.icmpType = "An ICMP type needs protocol icmp or ipv6-icmp";
       else if (!/^[a-z0-9-]+$/i.test(f.icmpType.trim())) e.icmpType = "Not an ICMP type (e.g. echo-request or 8)";
     }
   }
@@ -225,7 +227,6 @@ function ruleFields(f: RuleForm): Record<string, string | number> {
   const macro = f.mode === "macro";
   const proto = macro ? "" : f.proto.trim().toLowerCase();
   const ported = PORT_PROTOCOLS.includes(proto);
-  const icmp = proto === "icmp" || proto === "ipv6-icmp" || proto === "icmpv6";
   const list = (s: string) =>
     s
       .split(",")
@@ -240,7 +241,7 @@ function ruleFields(f: RuleForm): Record<string, string | number> {
     proto,
     dport: ported ? list(f.dport) : "",
     sport: ported ? list(f.sport) : "",
-    "icmp-type": icmp ? f.icmpType.trim() : "",
+    "icmp-type": isIcmp(proto) ? f.icmpType.trim() : "",
     source: list(f.source),
     dest: list(f.dest),
     iface: f.iface,
@@ -268,6 +269,8 @@ export function ruleUpdateBody(f: RuleForm, original: FirewallRule): Params | un
   const before = ruleFields(ruleToForm(original));
   for (const [k, v] of Object.entries(next)) {
     if (v === "") {
+      // A macro rule may carry ports set elsewhere: the form does not show them, so it keeps them.
+      if ((k === "dport" || k === "sport") && f.mode === "macro" && original.macro === f.macro) continue;
       if ((CLEARABLE as readonly string[]).includes(k) && str((original as unknown as Record<string, unknown>)[k]) !== "") del.push(k);
       continue;
     }

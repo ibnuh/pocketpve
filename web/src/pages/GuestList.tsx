@@ -400,7 +400,7 @@ export default function GuestList() {
           <span aria-hidden>&nbsp;</span>
         ) : all ? (
           <span className="num">
-            {filtered ? `${shown.length} of ${all.length}` : `${all.length} guests`}
+            {filtered ? `${shown.length} of ${all.length}` : `${all.length} ${all.length === 1 ? "guest" : "guests"}`}
             {guests.isError && (
               <>
                <Gap />

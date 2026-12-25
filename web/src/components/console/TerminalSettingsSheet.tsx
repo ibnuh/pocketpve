@@ -269,7 +269,7 @@ function LookTab({ prefs }: { prefs: TermPrefs }) {
   const [fontState, setFontState] = useState<"idle" | "loading" | "failed">("idle");
   useEffect(() => {
     let live = true;
-    if (prefs.font === "system") return;
+    if (prefs.font === "system") return setFontState("idle");
     setFontState("loading");
     void loadFont(prefs.font).then((ok) => live && setFontState(ok ? "idle" : "failed"));
     return () => {
@@ -525,7 +525,12 @@ function KeysTab({ prefs }: { prefs: TermPrefs }) {
                       setError(undefined);
                     }}
                   />
-                  <IconButton label={`Delete ${k.label}`} icon={<Trash2 size={17} />} onClick={() => setTermPrefs((p) => ({ customKeys: p.customKeys.filter((x) => x.id !== k.id) }))} />
+                  <IconButton label={`Delete ${k.label}`} icon={<Trash2 size={17} />} onClick={() => {
+                      // Keeps the typed text, which Save then adds as a new key.
+                      if (editing === k.id) setEditing(undefined);
+                      setTermPrefs((p) => ({ customKeys: p.customKeys.filter((x) => x.id !== k.id) }));
+                    }}
+                  />
                 </div>
               );
             })}

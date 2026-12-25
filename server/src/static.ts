@@ -38,9 +38,9 @@ const etagOf = (s: Stats) => `W/"${s.size.toString(16)}-${Math.floor(s.mtimeMs).
 function acceptsEncoding(header: string | undefined, encoding: string): boolean {
   if (!header) return false;
   return header.split(",").some((part) => {
-    const [name, ...params] = part.trim().toLowerCase().split(";");
+    const [name, ...params] = part.toLowerCase().split(";").map((p) => p.trim());
     if (name !== encoding) return false;
-    const q = params.map((p) => p.trim()).find((p) => p.startsWith("q="));
+    const q = params.find((p) => p.startsWith("q="));
     return q === undefined || Number(q.slice(2)) > 0;
   });
 }
@@ -142,8 +142,11 @@ export function serveSpa(distDir: string, { maxPackedBytes = MAX_PACKED_BYTES }:
 
     let info = await fileStat(file);
     if (!info) {
-      // Unknown paths without a file extension are client-side routes.
-      if (extname(pathname)) return c.text("Not found", 404);
+      // Unknown paths are client-side routes. One with a dot (a storage "nas.local", a user in a
+      // task id) only for a navigation, and never one that names a file of the build.
+      const dot = extname(pathname).toLowerCase();
+      if (dot && (dot in TYPES || file.startsWith(join(root, "assets") + sep) || !c.req.header("accept")?.includes("text/html")))
+        return c.text("Not found", 404);
       file = join(root, "index.html");
       info = await fileStat(file);
       if (!info) return c.text("PocketPVE frontend is not built yet (run: pnpm build)", 404);
