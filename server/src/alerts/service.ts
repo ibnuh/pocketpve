@@ -18,7 +18,7 @@ import type { Notifier } from "./channels/notifier.ts";
 import type { Message } from "./channels/send.ts";
 import { announced, breaksThrough, hold, inQuietHours, morningItems, morningMessage, type MorningItem } from "./quiet.ts";
 import { summarizeHost } from "./channels/summary.ts";
-import { createPusher, parseSubscription, type Pusher, type Send } from "./push.ts";
+import { createPusher, parseSubscription, type Send } from "./push.ts";
 import { addMute, applySettingsPatch } from "./settings.ts";
 import { LEGACY_ENGINE, type AlertStore } from "./store.ts";
 import { emptyState } from "./types.ts";
@@ -74,7 +74,6 @@ export function mapTasks(data: unknown): TaskInfo[] {
       const endtime = num(t.endtime);
       if (endtime !== undefined) task.endtime = endtime;
       if (typeof t.status === "string") task.status = t.status;
-      if (typeof t.user === "string") task.user = t.user;
       return task;
     });
 }
@@ -173,7 +172,7 @@ interface Tagged {
 }
 
 export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now, forecasts, sharedMaxAgeMs = SHARED_MAX_AGE_MS, notifier, backups }: AlertsDeps) {
-  const pusher: Pusher = createPusher(store, vapidSubject, send);
+  const pusher = createPusher(store, vapidSubject, send);
   // When each host's next SMART and backup read is due (absent: now).
   const nextSmart = new Map<string, number>();
   const nextBackups = new Map<string, number>();
