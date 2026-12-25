@@ -23,17 +23,13 @@ import { readDraft, useDraftField } from "../../lib/drafts.ts";
 import type { DraftForm } from "../../lib/drafts.ts";
 import { Stepper } from "./Stepper.tsx";
 
-/** A titled card of form fields. Optional `id` enables smooth quick-jump scrolling. */
-export function FormSection({ id, title, children }: { id?: string | undefined; title: ReactNode; children: ReactNode }) {
-  const section = (
-    <Section title={title}>
-      <Card className="space-y-4">{children}</Card>
-    </Section>
-  );
-  if (!id) return section;
+/** A titled card of form fields. `id` is where the quick-jump strip scrolls to. */
+export function FormSection({ id, title, children }: { id: string; title: ReactNode; children: ReactNode }) {
   return (
     <div id={id} className="scroll-mt-32">
-      {section}
+      <Section title={title}>
+        <Card className="space-y-4">{children}</Card>
+      </Section>
     </div>
   );
 }
@@ -160,7 +156,6 @@ export function HostHeadroom({
 }) {
   const status = useNodeStatus(node).data;
 
-  // Host RAM headroom
   const memTotal = status?.memory?.total;
   const memUsed = status?.memory?.used;
   const plannedMemBytes = memoryMiB * 1024 ** 2;
@@ -171,7 +166,6 @@ export function HostHeadroom({
   const memLevel: UsageLevel =
     memProjRatio === undefined ? "normal" : memProjRatio > 1 ? "crit" : memProjRatio >= 0.85 ? "warn" : "normal";
 
-  // Selected storage headroom
   const totalDiskGiB = diskGiB + extraGiB;
   const plannedDiskBytes = totalDiskGiB * 1024 ** 3;
   const stTotal = toNum(storage?.total);
@@ -183,20 +177,16 @@ export function HostHeadroom({
   const stLevel: UsageLevel =
     stAfter !== undefined && stAfter < 0
       ? "crit"
-      : (stProjRatio !== undefined && stProjRatio >= 0.9) || (stAfter !== undefined && stAfter < 2 * 1024 ** 3)
+      : (stProjRatio !== undefined && stProjRatio >= 0.85) || (stAfter !== undefined && stAfter < 2 * 1024 ** 3)
         ? "warn"
-        : stProjRatio !== undefined && stProjRatio >= 0.85
-          ? "warn"
-          : "normal";
+        : "normal";
 
-  // CPU threads
   const hostCpus = status?.cpuinfo?.cpus;
   const cpuTight = hostCpus !== undefined && cores >= hostCpus;
 
   return (
     <Section title="Host headroom">
       <Card className="space-y-3.5">
-        {/* Host RAM */}
         <div className="min-w-0">
           <div className="mb-1.5 flex items-baseline gap-2">
             <MemoryStick size={14} className="shrink-0 self-center text-fg-2" aria-hidden />
@@ -224,7 +214,6 @@ export function HostHeadroom({
           </div>
         </div>
 
-        {/* Selected storage */}
         <div className="min-w-0 border-t border-line pt-3">
           <div className="mb-1.5 flex items-baseline gap-2">
             <HardDrive size={14} className="shrink-0 self-center text-fg-2" aria-hidden />
@@ -262,7 +251,6 @@ export function HostHeadroom({
           )}
         </div>
 
-        {/* CPU cores summary */}
         <div className="flex items-center justify-between gap-3 border-t border-line pt-3 text-13">
           <span className="inline-flex items-center gap-1.5 text-fg-2">
             <Cpu size={14} aria-hidden />

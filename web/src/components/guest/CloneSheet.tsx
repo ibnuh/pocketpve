@@ -76,11 +76,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
 
   const disks = useMemo(() => (g ? cloneDisks(g.type, cfg.data) : []), [g, cfg.data]);
   const template = !!g?.template;
-  const linkedBlock = !template
-    ? "Only a template can be linked-cloned."
-    : !cfg.data
-      ? "Reading the template's disks…"
-      : linkedCloneBlock(g?.type ?? "qemu", true, disks, storagesQ.data);
+  const linkedBlock = template && !cfg.data ? "Reading the template's disks…" : linkedCloneBlock(g?.type ?? "qemu", template, disks, storagesQ.data);
   // A template on suitable storage starts as a linked clone, like PVE's own dialog.
   useEffect(() => {
     if (open && !modeTouched) setMode(template && !linkedBlock ? "linked" : "full");

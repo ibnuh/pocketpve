@@ -57,6 +57,14 @@ function splitError(e: unknown, fields: readonly string[]): { fields: Record<str
   return other.length ? { fields: out, message: other.join(" ") } : { fields: out };
 }
 
+function ErrorText({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
+      {children}
+    </p>
+  );
+}
+
 const MEM_MIN = 16;
 const CPU_FALLBACK = 128;
 
@@ -256,11 +264,7 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
             disabled={disabled}
           />
         )}
-        {message && (
-          <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
-            {message}
-          </p>
-        )}
+        {message && <ErrorText>{message}</ErrorText>}
       </div>
     </BottomSheet>
   );
@@ -403,11 +407,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
                 disabled={disabled}
               />
             )}
-            {amount !== "custom" && fieldError && (
-              <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
-                {fieldError}
-              </p>
-            )}
+            {amount !== "custom" && fieldError && <ErrorText>{fieldError}</ErrorText>}
 
             {disk && (
               <dl className="num grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-control bg-surface-2 p-3 text-13">
@@ -442,11 +442,7 @@ export function ResizeDiskSheet({ open, onClose, gref, cfg, subtitle, name, bloc
                 ? " Afterwards, grow the partition and filesystem inside the VM."
                 : " The container's filesystem is grown automatically."}
             </Notice>
-            {message && (
-              <p role="alert" tabIndex={-1} className="select-text text-13 text-err">
-                {message}
-              </p>
-            )}
+            {message && <ErrorText>{message}</ErrorText>}
           </>
         )}
       </div>

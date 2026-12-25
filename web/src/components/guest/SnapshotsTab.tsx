@@ -1,7 +1,6 @@
 import { Camera, CornerDownRight, History, MapPin, MemoryStick, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, errorMessage, pve } from "../../lib/api.ts";
-import { cx } from "../../lib/cx.ts";
 import { formatDateTime, formatRelative } from "../../lib/format.ts";
 import { guestApi, useGuestSnapshots } from "../../lib/guest-queries.ts";
 import type { SnapshotInfo } from "../../lib/guest-queries.ts";
@@ -224,7 +223,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
                   className="pressable flex min-h-14 w-full items-center gap-3 py-2.5 pr-gutter text-left"
                   style={{ paddingLeft: 16 + indent }}
                 >
-                  <span className={cx("flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-2")}>
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-2">
                     {r.depth > 0 ? <CornerDownRight size={16} aria-hidden /> : <Camera size={16} aria-hidden />}
                   </span>
                   <span className="min-w-0 flex-1">

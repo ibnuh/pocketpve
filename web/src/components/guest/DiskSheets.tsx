@@ -43,7 +43,6 @@ function useSnapshotVolumes(gref: GuestRef) {
   const ready = !!list.data && data.length === names.length;
   return {
     volumes: ready ? snapshotVolumes(gref.type, data) : undefined,
-    count: names.length,
     failed: list.isError || configs.some((q) => q.isError),
   };
 }
