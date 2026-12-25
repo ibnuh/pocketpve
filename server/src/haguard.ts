@@ -4,7 +4,6 @@ import { truthy } from "./pvepath.ts";
 // Proxmox VE 9 keeps guests of a positive affinity rule on one node: moving one of them moves
 // the others too, and the request names only the first. So the rules are read before a move.
 
-
 /** "vm:103,ct:104" or "103 104" to ids; NaN for anything that is not a guest. */
 const guests = (v: unknown): number[] =>
   String(v ?? "")
