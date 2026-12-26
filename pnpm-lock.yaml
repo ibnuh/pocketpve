@@ -179,8 +179,8 @@ importers:
         specifier: ^5.0.3
         version: 5.0.5
       nodemailer:
-        specifier: 10.6.8
-        version: 10.6.8
+        specifier: 11.1.0
+        version: 11.1.0
       openid-client:
         specifier: 6.9.1
         version: 6.9.1
@@ -1262,8 +1262,8 @@ packages:
     resolution: {integrity: sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.8:
-    resolution: {integrity: sha512-Z4WeCSM29G73P3h4ootS2M78AmFIqj5Th4mPT4oiJCZQr+UARQjS41qrqVGvdnt6roD341TXliqT0tuqD1Gg1A==}
+  nodemailer@11.1.0:
+    resolution: {integrity: sha512-Bg69Z1Pb+k6fYoeoyJsNLmRWflW+sINpDq8+Ad5QDyEOT32qk/NpH6elDIqkrcEe7PHLrlRN+RJZp6z0nDFN0w==}
     engines: {node: '>=20.0.0'}
 
   oauth4webapi@3.8.9:
@@ -2540,7 +2540,7 @@ snapshots:
     dependencies:
       content-type: 2.1.0
 
-  nodemailer@10.6.8: {}
+  nodemailer@11.1.0: {}
 
   oauth4webapi@3.8.9: {}
 
