@@ -13,7 +13,8 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "pp-sessions-"));
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  // Retries: noteLock saves in the background, so a file may still land here while this deletes.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 });
 
 const cookie = (s: Sessions, sid: string, now = NOW) => s.sign({ method: "password", sid }, now);
