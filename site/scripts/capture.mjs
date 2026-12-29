@@ -71,6 +71,7 @@ function mock(method, path, q, state, host = "home") {
   if (path === "approvals") return ok({ approvals: [], pending: 0 });
   if (path === "agents")
     return ok({ tokens: [], hosts: fx.me.hosts?.map(({ id, name }) => ({ id, name })) ?? [], scopes: ["read", "operate", "admin"], approvalKeys: [], defaults: { approval: {}, ratePerMin: 60, approvalTimeoutMin: 15 }, pending: 0 });
+  if (path === "guests/find") return ok(fx.guestFind());
   if (path === "backup-tests") return ok({ available: true, reason: null, active: null, leftovers: [], results: [], last: null });
   if (/^hosts\/[^/]+\/status$/.test(path)) return ok({ online: !path.includes("/lab/") });
   if (!path.startsWith("pve/")) return undefined;

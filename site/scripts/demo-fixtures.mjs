@@ -76,6 +76,12 @@ export const guests = [
   g("lxc", 121, "game-server", "stopped", { maxmem: 8, maxdisk: 32, tags: "lab" }),
 ];
 
+/** `GET /api/guests/find`: the same guests for the search. No `addresses`: the guests here have
+ *  theirs as a tag, and a row would show it twice. */
+export const guestFind = () => ({
+  guests: guests.map(({ type, vmid, name, status, node, tags, template }) => ({ host: "home", type, vmid, name, status, node, tags, template: !!template })),
+});
+
 export const storages = [
   { id: `storage/${NODE}/local`, type: "storage", node: NODE, storage: "local", status: "available", plugintype: "dir", content: "iso,vztmpl,backup", shared: 0, disk: 38.4 * GiB, maxdisk: 93.9 * GiB },
   { id: `storage/${NODE}/local-zfs`, type: "storage", node: NODE, storage: "local-zfs", status: "available", plugintype: "zfspool", content: "images,rootdir", shared: 0, disk: 0.912 * 860 * GiB, maxdisk: 860 * GiB },
@@ -368,6 +374,19 @@ export const terminal = [
   `${D}17:04:11${R} [WRN] Transcode cache at 81%`,
   `${PS1}du -sh /var/cache/mediaserver`,
   `26G\t/var/cache/mediaserver`,
+  `${PS1}rm -r /var/cache/mediaserver/old`,
+  `${PS1}du -sh /var/cache/mediaserver`,
+  `9.1G\t/var/cache/mediaserver`,
+  `${PS1}systemctl restart mediaserver`,
+  `${PS1}systemctl status mediaserver`,
+  `${G}●${R} mediaserver.service - Media server`,
+  `   Active: ${G}active (running)${R}; 4s ago`,
+  `   Main PID: 48213`,
+  `   Tasks: 27, Memory: 312.4M`,
+  `${PS1}tail -n 3 /var/log/media.log`,
+  `${D}17:09:31${R} [INF] Server started, port 8096`,
+  `${D}17:09:32${R} [INF] 3 libraries loaded`,
+  `${D}17:09:35${R} [INF] Transcode cache at 28%`,
   `${PS1}vim /etc/mediaserver/enc`,
 ].join("\r\n");
 
