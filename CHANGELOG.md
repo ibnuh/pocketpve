@@ -6,17 +6,6 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- With a mouse, scrollbars are slim and take the app's colours, without arrows or a track.
-
-### Fixed
-
-- On a desktop, screens reach the right edge of the window: an empty strip was kept there for the
-  scrollbar, also when there was none.
-
-## [0.1.2] - 2026-12-30
-
 Upgrade soon: this fixes many security problems, found in an audit of the whole app. It is also
 much faster, has real desktop screens, and shows more about your storage, memory and traffic.
 
@@ -112,6 +101,7 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 
 ### Changed
 
+- With a mouse, scrollbars are slim and take the app's colours, without arrows or a track.
 - On a desktop, Approvals in the sidebar stands above Settings, so that a waiting request no
   longer pushes the favourites and the guest list down.
 - On a desktop with a mouse the app no longer looks like a wide phone: controls and rows are smaller,
@@ -227,6 +217,8 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 
 ### Fixed
 
+- On a desktop, screens reach the right edge of the window: an empty strip was kept there for the
+  scrollbar, also when there was none.
 - Tag text takes black where white was too faint to read on the tag's colour (and the other way
   round); the colour of the tag itself is the same as in Proxmox.
 - With scrollbars that take room, as with a mouse on Windows or Linux, the sidebar, the Ctrl+K
