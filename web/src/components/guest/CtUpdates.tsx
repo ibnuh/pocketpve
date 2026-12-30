@@ -196,7 +196,7 @@ function UpdateSheet({ ct, node, from, result, onClose }: CtProps & { result: Ct
 }
 
 /** Everything about one container's updates, with its two buttons. */
-function Detail({ ct, node, from, q }: CtProps & { q: ReturnType<typeof useCtResult> }) {
+export function Detail({ ct, node, from, q }: CtProps & { q: ReturnType<typeof useCtResult> }) {
   const me = useSession();
   const checking = useChecking().has(ct.vmid);
   const now = useNow(30_000);

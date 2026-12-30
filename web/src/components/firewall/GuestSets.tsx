@@ -18,8 +18,9 @@ import {
 } from "../../lib/firewall-queries.ts";
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
-import { useOnOpen } from "../../lib/hooks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, IconButton, ListRow, Meta, Section, SheetFooter, Skeleton, TextField } from "../ui/index.ts";
+import { useLast, useOnOpen } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, DataTable, EmptyState, IconButton, ListRow, Meta, Section, SheetFooter, Skeleton, TextField } from "../ui/index.ts";
 import { Notice, SectionButton } from "../guest/shared.tsx";
 import { Expandable } from "./parts.tsx";
 
@@ -234,70 +235,118 @@ export function GuestSets({
   const [pending, setPending] = useState<Pending | undefined>();
   const aliasNames = (aliases ?? []).map((a) => a.name);
   const setNames = (ipsets ?? []).map((s) => s.name);
+  const desk = useDesk();
+  const [openSet, setOpenSet] = useState<string | undefined>();
+  const shownName = useLast(openSet);
+  const shownSet = ipsets?.find((s) => s.name === shownName);
+  const entries = (s: FirewallIpset) => (
+    <SetEntries
+      scope={scope}
+      set={s}
+      block={block}
+      onAdd={() => setSheet({ kind: "entry", set: s.name })}
+      onRemove={(cidr) => setPending({ kind: "entry", set: s.name, cidr })}
+      onDelete={() => setPending({ kind: "set", set: s.name, entries: true })}
+    />
+  );
+  const none = <span className="text-fg-3">-</span>;
 
   return (
     <>
-      <Section
-        title="Aliases"
-        action={
-          <SectionButton onClick={() => setSheet({ kind: "alias" })} disabled={!!block}>
-            Add alias
-          </SectionButton>
-        }
-      >
-        {!aliases ? (
-          <Skeleton className="h-14 rounded-card" />
-        ) : aliases.length === 0 ? (
-          <EmptyState icon={<Tags size={22} aria-hidden />} title="No aliases" description="An alias names an address, to use it in rules by name." />
-        ) : (
-          <Card pad="none">
-            {aliases.map((a) => (
-              <ListRow
-                key={a.name}
-                title={<span className="font-mono">{a.name}</span>}
-                subtitle={<span tabIndex={-1} className="select-text font-mono">{a.cidr}</span>}
-                trailing={a.comment ? <span tabIndex={-1} className="max-w-32 select-text truncate text-13 text-fg-2">{a.comment}</span> : undefined}
-                action={<IconButton label={`Delete alias ${a.name}`} icon={<Trash2 size={18} aria-hidden />} disabled={!!block} onClick={() => setPending({ kind: "alias", alias: a })} />}
-              />
-            ))}
-          </Card>
-        )}
-      </Section>
-
-      <Section
-        title="IP sets"
-        action={
-          <SectionButton onClick={() => setSheet({ kind: "set" })} disabled={!!block}>
-            Add IP set
-          </SectionButton>
-        }
-      >
-        {!ipsets ? (
-          <Skeleton className="h-14 rounded-card" />
-        ) : ipsets.length === 0 ? (
-          <EmptyState icon={<Tags size={22} aria-hidden />} title="No IP sets" description="An IP set groups addresses; a rule names it as +name." />
-        ) : (
-          <Card pad="none">
-            {ipsets.map((s) => (
-              <Expandable key={s.name} title={<span className="font-mono">+{s.name}</span>} subtitle={s.comment ?? "IP set"}>
-                <SetEntries
-                  scope={scope}
-                  set={s}
-                  block={block}
-                  onAdd={() => setSheet({ kind: "entry", set: s.name })}
-                  onRemove={(cidr) => setPending({ kind: "entry", set: s.name, cidr })}
-                  onDelete={() => setPending({ kind: "set", set: s.name, entries: true })}
+      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
+        <Section
+          title="Aliases"
+          action={
+            <SectionButton onClick={() => setSheet({ kind: "alias" })} disabled={!!block}>
+              Add alias
+            </SectionButton>
+          }
+        >
+          {!aliases ? (
+            desk ? <DataTable label="Aliases" rows={undefined} skeleton={2} rowKey={() => ""} columns={[{ key: "name", label: "Name", render: () => null }]} /> : <Skeleton className="h-14 rounded-card" />
+          ) : aliases.length === 0 ? (
+            <EmptyState icon={<Tags size={22} aria-hidden />} title="No aliases" description="An alias names an address, to use it in rules by name." />
+          ) : desk ? (
+            <DataTable
+              label="Aliases"
+              rows={aliases}
+              rowKey={(a) => a.name}
+              columns={[
+                { key: "name", label: "Name", sort: (a) => a.name, render: (a) => <span className="font-mono">{a.name}</span> },
+                { key: "cidr", label: "Address", sort: (a) => a.cidr, render: (a) => <span tabIndex={-1} className="select-text font-mono">{a.cidr}</span> },
+                { key: "comment", label: "Comment", render: (a) => a.comment ?? none },
+              ]}
+              actionsClass="w-16"
+              actions={(a) => (
+                <IconButton label={`Delete alias ${a.name}`} icon={<Trash2 size={16} />} className="size-8" disabled={!!block} onClick={() => setPending({ kind: "alias", alias: a })} />
+              )}
+            />
+          ) : (
+            <Card pad="none">
+              {aliases.map((a) => (
+                <ListRow
+                  key={a.name}
+                  title={<span className="font-mono">{a.name}</span>}
+                  subtitle={<span tabIndex={-1} className="select-text font-mono">{a.cidr}</span>}
+                  trailing={a.comment ? <span tabIndex={-1} className="max-w-32 select-text truncate text-13 text-fg-2">{a.comment}</span> : undefined}
+                  action={<IconButton label={`Delete alias ${a.name}`} icon={<Trash2 size={18} aria-hidden />} disabled={!!block} onClick={() => setPending({ kind: "alias", alias: a })} />}
                 />
-              </Expandable>
-            ))}
-          </Card>
-        )}
-        {block && (
-          <Notice tone="blocked" className="mt-2">
-            {block}
-          </Notice>
-        )}
-      </Section>
+              ))}
+            </Card>
+          )}
+        </Section>
+
+        <Section
+          title="IP sets"
+          action={
+            <SectionButton onClick={() => setSheet({ kind: "set" })} disabled={!!block}>
+              Add IP set
+            </SectionButton>
+          }
+        >
+          {!ipsets ? (
+            desk ? <DataTable label="IP sets" rows={undefined} skeleton={2} rowKey={() => ""} columns={[{ key: "name", label: "Name", render: () => null }]} /> : <Skeleton className="h-14 rounded-card" />
+          ) : ipsets.length === 0 ? (
+            <EmptyState icon={<Tags size={22} aria-hidden />} title="No IP sets" description="An IP set groups addresses; a rule names it as +name." />
+          ) : desk ? (
+            <DataTable
+              label="IP sets"
+              rows={ipsets}
+              rowKey={(s) => s.name}
+              onOpen={(s) => setOpenSet(s.name)}
+              columns={[
+                { key: "name", label: "Name", sort: (s) => s.name, render: (s) => <span className="font-mono">+{s.name}</span> },
+                { key: "comment", label: "Comment", render: (s) => s.comment ?? none },
+              ]}
+              actions={(s) => (
+                <>
+                  <IconButton label={`Add address to ${s.name}`} icon={<Plus size={16} />} className="size-8" disabled={!!block} onClick={() => setSheet({ kind: "entry", set: s.name })} />
+                  <IconButton label={`Delete IP set ${s.name}`} icon={<Trash2 size={16} />} className="size-8" disabled={!!block} onClick={() => setPending({ kind: "set", set: s.name, entries: true })} />
+                </>
+              )}
+            />
+          ) : (
+            <Card pad="none">
+              {ipsets.map((s) => (
+                <Expandable key={s.name} title={<span className="font-mono">+{s.name}</span>} subtitle={s.comment ?? "IP set"}>
+                  {entries(s)}
+                </Expandable>
+              ))}
+            </Card>
+          )}
+          {block && (
+            <Notice tone="blocked" className="mt-2">
+              {block}
+            </Notice>
+          )}
+        </Section>
+      </div>
+
+      {desk && shownSet && (
+        <BottomSheet desktopMode="drawer" open={openSet !== undefined} onClose={() => setOpenSet(undefined)} title={<span className="font-mono">+{shownSet.name}</span>} subtitle={shownSet.comment ?? "IP set"}>
+          {entries(shownSet)}
+        </BottomSheet>
+      )}
 
       <CreateSheet
         open={sheet?.kind === "alias"}

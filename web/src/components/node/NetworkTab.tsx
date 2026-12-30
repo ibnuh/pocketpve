@@ -1,5 +1,6 @@
 import { cx } from "../../lib/cx.ts";
-import { useNow } from "../../lib/hooks.ts";
+import { useLast, useNow } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import {
   certCommonName,
@@ -15,12 +16,12 @@ import {
 import type { NetIface } from "../../lib/node-queries.ts";
 import type { PveChanges } from "../../lib/api.ts";
 import { EDITABLE_TYPES, useNetworkLocks, type NetLocks } from "../../lib/network.ts";
-import { Plus } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 import { Notice } from "../guest/shared.tsx";
-import { After, Button, Card, EmptyState, ErrorState, Gap, KeyValue, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { After, BottomSheet, Button, Card, DataTable, EmptyState, ErrorState, Gap, IconButton, KeyValue, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 import { useSettled } from "./layout-memory.ts";
-import { ApplyStatus, DiffView, IfaceSheet, NewBridgeSheet, PendingActions } from "./NetworkEdit.tsx";
+import { ApplyStatus, DiffView, IfaceFacts, IfaceSheet, NewBridgeSheet, PendingActions } from "./NetworkEdit.tsx";
 
 function Line({ label, value, mono = true }: { label: string; value: string | undefined; mono?: boolean }) {
   if (!value) return null;
@@ -83,6 +84,55 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
         </p>
       )}
     </Row>
+  );
+}
+
+const TYPE: Record<string, string> = { bridge: "Bridge", bond: "Bond", eth: "Physical", vlan: "VLAN", OVSBridge: "OVS bridge", OVSBond: "OVS bond", alias: "Alias" };
+
+/** Every interface on one line, at `desk:`. */
+function IfaceTable({ rows, mgmt, onOpen }: { rows: NetIface[] | undefined; mgmt: string[]; onOpen: (i: NetIface) => void }) {
+  const none = <span className="text-fg-3">-</span>;
+  const mono = (v: string | undefined) => (v ? <span className="num font-mono" title={v}>{v}</span> : none);
+  const address = (i: NetIface) => i.cidr ?? (i.address ? `${i.address}${i.netmask ? `/${i.netmask}` : ""}` : (i.cidr6 ?? i.address6));
+  return (
+    <DataTable
+      label="Interfaces"
+      rows={rows}
+      rowKey={(i) => i.iface}
+      onOpen={onOpen}
+      muted={(i) => !i.active}
+      skeleton={4}
+      columns={[
+        {
+          key: "name",
+          label: "Name",
+          className: "w-52",
+          sort: (i) => i.iface,
+          render: (i) => (
+            <span className="flex min-w-0 items-center gap-2">
+              <StatusDot tone={i.active ? "ok" : "off"} status={i.active ? "active" : "inactive"} />
+              <span className="truncate font-mono">{i.iface}</span>
+              {i.pending && Object.keys(i.pending).length > 0 && <StatusBadge className="shrink-0" tone="warn" label="pending change" />}
+              {mgmt.includes(i.iface) && <Property>management</Property>}
+              {!i.active && <span className="shrink-0 text-xs font-normal text-fg-2">inactive</span>}
+            </span>
+          ),
+        },
+        { key: "type", label: "Type", className: "w-20 @5xl:w-24", sort: (i) => TYPE[i.type ?? ""] ?? i.type, render: (i) => TYPE[i.type ?? ""] ?? i.type },
+        { key: "address", label: "Address", className: "w-40", sort: address, render: (i) => mono(address(i)) },
+        { key: "gateway", label: "Gateway", className: "w-28 @5xl:w-32", render: (i) => mono(i.gateway ?? i.gateway6) },
+        { key: "ports", label: "Ports / parent", className: "w-32", render: (i) => mono(i.bridge_ports || i.slaves || i["vlan-raw-device"]) },
+        {
+          key: "vlan",
+          label: "VLAN",
+          className: "hidden w-24 @4xl:table-cell",
+          render: (i) => mono(i["vlan-id"] !== undefined ? String(i["vlan-id"]) : i.bridge_vlan_aware === 1 ? (i.bridge_vids ?? "aware") : undefined),
+        },
+        { key: "comment", label: "Comment", render: (i) => (i.comments?.trim() ? <span title={i.comments.trim()}>{i.comments.trim()}</span> : none) },
+      ]}
+      actionsClass="w-16"
+      actions={(i) => EDITABLE_TYPES.has(i.type ?? "") && <IconButton label={`Edit ${i.iface}`} icon={<Pencil size={16} />} className="size-8" onClick={() => onOpen(i)} />}
+    />
   );
 }
 
@@ -163,14 +213,37 @@ export function NetworkTab({ node }: { node: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const editIface = net.data?.find((i) => i.iface === editing) ?? null;
+  const desk = useDesk();
+  // An interface PocketPVE does not edit opens as facts only (desktop).
+  const [viewing, setViewing] = useState<string | undefined>();
+  const viewed = useLast(viewing);
+  const viewIface = net.data?.find((i) => i.iface === viewed);
+  const openIface = (i: NetIface) => (EDITABLE_TYPES.has(i.type ?? "") ? setEditing(i.iface) : setViewing(i.iface));
   const drift = time.data?.time !== undefined && time.dataUpdatedAt ? Math.round(time.data.time - time.dataUpdatedAt / 1000) : undefined;
 
   return (
     <>
       <ApplyStatus node={node} />
       {changes && <PendingChanges node={node} changes={changes} locks={locks} />}
-      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
-        <div>
+      {desk ? (
+        !groups && net.isError ? (
+          <ErrorState error={net.error} onRetry={() => void net.refetch()} retrying={net.isFetching} />
+        ) : groups?.length === 0 ? (
+          <EmptyState title="No interfaces reported" />
+        ) : (
+          <Section
+            title="Interfaces"
+            action={
+              <Button size="sm" icon={<Plus size={16} aria-hidden />} disabled={!net.data} onClick={() => setCreating(true)}>
+                New bridge
+              </Button>
+            }
+          >
+            <IfaceTable rows={groups?.flatMap((g) => g.items)} mgmt={locks?.mgmt ?? []} onOpen={openIface} />
+          </Section>
+        )
+      ) : (
+        <>
           {!groups ? (
             net.isError ? (
               <ErrorState error={net.error} onRetry={() => void net.refetch()} retrying={net.isFetching} />
@@ -200,59 +273,71 @@ export function NetworkTab({ node }: { node: string }) {
             ))
           )}
           {net.data && groups && (
-            <>
-              <Button variant="secondary" full icon={<Plus size={18} />} onClick={() => setCreating(true)} className="mb-6">
-                New bridge
-              </Button>
-              <IfaceSheet node={node} iface={editIface} ifaces={net.data} locks={locks} onClose={() => setEditing(null)} />
-              <NewBridgeSheet node={node} open={creating} onClose={() => setCreating(false)} ifaces={net.data} locks={locks} />
-            </>
+            <Button variant="secondary" full icon={<Plus size={18} />} onClick={() => setCreating(true)} className="mb-6">
+              New bridge
+            </Button>
           )}
+        </>
+      )}
+      {net.data && groups && (
+        <>
+          <IfaceSheet node={node} iface={editIface} ifaces={net.data} locks={locks} onClose={() => setEditing(null)} />
+          <NewBridgeSheet node={node} open={creating} onClose={() => setCreating(false)} ifaces={net.data} locks={locks} />
+        </>
+      )}
+      {desk && viewIface && (
+        <BottomSheet pad="none" desktopMode="drawer" open={viewing !== undefined} onClose={() => setViewing(undefined)} title={<span className="font-mono">{viewIface.iface}</span>} subtitle={`${viewIface.type ?? "interface"} on ${node}`}>
+          <IfaceFacts i={viewIface} className="border-y border-line" />
+        </BottomSheet>
+      )}
+      <After ready={!!groups || net.isError}>
+        <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
+          <div>
+            {!dns.isError && (
+              <Section title="DNS">
+                <Card pad="none">
+                  {!dns.data ? (
+                    <SkeletonKeyValue count={3} />
+                  ) : (
+                    <KeyValue
+                      items={[
+                        { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
+                        { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
+                        !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
+                        !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
+                      ]}
+                    />
+                  )}
+                </Card>
+              </Section>
+            )}
+
+            {!time.isError && (
+              <Section title="Time">
+                <Card pad="none">
+                  {!time.data ? (
+                    <SkeletonKeyValue count={3} />
+                  ) : (
+                    <KeyValue
+                      items={[
+                        { label: "Time zone", value: time.data.timezone },
+                        { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
+                        drift !== undefined && {
+                          label: "Against this device",
+                          value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
+                        },
+                      ]}
+                    />
+                  )}
+                </Card>
+              </Section>
+            )}
+          </div>
+          <div>
+            <Certificates node={node} />
+          </div>
         </div>
-        <After ready={!!groups || net.isError} className="desk:visible">
-          {!dns.isError && (
-            <Section title="DNS">
-              <Card pad="none">
-                {!dns.data ? (
-                  <SkeletonKeyValue count={3} />
-                ) : (
-                  <KeyValue
-                    items={[
-                      { label: "Search domain", value: dns.data.search, mono: true, wrap: true },
-                      { label: "Server 1", value: dns.data.dns1, mono: true, wrap: true },
-                      !!dns.data.dns2 && { label: "Server 2", value: dns.data.dns2, mono: true, wrap: true },
-                      !!dns.data.dns3 && { label: "Server 3", value: dns.data.dns3, mono: true, wrap: true },
-                    ]}
-                  />
-                )}
-              </Card>
-            </Section>
-          )}
-
-          {!time.isError && (
-            <Section title="Time">
-              <Card pad="none">
-                {!time.data ? (
-                  <SkeletonKeyValue count={3} />
-                ) : (
-                  <KeyValue
-                    items={[
-                      { label: "Time zone", value: time.data.timezone },
-                      { label: "Node clock", value: nodeClock(time.data.localtime), wrap: true },
-                      drift !== undefined && {
-                        label: "Against this device",
-                        value: Math.abs(drift) <= 2 ? "in sync" : `${Math.abs(drift)} s ${drift > 0 ? "ahead" : "behind"}`,
-                      },
-                    ]}
-                  />
-                )}
-              </Card>
-            </Section>
-          )}
-
-          <Certificates node={node} />
-        </After>
-      </div>
+      </After>
     </>
   );
 }

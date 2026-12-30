@@ -6,6 +6,7 @@ import { DisksTab } from "../components/node/DisksTab.tsx";
 import { FirewallTab } from "../components/node/FirewallTab.tsx";
 import { LogsTab } from "../components/node/LogsTab.tsx";
 import { MetricsTab } from "../components/node/MetricsTab.tsx";
+import { NodeHeaderActions } from "../components/node/NodePower.tsx";
 import { NetworkTab } from "../components/node/NetworkTab.tsx";
 import { OverviewTab } from "../components/node/OverviewTab.tsx";
 import { ServicesTab } from "../components/node/ServicesTab.tsx";
@@ -17,6 +18,7 @@ import type { PageReads, Reads } from "../lib/ahead.ts";
 import { firewallReads } from "../lib/firewall-queries.ts";
 import { nodeReads, useAptUpdates } from "../lib/node-queries.ts";
 import { useSelectedNode } from "../lib/cluster-queries.ts";
+import { useDesk } from "../lib/media.ts";
 import { SLOW_POLL_MS, currentSession, nodeHeadline, selectedNodeName, useNodeStatus, useResources } from "../lib/queries.ts";
 import { After, Card, ErrorState, Gap, Page, Skeleton, SkeletonRows, StatusDot, Tabs } from "../components/ui/index.ts";
 import type { TabItem } from "../components/ui/index.ts";
@@ -99,6 +101,7 @@ export default function NodePage() {
   // Tab-specific controls (the log filter) render into the sticky toolbar through this.
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const s = status.data;
+  const desk = useDesk();
 
   const setTab = (next: Tab) => {
     if (next === tab) return;
@@ -167,6 +170,8 @@ export default function NodePage() {
     <Page
       wide={shownTab === "metrics" || shownTab === "logs"}
       desk
+      // Keyed by node: a menu or confirm left open is never carried to another one.
+      actions={desk && node ? <NodeHeaderActions key={node} node={node} isLocal={!local || node === local} /> : undefined}
       title={
         <span className="flex items-center gap-2">
           <StatusDot tone={offline ? "err" : s ? "ok" : status.isError ? "err" : "off"} status={offline ? "offline" : s ? "online" : "unknown"} />

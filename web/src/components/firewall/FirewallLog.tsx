@@ -246,7 +246,7 @@ export function FirewallLog({
         </span>
       </div>
 
-      <BottomSheet pad="none" open={!!picked} onClose={() => setPicked(undefined)} title={sheetLine?.action ? "Logged packet" : "Log line"} subtitle={sheetLine?.time ? formatDateTime(sheetLine.time / 1000) : undefined}>
+      <BottomSheet pad="none" desktopMode="drawer" open={!!picked} onClose={() => setPicked(undefined)} title={sheetLine?.action ? "Logged packet" : "Log line"} subtitle={sheetLine?.time ? formatDateTime(sheetLine.time / 1000) : undefined}>
         {sheetLine && (
           <>
             {sheetLine.action && (

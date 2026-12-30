@@ -53,6 +53,9 @@ All notable changes to PocketPVE are listed here. The format follows
 - A service's log on the node's Logs tab reads its end at once, so Proxmox searches the journal
   twice at most, and one of more than 40,000 lines no longer opens on old lines. The log of a
   running task opens in fewer reads.
+- On a desktop, the node screens and the guest firewall show tables for firewall rules, disks, updates,
+  network interfaces and the cluster, with details in a side drawer. The node shell, Reboot and Shut
+  down are in the node's header on every tab.
 - A reboot check that keeps failing is logged once, with the host, not every minute.
 - Saving the temperature history writes far less to the disk: about 2 MB a day for one host instead
   of 130 MB. New samples go to `temps.log` in the data directory, and `temps.json` is rewritten about

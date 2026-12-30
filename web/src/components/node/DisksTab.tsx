@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatPercent, ratio } from "../../lib/format.ts";
 import { useLast } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
 import {
   diskKind,
   flattenLvm,
@@ -24,6 +25,7 @@ import {
   After,
   BottomSheet,
   Card,
+  DataTable,
   EmptyState,
   ErrorState,
   Freshness,
@@ -80,6 +82,65 @@ function DiskRow({ d, warnings, onOpen }: { d: Disk; warnings: string[] | undefi
       </span>
       <ChevronRight size={18} className="-mr-1 shrink-0 self-center text-fg-3" aria-hidden />
     </button>
+  );
+}
+
+/** The disks as a table, at `desk:`. */
+function DiskTable({ rows, warnings, onOpen }: { rows: Disk[] | undefined; warnings: Map<string, string[]>; onOpen: (devpath: string) => void }) {
+  const none = <span className="text-fg-3">-</span>;
+  return (
+    <DataTable
+      label="Physical disks"
+      rows={rows}
+      rowKey={(d) => d.devpath}
+      onOpen={(d) => onOpen(d.devpath)}
+      skeleton={3}
+      columns={[
+        {
+          key: "model",
+          label: "Model",
+          sort: (d) => d.model || d.devpath,
+          render: (d) => d.model?.replace(/_/g, " ") || d.devpath,
+        },
+        { key: "device", label: "Device", className: "w-32", sort: (d) => d.devpath, render: (d) => <span className="font-mono">{d.devpath}</span> },
+        { key: "size", label: "Size", align: "right", className: "w-24", sort: (d) => toNum(d.size), render: (d) => formatBytes(d.size) },
+        { key: "type", label: "Type", className: "hidden w-32 @4xl:table-cell", sort: diskKind, render: diskKind },
+        {
+          key: "life",
+          label: "Life left",
+          align: "right",
+          className: "w-24",
+          sort: lifeLeft,
+          render: (d) => {
+            const life = lifeLeft(d);
+            return life === undefined ? none : `${life}%`;
+          },
+        },
+        {
+          key: "health",
+          label: "Health",
+          className: "w-60 @5xl:w-72",
+          sort: (d) => (healthTone(d.health) === "err" ? 2 : warnings.get(d.devpath)?.length ? 1 : 0),
+          render: (d) => {
+            const list = warnings.get(d.devpath);
+            const tone = healthTone(d.health);
+            const warn = !!list?.length && tone !== "err";
+            return (
+              <span className="flex min-w-0 items-center gap-2">
+                <StatusBadge className="shrink-0" tone={warn ? "warn" : tone} label={warn ? "warning" : healthWord(d.health)} />
+                {!!list?.length && (
+                  <span className="num min-w-0 truncate text-fg" title={list.join(", ")}>
+                    {list[0]}
+                    {list.length > 1 ? ` and ${list.length - 1} more` : ""}
+                  </span>
+                )}
+              </span>
+            );
+          },
+        },
+        { key: "used", label: "Used for", className: "w-28", sort: (d) => d.used, render: (d) => d.used || "unused" },
+      ]}
+    />
   );
 }
 
@@ -235,6 +296,7 @@ function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefi
   return (
     <BottomSheet
       pad="none"
+      desktopMode="drawer"
       open={!!disk}
       onClose={onClose}
       title={d.model?.replace(/_/g, " ") || d.devpath}
@@ -275,7 +337,7 @@ function Pools({ node }: { node: string }) {
   const thin = thinQ.data ?? [];
   const vgs = flattenLvm(lvmQ.data);
   return (
-    <>
+    <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
       {zfs.length > 0 && (
         <Section title="ZFS pools">
           <Card pad="none">
@@ -340,7 +402,7 @@ function Pools({ node }: { node: string }) {
           </Card>
         </Section>
       )}
-    </>
+    </div>
   );
 }
 
@@ -348,6 +410,7 @@ export function DisksTab({ node }: { node: string }) {
   const disks = useDisks(node);
   const qc = useQueryClient();
   const [open, setOpen] = useState<string | undefined>();
+  const desk = useDesk();
   const list = disks.data;
   const devpaths = useMemo(() => (list ?? []).map((d) => d.devpath), [list]);
   const { warnings, settled } = useSmartWarnings(node, devpaths);
@@ -378,6 +441,8 @@ export function DisksTab({ node }: { node: string }) {
         {!list ? (
           disks.isError ? (
             <ErrorState error={disks.error} onRetry={() => void disks.refetch()} retrying={disks.isFetching} />
+          ) : desk ? (
+            <DiskTable rows={undefined} warnings={warnings} onOpen={setOpen} />
           ) : (
             <Card pad="none">
               <SkeletonRows count={3} />
@@ -385,6 +450,8 @@ export function DisksTab({ node }: { node: string }) {
           )
         ) : list.length === 0 ? (
           <EmptyState icon={<HardDrive size={22} aria-hidden />} title="No disks reported" />
+        ) : desk ? (
+          <DiskTable rows={list} warnings={warnings} onOpen={setOpen} />
         ) : (
           <Card pad="none">
             {list.map((d) => (

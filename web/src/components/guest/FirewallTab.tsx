@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Pencil, ShieldOff, ToggleLeft, ToggleRight, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis, Pencil, ShieldOff, ToggleLeft, ToggleRight, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { moveBody } from "../../lib/firewall-edit.ts";
 import {
@@ -29,12 +29,14 @@ import {
 } from "../../lib/firewall-queries.ts";
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
 import { guestApi, useGuestConfig, useGuestConfigNow } from "../../lib/guest-queries.ts";
+import { useLast } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
 import { GUEST_KIND, guestName } from "../../lib/guests.ts";
-import { After, Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, KeyValue, Meta, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { After, BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Freshness, IconButton, KeyValue, Meta, Section, Segmented, SheetAction, Skeleton, SkeletonRows } from "../ui/index.ts";
 import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
 import { FirewallLog } from "../firewall/FirewallLog.tsx";
 import { GuestSets } from "../firewall/GuestSets.tsx";
-import { EnabledBadge, GroupList, PolicyValue, ReadOnlyRulesNote, RuleList, RuleSheet } from "../firewall/parts.tsx";
+import { EnabledBadge, GroupList, PolicyValue, ReadOnlyRulesNote, RuleList, RuleSheet, RuleTable } from "../firewall/parts.tsx";
 import { RuleFormSheet } from "../firewall/RuleForm.tsx";
 import { useUrlParam } from "../node/url.ts";
 import { Notice, SectionButton } from "./shared.tsx";
@@ -60,6 +62,9 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
   const [form, setForm] = useState<{ rule?: FirewallRule } | undefined>();
   const [deleting, setDeleting] = useState<FirewallRule | undefined>();
   const [blockIp, setBlockIp] = useState<{ ip: string } | undefined>();
+  const [menu, setMenu] = useState<number | undefined>();
+  const lastMenu = useLast(menu);
+  const desk = useDesk();
 
   const kind = GUEST_KIND[g.type];
   const name = guestName(g);
@@ -70,7 +75,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
       <ErrorState error={options.error} onRetry={() => void options.refetch()} retrying={options.isFetching} />
     ) : (
       <div className="space-y-4">
-        <Skeleton className="h-28 rounded-card" />
+        <Skeleton className="h-28 rounded-card desk:h-[58px]" />
         <Card pad="none">
           <SkeletonRows count={4} />
         </Card>
@@ -110,8 +115,71 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
   };
   const openSheet = (next: () => void) => {
     setPicked(undefined);
+    setMenu(undefined);
     next();
   };
+  const menuRule = list.find((r) => r.pos === lastMenu);
+  const fwButton = (
+    <Button
+      size="sm"
+      variant={on ? "danger-soft" : "secondary"}
+      icon={on ? <ToggleLeft size={16} aria-hidden /> : <ToggleRight size={16} aria-hidden />}
+      disabled={!!block}
+      onClick={() => setConfirm(on ? "disable" : "enable")}
+    >
+      {on ? "Disable" : "Enable"}
+    </Button>
+  );
+  /** What can be done with a rule: the rows of the detail sheet and of the desktop row menu. */
+  const ruleActions = (rule: FirewallRule) => (
+    <>
+      {!isGroupRule(rule) && (
+        <SheetAction
+          icon={<Pencil size={18} aria-hidden />}
+          label="Edit rule"
+          disabled={!!block || busyRule}
+          onClick={() => openSheet(() => setForm({ rule }))}
+        />
+      )}
+      <SheetAction
+        icon={<ArrowUp size={18} aria-hidden />}
+        label="Move up"
+        description={rule.pos === 0 ? "Already the first rule" : `Becomes rule #${rule.pos - 1}, checked earlier`}
+        disabled={!!block || busyRule || rule.pos === 0}
+        onClick={() => {
+          setMenu(undefined);
+          void move(rule, "up");
+        }}
+      />
+      <SheetAction
+        icon={<ArrowDown size={18} aria-hidden />}
+        label="Move down"
+        description={rule.pos >= list.length - 1 ? "Already the last rule" : `Becomes rule #${rule.pos + 1}, checked later`}
+        disabled={!!block || busyRule || rule.pos >= list.length - 1}
+        onClick={() => {
+          setMenu(undefined);
+          void move(rule, "down");
+        }}
+      />
+      <SheetAction
+        icon={ruleEnabled(rule) ? <ToggleLeft size={18} aria-hidden /> : <ToggleRight size={18} aria-hidden />}
+        label={ruleEnabled(rule) ? "Disable rule" : "Enable rule"}
+        description={ruleEnabled(rule) ? "The rule stays in the list but no longer matches" : "The rule matches traffic again"}
+        disabled={!!block || busyRule}
+        onClick={() => {
+          setMenu(undefined);
+          void toggleRule(rule);
+        }}
+      />
+      <SheetAction
+        icon={<Trash2 size={18} aria-hidden />}
+        label="Delete rule"
+        tone="danger"
+        disabled={!!block || busyRule}
+        onClick={() => openSheet(() => setDeleting(rule))}
+      />
+    </>
+  );
 
   return (
     <div>
@@ -130,28 +198,37 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
       )}
 
       <Section title="Guest firewall" action={<Freshness className="text-xs" updatedAt={options.dataUpdatedAt} stale={options.isError} />}>
-        <Card pad="none">
-          <div className="flex min-h-14 items-center gap-3 px-gutter py-2.5">
-            <span className="min-w-0 flex-1">
+        {desk ? (
+          <Card pad="none">
+            <div className="flex min-h-14 items-center gap-8 px-gutter py-2.5 text-14">
               <EnabledBadge on={on} />
-            </span>
-            <Button
-              size="sm"
-              variant={on ? "danger-soft" : "secondary"}
-              icon={on ? <ToggleLeft size={16} aria-hidden /> : <ToggleRight size={16} aria-hidden />}
-              disabled={!!block}
-              onClick={() => setConfirm(on ? "disable" : "enable")}
-            >
-              {on ? "Disable" : "Enable"}
-            </Button>
-          </div>
-          <KeyValue
-            items={[
-              { label: "Input policy", value: <PolicyValue {...policyIn} /> },
-              { label: "Output policy", value: <PolicyValue {...policyOut} /> },
-            ]}
-          />
-        </Card>
+              <span className="flex items-center gap-2">
+                <span className="text-fg-2">Input policy</span>
+                <PolicyValue {...policyIn} />
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-fg-2">Output policy</span>
+                <PolicyValue {...policyOut} />
+              </span>
+              <span className="ml-auto">{fwButton}</span>
+            </div>
+          </Card>
+        ) : (
+          <Card pad="none">
+            <div className="flex min-h-14 items-center gap-3 px-gutter py-2.5">
+              <span className="min-w-0 flex-1">
+                <EnabledBadge on={on} />
+              </span>
+              {fwButton}
+            </div>
+            <KeyValue
+              items={[
+                { label: "Input policy", value: <PolicyValue {...policyIn} /> },
+                { label: "Output policy", value: <PolicyValue {...policyOut} /> },
+              ]}
+            />
+          </Card>
+        )}
         {block && (
           <Notice tone="blocked" className="mt-2">
             {block}
@@ -189,6 +266,8 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
             {!rules.data ? (
               rules.isError ? (
                 <ErrorState error={rules.error} onRetry={() => void rules.refetch()} retrying={rules.isFetching} />
+              ) : desk ? (
+                <RuleTable rules={undefined} actionsClass="w-28" actions={() => null} />
               ) : (
                 <Card pad="none">
                   <SkeletonRows count={3} />
@@ -199,6 +278,28 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
                 icon={<ShieldOff size={22} aria-hidden />}
                 title="No rules"
                 description={`With no rules the input policy (${policyIn.value}) decides for all incoming traffic once the firewall is on.`}
+              />
+            ) : desk ? (
+              <RuleTable
+                rules={list}
+                onOpen={(r) => setPicked(r.pos)}
+                onMenu={(r) => setMenu(r.pos)}
+                actionsClass="w-28"
+                actions={(r) => (
+                  <>
+                    {!isGroupRule(r) && (
+                      <IconButton label={`Edit rule #${r.pos}`} icon={<Pencil size={16} />} className="size-8" disabled={!!block || busyRule} onClick={() => setForm({ rule: r })} />
+                    )}
+                    <IconButton
+                      label={`${ruleEnabled(r) ? "Disable" : "Enable"} rule #${r.pos}`}
+                      icon={ruleEnabled(r) ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
+                      className="size-8"
+                      disabled={!!block || busyRule}
+                      onClick={() => void toggleRule(r)}
+                    />
+                    <IconButton label={`More actions for rule #${r.pos}`} icon={<Ellipsis size={16} />} className="size-8" onClick={() => setMenu(r.pos)} />
+                  </>
+                )}
               />
             ) : (
               <RuleList rules={list} onOpen={(r) => setPicked(r.pos)} />
@@ -242,45 +343,21 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
                 {block}
               </Notice>
             )}
-            {!isGroupRule(rule) && (
-              <SheetAction
-                icon={<Pencil size={18} aria-hidden />}
-                label="Edit rule"
-                disabled={!!block || busyRule}
-                onClick={() => openSheet(() => setForm({ rule }))}
-              />
-            )}
-            <SheetAction
-              icon={<ArrowUp size={18} aria-hidden />}
-              label="Move up"
-              description={rule.pos === 0 ? "Already the first rule" : `Becomes rule #${rule.pos - 1}, checked earlier`}
-              disabled={!!block || busyRule || rule.pos === 0}
-              onClick={() => void move(rule, "up")}
-            />
-            <SheetAction
-              icon={<ArrowDown size={18} aria-hidden />}
-              label="Move down"
-              description={rule.pos >= list.length - 1 ? "Already the last rule" : `Becomes rule #${rule.pos + 1}, checked later`}
-              disabled={!!block || busyRule || rule.pos >= list.length - 1}
-              onClick={() => void move(rule, "down")}
-            />
-            <SheetAction
-              icon={ruleEnabled(rule) ? <ToggleLeft size={18} aria-hidden /> : <ToggleRight size={18} aria-hidden />}
-              label={ruleEnabled(rule) ? "Disable rule" : "Enable rule"}
-              description={ruleEnabled(rule) ? "The rule stays in the list but no longer matches" : "The rule matches traffic again"}
-              disabled={!!block || busyRule}
-              onClick={() => void toggleRule(rule)}
-            />
-            <SheetAction
-              icon={<Trash2 size={18} aria-hidden />}
-              label="Delete rule"
-              tone="danger"
-              disabled={!!block || busyRule}
-              onClick={() => openSheet(() => setDeleting(rule))}
-            />
+            {ruleActions(rule)}
           </div>
         )}
       </RuleSheet>
+
+      {desk && menuRule && (
+        <BottomSheet pad="none" desktopMode="menu" open={menu !== undefined} onClose={() => setMenu(undefined)} title={`Rule #${menuRule.pos}`}>
+          {block && (
+            <Notice tone="blocked" className="mx-2 my-1">
+              {block}
+            </Notice>
+          )}
+          {ruleActions(menuRule)}
+        </BottomSheet>
+      )}
 
       <RuleFormSheet
         open={!!form}

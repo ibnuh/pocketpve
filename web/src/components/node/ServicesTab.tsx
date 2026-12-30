@@ -192,7 +192,7 @@ export function ServicesTab({ node }: { node: string }) {
       )}
 
       {s && (
-        <BottomSheet pad="none" open={!!current} onClose={() => setOpen(undefined)} title={serviceName(s)} subtitle={s.desc}>
+        <BottomSheet pad="none" desktopMode="drawer" open={!!current} onClose={() => setOpen(undefined)} title={serviceName(s)} subtitle={s.desc}>
           <div className="flex flex-wrap gap-2 px-gutter pb-3">
             <StatusBadge tone={LEVEL[level].tone} label={LEVEL[level].word} />
           </div>

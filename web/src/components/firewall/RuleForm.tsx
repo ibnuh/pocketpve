@@ -121,7 +121,7 @@ function AddressField({
         spellCheck={false}
       />
       {refs.length > 0 && (
-        <div className="-mx-1 -mt-1 flex gap-2 overflow-x-auto px-1 py-1">
+        <div className="-mx-1 -mt-1 flex gap-2 overflow-x-auto px-1 py-1 desk:flex-wrap">
           {refs.map((r) => (
             <Chip key={`${r.scope}-${r.type}-${r.name}`} selected={value === r.ref} onClick={() => onChange(value === r.ref ? "" : r.ref)} className="font-mono">
               {r.ref}
@@ -225,6 +225,7 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
 
   return (
     <BottomSheet
+      desktopMode="drawer"
       open={open}
       onClose={onClose}
       locked={busy}
@@ -241,22 +242,24 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
       <div className="space-y-4">
         {block && <Notice tone="blocked">{block}</Notice>}
         {message && <Notice tone="warn" copyable>{message}</Notice>}
-        <div className="space-y-2">
-          <div className="text-13 font-medium text-fg-2">Direction</div>
-          <Segmented<RuleDirection>
-            className="w-full"
-            label="Direction"
-            items={[
-              { value: "in", label: "Incoming" },
-              { value: "out", label: "Outgoing" },
-            ]}
-            value={f.type}
-            onChange={(v) => set("type", v)}
-          />
-        </div>
-        <div className="space-y-2">
-          <div className="text-13 font-medium text-fg-2">Action</div>
-          <Segmented<RuleAction> className="w-full" label="Action" items={RULE_ACTIONS.map((a) => ({ value: a, label: a }))} value={f.action} onChange={(v) => set("action", v)} />
+        <div className="space-y-4 desk:grid desk:grid-cols-2 desk:items-start desk:gap-3 desk:space-y-0">
+          <div className="space-y-2">
+            <div className="text-13 font-medium text-fg-2">Direction</div>
+            <Segmented<RuleDirection>
+              className="w-full"
+              label="Direction"
+              items={[
+                { value: "in", label: "Incoming" },
+                { value: "out", label: "Outgoing" },
+              ]}
+              value={f.type}
+              onChange={(v) => set("type", v)}
+            />
+          </div>
+          <div className="space-y-2">
+            <div className="text-13 font-medium text-fg-2">Action</div>
+            <Segmented<RuleAction> className="w-full" label="Action" items={RULE_ACTIONS.map((a) => ({ value: a, label: a }))} value={f.action} onChange={(v) => set("action", v)} />
+          </div>
         </div>
         <div className="space-y-2">
           <div className="text-13 font-medium text-fg-2">Match</div>
@@ -316,8 +319,10 @@ export function RuleFormSheet({ open, onClose, g, scope, subtitle, rule, digest,
             )}
           </>
         )}
-        <AddressField label="Source" value={f.source} onChange={(v) => set("source", v)} error={shown("source")} refs={refs.data ?? []} />
-        <AddressField label="Destination" value={f.dest} onChange={(v) => set("dest", v)} error={shown("dest")} refs={refs.data ?? []} />
+        <div className="space-y-4 desk:grid desk:grid-cols-2 desk:items-start desk:gap-3 desk:space-y-0">
+          <AddressField label="Source" value={f.source} onChange={(v) => set("source", v)} error={shown("source")} refs={refs.data ?? []} />
+          <AddressField label="Destination" value={f.dest} onChange={(v) => set("dest", v)} error={shown("dest")} refs={refs.data ?? []} />
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <Select label="Interface" value={f.iface} onChange={(v) => set("iface", v)} options={ifaceOptions} error={shown("iface")} />
           <Select
