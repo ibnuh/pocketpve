@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Typing a long image name with a wrong character no longer freezes the page (pulling a Docker
+  image as a container template).
+
 ## [0.2.0] - 2026-12-30
 
 Upgrade soon: this fixes many security problems, found in an audit of the whole app. It is also

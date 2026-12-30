@@ -65,6 +65,12 @@ describe("parseOciReference", () => {
     expect(error("docker.io/library/alp:ine:latest")).toMatch(/one tag/);
   });
 
+  it("answers at once for a long name with a wrong character", () => {
+    const digits = "0".repeat(60);
+    const started = performance.now();
+    for (const name of [`${digits}!`, `0/${"00/".repeat(30)}!`, `0.0/${digits}!`, `${digits}:latest!`]) expect(parseOciReference(name).ok).toBe(false);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
   it("presets are fully qualified and unchanged by parsing", () => {
     for (const p of OCI_PRESETS) expect(full(p.reference)).toBe(p.reference);
   });
