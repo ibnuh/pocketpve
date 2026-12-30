@@ -189,6 +189,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Download from URL"
       subtitle={`Proxmox fetches the file onto ${storage || "a storage"} on ${node}`}
       footer={
@@ -206,7 +207,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
         {content === "iso" && (
           <div>
             <div className="mb-1.5 text-13 font-medium text-fg-2">Common images</div>
-            <div className="no-scrollbar -mx-gutter -my-0.5 flex gap-2 overflow-x-auto px-gutter py-1">
+            <div className="no-scrollbar -mx-gutter -my-0.5 flex gap-2 overflow-x-auto px-gutter py-1 desk:flex-wrap">
               {ISO_PRESETS.map((p) => (
                 <Chip key={p.id} selected={preset?.id === p.id} onClick={() => pickPreset(p)}>
                   {p.name}

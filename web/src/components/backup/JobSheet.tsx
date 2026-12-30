@@ -162,6 +162,7 @@ export function JobSheet({
         open={open && allow === null}
         onClose={onClose}
         locked={busy}
+        desktopMode="drawer"
         title={job ? `Edit ${job.id}` : "New backup job"}
         subtitle={job ? "Backup job" : "Runs on schedule, on every node with selected guests"}
         footer={
@@ -312,8 +313,10 @@ export function JobSheet({
             )}
           </div>
 
-          <TextField label="Notes" value={f.notesTemplate} onChange={(v) => set("notesTemplate", v)} mono hint="Written on each backup: {{guestname}}, {{node}}, {{vmid}}, {{cluster}}" />
-          <TextField label="Comment" value={f.comment} onChange={(v) => set("comment", v)} />
+          <div className="space-y-4 desk:grid desk:grid-cols-2 desk:items-start desk:gap-3 desk:space-y-0">
+            <TextField label="Notes" value={f.notesTemplate} onChange={(v) => set("notesTemplate", v)} mono hint="Written on each backup: {{guestname}}, {{node}}, {{vmid}}, {{cluster}}" />
+            <TextField label="Comment" value={f.comment} onChange={(v) => set("comment", v)} />
+          </div>
 
           <Select
             label="Notifications"

@@ -13,6 +13,7 @@ import { DownloadUrlSheet } from "../components/storage/DownloadUrlSheet.tsx";
 import { StorageBackups } from "../components/backup/StorageBackups.tsx";
 import { downloadContents } from "../lib/downloads.ts";
 import type { PageReads } from "../lib/ahead.ts";
+import { useDesk } from "../lib/media.ts";
 import { findForecast, forecastLevel, forecastQuery, forecastSentence, usageChart, useStorageForecasts } from "../lib/forecast.ts";
 import type { StorageForecast } from "../lib/forecast.ts";
 import { formatBytes, formatBytesPair, formatPercent, ratio } from "../lib/format.ts";
@@ -137,6 +138,7 @@ export default function StorageDetail() {
   const [switching, setSwitching] = useState(false);
   const downloadable = st && !offline ? downloadContents(st) : [];
   const block = mutationBlock(me);
+  const desk = useDesk();
   const forecasts = useStorageForecasts();
   const forecast = findForecast(forecasts.data, node, storage);
 
@@ -145,6 +147,20 @@ export default function StorageDetail() {
       desk
       back="/storage"
       parent={{ label: "Storage", to: "/storage" }}
+      actions={
+        desk && st && downloadable.length > 0 ? (
+          <div className="flex gap-2">
+            {downloadable.includes("vztmpl") && (
+              <Button size="sm" icon={<PackageOpen size={16} aria-hidden />} to={`/storage/library/templates?storage=${encodeURIComponent(st.storage)}`}>
+                CT templates
+              </Button>
+            )}
+            <Button size="sm" icon={<Download size={16} aria-hidden />} disabled={!!block} title={block} onClick={() => setDownloading(true)}>
+              Download from URL
+            </Button>
+          </div>
+        ) : undefined
+      }
       title={
         canSwitch ? (
           <button
@@ -185,8 +201,8 @@ export default function StorageDetail() {
           description={`${node} has no storage called "${storage}".`}
         />
       ) : (
-        <div className="desk:grid desk:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] desk:items-start desk:gap-x-6">
-          <div>
+        <div className="desk:grid desk:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] desk:items-start desk:gap-x-6">
+          <div className="min-w-0">
             <Section>
               <Card>
                 <MeterRow
@@ -203,7 +219,8 @@ export default function StorageDetail() {
                   <StorageContent st={st} />
                 </div>
               </Card>
-              {downloadable.length > 0 && (
+              {desk && downloadable.length > 0 && block && <p className="mt-2 text-13 leading-snug text-fg-2">{block}</p>}
+              {!desk && downloadable.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button className="grow whitespace-nowrap" icon={<Download size={18} className="max-[380px]:hidden" aria-hidden />} disabled={!!block} onClick={() => setDownloading(true)}>
                     Download from URL
@@ -230,7 +247,7 @@ export default function StorageDetail() {
             )}
           </div>
           {node && (
-            <div>
+            <div className="min-w-0">
               {offline ? (
                 <EmptyState title="Storage is not active" description="Its content cannot be listed while it is offline or disabled." />
               ) : (
@@ -255,6 +272,7 @@ export default function StorageDetail() {
           open={switching}
           onClose={() => setSwitching(false)}
           title="Switch storage"
+          desktopMode="menu"
           subtitle={node ? `${storages.length} storages on ${node}` : `${storages.length} storages`}
         >
           {storages.map((item) => {
@@ -267,7 +285,14 @@ export default function StorageDetail() {
                 icon={<HardDrive size={18} aria-hidden />}
                 label={item.storage}
                 description={<span className="num"><Meta items={[item.type ?? "storage", itemStatus]} /></span>}
-                trailing={item.storage === storage ? <Check size={20} className="text-accent" aria-label="selected" /> : undefined}
+                // A menu has no second line: what is used goes to the right.
+                trailing={
+                  <>
+                    {desk && !itemOffline && <span className="num text-xs text-fg-2">{formatPercent(itemUsed, 0)}</span>}
+                    {desk && itemOffline && <span className="text-xs text-fg-2">{itemStatus}</span>}
+                    {item.storage === storage ? <Check size={desk ? 16 : 20} className="text-accent" aria-label="selected" /> : undefined}
+                  </>
+                }
                 onClick={() => {
                   setSwitching(false);
                   if (item.storage !== storage) {

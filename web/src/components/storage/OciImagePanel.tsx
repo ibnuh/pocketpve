@@ -1,4 +1,4 @@
-import { Boxes, CloudDownload, FlaskConical } from "lucide-react";
+import { Boxes, CloudDownload, FlaskConical, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ApiError, errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { useDownloadAccess, useStorageContentOf } from "../../lib/download-queries.ts";
@@ -7,12 +7,13 @@ import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { OCI_PRESETS, defaultOciName, isOciTemplate, ociTemplateName, parseOciReference, validateOciFilename } from "../../lib/oci.ts";
 import type { OciPreset } from "../../lib/oci.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
-import { parseVolid, toNum } from "../../lib/storage-queries.ts";
+import { deleteBlock, parseVolid, toNum, volumePathBlock, volumeVmid } from "../../lib/storage-queries.ts";
+import { useDesk } from "../../lib/media.ts";
 import type { NodeStorage, StorageVolume } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { Notice } from "../guest/shared.tsx";
-import { Button, Card, Chip, EmptyState, ErrorState, Gap, ListRow, Meta, Section, Select, SkeletonRows, StatusBadge, TextField } from "../ui/index.ts";
-import { VolumeSheet } from "./VolumeSheet.tsx";
+import { Button, Card, Chip, DataTable, EmptyState, ErrorState, Gap, IconButton, ListRow, Meta, Section, Select, SkeletonRows, StatusBadge, TextField } from "../ui/index.ts";
+import { VolumeSheet, type VolumeMode } from "./VolumeSheet.tsx";
 
 /** What PVE does with a pulled image when a container is created from it (pve-container 6,
  *  LXC/Create.pm restore_oci_archive). */
@@ -70,6 +71,32 @@ function OciRow({ v, onOpen }: { v: StorageVolume; onOpen: (volid: string) => vo
   );
 }
 
+/** The pulled images as a table, for `desk:` screens. */
+function OciTable({ rows, onOpen }: { rows: StorageVolume[] | undefined; onOpen: (volid: string, mode: VolumeMode) => void }) {
+  const me = useSession();
+  return (
+    <DataTable
+      label="OCI images"
+      rows={rows}
+      rowKey={(v) => v.volid}
+      onOpen={(v) => onOpen(v.volid, "sheet")}
+      onMenu={(v) => onOpen(v.volid, "menu")}
+      skeleton={2}
+      columns={[
+        { key: "name", label: "Image", sort: (v) => ociTemplateName(v.volid), render: (v) => <span className="font-mono" title={ociTemplateName(v.volid)}>{ociTemplateName(v.volid)}</span> },
+        { key: "size", label: "Size", className: "w-28", align: "right", sort: (v) => toNum(v.size), render: (v) => formatBytes(toNum(v.size)) },
+        { key: "date", label: "Pulled", className: "w-44", sort: (v) => toNum(v.ctime), render: (v) => <span className="num">{formatDateTime(toNum(v.ctime))}</span> },
+      ]}
+      actionsClass="w-16"
+      actions={(v) => {
+        const name = ociTemplateName(v.volid);
+        const block = mutationBlock(me, volumeVmid(v)) ?? volumePathBlock(v.volid) ?? deleteBlock(v);
+        return <IconButton label={`Delete ${name}`} title={block ?? "Delete"} icon={<Trash2 size={16} aria-hidden />} className="size-8" disabled={!!block} onClick={() => onOpen(v.volid, "delete")} />;
+      }}
+    />
+  );
+}
+
 export interface OciImagePanelProps {
   node: string;
   storage: string;
@@ -90,7 +117,9 @@ export function OciImagePanel({ node, storage, onStorage, targets, storagesLoade
   const [filenameTouched, setFilenameTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [sheet, setSheet] = useState<string>();
+  const [sheet, setSheet] = useState<{ volid: string; mode: VolumeMode }>();
+  const openSheet = (volid: string, mode: VolumeMode = "sheet") => setSheet({ volid, mode });
+  const desk = useDesk();
 
   const parsed = parseOciReference(reference);
   const ref = parsed.ok ? parsed.ref : undefined;
@@ -141,10 +170,12 @@ export function OciImagePanel({ node, storage, onStorage, targets, storagesLoade
     }
   };
 
-  const sheetVolume = sheet ? all?.find((v) => v.volid === sheet) : undefined;
+  const sheetVolume = sheet ? all?.find((v) => v.volid === sheet.volid) : undefined;
 
   return (
-    <>
+    // At `desk:` the form on the left, what has been pulled on the right.
+    <div className="desk:grid desk:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] desk:items-start desk:gap-x-6">
+      <div className="min-w-0">
       <Section>
         <OciExplainer />
       </Section>
@@ -229,27 +260,36 @@ export function OciImagePanel({ node, storage, onStorage, targets, storagesLoade
           </Button>
         </Card>
       </Section>
+      </div>
 
+      <div className="min-w-0">
       <Section title={<span className="num">OCI images on {storage || "…"}{all ? <><Gap />{oci.length}</> : null}</span>}>
         {!all ? (
           content.isError ? (
             <ErrorState error={content.error} onRetry={() => void content.refetch()} retrying={content.isFetching} />
           ) : storage ? (
-            <Card pad="none">
-              <SkeletonRows count={2} />
-            </Card>
+            desk ? (
+              <OciTable rows={undefined} onOpen={openSheet} />
+            ) : (
+              <Card pad="none">
+                <SkeletonRows count={2} />
+              </Card>
+            )
           ) : null
         ) : oci.length === 0 ? (
           <EmptyState icon={<Boxes size={22} aria-hidden />} title="No OCI images yet" description={`Images you pull to ${storage} show up here.`} />
+        ) : desk ? (
+          <OciTable rows={oci} onOpen={openSheet} />
         ) : (
           <Card pad="none">
             {oci.map((v) => (
-              <OciRow key={v.volid} v={v} onOpen={setSheet} />
+              <OciRow key={v.volid} v={v} onOpen={openSheet} />
             ))}
           </Card>
         )}
       </Section>
-      <VolumeSheet volume={sheetVolume} node={node} storage={storage} guests={guests.data} onClose={() => setSheet(undefined)} />
-    </>
+      </div>
+      <VolumeSheet volume={sheetVolume} mode={sheet?.mode} node={node} storage={storage} guests={guests.data} onClose={() => setSheet(undefined)} />
+    </div>
   );
 }

@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveX, ChevronRight, CircleCheck, Copy, HardDrive, Lock, RotateCw, TestTube, Trash2, TriangleAlert } from "lucide-react";
+import { Archive, ArchiveX, ChevronRight, CircleCheck, Copy, HardDrive, Lock, Plus, RotateCw, TestTube, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { AllowBackupSheet } from "../components/backup/AllowBackupSheet.tsx";
+import { ago, BackupStorageTable, GuestCoverageTable, GuestMenu, guestState, kind, label, OrphanTable, RunsTable } from "../components/backup/CoverageTables.tsx";
 import { DismissSheet } from "../components/backup/DismissSheet.tsx";
 import { JobsList } from "../components/backup/JobsList.tsx";
 import { TestBackupSheet } from "../components/backup/TestBackup.tsx";
@@ -19,7 +20,6 @@ import {
   coverageQuery,
   excludedReason,
   filterGuests,
-  guestTone,
   rereadCoverage,
   setSkipped,
   useCoverage,
@@ -29,10 +29,10 @@ import {
   type GuestFilter,
   type StorageCoverage,
 } from "../lib/backups.ts";
-import { formatBytes, formatDateTime, formatDuration, formatRelative } from "../lib/format.ts";
+import { formatBytes, formatDateTime, formatDuration } from "../lib/format.ts";
 import { rememberCount, rememberedCount } from "../lib/remembered.ts";
-import { GUEST_KIND } from "../lib/guests.ts";
 import type { PageReads } from "../lib/ahead.ts";
+import { useDesk } from "../lib/media.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
 import { toast } from "../lib/toast.ts";
 import { volumePath } from "../lib/storage-queries.ts";
@@ -68,10 +68,6 @@ const TABS: Tab[] = ["coverage", "jobs", "runs"];
 const DAYS = ["1", "2", "3", "7", "14"] as const;
 type Days = (typeof DAYS)[number];
 
-const label = (g: Pick<GuestCoverage, "type" | "vmid" | "name">) => g.name || `${GUEST_KIND[g.type].short} ${g.vmid}`;
-const kind = (g: Pick<GuestCoverage, "type" | "vmid">) => `${GUEST_KIND[g.type].short} ${g.vmid}`;
-const ago = (s: number | undefined | null) => (s ? formatRelative(s * 1000) : "never");
-
 // ---------------------------------------------------------------------------------------
 // What needs attention
 // ---------------------------------------------------------------------------------------
@@ -81,10 +77,10 @@ const ago = (s: number | undefined | null) => (s ? formatRelative(s * 1000) : "n
 function Finding({ tone, icon, title, children, action }: { tone: "warn" | "err" | "ok"; icon: ReactNode; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
   const color = tone === "err" ? "text-err" : tone === "warn" ? "text-warn" : "text-ok";
   return (
-    <div className="flex items-start gap-3 px-gutter py-3">
-      <span className={`mt-0.5 shrink-0 ${color}`}>{icon}</span>
-      <div className="min-w-0 flex-1">
-        <div className="text-15 font-medium leading-snug">
+    <div className="flex items-start gap-3 px-gutter py-3 desk:items-center desk:py-1.5">
+      <span className={`mt-0.5 shrink-0 desk:mt-0 ${color}`}>{icon}</span>
+      <div className="min-w-0 flex-1 desk:flex desk:flex-wrap desk:items-baseline desk:gap-x-3 desk:py-1">
+        <div className="text-15 font-medium leading-snug desk:text-14">
           <span className="sr-only">{tone === "err" ? "Critical: " : tone === "warn" ? "Warning: " : ""}</span>
           {title}
         </div>
@@ -296,6 +292,8 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
     if (el && chip && el.scrollWidth > el.clientWidth) el.scrollTo?.({ left: chip.offsetLeft - (el.clientWidth - chip.offsetWidth) / 2 });
   }, [filter]);
   const [opened, setOpen] = useState<GuestCoverage | null>(null);
+  const [menu, setMenu] = useState<GuestCoverage | null>(null);
+  const desk = useDesk();
   const [dismiss, setDismiss] = useState(false);
   // As it is now: the sheet can change it.
   const open = opened && (c.guests.find((g) => g.vmid === opened.vmid && g.type === opened.type) ?? opened);
@@ -317,6 +315,8 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
     nojob: c.summary.noJob,
     single: filterGuests(c.guests, "single").length,
   };
+  const testNewest = (g: GuestCoverage) => g.last && setTest({ node: g.last.node, volid: g.last.volid });
+
   return (
     <Section title="Guests" action={limit}>
       <div ref={strip} className="no-scrollbar relative -mx-gutter mb-2.5 flex gap-1.5 overflow-x-auto px-gutter py-1">
@@ -347,6 +347,9 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
         </Button>
       )}
       {dismiss && <DismissSheet guests={list} onClose={() => setDismiss(false)} />}
+      {desk && (!known || list.length > 0) ? (
+        <GuestCoverageTable rows={known ? list : undefined} testOf={testOf} onOpen={setOpen} onMenu={setMenu} onTest={testNewest} />
+      ) : (
       <Card pad="none">
         {!known ? (
           <SkeletonRows count={list.length} />
@@ -354,25 +357,13 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
           <EmptyState icon={<CircleCheck size={22} aria-hidden />} title="Nothing here" description="No guest matches this filter." />
         ) : (
           list.map((g) => {
-            // One copy alone is raised by the summary above: it does not colour the row too.
-            const onlyOneCopy = g.singleCopy && testOf(g)?.outcome !== "failed" && !g.stale && !g.noJob && g.lastAttempt?.ok !== false && !g.excludedVolumes.some((v) => v.reason === "disabled");
-            const raw = guestTone(g);
-            const tone = raw === "warn" && onlyOneCopy ? "ok" : raw;
-            const oneCopy = g.singleCopy && !g.onDegradedOnly;
-            const flags = [
-              g.last !== null && g.stale ? "old" : null,
-              g.unknown ? "node offline" : null,
-              g.noJob && !g.template ? "no job" : null,
-              g.jobUnknown ? "job not known" : null,
-              g.onDegradedOnly ? "failing disk" : null,
-              g.lastAttempt?.ok === false && !g.skipped ? "last run failed" : null,
-              g.excludedVolumes.some((v) => v.reason === "disabled") ? "backup=0 disk" : null,
-            ].filter(Boolean) as string[];
             const tested = testOf(g);
+            const { tone, flags, word } = guestState(g, tested);
+            const oneCopy = g.singleCopy && !g.onDegradedOnly;
             return (
               <ListRow
                 key={g.vmid}
-                leading={<StatusDot tone={tone} status={tone === "ok" ? "backed up" : tone === "off" ? (g.skipped ? "no backup needed" : "template") : g.unknown ? "not known" : "needs attention"} />}
+                leading={<StatusDot tone={tone} status={word} />}
                 title={label(g)}
                 subtitle={
                   <span className="num">
@@ -391,6 +382,8 @@ function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: Guest
           })
         )}
       </Card>
+      )}
+      {desk && <GuestMenu g={menu} onClose={() => setMenu(null)} onOpen={setOpen} onTest={testNewest} />}
       <GuestSheet g={open} onClose={() => setOpen(null)} c={c} tested={open ? testOf(open) : undefined} onTest={setTest} />
       <TestBackupSheet target={test} onClose={() => setTest(null)} />
     </Section>
@@ -406,12 +399,16 @@ function Orphans({ c }: { c: Coverage }) {
   const client = useQueryClient();
   const [open, setOpen] = useState<Coverage["orphans"][number] | null>(null);
   const [del, setDel] = useState<BackupVolume[] | null>(null);
+  const desk = useDesk();
   if (!c.orphans.length) return null;
   const block = mutationBlock(me);
   const removable = (open?.volumes ?? []).filter((v) => !v.protected);
   const done = () => void rereadCoverage(client);
   return (
     <Section title="Orphaned backups">
+      {desk ? (
+        <OrphanTable rows={c.orphans} block={block} onOpen={setOpen} onDelete={setDel} />
+      ) : (
       <Card pad="none">
         {c.orphans.map((o) => {
           const prot = o.volumes.filter((v) => v.protected).length;
@@ -432,6 +429,7 @@ function Orphans({ c }: { c: Coverage }) {
           );
         })}
       </Card>
+      )}
       <p className="mt-2 text-13 leading-snug text-fg-2">Backups of guests that no longer exist. Restore one from the storage's content list, or delete them.</p>
       <BottomSheet open={!!open} onClose={() => setOpen(null)} title={open ? `Guest ${open.vmid}` : ""} subtitle="No longer exists" pad="none" desktopMode="drawer">
         {open && (
@@ -515,10 +513,14 @@ function Storages({ c }: { c: Coverage }) {
   const me = useSession();
   const [allow, setAllow] = useState<StorageCoverage | null>(null);
   const block = mutationBlock(me);
+  const desk = useDesk();
   const shown = c.storages.filter((s) => s.allowsBackup || ["dir", "nfs", "cifs", "cephfs"].includes(s.type));
   const several = new Set(c.storages.map((s) => s.node)).size > 1;
   return (
     <Section title="Backup storages">
+      {desk ? (
+        <BackupStorageTable rows={shown} several={several} block={block} onAllow={setAllow} />
+      ) : (
       <Card pad="none">
         {shown.map((s) => {
           const bad = s.device?.disks.filter((d) => d.problems.length) ?? [];
@@ -558,6 +560,7 @@ function Storages({ c }: { c: Coverage }) {
           );
         })}
       </Card>
+      )}
       {allow && (
         <AllowBackupSheet
           open
@@ -576,6 +579,7 @@ function Storages({ c }: { c: Coverage }) {
 // ---------------------------------------------------------------------------------------
 
 function Runs({ c }: { c: Coverage }) {
+  const desk = useDesk();
   if (!c.runs.length)
     return (
       <Card>
@@ -583,6 +587,7 @@ function Runs({ c }: { c: Coverage }) {
       </Card>
     );
   const names = new Map(c.guests.map((g) => [g.vmid, label(g)]));
+  if (desk) return <RunsTable rows={c.runs} names={names} />;
   return (
     <Section title="Recent backup runs">
       <Card pad="none">
@@ -641,6 +646,9 @@ export default function Backups() {
   const tests = useBackupTests();
   const c = q.data;
   const [refreshing, setRefreshing] = useState(false);
+  const desk = useDesk();
+  const [creating, setCreating] = useState(false);
+  const block = mutationBlock(useSession());
   const counts = useMemo(() => (c ? filterGuests(c.guests, "attention").length : undefined), [c]);
 
   const refresh = async () => {
@@ -663,7 +671,16 @@ export default function Backups() {
       inSidebar
       title="Backups"
       subtitle={c ? <span className="num">{c.summary.guests} {c.summary.guests === 1 ? "guest" : "guests"}<Gap />{c.runs.filter((r) => r.vmid === null).length ? `last job ${ago(c.runs.find((r) => r.vmid === null)?.starttime)}` : "no job runs"}</span> : "Reading backups…"}
-      actions={<IconButton label="Read again" icon={<RotateCw size={20} className={refreshing ? "animate-spin" : undefined} aria-hidden />} onClick={() => void refresh()} />}
+      actions={
+        <>
+          <IconButton label="Read again" icon={<RotateCw size={20} className={refreshing ? "animate-spin" : undefined} aria-hidden />} onClick={() => void refresh()} />
+          {desk && tab === "jobs" && (
+            <Button size="sm" className="ml-2" icon={<Plus size={16} aria-hidden />} disabled={!!block} title={block} onClick={() => setCreating(true)}>
+              New job
+            </Button>
+          )}
+        </>
+      }
       toolbar={
         <Tabs
           label="Backup sections"
@@ -693,7 +710,7 @@ export default function Backups() {
     >
       <TestsCard />
       {tab === "jobs" ? (
-        <JobsList {...(c ? { storages: c.storages } : {})} />
+        <JobsList {...(c ? { storages: c.storages } : {})} creating={creating} onCreated={() => setCreating(false)} />
       ) : !c ? (
         q.isError ? (
           <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />

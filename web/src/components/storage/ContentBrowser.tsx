@@ -6,6 +6,7 @@ import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath } from "../../lib/guests.ts";
 import { isOciTemplate } from "../../lib/oci.ts";
 import { useResources } from "../../lib/queries.ts";
+import { useDesk } from "../../lib/media.ts";
 import {
   contentCounts,
   contentLabel,
@@ -36,7 +37,8 @@ import {
   SkeletonRows,
   StatusDot,
 } from "../ui/index.ts";
-import { VolumeSheet } from "./VolumeSheet.tsx";
+import { ContentTable } from "./ContentTable.tsx";
+import { VolumeSheet, type VolumeMode } from "./VolumeSheet.tsx";
 
 const SORTS: { value: VolumeSort; label: string }[] = [
   { value: "name", label: "By name" },
@@ -155,11 +157,15 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
   const guests = useResources(selectGuestLabels, { interval: false }).data;
   const [c, setC] = useUrlParam<string>("c", "");
   const [q, setQ, flushQ] = useDebouncedUrlParam("q");
-  const [sort, setSort] = useUrlParam<VolumeSort>("sort", "name", ["name", "size", "date"]);
+  const [sortParam, setSort] = useUrlParam<VolumeSort>("sort", "name", ["name", "size", "date"]);
   const dq = useDeferredValue(q);
   const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
   const [limit, setLimit] = useState(PAGE);
-  const [sheet, setSheet] = useState<string | undefined>();
+  const [sheet, setSheet] = useState<{ volid: string; mode: VolumeMode } | undefined>();
+  const openSheet = useCallback((volid: string, mode: VolumeMode = "sheet") => setSheet({ volid, mode }), []);
+  // The table sorts by its headings, so the groups keep one order there.
+  const desk = useDesk();
+  const sort = desk ? "name" : sortParam;
 
   const all = content.data;
   const counts = useMemo(() => contentCounts(all ?? []), [all]);
@@ -227,7 +233,7 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
       return next;
     });
   }, []);
-  const sheetVolume = useMemo(() => all?.find((v) => v.volid === sheet), [all, sheet]);
+  const sheetVolume = useMemo(() => all?.find((v) => v.volid === sheet?.volid), [all, sheet]);
 
   const totalSize = useMemo(() => shown.reduce((n, v) => n + (toNum(v.size) ?? 0), 0), [shown]);
   const only = active || (counts.length === 1 ? (counts[0]?.type ?? "") : "");
@@ -260,9 +266,13 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
               <LoaderCircle size={15} className="animate-spin text-accent" aria-hidden />
               Listing volumes… large storages can take a while.
             </p>
-            <Card pad="none">
-              <SkeletonRows count={5} />
-            </Card>
+            {desk ? (
+              <ContentTable node={node} storage={storage} groups={undefined} grouped={false} guests={guests} onOpen={openSheet} />
+            ) : (
+              <Card pad="none">
+                <SkeletonRows count={5} />
+              </Card>
+            )}
           </>
         )
       ) : all.length === 0 ? (
@@ -283,7 +293,7 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
           )}
           <div className="mb-2 flex items-center gap-2">
             <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, guest, notes" label="Search volumes" className="min-w-0 flex-1" />
-            <Select compact label="Sort by" value={sort} onChange={setSort} options={SORTS} className="w-[112px] shrink-0" />
+            {!desk && <Select compact label="Sort by" value={sort} onChange={setSort} options={SORTS} className="w-[112px] shrink-0" />}
           </div>
           <div className="num mb-2 flex justify-between gap-3 px-1 text-xs text-fg-2">
             <span>
@@ -308,13 +318,15 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
                 </Button>
               }
             />
+          ) : desk ? (
+            <ContentTable node={node} storage={storage} groups={groups} grouped={entries.grouped} guests={guests} onOpen={openSheet} className={content.isFetching ? "opacity-70" : undefined} />
           ) : (
             <Card pad="none" className={cx("-mx-gutter rounded-none border-x-0 sm:mx-0 sm:rounded-card sm:border-x", content.isFetching && "opacity-70")}>
               {entries.list.slice(0, limit).map((e) =>
                 e.kind === "group" ? (
                   <GroupHeader key={e.g.key} g={e.g} open={e.open} onToggle={onToggle} />
                 ) : (
-                  <VolumeRow key={e.v.volid} v={e.v} onOpen={setSheet} indent={entries.grouped} guest={e.guest} />
+                  <VolumeRow key={e.v.volid} v={e.v} onOpen={openSheet} indent={entries.grouped} guest={e.guest} />
                 ),
               )}
               {more && (
@@ -326,7 +338,7 @@ export function ContentBrowser({ node, storage }: { node: string; storage: strin
           )}
         </>
       )}
-      <VolumeSheet volume={sheetVolume} node={node} storage={storage} guests={guests} onClose={() => setSheet(undefined)} />
+      <VolumeSheet volume={sheetVolume} mode={sheet?.mode} node={node} storage={storage} guests={guests} onClose={() => setSheet(undefined)} />
     </Section>
   );
 }
