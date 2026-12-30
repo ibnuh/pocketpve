@@ -61,6 +61,9 @@ All notable changes to PocketPVE are listed here. The format follows
 - All hosts opens faster when guests are stopped: it no longer waits up to 3 seconds to learn which
   of them should start at boot. That is read in the background, and until it is known the page says
   so instead of "Nothing needs attention". Changing "Start at boot" in the app shows there at once.
+- On a desktop, storages, their contents, ISO images, CT templates and everything on Backups (coverage,
+  storages, jobs, runs) are tables that sort, with the common actions on each row and the rest on a
+  right click.
 - A failing SMART or backup read is retried every 5 minutes instead of every minute, and logged
   once until the error changes or it works again.
 - Screens hardly move while they load: placeholders are as tall as what replaces them, and late
