@@ -1,5 +1,5 @@
 // Invariants of the terminal websocket framing (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parseTermFrame } from "./shell.ts";
 

@@ -1,5 +1,5 @@
 // Properties of "test this backup", with fast-check. FC_RUNS sets the run count.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { classifyKey, cleanupStep, freeId, markerMatches, sanitise, startBlocker, testName, type GuestConfig, type TestGuestType } from "./restore-test.ts";
 import { restoredConfig, QEMU_VOLID, LXC_VOLID, World, type Fault } from "./restore-test.fake.ts";

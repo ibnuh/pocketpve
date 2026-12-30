@@ -1,5 +1,5 @@
 // Invariants of the temperature history rings (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Reading } from "./sensors.ts";
 import { TIMEFRAMES, addSample, normalizeHost, query, summarize, type HostHistory, type TempSeries } from "./temp-history.ts";

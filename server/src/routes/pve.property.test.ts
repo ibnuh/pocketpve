@@ -1,6 +1,6 @@
 // Property tests for the PVE passthrough route: what must never reach PVE, whatever the request.
 import type { IncomingMessage } from "node:http";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../app.ts";
 import { loadConfig } from "../config.ts";

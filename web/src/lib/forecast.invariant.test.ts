@@ -1,5 +1,5 @@
 // Invariants of the storage usage chart and its projection (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { forecastLevel, projectUsage, usageChart, type StorageForecast } from "./forecast.ts";
 

@@ -1,5 +1,5 @@
 // Property test for reading an LVM volume group from a device-mapper name.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { mapperVg } from "./backups.ts";
 

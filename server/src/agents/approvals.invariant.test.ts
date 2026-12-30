@@ -10,7 +10,7 @@
 // which N <= 3 can reach (M6 covers the cap separately). The search runs to
 // closure (no new state), so every invariant below holds on every sequence of any length within
 // the bound.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { Approvals, MAX_PENDING_PER_TOKEN, shownParams, type ApprovalStatus, type NewApproval, type StoredRequest } from "./approvals.ts";
 

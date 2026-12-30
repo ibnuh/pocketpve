@@ -1,5 +1,5 @@
 // Invariants of the alert engine (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { applyAction, evaluate, formatSize, type AlertAction } from "./engine.ts";
 import { DEFAULT_SETTINGS, emptyState, type EngineState, type Snapshot, type StorageInfo, type TempReading } from "./types.ts";
