@@ -49,6 +49,7 @@ import {
   StatusBadge,
   TextField,
 } from "../ui/index.ts";
+import { COLUMNS } from "./layout.ts";
 
 export const Note = ({ tone = "plain", children }: { tone?: "warn" | "plain"; children: ReactNode }) => (
   <p className={tone === "warn" ? "rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed text-warn" : "text-sm leading-relaxed text-fg-2"}>{children}</p>
@@ -760,7 +761,8 @@ export function SecuritySettings({ children }: { children?: React.ReactNode }) {
   const refresh = () => void qc.invalidateQueries({ queryKey: securityKey });
 
   return (
-    <>
+    <div className={COLUMNS}>
+      <div>
         <Section title="Security">
           {!q.data && q.isError ? (
             <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
@@ -776,7 +778,8 @@ export function SecuritySettings({ children }: { children?: React.ReactNode }) {
         {q.data && <Passkeys state={q.data} refresh={refresh} />}
         {q.data && <Totp state={q.data} refresh={refresh} />}
         {q.data && <AppLockSettings state={q.data} />}
-        <After ready={!q.isPending}>{children}</After>
-    </>
+      </div>
+      <After ready={!q.isPending}>{children}</After>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { Download, Ellipsis, History, LogOut, RefreshCw, Share, SquarePlus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { readNow } from "../lib/ahead.ts";
 import type { PageReads, Reads } from "../lib/ahead.ts";
@@ -19,6 +19,9 @@ import type { TabItem } from "../components/ui/index.ts";
 import { TerminalSettings } from "../components/settings/TerminalSettings.tsx";
 import { SecuritySettings } from "../components/settings/Security.tsx";
 import { AgentSettings } from "../components/settings/Agents.tsx";
+import { SectionNav } from "../components/settings/SectionNav.tsx";
+import { COLUMNS } from "../components/settings/layout.ts";
+import { useDesk } from "../lib/media.ts";
 
 // Demo build only: what the demo is, and its reset.
 // Awaited with this page's code: its card is the first one, so arriving later it would push everything down.
@@ -142,6 +145,8 @@ export default function Settings() {
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
   const [checking, setChecking] = useState(false);
+  const desk = useDesk();
+  const content = useRef<HTMLDivElement>(null);
 
   const rawSection = params.get("section");
   const validParam = rawSection && (SECTIONS as readonly string[]).includes(rawSection) ? (rawSection as SettingsSection) : undefined;
@@ -195,6 +200,8 @@ export default function Settings() {
     else toast("You are on the latest version", { tone: "ok" });
   };
 
+  const press = (next: SettingsSection) => readNow(sectionReads(next));
+
   const agents = (
     <div id="agents" className="scroll-mt-28">
       <AgentSettings />
@@ -220,42 +227,53 @@ export default function Settings() {
       title="Settings"
       back="/"
       inSidebar
-      toolbar={<Tabs label="Settings sections" items={SECTION_TABS} value={section} onChange={setSection} onPress={(s) => readNow(sectionReads(s))} />}
+      desk
+      toolbar={desk ? undefined : <Tabs label="Settings sections" items={SECTION_TABS} value={section} onChange={setSection} onPress={press} />}
     >
+      <div className="desk:flex desk:items-start desk:gap-8">
+        {desk && <SectionNav items={SECTION_TABS} value={section} onChange={setSection} onPress={press} content={content} />}
+        <div ref={content} className="desk:@container desk:min-w-0 desk:max-w-[72rem] desk:flex-1">
       {section === "general" && (
         <>
-          {DemoSettings && <DemoSettings />}
+          <div className={COLUMNS}>
+            {DemoSettings && <DemoSettings />}
 
-          <InstallApp />
+            <InstallApp />
+          </div>
 
           <AppearanceSettings />
 
-          {((me?.hosts?.length ?? 0) > 1 || me?.hosts?.some((h) => h.features.wol)) && (
-            <Section title={(me?.hosts?.length ?? 0) > 1 ? "Proxmox host" : "Wake-on-LAN"}>
-              <HostList />
-            </Section>
-          )}
+          <div className={COLUMNS}>
+            {((me?.hosts?.length ?? 0) > 1 || me?.hosts?.some((h) => h.features.wol)) && (
+              <Section title={(me?.hosts?.length ?? 0) > 1 ? "Proxmox host" : "Wake-on-LAN"}>
+                <HostList />
+              </Section>
+            )}
 
-          <Section title="App">
-            <Card pad="none">
-              <KeyValue items={[{ label: "Version", value: __APP_VERSION__, mono: true }]} />
-              <div className="p-3">
-                <Button full onClick={() => void update()} loading={checking} icon={<RefreshCw size={16} aria-hidden />}>
-                  Check for update
-                </Button>
-              </div>
-            </Card>
-          </Section>
+            <div>
+              <Section title="App">
+                <Card pad="none">
+                  <KeyValue items={[{ label: "Version", value: __APP_VERSION__, mono: true }]} />
+                  <div className="p-3">
+                    <Button full onClick={() => void update()} loading={checking} icon={<RefreshCw size={16} aria-hidden />}>
+                      Check for update
+                    </Button>
+                  </div>
+                </Card>
+              </Section>
 
-          <Button
-            variant="danger-soft"
-            full
-            onClick={() => void signOut()}
-            loading={signingOut}
-            icon={<LogOut size={18} aria-hidden />}
-          >
-            Sign out
-          </Button>
+              <Button
+                variant="danger-soft"
+                full
+                className="desk:w-auto desk:px-6"
+                onClick={() => void signOut()}
+                loading={signingOut}
+                icon={<LogOut size={18} aria-hidden />}
+              >
+                Sign out
+              </Button>
+            </div>
+          </div>
         </>
       )}
 
@@ -263,7 +281,7 @@ export default function Settings() {
 
       {section === "security" &&
         (import.meta.env.VITE_DEMO ? (
-          <>
+          <div className={COLUMNS}>
             <Section title="Security">
               <Card>
                 <p className="text-sm leading-relaxed text-fg-2">
@@ -272,9 +290,11 @@ export default function Settings() {
                 </p>
               </Card>
             </Section>
-            {agents}
-            {activity}
-          </>
+            <div>
+              {agents}
+              {activity}
+            </div>
+          </div>
         ) : (
           <SecuritySettings>
             {agents}
@@ -283,7 +303,7 @@ export default function Settings() {
         ))}
 
       {section === "connection" && (
-        <>
+        <div className={COLUMNS}>
           <Section title="Connection">
             <Card pad="none">
               <KeyValue
@@ -319,8 +339,10 @@ export default function Settings() {
           </Section>
 
           <TerminalSettings />
-        </>
+        </div>
       )}
+        </div>
+      </div>
     </Page>
   );
 }

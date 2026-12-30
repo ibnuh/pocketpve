@@ -118,7 +118,8 @@ export function AppearanceSettings() {
 
   return (
     <Section title="Appearance">
-      <Card className="space-y-5">
+      {/* At desk the two small choices share a line, the themes and accents below. */}
+      <Card className="space-y-5 desk:grid desk:grid-cols-2 desk:gap-5 desk:space-y-0">
         <div>
           <Label>Mode</Label>
           <Segmented label="Mode" items={MODES} value={a.mode} onChange={setTheme} className="flex w-full" />
@@ -129,12 +130,12 @@ export function AppearanceSettings() {
           )}
         </div>
 
-        <div>
+        <div className="desk:order-1 desk:col-span-2">
           <Label id="pp-theme-label">Theme</Label>
           <div
             role="radiogroup"
             aria-labelledby="pp-theme-label"
-            className={cx("grid grid-cols-2 gap-2", allThemes ? "min-[520px]:grid-cols-3" : "min-[520px]:grid-cols-4 desk:grid-cols-3")}
+            className={cx("grid grid-cols-2 gap-2", allThemes ? "min-[520px]:grid-cols-3" : "min-[520px]:grid-cols-4 desk:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]")}
           >
             {PALETTES.map((p) => (
               <PaletteCard key={p.id} p={p} mode={wanted} selected={p.id === a.palette} extra={!allThemes && !short.has(p.id)} />
@@ -152,7 +153,7 @@ export function AppearanceSettings() {
           </Button>
         </div>
 
-        <div>
+        <div className="desk:order-2 desk:col-span-2">
           <Label id="pp-accent-label">Accent</Label>
           <div role="radiogroup" aria-labelledby="pp-accent-label" className="-mx-1 flex flex-wrap items-center gap-x-0.5 gap-y-1">
             <button
