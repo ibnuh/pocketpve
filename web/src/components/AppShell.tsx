@@ -1,8 +1,9 @@
 import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentType } from "react";
-import { Outlet, ScrollRestoration, useBlocker, useLocation, useNavigation, useNavigationType } from "react-router";
+import { Outlet, ScrollRestoration, useBlocker, useLocation, useNavigate, useNavigation, useNavigationType } from "react-router";
 import { ApiError } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
+import { GO_KEYS, GO_PREFIX, goStep } from "../lib/go-keys.ts";
 import { followHost } from "../lib/guest-find.ts";
 import { useHostId } from "../lib/host.ts";
 import { takeOidcError } from "../lib/auth.ts";
@@ -10,6 +11,7 @@ import { useMe } from "../lib/queries.ts";
 import { useAppLockWatcher } from "../lib/applock.ts";
 import { closeTopSheet, sheetOpen } from "../lib/sheets.ts";
 import { useDesk } from "../lib/media.ts";
+import { setHomeView } from "../lib/overview.ts";
 import { useStore } from "../lib/store.ts";
 import { keepHostsWarm } from "../lib/warm-host.ts";
 import {
@@ -157,6 +159,39 @@ function QuickSwitch() {
   return Switcher ? <Switcher open={open} onClose={closeQuickSwitcher} /> : null;
 }
 
+/** "g" then a letter. Outside fields and dialogs only, and not mounted on a console. */
+function GoKeys({ several }: { several: boolean }) {
+  const navigate = useNavigate();
+  const go = useRef(navigate);
+  go.current = navigate;
+  useEffect(() => {
+    let armedAt: number | undefined;
+    const onKey = (e: KeyboardEvent) => {
+      // Shift on its own is on the way to "?" or a capital: it says nothing yet.
+      if (e.key === "Shift") return;
+      const busy =
+        e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.defaultPrevented ||
+        (e.target instanceof Element && e.target.closest(EDITABLE)) ||
+        document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]');
+      if (busy) {
+        armedAt = undefined;
+        return;
+      }
+      const step = goStep(armedAt, e.key, e.timeStamp);
+      armedAt = step.armedAt;
+      if (!step.to) return;
+      e.preventDefault();
+      // With several hosts "/" is all of them; "h" is the overview of the one in use.
+      const home = step.to === "/" && several;
+      if (home) setHomeView("host");
+      void go.current(home ? "/?view=host" : step.to);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [several]);
+  return null;
+}
+
 const SHORTCUTS: { keys: string[]; label: string; detail: string }[] = [
   { keys: APPLE ? ["⌘", "K"] : ["Ctrl", "K"], label: "Command palette", detail: "Jump to a guest, page, host, or run a command" },
   { keys: ["/"], label: "Focus search", detail: "Move focus to the search field on the current page" },
@@ -166,9 +201,22 @@ const SHORTCUTS: { keys: string[]; label: string; detail: string }[] = [
   { keys: ["Esc"], label: "Close or clear", detail: "Close the active dialog or clear the current selection" },
 ];
 
+function ShortcutKeys({ keys }: { keys: string[] }) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {keys.map((k) => (
+        <kbd key={k} className={KBD}>
+          {k}
+        </kbd>
+      ))}
+    </div>
+  );
+}
+
 /** Global `?` shortcut and keyboard shortcuts reference dialog. */
 function KeyboardShortcuts() {
   const open = useStore(shortcutsOpen);
+  const desk = useDesk();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
@@ -188,23 +236,32 @@ function KeyboardShortcuts() {
 
   return (
     <BottomSheet open={open} onClose={closeShortcuts} title="Keyboard shortcuts" subtitle="Available anywhere outside console screens">
-      <ul className="divide-y divide-line">
-        {SHORTCUTS.map((item) => (
-          <li key={item.label} className="flex items-center justify-between gap-4 py-3 first:pt-1 last:pb-1">
-            <div className="min-w-0">
-              <div className="text-15 font-medium text-fg">{item.label}</div>
-              <div className="text-13 text-fg-2">{item.detail}</div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {item.keys.map((k) => (
-                <kbd key={k} className={KBD}>
-                  {k}
-                </kbd>
+      <div className="desk:grid desk:grid-cols-[3fr_2fr] desk:items-start desk:gap-x-6">
+        <ul className="divide-y divide-line">
+          {SHORTCUTS.map((item) => (
+            <li key={item.label} className="flex items-center justify-between gap-4 py-3 first:pt-1 last:pb-1 desk:py-2">
+              <div className="min-w-0">
+                <div className="text-15 font-medium text-fg">{item.label}</div>
+                <div className="text-13 text-fg-2">{item.detail}</div>
+              </div>
+              <ShortcutKeys keys={item.keys} />
+            </li>
+          ))}
+        </ul>
+        {desk && (
+          <section>
+            <h3 className="pb-1 pt-1 text-13 font-semibold text-fg-2">Go to</h3>
+            <ul className="divide-y divide-line">
+              {GO_KEYS.map((x) => (
+                <li key={x.key} className="flex items-center justify-between gap-3 py-1.5 last:pb-1">
+                  <span className="min-w-0 truncate text-14 text-fg">{x.label}</span>
+                  <ShortcutKeys keys={[GO_PREFIX, x.key]} />
+                </li>
               ))}
-            </div>
-          </li>
-        ))}
-      </ul>
+            </ul>
+          </section>
+        )}
+      </div>
     </BottomSheet>
   );
 }
@@ -318,6 +375,7 @@ export function AppShell() {
         <Dock nav={!fullscreen} />
         {!fullscreen && <QuickSwitch />}
         {!fullscreen && <KeyboardShortcuts />}
+        {!fullscreen && desk && <GoKeys several={(me.data.hosts?.length ?? 0) > 1} />}
       </Fragment>
       <ScrollRestoration />
     </>

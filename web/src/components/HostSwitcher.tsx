@@ -153,7 +153,7 @@ export function HostPickerSheet({
   if (!hosts.length || !current) return null;
 
   return (
-    <BottomSheet pad="none" open={open} onClose={onClose} title="Switch host" subtitle={`${hosts.length} hosts`}>
+    <BottomSheet pad="none" open={open} onClose={onClose} title="Switch host" subtitle={`${hosts.length} hosts`} desktopMode="menu">
       <SheetAction
         icon={<LayoutGrid size={18} aria-hidden />}
         label="All hosts"
@@ -163,7 +163,7 @@ export function HostPickerSheet({
           openAllHosts();
         }}
       />
-      <div className="mx-gutter my-1 border-t border-line" />
+      <div className="mx-gutter my-1 border-t border-line desk:mx-3" />
       {hosts.map((h) => (
         <HostOption
           key={h.id}
@@ -364,6 +364,8 @@ function HostOption({
         description={hostOptionDescription(host, summary, online)}
         trailing={
           <span className="flex shrink-0 items-center gap-2">
+            {/* The desktop menu leaves the description out, which says this on a phone. */}
+            {tone === "err" && <span className="hidden text-xs text-err desk:inline">down</span>}
             <HostAlertCount summary={summary} />
             {selected && <Check size={20} className="text-accent" aria-label="selected" />}
           </span>
@@ -371,7 +373,7 @@ function HostOption({
         onClick={onChoose}
       />
       {down && (
-        <div className="pb-3 pl-[68px] pr-gutter">
+        <div className="pb-3 pl-[68px] pr-gutter desk:pb-1.5 desk:pl-[42px] desk:pr-3">
           <WakeHostButton hostId={host.id} size="sm" />
         </div>
       )}
