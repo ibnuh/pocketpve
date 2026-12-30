@@ -2,10 +2,12 @@ import { History, ListChecks, SquareTerminal, X } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { TaskRow } from "../components/tasks/TaskRow.tsx";
+import { TaskTable } from "../components/tasks/TaskTable.tsx";
 import { Button, Card, Chip, EmptyState, ErrorState, Freshness, Gap, IconButton, Page, SkeletonRows } from "../components/ui/index.ts";
 import { errorMessage } from "../lib/api.ts";
 import { dayLabel } from "../lib/activity.ts";
 import { useNow, useSetParam } from "../lib/hooks.ts";
+import { useDesk } from "../lib/media.ts";
 import type { PveTask } from "../lib/pve-types.ts";
 import type { PageReads } from "../lib/ahead.ts";
 import { isConsoleTask, isRunningTask, selectGuests, selectedNodeName, useNodeName, useResources, useSession } from "../lib/queries.ts";
@@ -67,6 +69,7 @@ export default function TaskList() {
   const showConsoles = params.get("consoles") === "1";
 
   const setParam = useSetParam();
+  const desk = useDesk();
 
   const history = useTaskHistory(node, { filter, vmid, typefilter });
   const all = history.tasks;
@@ -117,6 +120,13 @@ export default function TaskList() {
   const filtered = filter !== "all" || vmid !== undefined || !!typefilter;
   const clear = () => setParams(showConsoles ? { consoles: "1" } : {}, { replace: true, preventScrollReset: true });
 
+  const dayOf = (t: PveTask) => (t.starttime ? dayLabel(t.starttime * 1000, nowMs) : "Unknown date");
+  const table = (tasks: PveTask[] | undefined) => (
+    <div className="px-gutter pt-3">
+      <TaskTable tasks={tasks} guests={guests} now={now} ownUser={ownUser} group={(t) => (isRunningTask(t) ? "Running" : dayOf(t))} />
+    </div>
+  );
+
   return (
     <Page
       title="Tasks"
@@ -130,7 +140,15 @@ export default function TaskList() {
       }
       flush
       desk
-      actions={<IconButton label="Activity log" icon={<History size={20} aria-hidden />} to="/activity" />}
+      actions={
+        desk ? (
+          <Button size="sm" icon={<History size={16} aria-hidden />} to="/activity">
+            Activity log
+          </Button>
+        ) : (
+          <IconButton label="Activity log" icon={<History size={20} aria-hidden />} to="/activity" />
+        )
+      }
       toolbar={
         <div className="no-scrollbar -mt-0.5 flex items-center gap-2 overflow-x-auto px-gutter pb-2 pt-1">
           {FILTERS.map((f) => {
@@ -177,6 +195,8 @@ export default function TaskList() {
       {!all ? (
         history.isError ? (
           <ErrorState error={history.error} onRetry={history.refetch} retrying={history.isFetching} />
+        ) : desk ? (
+          table(undefined)
         ) : (
           // Under a heading, as the loaded list is.
           <section>
@@ -207,7 +227,8 @@ export default function TaskList() {
         />
       ) : (
         <>
-          {running.length > 0 && (
+          {desk && table([...running, ...days.flatMap((d) => d.tasks)])}
+          {!desk && running.length > 0 && (
             <section aria-label="Running tasks">
               <GroupHeader count={running.length} live>
                 Running
@@ -219,7 +240,7 @@ export default function TaskList() {
               </Card>
             </section>
           )}
-          {days.map((day) => (
+          {!desk && days.map((day) => (
             <section key={day.key} aria-label={(day.first ? dayLabel(day.first * 1000, nowMs) : "Unknown date")}>
               <GroupHeader>{(day.first ? dayLabel(day.first * 1000, nowMs) : "Unknown date")}</GroupHeader>
               <Card pad="none" className={LIST_CARD}>
@@ -231,7 +252,7 @@ export default function TaskList() {
           ))}
           <div className="space-y-2 px-gutter pt-4 text-center">
             {hasMore && filter !== "running" ? (
-              <Button variant="secondary" full loading={loadingMore} onClick={loadMore}>
+              <Button variant="secondary" full className="desk:w-auto desk:px-6" loading={loadingMore} onClick={loadMore}>
                 Load older tasks
               </Button>
             ) : (

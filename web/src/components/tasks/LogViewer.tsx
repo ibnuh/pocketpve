@@ -401,10 +401,11 @@ export function LogViewer({ log, running }: LogViewerProps) {
     .join(", ");
 
   return (
-    <section aria-label="Task log">
+    // At desk a panel down to the foot of the window, however short the log.
+    <section aria-label="Task log" className="desk:flex desk:min-h-[calc(100dvh-var(--spacing-header)-var(--sat)-2.5rem)] desk:flex-col desk:rounded-card desk:border desk:border-line desk:bg-surface">
       <div
         ref={stickyRef}
-        className="sticky top-[calc(var(--spacing-header)+var(--sat))] z-20 border-b border-line bg-bg/90 backdrop-blur-md"
+        className="sticky top-[calc(var(--spacing-header)+var(--sat))] z-20 border-b border-line bg-bg/90 backdrop-blur-md desk:rounded-t-card desk:bg-surface/95"
       >
         <div className="flex h-11 items-center gap-0.5 pl-gutter pr-1">
           {/* Two lines on a phone: beside five 44 px buttons one line is cut off. */}
