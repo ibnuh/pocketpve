@@ -29,9 +29,9 @@ on your network, and put HTTPS in front of it so your phone can install it.
   a VPN or a tailnet; do not publish it to the internet.
 
 **What has been tested:** Proxmox VE 9.2 and 9.3; the one-command install with Debian 13, as
-shown here; the install script on Debian 13 and Ubuntu 24.04; the container image on amd64.
-**Not tested yet:** Proxmox VE 8, Debian 12, Ubuntu 22.04, arm64, the proxy examples in step 3,
-and downloading the image without signing in to GitHub.
+shown here; the install script on Debian 13 and Ubuntu 24.04; Docker Compose with the published
+image on amd64. **Not tested yet:** Proxmox VE 8, Debian 12, Ubuntu 22.04, arm64 and the proxy
+examples in step 3.
 
 ## One command on the Proxmox host
 
