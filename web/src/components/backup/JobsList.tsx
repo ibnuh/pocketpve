@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Pencil, Play, Plus, Power, PowerOff, Trash2, TriangleAlert } from "lucide-react";
+import { CalendarClock, MoreHorizontal, Pencil, Play, Plus, Power, PowerOff, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { pve, pvePath } from "../../lib/api.ts";
 import { describeSchedule, rereadCoverage, runPlan, type JobConfig, type StorageCoverage } from "../../lib/backups.ts";
@@ -7,7 +7,8 @@ import { formatDateTime } from "../../lib/format.ts";
 import { backupSelection, neverPrunes, pruneSummary } from "../../lib/node-queries.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Meta, Section, SheetAction, SkeletonRows, StatusBadge } from "../ui/index.ts";
+import { useDesk } from "../../lib/media.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, DataTable, EmptyState, ErrorState, IconButton, Meta, Section, SheetAction, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 import { JobSheet } from "./JobSheet.tsx";
 
 export function useJobs() {
@@ -57,8 +58,83 @@ function RunNowSheet({ job, onClose }: { job: JobConfig | null; onClose: () => v
   );
 }
 
+const retentionText = (j: JobConfig) => {
+  const keep = pruneSummary(j["prune-backups"]);
+  return neverPrunes(j) ? "never prunes" : keep ? `keeps ${keep}` : "storage's retention";
+};
+
+/** The jobs as a table, for `desk:` screens. A row opens the editor; the rest is in its menu. */
+function JobsTable({ rows, failing, block, onEdit, onRun, onMenu }: {
+  rows: JobConfig[] | undefined;
+  failing: (storage: string | undefined) => boolean | undefined;
+  block: string | undefined;
+  onEdit: (j: JobConfig) => void;
+  onRun: (j: JobConfig) => void;
+  onMenu: (j: JobConfig) => void;
+}) {
+  const on = (j: JobConfig) => j.enabled !== 0;
+  const schedule = (j: JobConfig) => describeSchedule(j.schedule ?? "") ?? j.schedule ?? "–";
+  return (
+    <DataTable
+      label="Backup jobs"
+      rows={rows}
+      rowKey={(j) => j.id}
+      onOpen={onEdit}
+      onMenu={onMenu}
+      muted={(j) => !on(j)}
+      skeleton={2}
+      columns={[
+        { key: "guests", label: "Guests", sort: backupSelection, render: backupSelection },
+        { key: "id", label: "ID", className: "hidden w-44 @7xl:table-cell", sort: (j) => j.id, render: (j) => <span className="font-mono" title={j.id}>{j.id}</span> },
+        { key: "schedule", label: "Schedule", className: "w-40", sort: schedule, render: (j) => <span className="num" title={schedule(j)}>{schedule(j)}</span> },
+        {
+          key: "storage",
+          label: "Storage",
+          className: "w-32",
+          sort: (j) => j.storage,
+          render: (j) => (
+            <span className="flex items-center gap-1.5">
+              <span className="truncate">{j.storage}</span>
+              {failing(j.storage) && <TriangleAlert size={13} className="shrink-0 text-warn" aria-label="on a failing disk" />}
+            </span>
+          ),
+        },
+        { key: "mode", label: "Mode", className: "hidden w-28 @6xl:table-cell", sort: (j) => j.mode, render: (j) => j.mode ?? "–" },
+        { key: "retention", label: "Retention", className: "hidden w-60 @5xl:table-cell", sort: retentionText, render: (j) => <span title={retentionText(j)}>{retentionText(j)}</span> },
+        { key: "next", label: "Next run", className: "w-48", sort: (j) => (on(j) ? j["next-run"] : undefined), render: (j) => <span className="num">{on(j) ? formatDateTime(j["next-run"]) : "not scheduled"}</span> },
+        {
+          key: "enabled",
+          label: "Enabled",
+          className: "w-24",
+          sort: (j) => (on(j) ? "a" : "b"),
+          render: (j) => (
+            <span className="flex items-center gap-1.5">
+              <StatusDot tone={on(j) ? "ok" : "off"} status={on(j) ? "enabled" : "disabled"} />
+              <span aria-hidden>{on(j) ? "yes" : "no"}</span>
+            </span>
+          ),
+        },
+      ]}
+      actions={(j) => (
+        <>
+          <IconButton label={`Run now: ${backupSelection(j)} (${j.id})`} title={block ?? "Run now"} icon={<Play size={16} aria-hidden />} className="size-8" disabled={!!block} onClick={() => onRun(j)} />
+          <IconButton label={`Edit ${j.id}`} title={block ?? "Edit"} icon={<Pencil size={16} aria-hidden />} className="size-8" disabled={!!block} onClick={() => onEdit(j)} />
+          <IconButton label={`More for ${j.id}`} icon={<MoreHorizontal size={16} aria-hidden />} className="size-8" onClick={() => onMenu(j)} />
+        </>
+      )}
+      actionsClass="w-30"
+    />
+  );
+}
+
 /** The backup jobs of the host's cluster: list, create, edit, enable/disable, run now, delete. */
-export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
+export function JobsList({ storages, creating, onCreated }: {
+  storages?: StorageCoverage[];
+  /** At `desk:` the "New job" button is in the page header: it asks through these. */
+  creating?: boolean;
+  onCreated?: () => void;
+}) {
+  const desk = useDesk();
   const me = useSession();
   const client = useQueryClient();
   const jobs = useJobs();
@@ -77,13 +153,18 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
 
   return (
     <Section
-      title="Backup jobs"
+      title={desk ? undefined : "Backup jobs"}
       action={
-        <Button size="sm" variant="secondary" icon={<Plus size={16} aria-hidden />} disabled={!!block} onClick={() => setEditing("new")}>
-          New job
-        </Button>
+        desk ? undefined : (
+          <Button size="sm" variant="secondary" icon={<Plus size={16} aria-hidden />} disabled={!!block} onClick={() => setEditing("new")}>
+            New job
+          </Button>
+        )
       }
     >
+      {desk && (list ? list.length > 0 : !jobs.isError) ? (
+        <JobsTable rows={list} failing={failing} block={block} onEdit={setEditing} onRun={setRunning} onMenu={setMenu} />
+      ) : (
       <Card pad="none">
         {!list ? (
           jobs.isError ? <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} retrying={jobs.isFetching} /> : <SkeletonRows count={2} />
@@ -129,8 +210,9 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
           })
         )}
       </Card>
+      )}
 
-      <BottomSheet open={!!menu} onClose={() => setMenu(null)} title={menu ? backupSelection(menu) : ""} subtitle={menu?.id} pad="none">
+      <BottomSheet open={!!menu} onClose={() => setMenu(null)} title={menu ? backupSelection(menu) : ""} subtitle={menu?.id} pad="none" desktopMode="menu">
         {menu && (
           <div className="pb-2">
             {block && <p className="px-gutter pb-2 text-13 text-fg-2">{block}</p>}
@@ -183,7 +265,7 @@ export function JobsList({ storages }: { storages?: StorageCoverage[] }) {
         )}
       </BottomSheet>
 
-      <JobSheet open={editing !== null} onClose={() => setEditing(null)} {...(editing && editing !== "new" ? { job: editing } : {})} {...(storages ? { coverage: storages } : {})} />
+      <JobSheet open={editing !== null || !!creating} onClose={() => { setEditing(null); onCreated?.(); }} {...(editing && editing !== "new" ? { job: editing } : {})} {...(storages ? { coverage: storages } : {})} />
       <RunNowSheet job={running} onClose={() => setRunning(null)} />
       <ConfirmSheet
         open={!!deleting}

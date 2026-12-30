@@ -45,7 +45,7 @@ export function TestsCard() {
               </p>
             </div>
           </div>
-          <div className="mt-3 flex gap-3">
+          <div className="mt-3 flex gap-3 desk:justify-end desk:[&>*]:w-auto">
             <Button full disabled={!!mutationBlock(me)} onClick={() => setForget(r)}>
               Dismiss
             </Button>
@@ -56,7 +56,7 @@ export function TestsCard() {
         </Card>
       ))}
       {status.active && (
-        <Card>
+        <Card className="desk:max-w-2xl">
           <div className="mb-3 text-15 font-semibold leading-snug">Testing a backup of {source(status.active)}</div>
           <TestProgress run={status.active} />
         </Card>
