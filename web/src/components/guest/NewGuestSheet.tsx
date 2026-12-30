@@ -33,6 +33,7 @@ export function NewGuestSheet({ open, onClose }: { open: boolean; onClose: () =>
     <>
       <BottomSheet
         pad="none"
+        desktopMode="menu"
         open={open}
         onClose={onClose}
         title={view === "menu" ? "New guest" : "Clone a template"}
@@ -58,7 +59,7 @@ export function NewGuestSheet({ open, onClose }: { open: boolean; onClose: () =>
         ) : (
           <>
             <SheetAction icon={<ChevronLeft size={18} aria-hidden />} label="Back" onClick={() => setView("menu")} />
-            <div className="mx-gutter my-1 border-t border-line" />
+            <div className="mx-gutter my-1 border-t border-line desk:mx-3" />
             {templates.map((t) => (
               <SheetAction
                 key={t.id}

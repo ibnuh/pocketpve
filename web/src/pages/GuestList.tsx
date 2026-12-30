@@ -7,7 +7,7 @@ import { StartButton } from "../components/guest/StartButton.tsx";
 import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
 import { headerState, selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
 import { cx } from "../lib/cx.ts";
-import { formatPercent, formatUptime, ratio } from "../lib/format.ts";
+import { DASH, formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { keepGuestCounts, readGuestCounts } from "../lib/guest-counts.ts";
 import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
@@ -24,6 +24,7 @@ import {
   Button,
   Card,
   Chip,
+  DataTable,
   EmptyState,
   ErrorState,
   Freshness,
@@ -217,6 +218,43 @@ const GuestRow = memo(
     a.address === b.address &&
     sameGuestRow(a.g, b.g),
 );
+
+interface OtherGuest {
+  g: FoundGuest;
+  hostName: string;
+  address: string | undefined;
+}
+
+/** The search's matches on the other hosts, in the columns of the table above. */
+function OtherHostsTable({ rows, onOpen }: { rows: OtherGuest[]; onOpen: (g: FoundGuest) => void }) {
+  // Only a search that found an address fills the column.
+  const addressed = rows.some((r) => r.address);
+  return (
+    <DataTable
+      label="Guests on other hosts"
+      rows={rows}
+      rowKey={({ g }) => `${g.host}/${g.type}/${g.vmid}`}
+      onOpen={({ g }) => onOpen(g)}
+      columns={[
+        {
+          key: "name",
+          label: "Name",
+          sort: ({ g }) => guestName(g),
+          render: ({ g }) => (
+            <span className="flex items-center gap-2.5">
+              <StatusDot status={g.status} />
+              <span className="truncate">{guestName(g)}</span>
+            </span>
+          ),
+        },
+        { key: "host", label: "Host", className: "w-48", sort: (r) => r.hostName, render: (r) => r.hostName },
+        { key: "vmid", label: "ID", className: "w-28", sort: ({ g }) => g.vmid, render: ({ g }) => <span className="num">{GUEST_KIND[g.type].short} {g.vmid}</span> },
+        { key: "state", label: "State", className: "w-28", sort: ({ g }) => g.status, render: ({ g }) => (g.template ? "template" : g.status) },
+        ...(addressed ? [{ key: "address", label: "Address", className: "w-48", render: (r: OtherGuest) => <span className="num">{r.address ?? DASH}</span> }] : []),
+      ]}
+    />
+  );
+}
 
 /** The list itself is polled all the time. */
 export const reads: PageReads = () => [tagStyleQuery];
@@ -560,6 +598,9 @@ export default function GuestList() {
       )}
       {others.length > 0 && (
         <Section title="On other hosts" className="mx-gutter mt-4">
+          {desk ? (
+            <OtherHostsTable rows={others} onOpen={openOther} />
+          ) : (
           <Card pad="none">
             {others.map(({ g, hostName, address }) => (
               <ListRow
@@ -584,6 +625,7 @@ export default function GuestList() {
               />
             ))}
           </Card>
+          )}
         </Section>
       )}
       {bulk && (

@@ -12,7 +12,7 @@ import {
   formatTemp,
   ratio,
 } from "../lib/format.ts";
-import { guestCounts, topByCpu, topByMem, type ConsumerRowData } from "../lib/home-data.ts";
+import { guestCounts, topByCpu, topByMem, topConsumers, type ConsumerRowData } from "../lib/home-data.ts";
 import { useNow } from "../lib/hooks.ts";
 import { useDesk } from "../lib/media.ts";
 import { isNode } from "../lib/pve-types.ts";
@@ -105,7 +105,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
   }
   if (!s) {
     return (
-      <div className="grid grid-cols-2 gap-2.5 sm:max-wide:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:max-wide:grid-cols-4 desk:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <Skeleton key={i} className="h-[130px] rounded-card" />
         ))}
@@ -125,7 +125,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
   const swap = ratio(s.swap?.used, s.swap?.total);
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:max-wide:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2.5 sm:max-wide:grid-cols-4 desk:grid-cols-4">
       <Stat
         label="CPU"
         icon={<Cpu size={ICON} aria-hidden />}
@@ -264,17 +264,21 @@ const StorageRow = memo(function StorageRow({
 
 /** With the root filesystem above them, four rows: the rest are behind "All storage". */
 const HOME_STORAGES = 3;
+/** The desktop has the room for more of both lists. */
+const DESK_STORAGES = 6;
+const DESK_CONSUMERS = 8;
 
 const StorageSection = memo(function StorageSection({ node }: { node: string | undefined }) {
   const storages = useStorages();
   const forecasts = useStorageForecasts().data;
+  const limit = useDesk() ? DESK_STORAGES : HOME_STORAGES;
   // In a cluster every node lists its own storages and each shared one again: keep one row
   // of a shared storage and name the node of the others. Only the local node's open a page.
   const multi = new Set(storages.data?.map((st) => st.node)).size > 1;
   const list = useMemo(() => (storages.data && multi ? clusterStorages(storages.data, node) : storages.data), [storages.data, multi, node]);
   const shown =
     list &&
-    topStorages(list, HOME_STORAGES, (st) => {
+    topStorages(list, limit, (st) => {
       const use = usageLevel(ratio(st.disk, st.maxdisk));
       const full = forecastLevel(findForecast(forecasts, st.node, st.storage));
       return use === "crit" || full === "crit" ? "crit" : use === "warn" || full === "warn" ? "warn" : "normal";
@@ -328,10 +332,10 @@ const CountTile = memo(function CountTile({ to, n, label, dot }: { to: string; n
 
 const ConsumerRow = memo(function ConsumerRow({ row }: { row: ConsumerRowData }) {
   return (
-    <Link to={row.path} className="group pressable flex min-h-12 items-center gap-2.5 px-gutter py-2">
+    <Link to={row.path} className="group pressable flex min-h-12 items-center gap-2.5 px-gutter py-2 desk:min-h-9 desk:py-1">
       <span className="w-6 shrink-0 font-mono text-2xs text-fg-3">{row.kind}</span>
-      <span className="min-w-0 flex-1 truncate text-15 font-medium">{row.name}</span>
-      <Meter value={row.value} label={row.name} className="w-16 shrink-0" />
+      <span className="min-w-0 flex-1 truncate text-15 font-medium desk:text-14">{row.name}</span>
+      <Meter value={row.value} label={row.name} className="w-16 shrink-0 desk:w-32" />
       <span className="num w-[68px] shrink-0 text-right text-sm">{row.text}</span>
       <ChevronRight size={16} className="-mr-1 shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden />
     </Link>
@@ -360,9 +364,13 @@ const RANK_ITEMS = [
   { value: "mem" as const, label: "Memory" },
 ];
 
+const deskByCpu = (r: ClusterResource[]) => topConsumers(r, "cpu", DESK_CONSUMERS);
+const deskByMem = (r: ClusterResource[]) => topConsumers(r, "mem", DESK_CONSUMERS);
+
 const TopConsumers = memo(function TopConsumers() {
   const [by, setBy] = useState<"cpu" | "mem">("cpu");
-  const top = useResources(by === "cpu" ? topByCpu : topByMem).data;
+  const desk = useDesk();
+  const top = useResources(by === "cpu" ? (desk ? deskByCpu : topByCpu) : desk ? deskByMem : topByMem).data;
 
   return (
     <Section
@@ -379,8 +387,8 @@ const TopConsumers = memo(function TopConsumers() {
       <Card pad="none">
         {!top ? (
           <div className="divide-y divide-line">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className="flex h-12 items-center px-gutter">
+            {Array.from({ length: desk ? DESK_CONSUMERS : 5 }, (_, i) => (
+              <div key={i} className="flex h-12 items-center px-gutter desk:h-9">
                 <Skeleton className="h-4 w-full" />
               </div>
             ))}
@@ -398,15 +406,15 @@ const TopConsumers = memo(function TopConsumers() {
 const TaskLine = memo(function TaskLine({ t, now }: { t: PveTask; now: number }) {
   const running = isRunningTask(t);
   return (
-    <Link to={`/tasks/${encodeURIComponent(t.upid)}`} className="pressable flex min-h-12 items-center gap-3 px-gutter py-2">
+    <Link to={`/tasks/${encodeURIComponent(t.upid)}`} className="pressable flex min-h-12 items-center gap-3 px-gutter py-2 desk:min-h-9 desk:py-1">
       {running ? (
         <LoaderCircle size={16} className="shrink-0 animate-spin text-accent" aria-label="running" />
       ) : (
         <CircleAlert size={16} className="shrink-0 text-err" aria-label="failed" />
       )}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-15 font-medium leading-snug">{describeTask(t.type, t.id)}</span>
-        {!running && <span className="block truncate text-xs leading-snug text-err">{t.status}</span>}
+      <span className="min-w-0 flex-1 desk:flex desk:items-baseline desk:gap-3">
+        <span className="block truncate text-15 font-medium leading-snug desk:max-w-[60%] desk:shrink-0 desk:text-14">{describeTask(t.type, t.id)}</span>
+        {!running && <span className="block truncate text-xs leading-snug text-err desk:min-w-0">{t.status}</span>}
       </span>
       <span className="num shrink-0 text-xs text-fg-2">
         {running ? "running" : formatRelative((t.endtime ?? t.starttime ?? 0) * 1000, now)}
@@ -562,24 +570,50 @@ function HostHome({ several }: { several: boolean }) {
       {/* With nothing to show, the block above is the whole screen. */}
       {(!down || down.cached) && (
         <>
-          <HostFavourites />
-          <div className="wide:grid wide:grid-cols-2 wide:items-start wide:gap-x-6">
-            <div>
+          {desk ? (
+            // The four numbers in a row, then two columns of about the same height.
+            <>
               <Section>
                 <NodeHealth node={node} />
               </Section>
-              <NodesSection />
-              <BelowNodes>
-                <StorageSection node={node} />
-                <BackupsHomeRow hostId={hostId} />
-              </BelowNodes>
-            </div>
-            <div>
-              <GuestCountTiles />
-              <TopConsumers />
-              <TaskSection />
-            </div>
-          </div>
+              <div className="grid grid-cols-2 items-start gap-x-6">
+                <div>
+                  <HostFavourites />
+                  <NodesSection />
+                  <BelowNodes>
+                    <StorageSection node={node} />
+                    <BackupsHomeRow hostId={hostId} />
+                  </BelowNodes>
+                </div>
+                <div>
+                  <GuestCountTiles />
+                  <TopConsumers />
+                  <TaskSection />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <HostFavourites />
+              <div className="wide:grid wide:grid-cols-2 wide:items-start wide:gap-x-6">
+                <div>
+                  <Section>
+                    <NodeHealth node={node} />
+                  </Section>
+                  <NodesSection />
+                  <BelowNodes>
+                    <StorageSection node={node} />
+                    <BackupsHomeRow hostId={hostId} />
+                  </BelowNodes>
+                </div>
+                <div>
+                  <GuestCountTiles />
+                  <TopConsumers />
+                  <TaskSection />
+                </div>
+              </div>
+            </>
+          )}
         </>
       )}
     </Page>

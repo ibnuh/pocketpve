@@ -3,13 +3,15 @@ import { memo, useId } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
 import { cx } from "../../lib/cx.ts";
-import { formatPercent, formatRelative, ratio } from "../../lib/format.ts";
+import { DASH, formatPercent, formatRelative, ratio } from "../../lib/format.ts";
 import { hostCardViews, needsAttention, setHomeView, stoppedUnchecked, useOverview, type AttentionItem, type HostCardView, type Usage } from "../../lib/overview.ts";
 import { useNow } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
+import { useSession } from "../../lib/queries.ts";
 import { switchHost } from "../../lib/switch-host.ts";
 import { warmHost } from "../../lib/warm-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
-import { Card, EmptyState, ErrorState, Gap, ListRow, Meta, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
+import { Card, DataTable, EmptyState, ErrorState, Gap, ListRow, Meta, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
 
 function Gauge({ label, value }: { label: string; value: number | undefined }) {
   return (
@@ -167,15 +169,18 @@ export function HostCards() {
   // One view per host, structurally shared: the card of a host whose drawn values did not
   // move keeps its props and skips the render (see hostCardView).
   const q = useOverview({ select: hostCardViews });
+  // The desktop grid stretches its cards, so the placeholder has to have as many.
+  const hosts = useSession()?.hosts?.length || 3;
+  const desk = useDesk();
   if (!q.data && q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   // The page is already titled "All hosts": the heading is for screen readers only.
   return (
     <section className="mb-5">
       <h2 className="sr-only">Hosts</h2>
-      <div className="grid gap-2.5 sm:max-desk:grid-cols-2 desk:grid-cols-3">
+      <div className="grid gap-2.5 sm:max-desk:grid-cols-2 desk:grid-cols-[repeat(auto-fit,minmax(17rem,1fr))]">
         {q.data
           ? q.data.map((h) => <HostCard key={h.id} h={h} />)
-          : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[128px] rounded-card" />)}
+          : Array.from({ length: desk ? hosts : 3 }, (_, i) => <Skeleton key={i} className="h-[128px] rounded-card" />)}
       </div>
     </section>
   );
@@ -184,8 +189,38 @@ export function HostCards() {
 /** The host, unless the title starts with it, and the age. */
 const attentionMeta = (i: AttentionItem, now: number) => <Meta items={[(!i.namesHost || !i.since) && i.hostName, i.since && formatRelative(i.since, now)]} />;
 
+/** One line per problem, the host and the age in columns of their own. */
+function AttentionTable({ items, now, onOpen }: { items: AttentionItem[]; now: number; onOpen: (i: AttentionItem) => void }) {
+  return (
+    <DataTable
+      label="Needs attention"
+      rows={items}
+      rowKey={(i) => i.key}
+      onOpen={onOpen}
+      columns={[
+        {
+          key: "problem",
+          label: "Problem",
+          sort: (i) => i.title,
+          render: (i) => (
+            <span className="flex items-center gap-2.5">
+              <StatusDot tone={i.severity === "critical" ? "err" : "warn"} status={i.severity} />
+              <span className="truncate">{i.title}</span>
+            </span>
+          ),
+        },
+        { key: "host", label: "Host", className: "w-48", sort: (i) => i.hostName, render: (i) => i.hostName },
+        // Negative, so that the first click puts the oldest on top.
+        { key: "age", label: "Age", className: "w-40", sort: (i) => (i.since ? -i.since : undefined), render: (i) => <span className="num">{i.since ? formatRelative(i.since, now) : DASH}</span> },
+      ]}
+    />
+  );
+}
+
 export function NeedsAttention() {
   const navigate = useNavigate();
+  const desk = useDesk();
+  const open = (i: AttentionItem) => openAlertUrl(i.url, (path) => void navigate(path));
   // The rows themselves: a poll that only moves gauges or guest usage leaves them equal, and
   // React Query then keeps the previous array, so the section does not render.
   const items = useOverview({ select: needsAttention }).data;
@@ -202,6 +237,8 @@ export function NeedsAttention() {
             <EmptyState icon={<CircleCheck size={22} />} title="Nothing needs attention" />
           )}
         </Card>
+      ) : desk ? (
+        <AttentionTable items={items} now={now} onOpen={open} />
       ) : (
         <Card pad="none">
           {items.map((i) => (
@@ -211,7 +248,7 @@ export function NeedsAttention() {
               title={i.title}
               subtitle={<span className="num">{attentionMeta(i, now)}</span>}
               chevron
-              onClick={() => openAlertUrl(i.url, (path) => void navigate(path))}
+              onClick={() => open(i)}
             />
           ))}
         </Card>

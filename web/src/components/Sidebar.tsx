@@ -26,12 +26,15 @@ import { GUEST_KIND, guestName, guestPath } from "../lib/guests.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
 import { useDesk } from "../lib/media.ts";
 import { setHomeView, useOverview } from "../lib/overview.ts";
+import { openRowMenu } from "../lib/row-keys.ts";
 import { isGuest, isNode } from "../lib/pve-types.ts";
 import type { ClusterResource, GuestResource } from "../lib/pve-types.ts";
 import { SLOW_POLL_MS, useResources, useSession } from "../lib/queries.ts";
 import { warmHost } from "../lib/warm-host.ts";
 import { SidebarFrame, useRunningTaskCount } from "./BottomNav.tsx";
 import { HostAlertCount, HostSwitcher, MAX_INLINE_HOSTS, hostTone, useAllHostsView, useHosts } from "./HostSwitcher.tsx";
+import { SidebarGuests } from "./SidebarGuests.tsx";
+import { GuestActionSheet } from "./GuestActionSheet.tsx";
 import { StatusDot } from "./ui/index.ts";
 
 type Tone = "accent" | "warn" | "err";
@@ -83,7 +86,7 @@ function Item({
 }) {
   const className = (on: boolean) =>
     cx(
-      "relative flex h-9 items-center rounded-control text-14 font-medium transition-colors",
+      "relative flex h-9 dense:h-8 items-center rounded-control text-14 font-medium transition-colors",
       compact ? "justify-center px-0" : "gap-3 px-2.5",
       on ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
     );
@@ -159,6 +162,10 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
     };
   }, [compact, desk]);
 
+  // The menu of a favourite; the list of all guests has its own.
+  const [menu, setMenu] = useState<string>();
+  const [asked, setAsked] = useState(false);
+
   const toggleCompact = () => {
     setCompact((prev) => {
       const next = !prev;
@@ -225,7 +232,9 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
           </>
         )}
       </button>
-      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
+      {/* The links and, under them, the guests. Settings stays below, outside what scrolls. */}
+      <div data-sidebar-scroll className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-1 [scrollbar-width:thin]">
+      <nav aria-label="Main">
         {several && (
           <ul className="mb-3 space-y-0.5 border-b border-line pb-3" aria-label="Hosts">
             <Item
@@ -249,7 +258,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
                       onClick={() => choose(h.id)}
                       aria-current={selected ? "true" : undefined}
                       className={cx(
-                        "flex h-9 w-full items-center gap-3 rounded-control px-2.5 text-left text-14 font-medium transition-colors",
+                        "flex h-9 dense:h-8 w-full items-center gap-3 rounded-control px-2.5 text-left text-14 font-medium transition-colors",
                         selected ? "bg-surface-3 text-fg" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
                       )}
                     >
@@ -316,11 +325,19 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
                   <li key={favouriteKey(fav)}>
                     <NavLink
                       to={guestPath(fav)}
+                      onContextMenu={
+                        live &&
+                        ((e) =>
+                          openRowMenu(e, () => {
+                            setAsked(true);
+                            setMenu(live.id);
+                          }))
+                      }
                       title={compact ? `${label} (${status})` : undefined}
                       aria-label={compact ? `${label}, ${status}` : undefined}
                       className={({ isActive }) =>
                         cx(
-                          "flex h-9 items-center rounded-control text-14 font-medium transition-colors",
+                          "flex h-9 dense:h-8 items-center rounded-control text-14 font-medium transition-colors",
                           compact ? "justify-center px-0" : "gap-2.5 px-2.5",
                           isActive ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-surface-2 hover:text-fg",
                         )
@@ -340,26 +357,29 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
             </ul>
           </div>
         )}
-        <ul className="mt-auto space-y-0.5 pt-3">
-          <Item to="/settings" label="Settings" icon={<Settings size={18} aria-hidden />} compact={compact} />
-          <li>
-            <button
-              type="button"
-              onClick={toggleCompact}
-              title={compact ? "Expand sidebar" : "Collapse sidebar"}
-              aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
-              aria-expanded={!compact}
-              className={cx(
-                "flex h-9 w-full items-center rounded-control text-14 font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg",
-                compact ? "justify-center px-0" : "gap-3 px-2.5",
-              )}
-            >
-              {compact ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
-              {!compact && <span className="min-w-0 flex-1 truncate text-left">Collapse</span>}
-            </button>
-          </li>
-        </ul>
       </nav>
+      {!compact && <SidebarGuests />}
+      </div>
+      <ul className="shrink-0 space-y-0.5 px-2.5 pb-3 pt-2">
+        <Item to="/settings" label="Settings" icon={<Settings size={18} aria-hidden />} compact={compact} />
+        <li>
+          <button
+            type="button"
+            onClick={toggleCompact}
+            title={compact ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!compact}
+            className={cx(
+              "flex h-9 w-full items-center rounded-control text-14 font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg",
+              compact ? "justify-center px-0" : "gap-3 px-2.5",
+            )}
+          >
+            {compact ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
+            {!compact && <span className="min-w-0 flex-1 truncate text-left">Collapse</span>}
+          </button>
+        </li>
+      </ul>
+      {asked && <GuestActionSheet guest={data.find((r): r is GuestResource => isGuest(r) && r.id === menu)} onClose={() => setMenu(undefined)} />}
     </SidebarFrame>
   );
 }
