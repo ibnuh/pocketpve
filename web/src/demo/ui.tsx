@@ -16,11 +16,12 @@ export const GITHUB_URL = "https://github.com/ibnuh/pocketpve";
 /** The website: the demo is published in its `demo/` folder. */
 const LANDING_URL = "https://ibnuhx.com/pocketpve";
 
-/** Thin strip above every screen: says this is the demo, links to its explanation. */
+/** Thin strip above every screen: says this is the demo, links to its explanation. AppShell
+ *  gives it its place and height. */
 export function DemoStrip() {
   return (
-    <div role="region" aria-label="Demo" className="border-b border-line bg-accent-soft pt-sat desk:pl-[var(--rail)]">
-      <div className="mx-auto flex max-w-page items-center gap-2 px-gutter py-1.5 text-13 desk:max-w-desk desk:px-8">
+    <div role="region" aria-label="Demo" className="flex h-full items-center pl-[var(--sal)] pr-[var(--sar)] desk:pl-[var(--rail)]">
+      <div className="mx-auto flex w-full max-w-page items-center gap-2 px-gutter text-13 desk:max-w-desk desk:px-8">
         <span className="rounded-chip bg-accent px-1.5 py-0.5 text-2xs font-semibold text-accent-fg" data-testid="demo-badge">
           Demo
         </span>

@@ -57,6 +57,28 @@ const LockScreen = lazy(() => loadLockScreen().then((m) => ({ default: m.LockScr
 // The demo build's "Demo" strip; null (and gone) in the normal build.
 const DemoStrip = import.meta.env.VITE_DEMO ? lazy(() => import("../demo/ui.tsx").then((m) => ({ default: m.DemoStrip }))) : null;
 
+/** The strip's place, always at the top of the window. It counts as part of the top safe area, so
+ *  headers, side navigation and whatever else sticks to the top start below it. Coloured before
+ *  the strip has loaded. */
+const DemoTop =
+  DemoStrip &&
+  function DemoTop() {
+    useLayoutEffect(() => {
+      const root = document.documentElement.style;
+      root.setProperty("--sat", "calc(env(safe-area-inset-top, 0px) + 14px + 18px * var(--text-scale))");
+      return () => void root.removeProperty("--sat");
+    }, []);
+    return (
+      <div className="fixed inset-x-page top-0 z-[45] h-sat border-b border-line bg-surface">
+        <div className="flex h-full flex-col justify-end bg-accent-soft pt-[env(safe-area-inset-top,0px)]">
+          <Suspense>
+            <DemoStrip />
+          </Suspense>
+        </div>
+      </div>
+    );
+  };
+
 /** Thin bar at the very top while a lazy route chunk loads. */
 function NavProgress() {
   const busy = useNavigation().state !== "idle";
@@ -340,18 +362,7 @@ export function AppShell() {
       <AppLockWatcher minutes={me.data.lock?.minutes ?? null} />
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <HostWarmer />}
       {(me.data.hosts?.length ?? 0) > 1 && !fullscreen && <StartOnAnsweringHost />}
-      {DemoStrip && !fullscreen && (
-        // As tall as the strip, so that the page does not move down when it comes.
-        <Suspense
-          fallback={
-            <div aria-hidden className="border-b border-line bg-accent-soft pt-sat">
-              <div className="py-1.5 text-13">&nbsp;</div>
-            </div>
-          }
-        >
-          <DemoStrip />
-        </Suspense>
-      )}
+      {DemoTop && !fullscreen && <DemoTop />}
       <div
         className={cx(
           // Beside the rail the shell already clears the left safe area, so pages skip it (--page-sal).

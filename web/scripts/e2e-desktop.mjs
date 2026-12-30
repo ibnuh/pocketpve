@@ -284,6 +284,13 @@ async function scrollbars() {
     await expect("its edges", () => edges(about), before);
     await page.evaluate(() => scrollTo(100, 0));
     await expect("scrolled sideways", () => page.evaluate(() => scrollX), 0);
+    // The strip stays at the top, with the page's header right below it.
+    await page.evaluate(() => scrollTo(0, 200));
+    await expect("scrolled down", () => page.evaluate(() => scrollY), 200);
+    await expect("the strip's top", () => strip.evaluate((el) => el.getBoundingClientRect().top), 0);
+    const title = page.getByRole("heading", { level: 1 });
+    await expect("the title is below the strip", async () => (await title.boundingBox()).y > (await strip.boundingBox()).height, true);
+    await page.evaluate(() => scrollTo(0, 0));
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
