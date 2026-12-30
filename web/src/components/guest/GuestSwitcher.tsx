@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { guestName, guestPath } from "../../lib/guests.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
@@ -18,11 +18,6 @@ export function GuestSwitcher({ g }: { g: GuestResource }) {
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const { search } = useLocation();
-
-  // After the sheet has taken the focus for itself.
-  const focusSearch = useCallback((el: HTMLDivElement | null) => {
-    if (el) requestAnimationFrame(() => el.querySelector("input")?.focus({ preventScroll: true }));
-  }, []);
 
   const go = (to: GuestResource) => {
     setOpen(false);
@@ -65,7 +60,14 @@ export function GuestSwitcher({ g }: { g: GuestResource }) {
         <ChevronDown size={18} strokeWidth={2.5} aria-hidden />
       </button>
       <BottomSheet pad="none" desktopMode="menu" open={open} onClose={() => setOpen(false)} title="Switch guest">
-        <div className="px-2 pb-1 pt-1" ref={focusSearch} onKeyDown={(e) => e.key === "Enter" && shown[0] && e.target instanceof HTMLInputElement && go(shown[0])}>
+        {/* The sheet focuses what says data-autofocus: handed on to the field. */}
+        <div
+          className="px-2 pb-1 pt-1 outline-none"
+          tabIndex={-1}
+          data-autofocus
+          onFocus={(e) => e.target === e.currentTarget && e.currentTarget.querySelector("input")?.focus({ preventScroll: true })}
+          onKeyDown={(e) => e.key === "Enter" && shown[0] && e.target instanceof HTMLInputElement && go(shown[0])}
+        >
           <SearchInput value={query} onChange={setQuery} placeholder="Name or ID" label="Search guests" />
         </div>
         <div className="max-h-[min(24rem,60vh)] overflow-y-auto">

@@ -468,7 +468,7 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
                   {rateCard}
                   {stateSection}
                   {disks}
-                  {notesSection}
+                  {running && notesSection}
                 </>
               )}
             </div>
@@ -480,7 +480,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
                 </>
               )}
               {addresses}
-              {updates && notesSection}
+              {/* A stopped guest has no addresses: its notes keep this column from being empty. */}
+              {(updates || !running) && notesSection}
               {ha}
             </div>
           </div>
