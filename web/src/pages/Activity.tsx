@@ -18,6 +18,7 @@ import {
   Button,
   Card,
   Chip,
+  DataTable,
   EmptyState,
   ErrorState,
   Gap,
@@ -47,6 +48,7 @@ import { openAlertUrl } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
 import { useNow, useSetParam } from "../lib/hooks.ts";
 import { useHostId } from "../lib/host.ts";
+import { useDesk } from "../lib/media.ts";
 import { saveBlob } from "../lib/save-blob.ts";
 import { useSession } from "../lib/queries.ts";
 import { toast } from "../lib/toast.ts";
@@ -132,6 +134,48 @@ function ActivityRow({ event, eager, onOpen }: { event: ActivityEvent; eager: bo
   );
 }
 
+const guestText = (g: NonNullable<ActivityEvent["guest"]>) => g.name?.trim() || `${g.type === "qemu" ? "VM" : "CT"} ${g.vmid}`;
+
+/** The log at `desk:`: one line per event under day headings, until a column heading sorts it. */
+function ActivityTable({ events, showHost, nowMs, onOpen }: { events: ActivityEvent[] | undefined; showHost: boolean; nowMs: number; onOpen: (e: ActivityEvent) => void }) {
+  return (
+    <DataTable
+      label="Activity log"
+      rows={events}
+      skeleton={14}
+      rowKey={(e) => String(e.id)}
+      onOpen={onOpen}
+      group={(e) => dayLabel(e.ts, nowMs)}
+      columns={[
+        {
+          key: "what",
+          label: "What",
+          sort: (e) => e.summary,
+          render: (e) => (
+            <span className="flex items-center gap-2.5">
+              <span className={cx("flex shrink-0 [&>svg]:size-4", e.ok ? "text-fg-2" : "text-err")} title={KIND_LABEL[e.kind]}>
+                {KIND_ICON[e.kind] ?? <History aria-hidden />}
+              </span>
+              <span className="truncate" title={e.summary}>{e.summary}</span>
+            </span>
+          ),
+        },
+        ...(showHost ? [{ key: "host", label: "Host", className: "w-20", sort: (e: ActivityEvent) => e.hostName ?? e.host, render: (e: ActivityEvent) => e.hostName ?? e.host }] : []),
+        { key: "guest", label: "Guest", className: "w-28 @5xl:w-36", sort: (e) => e.guest && guestText(e.guest), render: (e) => e.guest && guestText(e.guest) },
+        { key: "by", label: "By", className: "w-32 @5xl:w-40", sort: who, render: who },
+        {
+          key: "result",
+          label: "Result",
+          className: "w-20",
+          sort: (e) => (e.ok ? 1 : 0),
+          render: (e) => (e.ok ? <span className="text-fg-3">OK</span> : <span className="font-medium text-err" title={e.error}>Failed</span>),
+        },
+        { key: "time", label: "Time", align: "right", className: "w-24", sort: (e) => e.ts, render: (e) => formatClock(e.ts / 1000) },
+      ]}
+    />
+  );
+}
+
 function ActivitySheet({ event: e, open, onClose }: { event: ActivityEvent | null; open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
   const hostId = useHostId();
@@ -152,6 +196,7 @@ function ActivitySheet({ event: e, open, onClose }: { event: ActivityEvent | nul
       title={e ? (KIND_LABEL[e.kind] ?? "Activity") : undefined}
       subtitle={when ? when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }) : undefined}
       pad="none"
+      desktopMode="drawer"
       footer={
         e?.upid ? (
           <Button full variant="primary" icon={<ListChecks size={18} aria-hidden />} onClick={openTask}>
@@ -198,6 +243,7 @@ function ActivitySheet({ event: e, open, onClose }: { event: ActivityEvent | nul
 
 export default function Activity() {
   const me = useSession();
+  const desk = useDesk();
   const [params, setParams] = useSearchParams();
   const kindParam = params.get("kind");
   const kind = isActivityKind(kindParam) ? kindParam : undefined;
@@ -233,38 +279,53 @@ export default function Activity() {
       flush
       desk
       actions={
-        enabled ? (
+        !enabled ? undefined : desk ? (
+          <Button size="sm" icon={<Download size={16} aria-hidden />} onClick={() => void downloadExport()}>
+            Download log
+          </Button>
+        ) : (
           <IconButton
             label="Download the activity log"
             icon={<Download size={20} aria-hidden />}
             onClick={() => void downloadExport()}
           />
-        ) : undefined
+        )
       }
       toolbar={
-        <div className="space-y-2 pb-2 pt-0.5">
-          <div className="flex items-center gap-2 px-gutter">
-            <SearchInput value={search} onChange={setSearch} placeholder="Search" className="min-w-0 flex-1" />
-            {hosts.length > 1 && (
+        // At desk, search and filters are one line: the kinds are chips where they fit, else a list.
+        <div className="desk:@container">
+          <div className="space-y-2 pb-2 pt-0.5 desk:flex desk:items-center desk:gap-3 desk:space-y-0 desk:px-gutter">
+            <div className="flex items-center gap-2 px-gutter desk:px-0">
+              <SearchInput value={search} onChange={setSearch} placeholder="Search" className="min-w-0 flex-1 desk:w-56 desk:flex-none" />
+              {hosts.length > 1 && (
+                <Select
+                  compact
+                  label="Host"
+                  className="w-32 shrink-0"
+                  value={host}
+                  onChange={(v) => setParam("host", v || undefined)}
+                  options={[{ value: "", label: "All hosts" }, ...hosts.map((h) => ({ value: h.id, label: h.name }))]}
+                />
+              )}
               <Select
                 compact
-                label="Host"
-                className="w-32 shrink-0"
-                value={host}
-                onChange={(v) => setParam("host", v || undefined)}
-                options={[{ value: "", label: "All hosts" }, ...hosts.map((h) => ({ value: h.id, label: h.name }))]}
+                label="Kind"
+                className="hidden w-36 shrink-0 desk:@max-[66rem]:block"
+                value={kind ?? ""}
+                onChange={(v) => setParam("kind", v || undefined)}
+                options={[{ value: "", label: "All kinds" }, ...ACTIVITY_KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))]}
               />
-            )}
-          </div>
-          <div className="no-scrollbar -my-1 flex items-center gap-2 overflow-x-auto px-gutter py-1">
-            <Chip selected={!kind} onClick={() => setParam("kind", undefined)}>
-              All
-            </Chip>
-            {ACTIVITY_KINDS.map((k) => (
-              <Chip key={k} selected={kind === k} onClick={() => setParam("kind", kind === k ? undefined : k)}>
-                {KIND_LABEL[k]}
+            </div>
+            <div className="no-scrollbar -my-1 flex items-center gap-2 overflow-x-auto px-gutter py-1 desk:min-w-0 desk:px-0 desk:@max-[66rem]:hidden">
+              <Chip selected={!kind} onClick={() => setParam("kind", undefined)}>
+                All
               </Chip>
-            ))}
+              {ACTIVITY_KINDS.map((k) => (
+                <Chip key={k} selected={kind === k} onClick={() => setParam("kind", kind === k ? undefined : k)}>
+                  {KIND_LABEL[k]}
+                </Chip>
+              ))}
+            </div>
           </div>
         </div>
       }
@@ -272,6 +333,10 @@ export default function Activity() {
       {!pages ? (
         query.isError ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+        ) : desk ? (
+          <div className="px-gutter pt-3">
+            <ActivityTable events={undefined} showHost={hosts.length > 1} nowMs={nowMs} onOpen={openEvent} />
+          </div>
         ) : (
           // Under a heading, as the loaded list is.
           <section>
@@ -307,7 +372,12 @@ export default function Activity() {
         />
       ) : (
         <>
-          {days.map((day) => (
+          {desk && (
+            <div className="px-gutter pt-3">
+              <ActivityTable events={events} showHost={hosts.length > 1 && !host} nowMs={nowMs} onOpen={openEvent} />
+            </div>
+          )}
+          {!desk && days.map((day) => (
             <section key={day.key} aria-label={dayLabel(day.first, nowMs)}>
               <GroupHeader>{dayLabel(day.first, nowMs)}</GroupHeader>
               <Card pad="none" className={LIST_CARD}>
@@ -319,7 +389,7 @@ export default function Activity() {
           ))}
           <div className="space-y-2 px-gutter pt-4 text-center">
             {query.hasNextPage ? (
-              <Button variant="secondary" full loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+              <Button variant="secondary" full className="desk:w-auto desk:px-6" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
                 Load older activity
               </Button>
             ) : (
