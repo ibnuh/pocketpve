@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PocketPVE installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | sudo bash
+#   curl -fsSL https://ibnuhx.com/pocketpve/install.sh | sudo bash
 #
 # Installs PocketPVE on a Debian 12/13 or Ubuntu 22.04+ machine (VM or LXC container;
 # not on the Proxmox VE host itself). Running it again upgrades and keeps your settings.
@@ -64,7 +64,7 @@ usage() {
   cat <<'USAGE'
 PocketPVE installer
 
-  curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | sudo bash
+  curl -fsSL https://ibnuhx.com/pocketpve/install.sh | sudo bash
   curl -fsSL .../install.sh | sudo bash -s -- [options]
   sudo bash install.sh [options]
 
@@ -305,12 +305,12 @@ plenty), then run this installer inside it:
      then "Create CT" (unprivileged, nesting enabled, DHCP).
   2. Open the container's console and run:
        apt-get update && apt-get install -y curl
-       curl -fsSL https://raw.githubusercontent.com/${DEFAULT_REPO}/main/install.sh | bash
+       curl -fsSL https://ibnuhx.com/pocketpve/install.sh | bash
 
 What does belong on this host is the token setup:  bash scripts/pve-setup.sh
 
 Or let one command on this host do all of it (token, container and install):
-  bash -c "\$(curl -fsSL https://raw.githubusercontent.com/${DEFAULT_REPO}/main/scripts/pve-install.sh)"
+  bash -c "\$(curl -fsSL https://ibnuhx.com/pocketpve/pve-install.sh)"
 EOF
     exit 1
   fi

@@ -6,9 +6,9 @@ export function Skeleton({ className, style }: { className?: string; style?: Rea
 }
 
 /** Placeholder for a KeyValue: same height as its rows. */
-export function SkeletonKeyValue({ count = 3 }: { count?: number }) {
+export function SkeletonKeyValue({ count = 3, className }: { count?: number; className?: string }) {
   return (
-    <div role="status" aria-label="Loading" className="divide-y divide-line">
+    <div role="status" aria-label="Loading" className={cx("divide-y divide-line", className)}>
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className="flex min-h-11 items-center dense:min-h-9 justify-between gap-4 px-gutter">
           <Skeleton className="h-3.5 w-20" />

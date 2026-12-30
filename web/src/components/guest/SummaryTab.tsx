@@ -259,7 +259,8 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
               "enabled"
             ),
         },
-        !!s?.ha?.managed && { label: "HA", value: s.ha.state ?? "managed" },
+        // The list says so before the status does: the row is there from the start.
+        (s ? !!s.ha?.managed : !!g.hastate) && { label: "HA", value: (s ? s.ha?.state : g.hastate) ?? "managed" },
         // The header chip already shows the lock the list knows about.
         !!lock && !g.lock && { label: "Lock", value: lock },
       ];
@@ -467,8 +468,9 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
                 <>
                   {rateCard}
                   {stateSection}
-                  {disks}
                   {running && notesSection}
+                  {/* Last, as on a phone: they are read after all else and must not push the notes. */}
+                  {disks}
                 </>
               )}
             </div>

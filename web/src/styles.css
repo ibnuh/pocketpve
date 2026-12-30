@@ -344,6 +344,14 @@
   }
 }
 
+/* The right padding of what is inside a box that scrolls with a stable scrollbar gutter: the
+   scrollbar takes its room out of the padding, so both sides stay as wide as under a scrollbar
+   that lies over the content, and nothing gets narrower when one appears. `pr-scroll-4` goes
+   with `pl-4` on the scrolling box, whose parent is the `@container` it is measured against. */
+@utility pr-scroll-* {
+  padding-right: max(0px, calc(--value(number) * var(--spacing) * 2 + 100% - 100cqw));
+}
+
 /* uPlot (TimeChart): minimal theme-aware skin, loaded with the app shell (tiny). */
 .uplot { font-family: var(--font-sans); width: 100%; line-height: 1.4; }
 .uplot, .uplot *, .uplot *::before, .uplot *::after { box-sizing: border-box; }

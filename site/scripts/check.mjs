@@ -67,6 +67,9 @@ for (const rel of PAGES) {
     if (hash && target.endsWith(".html") && !ids[target]?.includes(hash)) problems.push(`${rel}: anchor #${hash} not found in ${target}`);
   }
 }
+// The files the install commands download, wherever the pages, the docs or the scripts name them.
+for (const [name, text] of [...PAGES.map((p) => [p, readFileSync(join(SITE, p), "utf8")]), ...["README.md", "docs/install.md", "install.sh", "scripts/pve-install.sh"].map((p) => [p, readFileSync(p, "utf8")])])
+  for (const m of text.matchAll(/https:\/\/ibnuhx\.com\/pocketpve\/([\w.-]+\.(?:sh|yml|example))/g)) if (!existsSync(join(SITE, m[1]))) problems.push(`${name}: no such download: ${m[0]}`);
 note(`static: ${PAGES.length} pages, ${refs} references checked`);
 
 // Files on disk that no page references (so nothing stale ships).
@@ -196,7 +199,7 @@ async function checkView({ path, view, theme }) {
   // One-command copy button.
   await page.locator("#install .method .copy").first().click();
   const oneLine = await page.evaluate(() => navigator.clipboard.readText());
-  if (!/^bash -c "\$\(curl -fsSL https:\/\/raw\.githubusercontent\.com\/ibnuh\/pocketpve\/main\/scripts\/pve-install\.sh\)"$/.test(oneLine)) problems.push(`${tag}: install command copy gave ${JSON.stringify(oneLine)}`);
+  if (oneLine !== 'bash -c "$(curl -fsSL https://ibnuhx.com/pocketpve/pve-install.sh)"') problems.push(`${tag}: install command copy gave ${JSON.stringify(oneLine)}`);
   if ((await page.locator("#install .method .copy").first().innerText()).trim() !== "Copied") problems.push(`${tag}: copy button gives no feedback`);
   // Theme toggle: page and screenshots switch, and the choice survives a reload.
   const state = () => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.body).backgroundColor, shot: document.querySelector(".hero-phones img").currentSrc.split("/").pop() }));

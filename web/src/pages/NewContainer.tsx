@@ -286,7 +286,7 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
           // usual length, so the hint wraps as the real one will.
           <div role="status" aria-label="Loading">
             <div className="mb-1.5 text-13 font-medium text-fg-2">Template</div>
-            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-field w-full" />
             <p className="invisible mt-1.5 text-13" aria-hidden>
               <span className={FILE}>debian-12-standard_12.7-1_amd64.tar.zst</span> on local. <span className="font-medium">More templates</span>
             </p>

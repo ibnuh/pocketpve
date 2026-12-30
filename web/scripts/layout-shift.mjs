@@ -107,7 +107,9 @@ const INIT = ({ seed, host }) => {
  *  app goes on loading other screens ahead. */
 const WINDOW_MS = 3000;
 
-const browser = await chromium.launch({ executablePath: chromePath() });
+// Headless Chromium hides scrollbars. On a desktop with a mouse they take room, and one that
+// appears as a list fills moves what is beside it. A phone's still lie over the content.
+const browser = await chromium.launch({ executablePath: chromePath(), ignoreDefaultArgs: ["--hide-scrollbars"] });
 
 async function measure(s, view, seed) {
   // A context of its own: the demo keeps its state in IndexedDB.

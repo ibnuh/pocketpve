@@ -304,6 +304,7 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
   };
 
   const isDrawer = desk && desktopMode === "drawer";
+  const padded = pad === "gutter" && !isMenu;
 
   return createPortal(
     <div
@@ -398,10 +399,24 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
             </div>
           </div>
         )}
-        <div className={cx("min-h-0 flex-1 overflow-y-auto overscroll-contain", isMenu ? "py-1" : "pb-2", pad === "gutter" && !isMenu && "px-gutter pt-1")}>
-          <InMenu.Provider value={isMenu}>
-            <PaddedSheet.Provider value={pad === "gutter"}>{children}</PaddedSheet.Provider>
-          </InMenu.Provider>
+        {/* A scrollbar that takes room must not push the content sideways as it appears. Around a
+            padded body it lives in the right padding; a drawer, long and filled late, keeps
+            a strip free for it. */}
+        <div className="@container flex min-h-0 flex-1 flex-col">
+          <div
+            className={cx(
+              "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+              isMenu ? "py-1" : "pb-2 [scrollbar-width:thin]",
+              padded && "overflow-x-hidden pl-gutter pt-1 [scrollbar-gutter:stable]",
+              isDrawer && "[scrollbar-gutter:stable]",
+            )}
+          >
+            <div className={cx(padded && "pr-scroll-4")}>
+              <InMenu.Provider value={isMenu}>
+                <PaddedSheet.Provider value={pad === "gutter"}>{children}</PaddedSheet.Provider>
+              </InMenu.Provider>
+            </div>
+          </div>
         </div>
         {footer && !asking && <div className="shrink-0 border-t border-line px-gutter pt-3">{footer}</div>}
         {footer && asking && (

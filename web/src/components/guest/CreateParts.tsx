@@ -53,7 +53,13 @@ export function CreateLayout({ aside, action, children }: { aside: ReactNode; ac
           className="sticky top-[calc(var(--spacing-header)+var(--sat)+1.25rem)] flex max-h-[calc(100dvh-var(--spacing-header)-var(--sat)-2.5rem)] w-[22rem] shrink-0 flex-col"
         >
           {/* What does not fit a short window scrolls; the button never leaves. */}
-          <div className="min-h-0 overflow-y-auto">{aside}</div>
+          {/* The scrollbar lies beside the cards, in the page's margin: they stay as wide as the
+              button, whether or not there is one. */}
+          <div className="@container flex min-h-0 flex-col">
+            <div className="-mr-2.5 min-h-0 overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin]">
+              <div className="pr-[max(0px,calc(100%-100cqw))]">{aside}</div>
+            </div>
+          </div>
           {action}
         </aside>
       )}
