@@ -264,94 +264,95 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
         !!lock && !g.lock && { label: "Lock", value: lock },
       ];
 
-  const controls = !template && (
+  const controls = !desk && !template && (
     <Section>
       <PowerPanel g={g} paused={paused} hasSerial={cfg?.serial0 !== undefined} consoleUnknown={g.type === "qemu" && configQ.isPending} block={block} />
       {/* Below the buttons: it comes late, and Start must not move under a finger. */}
       {!running && <WhyStopped gref={gref} />}
     </Section>
   );
-  const live = (
+  const errorState = failed && <ErrorState error={statusQ.error} onRetry={() => void statusQ.refetch()} retrying={statusQ.isFetching} />;
+  const tileGrid = (
+    <div className={cx("grid grid-cols-2 gap-2.5", g.type === "lxc" && "desk:grid-cols-4")}>
+      <Stat
+        label="CPU"
+        icon={<Cpu size={14} aria-hidden />}
+        value={cpu === undefined ? DASH : (Math.max(0, cpu) * 100).toFixed(cpu < 0.1 ? 1 : 0)}
+        unit="%"
+        level={usageLevel(cpu, 0.8, 0.95)}
+        sub={cpus ? `of ${cpus} ${cpus === 1 ? "core" : "cores"}` : undefined}
+        to={metricsHref}
+      >
+        <Sparkline
+          data={cpuTrend}
+          floor={0.25}
+          level={usageLevel(cpu, 0.8, 0.95)}
+          label="CPU usage over the last hour"
+        />
+      </Stat>
+      <Stat
+        label="Memory"
+        icon={<MemoryStick size={14} aria-hidden />}
+        value={mem === undefined ? DASH : (mem * 100).toFixed(0)}
+        unit="%"
+        level={usageLevel(mem, 0.85, 0.95)}
+        sub={formatBytesPair(n.mem, n.maxmem)}
+        to={metricsHref}
+      >
+        <div className="flex h-7 items-end">
+          <Meter value={mem} label="Memory" warnAt={0.85} critAt={0.95} size="md" />
+        </div>
+      </Stat>
+      {g.type === "lxc" && (
+        <>
+          <Stat
+            label="Root disk"
+            icon={<HardDrive size={14} aria-hidden />}
+            value={disk === undefined ? DASH : (disk * 100).toFixed(0)}
+            unit="%"
+            level={usageLevel(disk, 0.8, 0.92)}
+            sub={formatBytesPair(n.disk, n.maxdisk)}
+            to={metricsHref}
+          >
+            <div className="flex h-3 items-end">
+              <Meter value={disk} label="Root disk" warnAt={0.8} critAt={0.92} size="md" />
+            </div>
+          </Stat>
+          <Stat
+            label="Swap"
+            icon={<Repeat size={14} aria-hidden />}
+            value={!s ? <Skeleton className="my-1 h-6 w-10" /> : swap === undefined ? DASH : (swap * 100).toFixed(0)}
+            unit={swap === undefined ? undefined : "%"}
+            level={usageLevel(swap, 0.5, 0.9)}
+            sub={!s ? "" : s.maxswap ? formatBytesPair(s.swap, s.maxswap) : "no swap"}
+            to={metricsHref}
+          >
+            <div className="flex h-3 items-end">
+              <Meter value={swap} label="Swap" warnAt={0.5} size="md" />
+            </div>
+          </Stat>
+        </>
+      )}
+    </div>
+  );
+  const rateValues = (
+    <Card pad="none" {...(desk ? {} : { className: "mt-2.5" })}>
+      <KeyValue
+        items={[
+          rates("Network", "netin", "netout", "in", "out"),
+          rates("Disk IO", "diskread", "diskwrite", "read", "write"),
+          // The list knows it too, so the row is there from the start.
+          g.type === "qemu" && n.memhost !== undefined && { label: "Host memory", value: formatBytes(n.memhost) },
+          pressureItem(s),
+        ]}
+      />
+    </Card>
+  );
+  // On the desktop the tiles run across both columns and these rows stand in one of them.
+  const tiles = running && <Section title="Now">{tileGrid}</Section>;
+  const rateCard = running && !failed && <Section>{rateValues}</Section>;
+  const stateSection = (
     <>
-      {failed ? (
-        <ErrorState error={statusQ.error} onRetry={() => void statusQ.refetch()} retrying={statusQ.isFetching} />
-      ) : running ? (
-        <Section title="Now">
-          <div className={cx("grid grid-cols-2 gap-2.5", g.type === "lxc" && "desk:grid-cols-4")}>
-            <Stat
-              label="CPU"
-              icon={<Cpu size={14} aria-hidden />}
-              value={cpu === undefined ? DASH : (Math.max(0, cpu) * 100).toFixed(cpu < 0.1 ? 1 : 0)}
-              unit="%"
-              level={usageLevel(cpu, 0.8, 0.95)}
-              sub={cpus ? `of ${cpus} ${cpus === 1 ? "core" : "cores"}` : undefined}
-              to={metricsHref}
-            >
-              <Sparkline
-                data={cpuTrend}
-                floor={0.25}
-                level={usageLevel(cpu, 0.8, 0.95)}
-                label="CPU usage over the last hour"
-              />
-            </Stat>
-            <Stat
-              label="Memory"
-              icon={<MemoryStick size={14} aria-hidden />}
-              value={mem === undefined ? DASH : (mem * 100).toFixed(0)}
-              unit="%"
-              level={usageLevel(mem, 0.85, 0.95)}
-              sub={formatBytesPair(n.mem, n.maxmem)}
-              to={metricsHref}
-            >
-              <div className="flex h-7 items-end">
-                <Meter value={mem} label="Memory" warnAt={0.85} critAt={0.95} size="md" />
-              </div>
-            </Stat>
-            {g.type === "lxc" && (
-              <>
-                <Stat
-                  label="Root disk"
-                  icon={<HardDrive size={14} aria-hidden />}
-                  value={disk === undefined ? DASH : (disk * 100).toFixed(0)}
-                  unit="%"
-                  level={usageLevel(disk, 0.8, 0.92)}
-                  sub={formatBytesPair(n.disk, n.maxdisk)}
-                  to={metricsHref}
-                >
-                  <div className="flex h-3 items-end">
-                    <Meter value={disk} label="Root disk" warnAt={0.8} critAt={0.92} size="md" />
-                  </div>
-                </Stat>
-                <Stat
-                  label="Swap"
-                  icon={<Repeat size={14} aria-hidden />}
-                  value={!s ? <Skeleton className="my-1 h-6 w-10" /> : swap === undefined ? DASH : (swap * 100).toFixed(0)}
-                  unit={swap === undefined ? undefined : "%"}
-                  level={usageLevel(swap, 0.5, 0.9)}
-                  sub={!s ? "" : s.maxswap ? formatBytesPair(s.swap, s.maxswap) : "no swap"}
-                  to={metricsHref}
-                >
-                  <div className="flex h-3 items-end">
-                    <Meter value={swap} label="Swap" warnAt={0.5} size="md" />
-                  </div>
-                </Stat>
-              </>
-            )}
-          </div>
-          <Card pad="none" className="mt-2.5">
-            <KeyValue
-              items={[
-                rates("Network", "netin", "netout", "in", "out"),
-                rates("Disk IO", "diskread", "diskwrite", "read", "write"),
-                // The list knows it too, so the row is there from the start.
-                g.type === "qemu" && n.memhost !== undefined && { label: "Host memory", value: formatBytes(n.memhost) },
-                pressureItem(s),
-              ]}
-            />
-          </Card>
-        </Section>
-      ) : null}
-
       {facts.some(Boolean) && (
         <Section title={running ? "State" : "Resources"}>
           <Card pad="none">
@@ -359,6 +360,20 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
           </Card>
         </Section>
       )}
+    </>
+  );
+  const live = (
+    <>
+      {failed ? (
+        errorState
+      ) : running ? (
+        <Section title="Now">
+          {tileGrid}
+          {rateValues}
+        </Section>
+      ) : null}
+
+      {stateSection}
     </>
   );
   const addresses = running && (
@@ -437,19 +452,39 @@ export function SummaryTab({ g, gref, block }: GuestTabProps) {
   return (
     <>
       {desk ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-x-6">
-          <div>
-            {live}
-            {notesSection}
-            {disks}
+        <>
+          {/* The header has Start: this is why it is stopped. */}
+          {!running && !template && (
+            <div className="mb-4 -mt-2 empty:hidden">
+              <WhyStopped gref={gref} />
+            </div>
+          )}
+          {failed ? errorState : tiles}
+          {/* Updates are the one long list: they take the wide column, and the rest moves beside them. */}
+          <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-x-6">
+            <div>
+              {updates || (
+                <>
+                  {rateCard}
+                  {stateSection}
+                  {disks}
+                  {notesSection}
+                </>
+              )}
+            </div>
+            <div>
+              {updates && (
+                <>
+                  {rateCard}
+                  {stateSection}
+                </>
+              )}
+              {addresses}
+              {updates && notesSection}
+              {ha}
+            </div>
           </div>
-          <div>
-            {controls}
-            {addresses}
-            {ha}
-            {updates}
-          </div>
-        </div>
+        </>
       ) : (
         <>
           {controls}

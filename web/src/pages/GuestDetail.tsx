@@ -7,6 +7,8 @@ import { BackupsTab } from "../components/guest/BackupsTab.tsx";
 import { CloneSheet } from "../components/guest/CloneSheet.tsx";
 import { ConfigTab } from "../components/guest/ConfigTab.tsx";
 import { FirewallTab } from "../components/guest/FirewallTab.tsx";
+import { GuestSwitcher } from "../components/guest/GuestSwitcher.tsx";
+import { PowerToolbar } from "../components/guest/PowerPanel.tsx";
 import { MetricsTab } from "../components/guest/MetricsTab.tsx";
 import { TIMEFRAMES } from "../components/node/timeframes.ts";
 import { SnapshotsTab } from "../components/guest/SnapshotsTab.tsx";
@@ -14,6 +16,7 @@ import { SummaryTab } from "../components/guest/SummaryTab.tsx";
 import { mainAddress, normaliseInterfaces } from "../components/guest/parse.ts";
 import { copyText, useGuestAddresses } from "../components/guest/shared.tsx";
 import { TasksTab } from "../components/guest/TasksTab.tsx";
+import { useDesk } from "../lib/media.ts";
 import { haTone, nodeQuery } from "../lib/cluster.ts";
 import { useIsCluster, useLocalNode } from "../lib/cluster-queries.ts";
 import { cx } from "../lib/cx.ts";
@@ -108,18 +111,25 @@ function MetadataBar({ g, gref }: { g: GuestResource; gref: GuestRef }) {
 
 /** Layout-matched loading placeholder: metadata pill, action bar, 2x2 stat grid, and details card. */
 function GuestDetailSkeleton() {
+  const desk = useDesk();
   return (
     <div>
       <Skeleton className="mb-4 h-6 w-28 rounded-full" />
       <div className="space-y-5 desk:grid desk:grid-cols-[minmax(0,1fr)_23rem] desk:items-start desk:gap-x-6 desk:space-y-0">
-        <div className="space-y-2.5 desk:order-2">
-          <Skeleton className="h-13 w-full rounded-control" />
-          <div className="grid grid-cols-3 gap-2">
-            <Skeleton className="h-14 rounded-control" />
-            <Skeleton className="h-14 rounded-control" />
-            <Skeleton className="h-14 rounded-control" />
+        {desk ? (
+          <Card pad="none" className="order-2">
+            <SkeletonRows count={2} />
+          </Card>
+        ) : (
+          <div className="space-y-2.5">
+            <Skeleton className="h-13 w-full rounded-control" />
+            <div className="grid grid-cols-3 gap-2">
+              <Skeleton className="h-14 rounded-control" />
+              <Skeleton className="h-14 rounded-control" />
+              <Skeleton className="h-14 rounded-control" />
+            </div>
           </div>
-        </div>
+        )}
         <div className="space-y-5 desk:order-1">
           <div className="grid grid-cols-2 gap-2.5">
             <Skeleton className="h-[130px] rounded-card" />
@@ -167,6 +177,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
     window.scrollTo({ top: 0 });
   };
 
+  const desk = useDesk();
   const offline = useNodeOffline(g.node);
   const status = useGuestStatus(offline ? undefined : gref).data;
   const snapshots = useGuestSnapshots(offline ? undefined : gref).data;
@@ -187,6 +198,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
         <span className="flex items-center gap-2">
           <StatusDot status={g.template ? "stopped" : shownStatus} />
           <span className="truncate">{guestName(g)}</span>
+          {desk && <GuestSwitcher g={g} />}
           {isProtected && (
             <span title="Protected guest" className="inline-flex shrink-0 text-accent">
               <ShieldCheck size={16} aria-label="protected" />
@@ -212,6 +224,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
           </Button>
         ) : (
           <>
+            {desk && <PowerToolbar g={g} gref={gref} paused={paused} block={block} />}
             <FavouriteButton guest={g} />
             <IconButton label="Power actions" icon={<Ellipsis size={22} />} onClick={() => setSheet(true)} />
           </>

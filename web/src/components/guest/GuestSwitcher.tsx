@@ -1,0 +1,91 @@
+import { Check, ChevronDown } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { guestName, guestPath } from "../../lib/guests.ts";
+import type { GuestResource } from "../../lib/pve-types.ts";
+import { useGuests } from "../../lib/queries.ts";
+import { BottomSheet, SearchInput, SheetAction, StatusDot } from "../ui/index.ts";
+
+const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+const byName = (a: GuestResource, b: GuestResource) => guestName(a).localeCompare(guestName(b)) || a.vmid - b.vmid;
+
+/** Another guest of this host, from the `desk:` title: a searchable list, and "[" and "]" for
+ *  the previous and next one by name. The open tab stays. */
+export function GuestSwitcher({ g }: { g: GuestResource }) {
+  const data = useGuests().data;
+  const guests = useMemo(() => [...(data ?? [])].sort(byName), [data]);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const navigate = useNavigate();
+  const { search } = useLocation();
+
+  // After the sheet has taken the focus for itself.
+  const focusSearch = useCallback((el: HTMLDivElement | null) => {
+    if (el) requestAnimationFrame(() => el.querySelector("input")?.focus({ preventScroll: true }));
+  }, []);
+
+  const go = (to: GuestResource) => {
+    setOpen(false);
+    if (to.id !== g.id) void navigate(`${guestPath(to)}${search}`, { replace: true });
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "[" && e.key !== "]") || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest(EDITABLE)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const at = guests.findIndex((x) => x.id === g.id);
+      const to = guests[(at + (e.key === "]" ? 1 : guests.length - 1)) % guests.length];
+      if (at < 0 || !to) return;
+      e.preventDefault();
+      go(to);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+
+  if (guests.length < 2) return null;
+
+  const q = query.trim().toLowerCase();
+  const shown = q ? guests.filter((x) => guestName(x).toLowerCase().includes(q) || String(x.vmid).includes(q)) : guests;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setQuery("");
+          setOpen(true);
+        }}
+        aria-label="Switch guest"
+        aria-haspopup="dialog"
+        title="Switch guest ([ and ] for the previous and next)"
+        className="pressable tap-area -my-1 inline-flex size-7 shrink-0 items-center justify-center rounded-control text-fg-2"
+      >
+        <ChevronDown size={18} strokeWidth={2.5} aria-hidden />
+      </button>
+      <BottomSheet pad="none" desktopMode="menu" open={open} onClose={() => setOpen(false)} title="Switch guest">
+        <div className="px-2 pb-1 pt-1" ref={focusSearch} onKeyDown={(e) => e.key === "Enter" && shown[0] && e.target instanceof HTMLInputElement && go(shown[0])}>
+          <SearchInput value={query} onChange={setQuery} placeholder="Name or ID" label="Search guests" />
+        </div>
+        <div className="max-h-[min(24rem,60vh)] overflow-y-auto">
+          {shown.length === 0 && <p className="px-3 py-2 text-13 text-fg-2">No guest matches.</p>}
+          {shown.map((x) => (
+            <SheetAction
+              key={x.id}
+              icon={<StatusDot status={x.template ? "stopped" : (x.status ?? "unknown")} />}
+              label={<span className="block truncate">{guestName(x)}</span>}
+              trailing={
+                <span className="num flex shrink-0 items-center gap-1 text-xs text-fg-3">
+                  {x.id === g.id && <Check size={14} className="text-accent" aria-label="selected" />}
+                  {x.vmid}
+                </span>
+              }
+              onClick={() => go(x)}
+            />
+          ))}
+        </div>
+      </BottomSheet>
+    </>
+  );
+}

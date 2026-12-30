@@ -43,7 +43,7 @@ function Packages({ list }: { list: CtPackage[] }) {
     <>
       <ul className="divide-y divide-line rounded-control border border-line">
         {shown.map((p) => (
-          <li key={p.name} className="row-cv px-3 py-2">
+          <li key={p.name} className="row-cv px-3 py-2 desk:grid desk:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] desk:items-baseline desk:gap-3 desk:py-1 desk:[--row-h:26px]">
             <div className="flex items-baseline gap-2">
               <span tabIndex={-1} className="min-w-0 flex-1 select-text font-mono text-13 font-medium [overflow-wrap:anywhere]">
                 {p.name}
@@ -230,7 +230,7 @@ function Detail({ ct, node, from, q }: CtProps & { q: ReturnType<typeof useCtRes
       {!unsupported && (
         <>
           <div className="flex gap-2.5">
-            <Button full icon={<RefreshCw size={17} aria-hidden />} loading={checking} disabled={!!block} onClick={() => void checkCt(ct.vmid)}>
+            <Button full className="desk:w-auto" icon={<RefreshCw size={17} aria-hidden />} loading={checking} disabled={!!block} onClick={() => void checkCt(ct.vmid)}>
               Check for updates
             </Button>
             <Button variant={installable ? "primary" : "secondary"} disabled={!!block || !canUpdate || checking || !installable} onClick={() => setSheet(true)}>

@@ -4,10 +4,12 @@ import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { GUEST_KIND, POWER_ACTIONS, guestName, isRunning, runPowerAction } from "../../lib/guests.ts";
 import type { PowerAction } from "../../lib/guests.ts";
+import { useGuestConfig } from "../../lib/guest-queries.ts";
+import type { GuestRef } from "../../lib/guest-queries.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { useStarting } from "../../lib/tasks.ts";
-import { BottomSheet, Button, ConfirmSheet, Meta, SheetAction, Skeleton } from "../ui/index.ts";
+import { BottomSheet, Button, ConfirmSheet, IconButton, Meta, SheetAction, Skeleton } from "../ui/index.ts";
 import { Notice } from "./shared.tsx";
 
 /** Power actions of the detail screen: the four shared ones plus the qemu-only extras. */
@@ -67,6 +69,99 @@ function Tile({ def, onClick, disabled }: { def: ActionDef; onClick: () => void;
   );
 }
 
+/** Asks before what needs asking and runs it; `sheet` is the confirmation to draw. */
+function usePowerConfirm(g: GuestResource, block: string | undefined) {
+  const [confirm, setConfirm] = useState<Action | undefined>();
+  const last = useRef<Action>("stop");
+  if (confirm) last.current = confirm;
+  const c = ACTIONS[confirm ?? last.current];
+  const idLabel = `${GUEST_KIND[g.type].short} ${g.vmid}`;
+  const ask = (a: Action) => {
+    if (ACTIONS[a].confirm) setConfirm(a);
+    else void runPowerAction(g, a);
+  };
+  const sheet = (
+    <ConfirmSheet
+      open={!!confirm}
+      onClose={() => setConfirm(undefined)}
+      onConfirm={() => runPowerAction(g, confirm ?? last.current)}
+      title={`${c.label} this guest?`}
+      subject={guestName(g)}
+      subjectDetail={`${idLabel} on ${g.node}`}
+      message={c.confirm}
+      confirmLabel={`${c.label} ${idLabel}`}
+      tone={c.danger ? "danger" : "default"}
+      blocked={block}
+    />
+  );
+  return { ask, sheet };
+}
+
+/** The `desk:` header's controls: console and power, on every tab. Pause and Reset are in the
+ *  "Power actions" menu next to them. */
+export function PowerToolbar({ g, gref, paused, block }: { g: GuestResource; gref: GuestRef; paused: boolean; block: string | undefined }) {
+  const { ask, sheet } = usePowerConfirm(g, block);
+  const config = useGuestConfig(gref);
+  const starting = useStarting(g.vmid);
+  const running = isRunning(g) || paused;
+  // READ_ONLY refuses consoles too (protected guests still get one).
+  const consoleBlock = mutationBlock(useSession(), g.vmid, "console");
+  const noConsole = consoleBlock ? "The console is not available in read-only mode." : running ? undefined : "The console is available while the guest is running.";
+  const off = !!block;
+  const why = block ? { title: block } : {};
+  // Comes with the configuration: first in the row, so that nothing else moves for it.
+  const serial = g.type === "qemu" && config.data?.serial0 !== undefined;
+  const button = (a: "shutdown" | "reboot" | "stop", icon: ReactNode) => (
+    <Button size="sm" variant={a === "stop" ? "danger-soft" : "secondary"} icon={icon} disabled={off} {...why} onClick={() => ask(a)}>
+      {ACTIONS[a].label}
+    </Button>
+  );
+  return (
+    <div className="mr-1 flex items-center gap-2">
+      {serial && (
+        <IconButton
+          label="Serial terminal"
+          variant="surface"
+          className="size-8!"
+          disabled={!!noConsole}
+          {...(noConsole ? { title: noConsole } : {})}
+          to={`/console/qemu/${g.vmid}?mode=serial`}
+          icon={<SquareTerminal size={16} aria-hidden />}
+        />
+      )}
+      <Button
+        size="sm"
+        variant={running && !paused ? "primary" : "secondary"}
+        disabled={!!noConsole}
+        {...(noConsole ? { title: noConsole } : {})}
+        icon={g.type === "qemu" ? <Monitor size={16} aria-hidden /> : <SquareTerminal size={16} aria-hidden />}
+        to={g.type === "qemu" ? `/console/qemu/${g.vmid}?mode=vnc` : `/console/lxc/${g.vmid}`}
+      >
+        Console
+      </Button>
+      <div role="group" aria-label="Power" className="flex items-center gap-2">
+        {!running ? (
+          <Button size="sm" variant="primary" icon={<Play size={16} aria-hidden />} loading={starting} disabled={off} {...why} onClick={() => ask("start")}>
+            Start
+          </Button>
+        ) : (
+          <>
+            {paused && (
+              <Button size="sm" variant="primary" icon={<Play size={16} aria-hidden />} disabled={off} {...why} onClick={() => ask("resume")}>
+                Resume
+              </Button>
+            )}
+            {button("shutdown", <Power size={16} aria-hidden />)}
+            {button("reboot", <RotateCw size={16} aria-hidden />)}
+            {button("stop", <Square size={16} aria-hidden />)}
+          </>
+        )}
+      </div>
+      {sheet}
+    </div>
+  );
+}
+
 export interface PowerPanelProps {
   g: GuestResource;
   /** qemu: the VM is paused (qmpstatus). */
@@ -80,11 +175,8 @@ export interface PowerPanelProps {
 
 /** The thumb-reachable controls at the top of Summary: primary CTA (Console, Start, or Resume), then power controls. */
 export function PowerPanel({ g, paused, hasSerial, consoleUnknown, block }: PowerPanelProps) {
-  const [confirm, setConfirm] = useState<Action | undefined>();
   const [more, setMore] = useState(false);
-  const last = useRef<Action>("stop");
-  if (confirm) last.current = confirm;
-  const c = ACTIONS[confirm ?? last.current];
+  const confirm = usePowerConfirm(g, block);
   const kind = GUEST_KIND[g.type];
   const idLabel = `${kind.short} ${g.vmid}`;
   const running = isRunning(g) || paused;
@@ -97,8 +189,7 @@ export function PowerPanel({ g, paused, hasSerial, consoleUnknown, block }: Powe
 
   const ask = (a: Action) => {
     setMore(false);
-    if (ACTIONS[a].confirm) setConfirm(a);
-    else void runPowerAction(g, a);
+    confirm.ask(a);
   };
 
   const console_ = consoleUnknown ? (
@@ -203,18 +294,7 @@ export function PowerPanel({ g, paused, hasSerial, consoleUnknown, block }: Powe
         />
       </BottomSheet>
 
-      <ConfirmSheet
-        open={!!confirm}
-        onClose={() => setConfirm(undefined)}
-        onConfirm={() => runPowerAction(g, confirm ?? last.current)}
-        title={`${c.label} this guest?`}
-        subject={guestName(g)}
-        subjectDetail={`${idLabel} on ${g.node}`}
-        message={c.confirm}
-        confirmLabel={`${c.label} ${idLabel}`}
-        tone={c.danger ? "danger" : "default"}
-        blocked={block}
-      />
+      {confirm.sheet}
     </div>
   );
 }
