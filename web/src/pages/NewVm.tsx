@@ -267,7 +267,7 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
             ]}
             hint={
               <>
-                {!storagesQ.data ? "" : isoStores.length === 0 ? "No storage here holds ISO images. " : isos.length === 0 ? "No ISO image on this node yet. " : ""}
+                {!isosKnown ? "" : isoStores.length === 0 ? "No storage here holds ISO images. " : isos.length === 0 ? "No ISO image on this node yet. " : ""}
                 <Link to="/storage/library/iso" className="tap-area font-medium text-accent">
                   ISO images
                 </Link>
