@@ -6,13 +6,14 @@ import { useClusterFirewallOptions, useFirewallOptions, useFirewallRules, useSec
 import type { FirewallScope } from "../../lib/firewall-queries.ts";
 import type { FwLogLine } from "../../lib/firewall-log.ts";
 import { pvePath } from "../../lib/api.ts";
+import { useDesk } from "../../lib/media.ts";
 import { GUEST_KIND, guestName } from "../../lib/guests.ts";
 import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
 import { After, Card, EmptyState, ErrorState, Freshness, KeyValue, Section, Segmented, SkeletonKeyValue, SkeletonRows } from "../ui/index.ts";
 import { BlockIpSheet } from "../firewall/BlockIpSheet.tsx";
 import type { BlockTarget } from "../firewall/BlockIpSheet.tsx";
 import { FirewallLog } from "../firewall/FirewallLog.tsx";
-import { EnabledBadge, GroupList, PolicyValue, ReadOnlyRulesNote, RuleList, RuleSheet } from "../firewall/parts.tsx";
+import { EnabledBadge, GroupList, PolicyValue, ReadOnlyRulesNote, RuleList, RuleSheet, RuleTable } from "../firewall/parts.tsx";
 import { Notice } from "../guest/shared.tsx";
 import { useUrlParam } from "./url.ts";
 
@@ -76,6 +77,7 @@ function NodeRules({ node }: { node: string }) {
   const rules = useFirewallRules(scope);
   const groups = useSecurityGroups();
   const [picked, setPicked] = useState<FirewallRule | undefined>();
+  const desk = useDesk();
 
   const clusterOn = cluster.data ? firewallEnabled(cluster.data) : undefined;
   const nodeOn = options.data ? firewallEnabled(options.data, true) : undefined;
@@ -92,59 +94,63 @@ function NodeRules({ node }: { node: string }) {
 
   return (
     <div>
-      <Section title="Datacenter" action={<Freshness className="text-xs" updatedAt={cluster.dataUpdatedAt} stale={cluster.isError} />}>
-        {!cluster.data ? (
-          cluster.isError ? (
-            <ErrorState error={cluster.error} onRetry={() => void cluster.refetch()} retrying={cluster.isFetching} />
+      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
+        <Section title="Datacenter" action={<Freshness className="text-xs" updatedAt={cluster.dataUpdatedAt} stale={cluster.isError} />}>
+          {!cluster.data ? (
+            cluster.isError ? (
+              <ErrorState error={cluster.error} onRetry={() => void cluster.refetch()} retrying={cluster.isFetching} />
+            ) : (
+              <Card pad="none">
+                <SkeletonKeyValue count={4} />
+              </Card>
+            )
           ) : (
             <Card pad="none">
-              <SkeletonKeyValue count={4} />
+              <KeyValue
+                items={[
+                  { label: "Firewall", value: <EnabledBadge on={!!clusterOn} /> },
+                  { label: "Input policy", value: <PolicyValue {...firewallPolicy(cluster.data, "in")} /> },
+                  { label: "Output policy", value: <PolicyValue {...firewallPolicy(cluster.data, "out")} /> },
+                  policyForward && { label: "Forward policy", value: <PolicyValue {...policyForward} /> },
+                ]}
+              />
             </Card>
-          )
-        ) : (
-          <Card pad="none">
-            <KeyValue
-              items={[
-                { label: "Firewall", value: <EnabledBadge on={!!clusterOn} /> },
-                { label: "Input policy", value: <PolicyValue {...firewallPolicy(cluster.data, "in")} /> },
-                { label: "Output policy", value: <PolicyValue {...firewallPolicy(cluster.data, "out")} /> },
-                policyForward && { label: "Forward policy", value: <PolicyValue {...policyForward} /> },
-              ]}
-            />
-          </Card>
-        )}
-        {clusterOn === false && (
-          <Notice className="mt-2">
-            While the datacenter firewall is off, no firewall rules are applied: not the node&apos;s, not any guest&apos;s.
-          </Notice>
-        )}
-      </Section>
+          )}
+          {clusterOn === false && (
+            <Notice className="mt-2">
+              While the datacenter firewall is off, no firewall rules are applied: not the node&apos;s, not any guest&apos;s.
+            </Notice>
+          )}
+        </Section>
 
-      <Section title={`Node ${node}`}>
-        {!options.data ? (
-          options.isError ? (
-            <ErrorState error={options.error} onRetry={() => void options.refetch()} retrying={options.isFetching} />
+        <Section title={`Node ${node}`}>
+          {!options.data ? (
+            options.isError ? (
+              <ErrorState error={options.error} onRetry={() => void options.refetch()} retrying={options.isFetching} />
+            ) : (
+              <Card pad="none">
+                <SkeletonKeyValue count={2} />
+              </Card>
+            )
           ) : (
             <Card pad="none">
-              <SkeletonKeyValue count={2} />
+              <KeyValue
+                items={[
+                  { label: "Firewall", value: <EnabledBadge on={!!nodeOn} /> },
+                  !!options.data.log_level_in && { label: "Log incoming", value: String(options.data.log_level_in) },
+                ]}
+              />
             </Card>
-          )
-        ) : (
-          <Card pad="none">
-            <KeyValue
-              items={[
-                { label: "Firewall", value: <EnabledBadge on={!!nodeOn} /> },
-                !!options.data.log_level_in && { label: "Log incoming", value: String(options.data.log_level_in) },
-              ]}
-            />
-          </Card>
-        )}
-      </Section>
+          )}
+        </Section>
+      </div>
 
       <Section title="Node rules" action={rules.data && list.length > 0 ? <span className="num text-xs text-fg-3">{rulesSummary(list)}</span> : undefined}>
         {!rules.data ? (
           rules.isError ? (
             <ErrorState error={rules.error} onRetry={() => void rules.refetch()} retrying={rules.isFetching} />
+          ) : desk ? (
+            <RuleTable rules={undefined} />
           ) : (
             <Card pad="none">
               <SkeletonRows count={3} />
@@ -152,6 +158,8 @@ function NodeRules({ node }: { node: string }) {
           )
         ) : list.length === 0 ? (
           <EmptyState icon={<ShieldOff size={22} aria-hidden />} title="No node rules" description="The datacenter rules and policies apply to the host." />
+        ) : desk ? (
+          <RuleTable rules={list} onOpen={setPicked} />
         ) : (
           <RuleList rules={list} onOpen={setPicked} />
         )}

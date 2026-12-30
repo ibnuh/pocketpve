@@ -18,7 +18,8 @@ import {
 } from "../../lib/firewall.ts";
 import type { FirewallRule } from "../../lib/firewall.ts";
 import { useSecurityGroupRules } from "../../lib/firewall-queries.ts";
-import { BottomSheet, Card, KeyValue, ListRow, Meta, Skeleton, StatusBadge, TONE_SOFT } from "../ui/index.ts";
+import { BottomSheet, Card, DataTable, KeyValue, ListRow, Meta, Skeleton, StatusBadge, StatusDot, TONE_SOFT } from "../ui/index.ts";
+import { useDesk } from "../../lib/media.ts";
 import { Notice } from "../guest/shared.tsx";
 import { useLast } from "../../lib/hooks.ts";
 
@@ -93,6 +94,75 @@ export function RuleList({ rules, onOpen, className }: { rules: readonly Firewal
   );
 }
 
+/** A rule's facts for the table: a dash where it says nothing. */
+const dash = <span className="text-fg-3">-</span>;
+const mono = (v: string | undefined) => (v ? <span className="font-mono" title={v}>{v}</span> : dash);
+
+/** Rules as a table for `desk:`, in evaluation order (so no column sorts). The narrower the
+ *  table, the fewer of the less telling columns. */
+export function RuleTable({
+  rules,
+  onOpen,
+  actions,
+  actionsClass,
+  onMenu,
+}: {
+  /** undefined: still loading. */
+  rules: readonly FirewallRule[] | undefined;
+  onOpen?: (r: FirewallRule) => void;
+  actions?: (r: FirewallRule) => ReactNode;
+  actionsClass?: string;
+  onMenu?: (r: FirewallRule) => void;
+}) {
+  return (
+    <DataTable
+      label="Firewall rules"
+      rows={rules && sortRules(rules)}
+      rowKey={(r) => `${r.pos}-${r.digest ?? ""}`}
+      onOpen={onOpen}
+      muted={(r) => !ruleEnabled(r)}
+      skeleton={3}
+      {...(actions ? { actions } : {})}
+      {...(actionsClass ? { actionsClass } : {})}
+      {...(onMenu ? { onMenu } : {})}
+      columns={[
+        {
+          key: "pos",
+          label: "#",
+          className: "w-16",
+          render: (r) => (
+            <span className="num">
+              <span className="sr-only">Rule </span>#{r.pos}
+              <span className="sr-only">: {ruleMatch(r)}</span>
+            </span>
+          ),
+        },
+        {
+          key: "on",
+          label: "State",
+          className: "w-18",
+          render: (r) => (
+            <span className="flex items-center gap-1.5">
+              <StatusDot tone={ruleEnabled(r) ? "ok" : "off"} status={ruleEnabled(r) ? "enabled" : "disabled"} />
+              {ruleEnabled(r) ? "on" : "off"}
+            </span>
+          ),
+        },
+        { key: "dir", label: "Dir", className: "w-14", render: (r) => (isGroupRule(r) ? dash : <span className="font-mono text-2xs">{ruleDirection(r.type)}</span>) },
+        { key: "action", label: "Action", className: "w-24", render: (r) => <ActionBadge action={isGroupRule(r) ? "GROUP" : r.action} muted={!ruleEnabled(r)} /> },
+        { key: "macro", label: "Macro", className: "w-28", render: (r) => mono(isGroupRule(r) ? r.action : r.macro) },
+        { key: "proto", label: "Protocol", className: "hidden w-20 @3xl:table-cell", render: (r) => mono([r.proto, r["icmp-type"]].filter(Boolean).join(" ")) },
+        { key: "source", label: "Source", render: (r) => mono(formatAddress(r.source)) },
+        { key: "dest", label: "Destination", render: (r) => mono(formatAddress(r.dest)) },
+        { key: "dport", label: "Dest port", className: "w-24", render: (r) => mono([r.dport, r.sport && `from ${r.sport}`].filter(Boolean).join(" ")) },
+        { key: "iface", label: "Interface", className: "hidden w-24 @6xl:table-cell", render: (r) => mono(r.iface) },
+        { key: "log", label: "Log", className: "hidden w-20 @7xl:table-cell", render: (r) => (r.log && r.log !== "nolog" ? r.log : dash) },
+        { key: "comment", label: "Comment", className: "hidden @5xl:table-cell", render: (r) => (r.comment ? <span title={r.comment}>{r.comment}</span> : dash) },
+      ]}
+    />
+  );
+}
+
 /** Every field of one rule, plus optional actions (the guest screen's enable switch). */
 export function RuleSheet({
   rule,
@@ -110,7 +180,7 @@ export function RuleSheet({
   if (!r) return null;
   const group = isGroupRule(r);
   return (
-    <BottomSheet pad="none" open={!!rule} onClose={onClose} title={`Rule #${r.pos}`} subtitle={subtitle}>
+    <BottomSheet pad="none" desktopMode="drawer" open={!!rule} onClose={onClose} title={`Rule #${r.pos}`} subtitle={subtitle}>
       <div className="flex flex-wrap items-center gap-2 px-gutter pb-3">
         <ActionBadge action={group ? "GROUP" : r.action} />
         <EnabledBadge on={ruleEnabled(r)} />
@@ -162,18 +232,42 @@ function GroupRules({ group, onOpen }: { group: string; onOpen: (r: FirewallRule
   return <RuleList rules={q.data} onOpen={onOpen} className="rounded-control bg-surface-2" />;
 }
 
-/** Security groups, each expandable to its rules. */
-export function GroupList({ groups }: { groups: { name: string; comment?: string; note?: string }[] }) {
+type Group = { name: string; comment?: string; note?: string };
+
+/** Security groups, each expandable to its rules; at `desk:` a table with a drawer. */
+export function GroupList({ groups }: { groups: Group[] }) {
   const [picked, setPicked] = useState<{ group: string; rule: FirewallRule } | undefined>();
+  const [open, setOpen] = useState<string | undefined>();
+  const shown = useLast(open);
+  const desk = useDesk();
   return (
     <>
-      <Card pad="none">
-        {groups.map((g) => (
-          <Expandable key={g.name} title={<span className="font-mono">{g.name}</span>} subtitle={g.note || g.comment ? <Meta items={[g.note, g.comment]} /> : undefined}>
-            <GroupRules group={g.name} onOpen={(rule) => setPicked({ group: g.name, rule })} />
-          </Expandable>
-        ))}
-      </Card>
+      {desk ? (
+        <DataTable
+          label="Security groups"
+          rows={groups}
+          rowKey={(g) => g.name}
+          onOpen={(g) => setOpen(g.name)}
+          columns={[
+            { key: "name", label: "Group", className: "w-64", sort: (g) => g.name, render: (g) => <span className="font-mono">{g.name}</span> },
+            { key: "note", label: "Used", className: "w-64", render: (g) => g.note ?? dash },
+            { key: "comment", label: "Comment", sort: (g) => g.comment, render: (g) => g.comment ?? dash },
+          ]}
+        />
+      ) : (
+        <Card pad="none">
+          {groups.map((g) => (
+            <Expandable key={g.name} title={<span className="font-mono">{g.name}</span>} subtitle={g.note || g.comment ? <Meta items={[g.note, g.comment]} /> : undefined}>
+              <GroupRules group={g.name} onOpen={(rule) => setPicked({ group: g.name, rule })} />
+            </Expandable>
+          ))}
+        </Card>
+      )}
+      {desk && shown && (
+        <BottomSheet desktopMode="drawer" open={!!open} onClose={() => setOpen(undefined)} title={<span className="font-mono">{shown}</span>} subtitle="Security group">
+          <GroupRules group={shown} onOpen={(rule) => setPicked({ group: shown, rule })} />
+        </BottomSheet>
+      )}
       <RuleSheet rule={picked?.rule} onClose={() => setPicked(undefined)} subtitle={picked ? `Security group ${picked.group}` : undefined} />
     </>
   );
