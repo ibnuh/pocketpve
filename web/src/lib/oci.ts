@@ -5,18 +5,19 @@
  *  (API2/Storage/Status.pm) and pve-container (LXC/Create.pm). */
 import { FILENAME_MAX, normalizeFilename } from "./downloads.ts";
 
-/** PVE's own `reference` pattern, verbatim: optional registry host[:port]/, a lowercase
- *  repository path, and a tag that is REQUIRED (no digests). */
+/** PVE's own `reference` pattern: optional registry host[:port]/, a lowercase repository path,
+ *  and a tag that is REQUIRED (no digests). PVE writes `[-]*` where this has `-+`: the same
+ *  names pass, but an empty separator makes a long wrong name freeze the page. */
 const PVE_REFERENCE_PATTERN = new RegExp(
   "^(?:(?:[a-zA-Z\\d]|[a-zA-Z\\d][a-zA-Z\\d-]*[a-zA-Z\\d])" +
     "(?:\\.(?:[a-zA-Z\\d]|[a-zA-Z\\d][a-zA-Z\\d-]*[a-zA-Z\\d]))*(?::\\d+)?/)?[a-z\\d]+" +
-    "(?:(?:[._]|__|[-]*)[a-z\\d]+)*(?:/[a-z\\d]+(?:(?:[._]|__|[-]*)[a-z\\d]+)*)*" +
+    "(?:(?:[._]|__|-+)[a-z\\d]+)*(?:/[a-z\\d]+(?:(?:[._]|__|-+)[a-z\\d]+)*)*" +
     ":\\w[\\w.-]{0,127}$",
 );
 
 const DOCKER_HUB = "docker.io";
 const HOST_PART = /^(?:[a-zA-Z\d]|[a-zA-Z\d][a-zA-Z\d-]*[a-zA-Z\d])(?:\.(?:[a-zA-Z\d]|[a-zA-Z\d][a-zA-Z\d-]*[a-zA-Z\d]))*(?::\d+)?$/;
-const PATH_COMPONENT = /^[a-z\d]+(?:(?:[._]|__|-*)[a-z\d]+)*$/;
+const PATH_COMPONENT = /^[a-z\d]+(?:(?:[._]|__|-+)[a-z\d]+)*$/;
 const TAG = /^\w[\w.-]{0,127}$/;
 
 export interface OciReference {
