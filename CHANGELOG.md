@@ -22,6 +22,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- On a desktop, Approvals in the sidebar stands above Settings, so that a waiting request no
+  longer pushes the favourites and the guest list down.
 - On a desktop with a mouse the app no longer looks like a wide phone: controls and rows are smaller,
   action menus open at the button or the right click instead of in the middle of the screen,
   detail screens show where they belong (Guests / jellyfin) instead of a back arrow, and j/k move
@@ -154,6 +156,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- With scrollbars that take room, as with a mouse on Windows or Linux, the sidebar, the Ctrl+K
+  results and dialogs no longer get narrower or jump sideways when a scrollbar appears.
+- Less moves while a screen loads: the cluster's facts, the template field of a new container, the
+  HA row of a guest, and the notes of a VM whose filesystems arrive late.
 - Peaks beside the Metrics charts are the true ones: they were taken from averaged points, so
   short bursts were missing (on a week, CPU could read 3% where it had reached 26%). Agents get
   the same from `guest_metrics` for a week.
