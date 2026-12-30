@@ -4,12 +4,15 @@ import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
   CreateBar,
+  CreateLayout,
+  CreateSummary,
   DraftNote,
   DiskFields,
   FormJumpStrip,
   FormSection,
   HostHeadroom,
   MemoryStepper,
+  Pair,
   PresetStrip,
   Restartable,
   ReviewSheet,
@@ -28,6 +31,7 @@ import type { PageReads } from "../lib/ahead.ts";
 import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { formatBytes } from "../lib/format.ts";
 import { networkQuery, useNetwork } from "../lib/node-queries.ts";
+import { useDesk } from "../lib/media.ts";
 import { dropDraft, hasDraft, useDraftField } from "../lib/drafts.ts";
 import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
 import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
@@ -67,6 +71,7 @@ export default function NewVm() {
 function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
   const [restored] = useState(() => hasDraft("vm"));
   const me = useSession();
+  const desk = useDesk();
   const node = useNodeName();
   const storagesQ = useNodeStorages(node);
   const net = useNetwork(node);
@@ -186,6 +191,32 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
     else setReview(true);
   };
 
+  const headroom = <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} extraGiB={bios === "ovmf" ? 1 : 0} />;
+  const createBar = (
+    <CreateBar
+      summary={<Meta items={[`${cores} ${cores === 1 ? "core" : "cores"}`, formatMiB(memory), `${diskGiB} GiB`]} />}
+      invalid={attempted && invalid}
+      disabled={!!block}
+      onReview={openReview}
+    />
+  );
+  const summary = (
+    <>
+      <CreateSummary
+        items={[
+          { label: "Install media", value: iso ? <span title={volumeFile(iso)}>{volumeFile(iso)}</span> : "None", mono: !!iso },
+          { label: "Name", value: name.trim(), mono: true },
+          { label: "VMID", value: vmid.text, mono: true },
+          { label: "Cores", value: cores },
+          { label: "Memory", value: formatMiB(memory) },
+          { label: "Disk", value: `${diskGiB} GiB${storage ? ` on ${storage}` : ""}` },
+          { label: "Network", value: `${bridge}${firewall ? ", firewall" : ""}`, mono: true },
+        ]}
+      />
+      {headroom}
+    </>
+  );
+
   // Without the storages there is nothing to pick a disk from.
   if (!storagesQ.data && storagesQ.isError) {
     return (
@@ -196,7 +227,8 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
   }
 
   return (
-    <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New virtual machine" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
+    <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New virtual machine" subtitle={node ? `on ${node}` : undefined} desk toolbar={desk ? undefined : <FormJumpStrip sections={jumpSections} />}>
+      <CreateLayout aside={summary} action={createBar}>
       {block && (
         <Notice tone="blocked" className="mb-4">
           {block}
@@ -205,41 +237,45 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
 
       {restored && <DraftNote onStartOver={onStartOver} />}
       <PresetStrip presets={VM_PRESETS} activeId={activePreset} onSelect={applyPreset} />
-      <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} extraGiB={bios === "ovmf" ? 1 : 0} />
+      {!desk && headroom}
 
       <FormSection id="vm-identity" title="Identity">
-        <VmidField v={vmid} show={attempted} />
-        <TextField
-          label="Name (optional)"
-          value={name}
-          onChange={setName}
-          error={attempted || name ? errors.name : undefined}
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          mono
-        />
+        <Pair>
+          <VmidField v={vmid} show={attempted} />
+          <TextField
+            label="Name (optional)"
+            value={name}
+            onChange={setName}
+            error={attempted || name ? errors.name : undefined}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            mono
+          />
+        </Pair>
       </FormSection>
 
       <FormSection id="vm-system" title="System">
-        <Select
-          label="Install media"
-          value={iso}
-          onChange={setIso}
-          options={[
-            { value: NO_ISO, label: "None (no CD drive)" },
-            ...isos.map((i) => ({ value: i.volid, label: `${volumeFile(i.volid)}${i.size !== undefined ? ` (${formatBytes(i.size)})` : ""}` })),
-          ]}
-          hint={
-            <>
-              {!storagesQ.data ? "" : isoStores.length === 0 ? "No storage here holds ISO images. " : isos.length === 0 ? "No ISO image on this node yet. " : ""}
-              <Link to="/storage/library/iso" className="tap-area font-medium text-accent">
-                ISO images
-              </Link>
-            </>
-          }
-        />
-        <Select label="Guest OS" value={ostype} onChange={pickOs} options={OS_TYPES} />
+        <Pair>
+          <Select
+            label="Install media"
+            value={iso}
+            onChange={setIso}
+            options={[
+              { value: NO_ISO, label: "None (no CD drive)" },
+              ...isos.map((i) => ({ value: i.volid, label: `${volumeFile(i.volid)}${i.size !== undefined ? ` (${formatBytes(i.size)})` : ""}` })),
+            ]}
+            hint={
+              <>
+                {!isosKnown ? "" : isoStores.length === 0 ? "No storage here holds ISO images. " : isos.length === 0 ? "No ISO image on this node yet. " : ""}
+                <Link to="/storage/library/iso" className="tap-area font-medium text-accent">
+                  ISO images
+                </Link>
+              </>
+            }
+          />
+          <Select label="Guest OS" value={ostype} onChange={pickOs} options={OS_TYPES} />
+        </Pair>
         <div>
           <div className="mb-1.5 text-13 font-medium text-fg-2">Firmware</div>
           <Segmented<Bios>
@@ -264,8 +300,10 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
       </FormSection>
 
       <FormSection id="vm-resources" title="Resources">
-        <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
-        <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} min={128} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
+        <Pair>
+          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
+          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} min={128} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
+        </Pair>
       </FormSection>
 
       <FormSection id="vm-disk" title="Disk">
@@ -282,22 +320,22 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
       </FormSection>
 
       <FormSection id="vm-network" title="Network">
-        <Select label="Bridge" value={bridge} onChange={setBridge} options={(bridges.length ? bridges : [bridge]).map((b) => ({ value: b, label: b }))} />
-        <Switch label="Firewall" checked={firewall} onChange={setFirewall} />
+        <Pair>
+          <Select label="Bridge" value={bridge} onChange={setBridge} options={(bridges.length ? bridges : [bridge]).map((b) => ({ value: b, label: b }))} />
+          <Switch className="desk:mt-6" label="Firewall" checked={firewall} onChange={setFirewall} />
+        </Pair>
       </FormSection>
 
       <FormSection id="vm-finish" title="Finish">
-        <Switch label="QEMU guest agent" description="Lets Proxmox see the VM's IP addresses and shut it down cleanly. Install qemu-guest-agent inside." checked={agent} onChange={setAgent} />
-        <Switch label="Start after creating" description={iso ? "Boot from the install media right away." : "Boot the VM as soon as it is created."} checked={start} onChange={setStart} />
+        <Pair>
+          <Switch label="QEMU guest agent" description="Lets Proxmox see the VM's IP addresses and shut it down cleanly. Install qemu-guest-agent inside." checked={agent} onChange={setAgent} />
+          <Switch label="Start after creating" description={iso ? "Boot from the install media right away." : "Boot the VM as soon as it is created."} checked={start} onChange={setStart} />
+        </Pair>
       </FormSection>
 
-      <CreateBar
-        summary={<Meta items={[`${cores} ${cores === 1 ? "core" : "cores"}`, formatMiB(memory), `${diskGiB} GiB`]} />}
-        invalid={attempted && invalid}
-        disabled={!!block}
-        onReview={openReview}
-      />
+      {!desk && createBar}
       <DockSpacer />
+      </CreateLayout>
 
       <ReviewSheet
         open={review}

@@ -29,6 +29,8 @@ import { ChannelSettings } from "./Channels.tsx";
 import { PingSettings } from "./Ping.tsx";
 import { QuietHours } from "./QuietHours.tsx";
 import { After, Button, Card, ConfirmSheet, EmptyState, ErrorState, ListRow, Meta, Section, Select, Skeleton, Switch } from "../ui/index.ts";
+import { cx } from "../../lib/cx.ts";
+import { COLUMNS } from "./layout.ts";
 
 const Note = ({ tone = "warn", children }: { tone?: "warn" | "plain"; children: React.ReactNode }) => (
   <p className={tone === "warn" ? "rounded-control bg-warn-soft px-3 py-2.5 text-sm leading-relaxed" : "text-sm leading-relaxed text-fg-2"}>{children}</p>
@@ -477,7 +479,8 @@ export function NotificationSettings() {
     if (window.location.hash === "#notifications") document.getElementById("notifications")?.scrollIntoView();
   }, []);
   return (
-    <div id="notifications" className="scroll-mt-4">
+    <div id="notifications" className={cx("scroll-mt-4", COLUMNS)}>
+      <div>
       <Section title="Notifications">
         <Card>
           {import.meta.env.VITE_DEMO ? (
@@ -504,7 +507,9 @@ export function NotificationSettings() {
           <ChannelSettings />
         )}
       </Section>
-      <After ready={channelsKnown}>
+      </After>
+      </div>
+      <After ready={deviceKnown && channelsKnown}>
       <Section title="Alert rules">
         <Rules />
       </Section>
@@ -518,7 +523,6 @@ export function NotificationSettings() {
         <Section title="Muted">
           <Muted />
         </Section>
-      </After>
       </After>
       </After>
     </div>

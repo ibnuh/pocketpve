@@ -7,10 +7,11 @@ import { errorMessage } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
 import { formatRelative, formatTimeLeft } from "../lib/format.ts";
 import { useLongPress, useNow, useLast } from "../lib/hooks.ts";
+import { useDesk } from "../lib/media.ts";
 import { useSession } from "../lib/queries.ts";
 import { rememberCount, rememberedCount } from "../lib/remembered.ts";
 import { toast } from "../lib/toast.ts";
-import { BottomSheet, Button, Card, Chip, EmptyState, ErrorState, Freshness, IconButton, ListRow, Meta, Page, Section, Select, SheetAction, SkeletonRows } from "../components/ui/index.ts";
+import { BottomSheet, Button, Card, Chip, DataTable, EmptyState, ErrorState, Freshness, IconButton, ListRow, Meta, Page, Section, Select, SheetAction, SkeletonRows } from "../components/ui/index.ts";
 
 type SeverityFilter = "all" | "critical" | "warning";
 
@@ -214,6 +215,82 @@ function AlertRow({
   );
 }
 
+/** One group of alerts at `desk:`: a line each, with the usual answers at its end. The tables of
+ *  the page have the same columns, so that they line up. */
+function AlertTable({
+  label,
+  alerts,
+  now,
+  multiHost,
+  showHost,
+  busy,
+  onMenu,
+  onRun,
+}: {
+  label: string;
+  /** undefined: still loading. */
+  alerts: Alert[] | undefined;
+  now: number;
+  multiHost: boolean;
+  showHost: boolean;
+  busy?: (a: Alert) => boolean;
+  onMenu?: (a: Alert) => void;
+  onRun?: (a: Alert, action: AlertAction, detail?: string) => void;
+}) {
+  const navigate = useNavigate();
+  const isOpen = (a: Alert) => a.resolvedAt === null;
+  const isQuiet = (a: Alert) => a.ackedAt !== null || (a.snoozedUntil !== null && a.snoozedUntil > now);
+  const button = (a: Alert, label: string, icon: ReactNode, onClick: () => void) => (
+    <IconButton className="size-8" label={label} icon={icon} disabled={busy?.(a)} onClick={onClick} />
+  );
+  return (
+    <DataTable
+      label={label}
+      rows={alerts}
+      skeleton={4}
+      rowKey={(a) => a.id}
+      onOpen={(a) => openAlertUrl(a.url, (path) => void navigate(path))}
+      {...(onMenu ? { onMenu } : {})}
+      columns={[
+        {
+          key: "problem",
+          label: "Problem",
+          className: "w-[30%]",
+          sort: (a) => a.title,
+          render: (a) => (
+            <span className="flex items-start gap-2">
+              <SeverityIcon alert={a} open={isOpen(a)} quiet={isQuiet(a)} />
+              <span className="truncate" title={a.title}>{a.title}</span>
+            </span>
+          ),
+        },
+        { key: "detail", label: "Detail", render: (a) => <span title={a.body}>{a.body}</span> },
+        ...(showHost ? [{ key: "host", label: "Host", className: "w-20", sort: (a: Alert) => a.hostName, render: (a: Alert) => a.hostName }] : []),
+        { key: "since", label: "Since", className: "num w-48", sort: (a) => a.resolvedAt ?? a.firstSeen, render: (a) => <span title={timeLine(a, now)}>{timeLine(a, now)}</span> },
+      ]}
+      actionsClass="w-40"
+      actions={(a) => {
+        if (!onMenu || !onRun) return null;
+        const name = multiHost ? `${a.hostName}: ${a.title}` : a.title;
+        const snoozed = a.snoozedUntil !== null && a.snoozedUntil > now;
+        return (
+          <>
+            {a.ackedAt !== null
+              ? button(a, `Move ${name} back to Open`, <Undo2 size={16} />, () => onRun(a, { type: "unack" }))
+              : button(a, `Acknowledge ${name}`, <Check size={16} />, () => onRun(a, { type: "ack" }, "It stays listed until it resolves."))}
+            {snoozed
+              ? button(a, `End the snooze of ${name}`, <AlarmClockOff size={16} />, () => onRun(a, { type: "unsnooze" }))
+              : button(a, `Snooze ${name} for 1 hour`, <AlarmClock size={16} />, () => onRun(a, { type: "snooze", duration: "1h" }, "For 1 hour"))}
+            {/* Only an event can be closed by hand; the room stays, so the buttons line up. */}
+            {a.event ? button(a, `Dismiss ${name}`, <X size={16} />, () => onRun(a, { type: "dismiss" })) : <span className="size-8" aria-hidden />}
+            <IconButton className="size-8" label={`Actions for ${name}`} icon={<EllipsisVertical size={16} />} onClick={() => onMenu(a)} />
+          </>
+        );
+      }}
+    />
+  );
+}
+
 const COLLAPSE_KEY = "pp.alerts.collapsed";
 function readCollapsed(): Record<string, boolean> {
   try {
@@ -224,7 +301,7 @@ function readCollapsed(): Record<string, boolean> {
 }
 
 /** A Section whose header folds the list away; the choice is remembered on this device. */
-function Group({ id, title, count, hint, children }: { id: string; title: string; count: number; hint?: string; children: ReactNode }) {
+function Group({ id, title, count, hint, bare, children }: { id: string; title: string; count: number; hint?: string; /** The children bring their own card. */ bare?: boolean; children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsed()[id] === true);
   const toggle = () => {
     const next = !collapsed;
@@ -259,7 +336,7 @@ function Group({ id, title, count, hint, children }: { id: string; title: string
         )}
       >
         <div className="overflow-hidden" {...(collapsed ? { inert: true } : {})}>
-          <Card pad="none">{children}</Card>
+          {bare ? children : <Card pad="none">{children}</Card>}
         </div>
       </div>
     </section>
@@ -298,6 +375,7 @@ function AlertActionSheet({
   return (
     <BottomSheet
       pad="none"
+      desktopMode="menu"
       open={!!alert}
       onClose={close}
       title={view === "snooze" ? "Snooze for" : a.title}
@@ -390,6 +468,7 @@ export default function Alerts() {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [host, setHost] = useState<string>("all");
   const [ackingAll, setAckingAll] = useState(false);
+  const desk = useDesk();
 
   const { run: runAction, busy } = useRunAlertAction();
   const bulkAct = useAlertAction();
@@ -468,6 +547,30 @@ export default function Alerts() {
     }
   };
 
+  const ackAll =
+    open.length > 1 ? (
+      <Button
+        size="sm"
+        variant={desk ? "secondary" : "ghost"}
+        {...(desk ? {} : { className: "font-normal! text-fg-2!" })}
+        loading={ackingAll}
+        icon={<CheckCheck size={16} aria-hidden />}
+        onClick={() => void acknowledgeAll()}
+      >
+        Acknowledge all
+      </Button>
+    ) : undefined;
+  const table = (label: string, alerts: Alert[] | undefined, live: boolean) => (
+    <AlertTable
+      label={label}
+      alerts={alerts}
+      now={now}
+      multiHost={multiHost}
+      showHost={showHost}
+      {...(live ? { onMenu: setMenu, onRun: runAction, busy: (a: Alert) => busy.has(a.id) || ackingAll } : {})}
+    />
+  );
+
   return (
     <Page
       desk
@@ -475,7 +578,18 @@ export default function Alerts() {
       subtitle={data ? <Freshness updatedAt={data.checkedAt ?? q.dataUpdatedAt} stale={q.isError} /> : undefined}
       back="/"
       inSidebar
-      actions={<IconButton label="Notification settings" icon={<SettingsIcon size={21} />} to="/settings#notifications" />}
+      actions={
+        desk ? (
+          <div className="flex items-center gap-2">
+            {ackAll}
+            <Button size="sm" icon={<SettingsIcon size={16} aria-hidden />} to="/settings#notifications">
+              Notification settings
+            </Button>
+          </div>
+        ) : (
+          <IconButton label="Notification settings" icon={<SettingsIcon size={21} />} to="/settings#notifications" />
+        )
+      }
       toolbar={
         showFilters ? (
           <div className={cx("flex flex-wrap items-center gap-2 px-gutter py-2", !data && "invisible")}>
@@ -491,7 +605,7 @@ export default function Alerts() {
               </Chip>
             </div>
             {multiHost && (
-              <div className="ml-auto">
+              <div className="ml-auto desk:ml-0">
                 <Select
                   compact
                   label="Host"
@@ -512,29 +626,17 @@ export default function Alerts() {
         <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       ) : !data ? (
         <Section title="Open">
-          <Card pad="none">
-            <SkeletonRows count={4} />
-          </Card>
+          {desk ? (
+            table("Open alerts", undefined, true)
+          ) : (
+            <Card pad="none">
+              <SkeletonRows count={4} />
+            </Card>
+          )}
         </Section>
       ) : (
         <>
-          <Section
-            title="Open"
-            action={
-              open.length > 1 ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="font-normal! text-fg-2!"
-                  loading={ackingAll}
-                  icon={<CheckCheck size={16} aria-hidden />}
-                  onClick={() => void acknowledgeAll()}
-                >
-                  Acknowledge all
-                </Button>
-              ) : undefined
-            }
-          >
+          <Section title="Open" action={desk ? undefined : ackAll}>
             {open.length === 0 ? (
               <Card>
                 {isFiltered && allOpen.length > 0 ? (
@@ -560,6 +662,8 @@ export default function Alerts() {
                   />
                 )}
               </Card>
+            ) : desk ? (
+              table("Open alerts", open, true)
             ) : (
               <Card pad="none">
                 {open.map((a) => (
@@ -577,17 +681,17 @@ export default function Alerts() {
             )}
           </Section>
           {snoozed.length > 0 && (
-            <Group id="snoozed" title="Snoozed" count={snoozed.length} hint={nextWake !== null ? `next in ${formatTimeLeft(nextWake, now)}` : undefined}>
-              {snoozed.map((a) => (
-                <AlertRow key={a.id} alert={a} now={now} multiHost={multiHost} showHost={showHost} onMenu={setMenu} />
-              ))}
+            <Group id="snoozed" bare={desk} title="Snoozed" count={snoozed.length} hint={nextWake !== null ? `next in ${formatTimeLeft(nextWake, now)}` : undefined}>
+              {desk
+                ? table("Snoozed alerts", snoozed, true)
+                : snoozed.map((a) => <AlertRow key={a.id} alert={a} now={now} multiHost={multiHost} showHost={showHost} onMenu={setMenu} />)}
             </Group>
           )}
           {acknowledged.length > 0 && (
-            <Group id="acknowledged" title="Acknowledged" count={acknowledged.length}>
-              {acknowledged.map((a) => (
-                <AlertRow key={a.id} alert={a} now={now} multiHost={multiHost} showHost={showHost} onMenu={setMenu} />
-              ))}
+            <Group id="acknowledged" bare={desk} title="Acknowledged" count={acknowledged.length}>
+              {desk
+                ? table("Acknowledged alerts", acknowledged, true)
+                : acknowledged.map((a) => <AlertRow key={a.id} alert={a} now={now} multiHost={multiHost} showHost={showHost} onMenu={setMenu} />)}
             </Group>
           )}
           <Section title="Recent">
@@ -599,6 +703,8 @@ export default function Alerts() {
                   title={isFiltered && allRecent.length > 0 ? "No matching recent alerts" : "Nothing resolved this week"}
                 />
               </Card>
+            ) : desk ? (
+              table("Recent alerts", recent.slice(0, 50), false)
             ) : (
               <Card pad="none">
                 {recent.slice(0, 50).map((a) => (

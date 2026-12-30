@@ -34,6 +34,45 @@ export function FormSection({ id, title, children }: { id: string; title: ReactN
   );
 }
 
+/** Two fields that belong together: side by side at `desk:`, one under the other below it. */
+export function Pair({ children }: { children: ReactNode }) {
+  return <div className="space-y-4 desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-5 desk:gap-y-4 desk:space-y-0">{children}</div>;
+}
+
+/** The form, and at `desk:` a panel beside it that stays in view: what will be made, whether the
+ *  host has room for it, and the button. `aside` is left out below that width. */
+export function CreateLayout({ aside, action, children }: { aside: ReactNode; action: ReactNode; children: ReactNode }) {
+  const desk = useDesk();
+  return (
+    <div className="desk:mx-auto desk:flex desk:max-w-[72rem] desk:items-start desk:gap-6">
+      {/* A mouse cannot swipe the steppers' quick values, so here they wrap. */}
+      <div className="min-w-0 desk:flex-1 desk:[&_[aria-label='Quick_values']]:flex-wrap">{children}</div>
+      {desk && (
+        <aside
+          aria-label="Summary"
+          className="sticky top-[calc(var(--spacing-header)+var(--sat)+1.25rem)] flex max-h-[calc(100dvh-var(--spacing-header)-var(--sat)-2.5rem)] w-[22rem] shrink-0 flex-col"
+        >
+          {/* What does not fit a short window scrolls; the button never leaves. */}
+          <div className="min-h-0 overflow-y-auto">{aside}</div>
+          {action}
+        </aside>
+      )}
+    </div>
+  );
+}
+
+/** What the form would make, one short line each. */
+export function CreateSummary({ items }: { items: KeyValueItem[] }) {
+  return (
+    <Section title="To be created">
+      <Card pad="none">
+        {/* The value's box keeps its place as the value arrives. */}
+        <KeyValue items={items.map((it) => ({ ...it, grow: true }))} />
+      </Card>
+    </Section>
+  );
+}
+
 export interface CreatePreset {
   id: string;
   title: string;
@@ -485,7 +524,7 @@ export function DiskFields({
   const fits = fitsGiB(picked, sizeGiB + extraGiB);
   const usedFraction = picked?.used_fraction;
   return (
-    <>
+    <Pair>
       <Select
         label="Storage"
         value={storage}
@@ -512,7 +551,7 @@ export function DiskFields({
         quick={[2, 8, 16, 32, 64].map((v) => ({ value: v, label: `${v} GiB` }))}
         error={diskSizeError(sizeGiB)}
       />
-    </>
+    </Pair>
   );
 }
 
@@ -605,7 +644,7 @@ export function CreateBar({ summary, invalid, disabled, onReview }: { summary: R
   if (desk) {
     return (
       <>
-        <Button variant="primary" size="lg" full disabled={disabled} onClick={onReview}>
+        <Button variant="primary" size="lg" full className="shrink-0" disabled={disabled} onClick={onReview}>
           Review
         </Button>
         {problem && <p className="mt-2 text-center text-13">{problem}</p>}

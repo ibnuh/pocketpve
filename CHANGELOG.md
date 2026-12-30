@@ -66,6 +66,10 @@ All notable changes to PocketPVE are listed here. The format follows
 - The first visit after the server starts no longer keeps a small server busy for seconds: the
   build compresses the app's files, instead of the server on that visit. Building takes a few
   seconds longer.
+- On a desktop, tasks, activity and alerts are tables, a task's log sits beside its facts, and Settings
+  lists its sections at the side. The new container and new VM forms use two columns, with a summary,
+  the host's headroom and Review always in view.
+- New VM does not claim that there are no ISO images while it is still reading them
 - A long firewall log opens at once, with two reads instead of one for every 500 lines, and one of
   more than 20,000 lines no longer opens on old lines.
 - All hosts opens faster when guests are stopped: it no longer waits up to 3 seconds to learn which

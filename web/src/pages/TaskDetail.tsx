@@ -7,6 +7,7 @@ import { Button, Card, ConfirmSheet, EmptyState, ErrorState, KeyValue, Meta, Pag
 import { ApiError, pve, pvePath } from "../lib/api.ts";
 import { formatDateTime, formatDuration } from "../lib/format.ts";
 import { useNow } from "../lib/hooks.ts";
+import { useDesk } from "../lib/media.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
 import { taskInfo, taskOutcome } from "../lib/task-names.ts";
 import type { PageReads } from "../lib/ahead.ts";
@@ -29,6 +30,7 @@ export default function TaskDetail() {
   const log = useTaskLog(upid, parsed, running, !!s);
   const now = useNow(running ? 1000 : 60_000);
   const [confirmStop, setConfirmStop] = useState(false);
+  const desk = useDesk();
 
   if (!parsed) {
     return (
@@ -57,6 +59,13 @@ export default function TaskDetail() {
       back="/tasks"
       parent={{ label: "Tasks", to: "/tasks" }}
       title={info.title}
+      actions={
+        desk && running ? (
+          <Button size="sm" variant="danger-soft" icon={<CircleSlash size={16} aria-hidden />} onClick={() => setConfirmStop(true)}>
+            Stop task
+          </Button>
+        ) : undefined
+      }
       subtitle={
         <span className="num">
           {<Meta items={[info.guest?.name?.trim() ? info.guestLabel : undefined, formatDateTime(start)]} />}
@@ -80,8 +89,8 @@ export default function TaskDetail() {
           </Card>
         )
       ) : (
-        <div className="desk:grid desk:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] desk:items-start">
-          <div className="px-gutter pb-4 pt-3">
+        <div className="desk:grid desk:grid-cols-[20rem_minmax(0,1fr)] desk:items-start">
+          <div className="px-gutter pb-4 pt-3 desk:sticky desk:top-[calc(var(--spacing-header)+var(--sat))] desk:pr-0">
             <Card pad="none">
               <KeyValue
                 items={[
@@ -113,7 +122,7 @@ export default function TaskDetail() {
                 ]}
               />
             </Card>
-            {running && (
+            {running && !desk && (
               <Button
                 variant="danger-soft"
                 full
@@ -125,7 +134,7 @@ export default function TaskDetail() {
               </Button>
             )}
           </div>
-          <div className="min-w-0 desk:pr-gutter">
+          <div className="min-w-0 desk:px-gutter desk:pt-3">
             <LogViewer log={log} running={running} />
           </div>
         </div>

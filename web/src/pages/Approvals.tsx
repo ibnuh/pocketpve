@@ -130,12 +130,13 @@ function ApprovalCard({ a, now, highlight, settling }: { a: Approval; now: numbe
         <Result a={a} />
         {unseen && <p className="text-13 text-fg-2">Show every shortened value before you approve.</p>}
         {pending && (
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <Button variant="danger-soft" icon={<X size={18} aria-hidden />} loading={busy === "deny"} disabled={busy !== null} onClick={() => void run("deny")}>
+          <div className="grid grid-cols-2 gap-2 pt-1 desk:flex desk:justify-end">
+            <Button variant="danger-soft" className="desk:min-w-28" icon={<X size={18} aria-hidden />} loading={busy === "deny"} disabled={busy !== null} onClick={() => void run("deny")}>
               Deny
             </Button>
             <Button
               variant="primary"
+              className="desk:min-w-28"
               icon={<Check size={18} aria-hidden />}
               loading={busy === "approve"}
               disabled={busy !== null || unseen}
@@ -165,6 +166,9 @@ function ApprovalCard({ a, now, highlight, settling }: { a: Approval; now: numbe
   );
 }
 
+/** Cards side by side at desk, as many as fit. */
+const GRID = "space-y-3 desk:grid desk:grid-cols-[repeat(auto-fill,minmax(28rem,1fr))] desk:items-start desk:gap-3 desk:space-y-0";
+
 export default function Approvals() {
   const q = useApprovals();
   const now = useNow(5000);
@@ -178,7 +182,7 @@ export default function Approvals() {
   useLayoutEffect(() => settler.show(places), [settler, places.join()]);
 
   return (
-    <Page title="Approvals" back="/settings" inSidebar>
+    <Page title="Approvals" back="/settings" inSidebar desk>
       {!q.data && q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       ) : !q.data ? (
@@ -189,7 +193,7 @@ export default function Approvals() {
         <>
           <Section title="Waiting for you">
             {waiting.length ? (
-              <div className="space-y-3">
+              <div className={GRID}>
                 {waiting.map((a) => (
                   <ApprovalCard key={a.id} a={a} now={now} highlight={a.id === focus} settling={settler.settling} />
                 ))}
@@ -208,7 +212,7 @@ export default function Approvals() {
           </Section>
           {done.length > 0 && (
             <Section title="Recent">
-              <div className="space-y-3">
+              <div className={GRID}>
                 {done.map((a) => (
                   <ApprovalCard key={a.id} a={a} now={now} highlight={a.id === focus} />
                 ))}
