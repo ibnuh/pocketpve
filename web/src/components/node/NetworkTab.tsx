@@ -106,7 +106,7 @@ function IfaceTable({ rows, mgmt, onOpen }: { rows: NetIface[] | undefined; mgmt
         {
           key: "name",
           label: "Name",
-          className: "w-64",
+          className: "w-52",
           sort: (i) => i.iface,
           render: (i) => (
             <span className="flex min-w-0 items-center gap-2">
@@ -118,9 +118,9 @@ function IfaceTable({ rows, mgmt, onOpen }: { rows: NetIface[] | undefined; mgmt
             </span>
           ),
         },
-        { key: "type", label: "Type", className: "w-24", sort: (i) => TYPE[i.type ?? ""] ?? i.type, render: (i) => TYPE[i.type ?? ""] ?? i.type },
+        { key: "type", label: "Type", className: "w-20 @5xl:w-24", sort: (i) => TYPE[i.type ?? ""] ?? i.type, render: (i) => TYPE[i.type ?? ""] ?? i.type },
         { key: "address", label: "Address", className: "w-40", sort: address, render: (i) => mono(address(i)) },
-        { key: "gateway", label: "Gateway", className: "w-32", render: (i) => mono(i.gateway ?? i.gateway6) },
+        { key: "gateway", label: "Gateway", className: "w-28 @5xl:w-32", render: (i) => mono(i.gateway ?? i.gateway6) },
         { key: "ports", label: "Ports / parent", className: "w-32", render: (i) => mono(i.bridge_ports || i.slaves || i["vlan-raw-device"]) },
         {
           key: "vlan",

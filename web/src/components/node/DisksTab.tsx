@@ -102,7 +102,7 @@ function DiskTable({ rows, warnings, onOpen }: { rows: Disk[] | undefined; warni
           sort: (d) => d.model || d.devpath,
           render: (d) => d.model?.replace(/_/g, " ") || d.devpath,
         },
-        { key: "device", label: "Device", className: "w-36", sort: (d) => d.devpath, render: (d) => <span className="font-mono">{d.devpath}</span> },
+        { key: "device", label: "Device", className: "w-32", sort: (d) => d.devpath, render: (d) => <span className="font-mono">{d.devpath}</span> },
         { key: "size", label: "Size", align: "right", className: "w-24", sort: (d) => toNum(d.size), render: (d) => formatBytes(d.size) },
         { key: "type", label: "Type", className: "hidden w-32 @4xl:table-cell", sort: diskKind, render: diskKind },
         {
@@ -119,7 +119,7 @@ function DiskTable({ rows, warnings, onOpen }: { rows: Disk[] | undefined; warni
         {
           key: "health",
           label: "Health",
-          className: "w-72",
+          className: "w-60 @5xl:w-72",
           sort: (d) => (healthTone(d.health) === "err" ? 2 : warnings.get(d.devpath)?.length ? 1 : 0),
           render: (d) => {
             const list = warnings.get(d.devpath);

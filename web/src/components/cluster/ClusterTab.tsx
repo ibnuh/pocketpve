@@ -65,7 +65,7 @@ function NodeTable({ members, local, loading }: { members: Member[]; local: stri
         {
           key: "name",
           label: "Node",
-          className: "w-64",
+          className: "w-44",
           sort: (m) => m.name,
           render: (m) => (
             <span className="flex items-center gap-2.5">
@@ -75,16 +75,16 @@ function NodeTable({ members, local, loading }: { members: Member[]; local: stri
             </span>
           ),
         },
-        { key: "state", label: "State", className: "w-28", sort: (m) => (m.online ? "online" : "offline"), render: (m) => (m.online ? "online" : <span className="text-err">offline</span>) },
+        { key: "state", label: "State", className: "w-24", sort: (m) => (m.online ? "online" : "offline"), render: (m) => (m.online ? "online" : <span className="text-err">offline</span>) },
         // The address comes from cluster/status, later than the rows.
-        { key: "ip", label: "Address", className: "w-44", sort: (m) => m.ip, render: (m) => (loading ? "\u00a0" : <span className="num font-mono">{m.ip}</span>) },
+        { key: "ip", label: "Address", className: "w-36", sort: (m) => m.ip, render: (m) => (loading ? "\u00a0" : <span className="num font-mono">{m.ip}</span>) },
         { key: "cpu", label: "CPU", sort: (m) => live(m)?.cpu, render: (m) => load(`${m.name} CPU`, live(m)?.cpu) },
         { key: "mem", label: "Memory", sort: (m) => ratio(live(m)?.mem, live(m)?.maxmem), render: (m) => load(`${m.name} memory`, ratio(live(m)?.mem, live(m)?.maxmem)) },
         {
           key: "uptime",
           label: "Uptime",
           align: "right",
-          className: "w-28",
+          className: "w-24",
           sort: (m) => live(m)?.uptime,
           render: (m) => (live(m)?.uptime ? formatUptime(live(m)!.uptime!, true) : none),
         },
