@@ -208,6 +208,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
       <BottomSheet
         pad="none"
         open={open && !confirm}
+        desktopMode="drawer"
         onClose={onClose}
         locked={busy}
         title="Restore backup"

@@ -234,6 +234,7 @@ export default function NetworkSheet({ open, onClose, g, gref, cfg, netKey, pend
     <>
       <BottomSheet
         open={open && step !== "remove"}
+        desktopMode="drawer"
         onClose={onClose}
         locked={busy}
         title={reviewing ? `Save ${s.key}?` : s.isNew ? `Add ${s.key}` : `Edit ${s.key}`}

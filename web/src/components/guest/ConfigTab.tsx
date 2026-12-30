@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { useGuestConfig, useGuestPending } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, parseTags } from "../../lib/guests.ts";
-import { Card, ErrorState, KeyValue, ListRow, Meta, Section, SkeletonRows, Switch, TagList } from "../ui/index.ts";
+import { Card, ErrorState, Gap, KeyValue, ListRow, Meta, Section, SkeletonRows, Switch, TagList } from "../ui/index.ts";
+import { useDesk } from "../../lib/media.ts";
 import { useTagStyle } from "../../lib/tag-colors.ts";
 import { EditNotesSheet, EditTagsSheet, putConfig } from "./EditSheets.tsx";
 import { buildConfigView, describeStartup, pendingChanges } from "./parse.ts";
@@ -81,24 +82,43 @@ function DeviceRow({
   );
 }
 
-function DiskRow({ d, onClick }: { d: ParsedDisk; onClick?: (() => void) | undefined }) {
-  const empty = d.volume === "none";
-  return (
-    <DeviceRow
-      icon={d.kind === "cdrom" || d.kind === "cloudinit" ? <Disc size={16} aria-hidden /> : <HardDrive size={16} aria-hidden />}
-      name={d.key}
-      kind={d.bind ? "bind mount" : DISK_KIND[d.kind]}
-      right={d.size}
-      detail={empty ? "no media" : d.storage ? `${d.storage}:${d.volume}` : d.volume}
-      note={d.kind === "unused" ? "Not attached. It still takes up space." : d.mountpoint && d.kind !== "rootfs" ? `mounted at ${d.mountpoint}` : undefined}
-      pills={d.flags}
-      {...(onClick ? { onClick } : {})}
-    />
+/** A device on one line, for the `desk:` columns: name, what it is, size or bridge, edit. It
+ *  wraps rather than cuts, so nothing is hidden. */
+function CompactRow({ name, mono, right, onClick, label, children }: {
+  name: ReactNode;
+  mono?: boolean;
+  right?: ReactNode;
+  /** Makes the row a button that opens its editor. */
+  onClick?: (() => void) | undefined;
+  /** What that button does, for screen readers. */
+  label?: string | undefined;
+  children: ReactNode;
+}) {
+  const inner = (
+    <>
+      <span className={cx("w-24 shrink-0 text-sm font-medium", mono && "font-mono")}>{name}</span>
+      <span {...(onClick ? {} : { tabIndex: -1 })} className={cx("num min-w-0 flex-1 text-13 leading-snug text-fg-2 [overflow-wrap:anywhere]", !onClick && "select-text")}>
+        {children}
+      </span>
+      {right !== undefined && <span className="num shrink-0 text-sm font-medium">{right}</span>}
+      {onClick ? <Pencil size={15} className="shrink-0 self-center text-fg-3" aria-hidden /> : <span className="w-[15px] shrink-0" />}
+    </>
+  );
+  const cls = "flex w-full items-baseline gap-3 px-gutter py-2.5 text-left";
+  return onClick ? (
+    <button type="button" onClick={onClick} className={cx("pressable", cls)} {...(label ? { "aria-label": label } : {})}>
+      {inner}
+    </button>
+  ) : (
+    <div className={cls}>{inner}</div>
   );
 }
 
-function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
-  const pills = [
+const diskDetail = (d: ParsedDisk) => (d.volume === "none" ? "no media" : d.storage ? `${d.storage}:${d.volume}` : d.volume);
+const diskNote = (d: ParsedDisk) => (d.kind === "unused" ? "Not attached. It still takes up space." : d.mountpoint && d.kind !== "rootfs" ? `mounted at ${d.mountpoint}` : undefined);
+const diskKind = (d: ParsedDisk) => (d.bind ? "bind mount" : DISK_KIND[d.kind]);
+const netPills = (n: ParsedNet) =>
+  [
     n.vlan && `VLAN ${n.vlan}`,
     n.firewall !== undefined && (n.firewall ? "firewall on" : "firewall off"),
     n.linkDown && "link down",
@@ -106,7 +126,24 @@ function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
     n.mtu && `MTU ${n.mtu}`,
     ...n.extra,
   ].filter((x): x is string => !!x);
-  const ip = [n.ip && `IPv4 ${n.ip}${n.gw ? ` via ${n.gw}` : ""}`, n.ip6 && `IPv6 ${n.ip6}${n.gw6 ? ` via ${n.gw6}` : ""}`].filter(Boolean).join(" · ");
+const netAddresses = (n: ParsedNet) => [n.ip && `IPv4 ${n.ip}${n.gw ? ` via ${n.gw}` : ""}`, n.ip6 && `IPv6 ${n.ip6}${n.gw6 ? ` via ${n.gw6}` : ""}`].filter(Boolean).join(" · ");
+
+function DiskRow({ d, onClick }: { d: ParsedDisk; onClick?: (() => void) | undefined }) {
+  return (
+    <DeviceRow
+      icon={d.kind === "cdrom" || d.kind === "cloudinit" ? <Disc size={16} aria-hidden /> : <HardDrive size={16} aria-hidden />}
+      name={d.key}
+      kind={diskKind(d)}
+      right={d.size}
+      detail={diskDetail(d)}
+      note={diskNote(d)}
+      pills={d.flags}
+      {...(onClick ? { onClick } : {})}
+    />
+  );
+}
+
+function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
   return (
     <DeviceRow
       icon={<Network size={16} aria-hidden />}
@@ -114,8 +151,8 @@ function NetRow({ n, onClick }: { n: ParsedNet; onClick: () => void }) {
       kind={<Meta items={[n.name, n.model]} />}
       right={n.bridge}
       detail={n.mac}
-      note={ip || undefined}
-      pills={pills}
+      note={netAddresses(n) || undefined}
+      pills={netPills(n)}
       onClick={onClick}
     />
   );
@@ -136,6 +173,7 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
   const [disk, setDisk] = useState<{ key: string; open: boolean }>();
   /** `key` undefined adds an interface. */
   const [net, setNet] = useState<{ key: string | undefined; open: boolean }>();
+  const desk = useDesk();
   const kind = GUEST_KIND[g.type];
   const name = guestName(g);
   const idLabel = `${kind.short} ${g.vmid}`;
@@ -143,6 +181,14 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
   if (!cfg || !view) {
     return configQ.isError ? (
       <ErrorState error={configQ.error} onRetry={() => void configQ.refetch()} retrying={configQ.isFetching} />
+    ) : desk ? (
+      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start gap-x-6">
+        {[0, 1].map((i) => (
+          <Card key={i} pad="none">
+            <SkeletonRows count={5} />
+          </Card>
+        ))}
+      </div>
     ) : (
       <Card pad="none">
         <SkeletonRows count={6} />
@@ -161,142 +207,230 @@ export function ConfigTab({ g, gref, block }: GuestTabProps) {
     setSaving(false);
   };
 
+  const quick = (
+    <>
+      <Section title="Quick settings">
+        {block && <Notice tone="blocked" className="mb-2.5">{block}</Notice>}
+        <Card pad="none">
+          <Switch
+            className="px-gutter"
+            label="Start at boot"
+            checked={onboot}
+            disabled={!!block || saving}
+            onChange={(v) => void toggleBoot(v)}
+          />
+          <ListRow
+            title="Startup order"
+            subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : " · used only when start at boot is on"}`}
+            trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+            onClick={() => setStartup(true)}
+          />
+          <ListRow
+            title="Tags"
+            subtitle={
+              tags.length ? (
+                <TagList tags={tags} tagStyle={tagStyle} className="whitespace-normal py-0.5" />
+              ) : (
+                "None"
+              )
+            }
+            trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+            onClick={() => setSheet("tags")}
+          />
+          <ListRow
+            title="Notes"
+            subtitle={notes ? notes.split("\n").find((l) => l.trim()) : "None"}
+            trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
+            onClick={() => setSheet("notes")}
+          />
+        </Card>
+      </Section>
+    </>
+  );
+  const sizing = (
+    <>
+      {view.groups
+        .filter((gr) => gr.title === "CPU" || gr.title === "Memory")
+        .map((gr) => (
+          <Section
+            key={gr.title}
+            title={gr.title}
+            action={<SectionButton onClick={() => setSheet("resources")}>Edit</SectionButton>}
+          >
+            <Card pad="none">
+              <KeyValue items={gr.rows} />
+            </Card>
+          </Section>
+        ))}
+    </>
+  );
+  const disks = (
+    <>
+      {view.disks.length > 0 && (
+        <Section
+          title={g.type === "lxc" ? "Storage" : "Disks"}
+          action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
+        >
+          <Card pad="none">
+            {view.disks.map((d) => {
+              const actionable = movableVolume(g.type, d.key, cfg[d.key]) ?? unusedVolume(d.key, cfg[d.key]);
+              return <DiskRow key={d.key} d={d} onClick={actionable ? () => setDisk({ key: d.key, open: true }) : undefined} />;
+            })}
+          </Card>
+        </Section>
+      )}
+    </>
+  );
+  const network = (
+    <>
+      <Section title="Network" action={<SectionButton onClick={() => setNet({ key: undefined, open: true })}>Add</SectionButton>}>
+        <Card pad="none">
+          {view.nets.length === 0 ? (
+            <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
+          ) : (
+            view.nets.map((n) => <NetRow key={n.key} n={n} onClick={() => setNet({ key: n.key, open: true })} />)
+          )}
+        </Card>
+      </Section>
+    </>
+  );
+  const otherGroups = (
+    <>
+      {view.groups
+        .filter((gr) => gr.title !== "CPU" && gr.title !== "Memory")
+        .map((gr) => (
+          <Section key={gr.title} title={gr.title}>
+            <Card pad="none">
+              <KeyValue items={gr.rows} />
+            </Card>
+          </Section>
+        ))}
+    </>
+  );
+  const rawConfig = (
+    <>
+      {view.raw.length > 0 && (
+        <Section>
+          <Card pad="none">
+            <div>
+              <button
+                type="button"
+                aria-expanded={rawOpen}
+                aria-controls="raw-config-list"
+                onClick={() => setRawOpen(!rawOpen)}
+                className="pressable flex min-h-13 w-full items-center gap-3 px-gutter text-left"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-15 font-medium">Raw config</span>
+                  <span className="num block text-13 text-fg-2">
+                    {view.raw.length} other {view.raw.length === 1 ? "setting" : "settings"}
+                  </span>
+                </span>
+                <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform duration-200", rawOpen && "rotate-180")} aria-hidden />
+              </button>
+              <div
+                id="raw-config-list"
+                className={cx(
+                  "grid transition-[grid-template-rows] duration-200 ease-out",
+                  rawOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                )}
+                aria-hidden={!rawOpen}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <dl className="divide-y divide-line border-t border-line">
+                    {view.raw.map((r, i) => (
+                      <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
+                        <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
+                        <dd tabIndex={rawOpen ? -1 : undefined} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug">{r.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              </div>
+            </div>
+          </Card>
+        </Section>
+      )}
+    </>
+  );
+
+  // The desktop's hardware column: the same facts, a line each.
+  const sizingRows = view.groups.filter((gr) => gr.title === "CPU" || gr.title === "Memory");
+  const hardware = (
+    <>
+      {sizingRows.length > 0 && (
+        <Section title="CPU and memory">
+          <Card pad="none">
+            {sizingRows.map((gr) => (
+              <CompactRow key={gr.title} name={gr.title} onClick={() => setSheet("resources")} label={`Edit ${gr.title === "CPU" ? "CPU" : "memory"}`}>
+                <Meta items={gr.rows.map((r) => (r.label === gr.title ? r.value : `${r.label} ${r.value}`))} />
+              </CompactRow>
+            ))}
+          </Card>
+        </Section>
+      )}
+      {view.disks.length > 0 && (
+        <Section
+          title={g.type === "lxc" ? "Storage" : "Disks"}
+          action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
+        >
+          <Card pad="none">
+            {view.disks.map((d) => {
+              const actionable = movableVolume(g.type, d.key, cfg[d.key]) ?? unusedVolume(d.key, cfg[d.key]);
+              return (
+                <CompactRow key={d.key} name={d.key} mono right={d.size} onClick={actionable ? () => setDisk({ key: d.key, open: true }) : undefined} label={`Move or remove ${d.key}`}>
+                  <span className="font-mono">{diskDetail(d)}</span>
+                  <Gap />
+                  <Meta items={[diskKind(d), diskNote(d), ...d.flags]} />
+                </CompactRow>
+              );
+            })}
+          </Card>
+        </Section>
+      )}
+      <Section title="Network" action={<SectionButton onClick={() => setNet({ key: undefined, open: true })}>Add</SectionButton>}>
+        <Card pad="none">
+          {view.nets.length === 0 ? (
+            <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
+          ) : (
+            view.nets.map((n) => (
+              <CompactRow key={n.key} name={n.key} mono right={n.bridge} onClick={() => setNet({ key: n.key, open: true })} label={`Edit ${n.key}`}>
+                <Meta items={[n.name, n.model, n.mac, netAddresses(n), ...netPills(n)]} />
+              </CompactRow>
+            ))
+          )}
+        </Card>
+      </Section>
+    </>
+  );
+
   return (
     <>
       <PendingCard g={g} gref={gref} pending={pending} block={block} />
 
-      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
-        <div>
-          <Section title="Quick settings">
-            {block && <Notice tone="blocked" className="mb-2.5">{block}</Notice>}
-            <Card pad="none">
-              <Switch
-                className="px-gutter"
-                label="Start at boot"
-                checked={onboot}
-                disabled={!!block || saving}
-                onChange={(v) => void toggleBoot(v)}
-              />
-              <ListRow
-                title="Startup order"
-                subtitle={`${cfg.startup ? describeStartup(cfg.startup) : "Not set"}${onboot ? "" : " · used only when start at boot is on"}`}
-                trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
-                onClick={() => setStartup(true)}
-              />
-              <ListRow
-                title="Tags"
-                subtitle={
-                  tags.length ? (
-                    <TagList tags={tags} tagStyle={tagStyle} className="whitespace-normal py-0.5" />
-                  ) : (
-                    "None"
-                  )
-                }
-                trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
-                onClick={() => setSheet("tags")}
-              />
-              <ListRow
-                title="Notes"
-                subtitle={notes ? notes.split("\n").find((l) => l.trim()) : "None"}
-                trailing={<Pencil size={16} className="text-fg-3" aria-hidden />}
-                onClick={() => setSheet("notes")}
-              />
-            </Card>
-          </Section>
-
-          {view.groups
-            .filter((gr) => gr.title === "CPU" || gr.title === "Memory")
-            .map((gr) => (
-              <Section
-                key={gr.title}
-                title={gr.title}
-                action={<SectionButton onClick={() => setSheet("resources")}>Edit</SectionButton>}
-              >
-                <Card pad="none">
-                  <KeyValue items={gr.rows} />
-                </Card>
-              </Section>
-            ))}
+      {desk ? (
+        <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start gap-x-6">
+          <div>{hardware}</div>
+          <div>
+            {quick}
+            {otherGroups}
+            {rawConfig}
+          </div>
         </div>
+      ) : (
         <div>
-          {view.disks.length > 0 && (
-            <Section
-              title={g.type === "lxc" ? "Storage" : "Disks"}
-              action={canResize ? <SectionButton onClick={() => setSheet("resize")}>Grow disk</SectionButton> : undefined}
-            >
-              <Card pad="none">
-                {view.disks.map((d) => {
-                  const actionable = movableVolume(g.type, d.key, cfg[d.key]) ?? unusedVolume(d.key, cfg[d.key]);
-                  return <DiskRow key={d.key} d={d} onClick={actionable ? () => setDisk({ key: d.key, open: true }) : undefined} />;
-                })}
-              </Card>
-            </Section>
-          )}
-
-          <Section title="Network" action={<SectionButton onClick={() => setNet({ key: undefined, open: true })}>Add</SectionButton>}>
-            <Card pad="none">
-              {view.nets.length === 0 ? (
-                <p className="px-gutter py-4 text-sm text-fg-2">No network device.</p>
-              ) : (
-                view.nets.map((n) => <NetRow key={n.key} n={n} onClick={() => setNet({ key: n.key, open: true })} />)
-              )}
-            </Card>
-          </Section>
-
-          {view.groups
-            .filter((gr) => gr.title !== "CPU" && gr.title !== "Memory")
-            .map((gr) => (
-              <Section key={gr.title} title={gr.title}>
-                <Card pad="none">
-                  <KeyValue items={gr.rows} />
-                </Card>
-              </Section>
-            ))}
-
-          {view.raw.length > 0 && (
-            <Section>
-              <Card pad="none">
-                <div>
-                  <button
-                    type="button"
-                    aria-expanded={rawOpen}
-                    aria-controls="raw-config-list"
-                    onClick={() => setRawOpen(!rawOpen)}
-                    className="pressable flex min-h-13 w-full items-center gap-3 px-gutter text-left"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-15 font-medium">Raw config</span>
-                      <span className="num block text-13 text-fg-2">
-                        {view.raw.length} other {view.raw.length === 1 ? "setting" : "settings"}
-                      </span>
-                    </span>
-                    <ChevronDown size={18} className={cx("shrink-0 text-fg-3 transition-transform duration-200", rawOpen && "rotate-180")} aria-hidden />
-                  </button>
-                  <div
-                    id="raw-config-list"
-                    className={cx(
-                      "grid transition-[grid-template-rows] duration-200 ease-out",
-                      rawOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
-                    )}
-                    aria-hidden={!rawOpen}
-                  >
-                    <div className="min-h-0 overflow-hidden">
-                      <dl className="divide-y divide-line border-t border-line">
-                        {view.raw.map((r, i) => (
-                          <div key={`${r.label}-${i}`} className="px-gutter py-2.5">
-                            <dt className="font-mono text-xs text-fg-2">{r.label}</dt>
-                            <dd tabIndex={rawOpen ? -1 : undefined} className="num mt-0.5 select-text break-all font-mono text-13 leading-snug">{r.value}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </Section>
-          )}
+          <div>
+            {quick}
+            {sizing}
+          </div>
+          <div>
+            {disks}
+            {network}
+            {otherGroups}
+            {rawConfig}
+          </div>
         </div>
-      </div>
+      )}
       <p className="px-1 text-xs leading-relaxed text-fg-3">
         CPU, memory, disks (size and storage) and network can be changed here. Other hardware changes are made in the Proxmox desktop UI.
       </p>
