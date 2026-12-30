@@ -31,7 +31,7 @@ on your network, and put HTTPS in front of it so your phone can install it.
 **What has been tested:** Proxmox VE 9.2; the one-command install with Debian 13; the install
 script on Debian 13 and Ubuntu 24.04; the container image on amd64. **Not tested
 yet:** Proxmox VE 8, Debian 12, Ubuntu 22.04, arm64, the proxy examples in step 3, and
-downloading the installers from GitHub.
+downloading the installers as shown here.
 
 ## One command on the Proxmox host
 
