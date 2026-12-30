@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { BottomSheet } from "./BottomSheet.tsx";
 import { Button } from "./Button.tsx";
 import { TextField } from "./Fields.tsx";
+import { SHEET_BUTTONS } from "./SheetFooter.tsx";
 
 export interface ConfirmSheetProps {
   open: boolean;
@@ -76,7 +77,7 @@ export function ConfirmSheet({
       locked={busy}
       title={title}
       footer={
-        <div className="flex gap-3">
+        <div className={SHEET_BUTTONS}>
           {/* A long confirm label ("Open upgrade terminal") gets the room a 50/50 split would truncate. */}
           <Button variant="secondary" full={!longLabel} onClick={onClose} disabled={busy} data-autofocus>
             Cancel
