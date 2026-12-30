@@ -158,8 +158,8 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
                   ))}
                   {actions && (
                     <td className={cx(TD, "py-1 last:pr-2")}>
-                      {/* Above the row's link. */}
-                      <span className="relative z-10 flex items-center justify-end">{actions(row)}</span>
+                      {/* Above the row's link. An IconButton's own 36 px beats a plain `size-8`, hence the second one. */}
+                      <span className="relative z-10 flex items-center justify-end [&_.size-8]:size-8">{actions(row)}</span>
                     </td>
                   )}
                 </tr>
