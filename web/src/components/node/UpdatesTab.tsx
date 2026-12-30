@@ -6,14 +6,16 @@ import { changelogView, upgradeSummary, useAptChangelog, useAptUpdates, useAptVe
 import { nodeQuery } from "../../lib/cluster.ts";
 import { useCtList } from "../../lib/ct-updates.ts";
 import { useLocalNode } from "../../lib/cluster-queries.ts";
+import { useDesk } from "../../lib/media.ts";
 import type { AptPackage } from "../../lib/node-queries.ts";
 import { mutationBlock, useRebootRequired, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { armUpgrade } from "../../lib/upgrade.ts";
-import { After, BottomSheet, Button, Card, ConfirmSheet, ErrorState, Freshness, Section, Skeleton, SkeletonRows } from "../ui/index.ts";
+import { After, BottomSheet, Button, Card, ConfirmSheet, DataTable, ErrorState, Freshness, Section, Skeleton, SkeletonRows } from "../ui/index.ts";
 import { RebootBanner } from "./RebootBanner.tsx";
 
 const CtUpdatesSection = lazy(() => import("../guest/CtUpdates.tsx").then((m) => ({ default: m.CtUpdatesSection })));
+const CtUpdatesTable = lazy(() => import("./CtUpdatesTable.tsx").then((m) => ({ default: m.CtUpdatesTable })));
 
 function PackageRow({ p, onOpen }: { p: AptPackage; onOpen: () => void }) {
   return (
@@ -49,6 +51,7 @@ function Changelog({ node, p, onClose }: { node: string; p: AptPackage | undefin
   const view = useMemo(() => (typeof q.data === "string" ? changelogView(q.data, p?.OldVersion) : undefined), [q.data, p?.OldVersion]);
   return (
     <BottomSheet
+      desktopMode="drawer"
       open={!!p}
       onClose={onClose}
       title={p?.Package ?? ""}
@@ -115,7 +118,7 @@ function Versions({ node }: { node: string }) {
               <SkeletonRows count={4} />
             )
           ) : (
-            <dl className="divide-y divide-line">
+            <dl className="divide-y divide-line desk:grid desk:grid-cols-2 desk:gap-x-6 desk:[&>*]:border-t desk:[&>*]:border-line">
               {versions.data.map((p, i) => (
                 <div key={`${p.Package}-${i}`} className="row-cv flex items-baseline justify-between gap-4 px-gutter py-2">
                   <dt tabIndex={-1} className="min-w-0 select-text font-mono text-13 [overflow-wrap:anywhere]">
@@ -142,6 +145,7 @@ export function UpdatesTab({ node }: { node: string }) {
   const containers = useCtList(!!me?.features.ctUpdates);
   const containersLoading = !!me?.features.ctUpdates && containers.isPending;
   const navigate = useNavigate();
+  const desk = useDesk();
   const block = mutationBlock(me);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -166,10 +170,111 @@ export function UpdatesTab({ node }: { node: string }) {
     }
   };
 
+  const refreshButton = (props: { full?: boolean; size?: "sm" }) => (
+    <Button {...props} icon={<RefreshCw size={props.size ? 16 : 17} aria-hidden />} loading={busy} disabled={!!block} onClick={() => void refresh()}>
+      Refresh lists
+    </Button>
+  );
+  const upgradeButton = (props: { full?: boolean; size?: "sm" }) =>
+    canUpgrade ? (
+      <Button
+        {...props}
+        variant={list && list.length > 0 ? "primary" : "secondary"}
+        icon={<SquareTerminal size={props.size ? 16 : 18} aria-hidden />}
+        disabled={!!block || !list || list.length === 0}
+        onClick={() => setConfirm(true)}
+      >
+        Upgrade…
+      </Button>
+    ) : (
+      <Button {...props} to={`/console/node${nodeQuery(node, local)}`} icon={<SquareTerminal size={props.size ? 16 : 18} aria-hidden />}>
+        Open shell
+      </Button>
+    );
+  const notices = (
+    <>
+      {isLocal && reboot.data?.required && <RebootBanner status={reboot.data} className="mt-3" />}
+      {summary?.kernel && (
+        <p className="mt-3 flex gap-2 rounded-control bg-warn-soft p-3 text-13 leading-snug text-warn">
+          <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
+          <span>Includes a new kernel: the node has to reboot after upgrading to run it.</span>
+        </p>
+      )}
+    </>
+  );
+  const howTo = (
+    <p className="mt-3 text-13 leading-snug text-fg-3">
+      {block ? <span className="text-warn">{block} </span> : null}
+      {canUpgrade ? (
+        <>
+          Upgrading runs <span className="whitespace-nowrap font-mono text-fg-2">apt-get dist-upgrade</span> in a terminal on the host, where
+          you answer its questions.
+        </>
+      ) : !isLocal && me?.features.upgrade ? (
+        <>
+          The upgrade terminal works over SSH, which only reaches <span className="font-mono">{local}</span>. On{" "}
+          <span className="font-mono">{node}</span>, open the shell, log in and run{" "}
+          <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
+        </>
+      ) : (
+        <>
+          Upgrading asks questions, so it is not a button here: open the shell and run{" "}
+          <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
+        </>
+      )}
+    </p>
+  );
+
+  const deskUpdates = (
+    <Section
+      title={
+        !list ? (
+          "Pending updates"
+        ) : list.length === 0 ? (
+          "Up to date"
+        ) : (
+          <span className="num">
+            {list.length} {list.length === 1 ? "update" : "updates"} available
+          </span>
+        )
+      }
+      action={
+        <span className="flex items-center gap-2">
+          <Freshness className="text-xs" updatedAt={updates.dataUpdatedAt} stale={updates.isError} />
+          {refreshButton({ size: "sm" })}
+          {upgradeButton({ size: "sm" })}
+        </span>
+      }
+    >
+      {!list && updates.isError ? (
+        <ErrorState error={updates.error} onRetry={() => void updates.refetch()} retrying={updates.isFetching} />
+      ) : list?.length === 0 ? null : (
+        <DataTable
+          label="Pending updates"
+          rows={list}
+          rowKey={(p) => `${p.Package}-${p.Arch ?? ""}`}
+          onOpen={setChangelog}
+          columns={[
+            { key: "name", label: "Package", className: "w-60", sort: (p) => p.Package, render: (p) => <span className="font-mono">{p.Package}</span> },
+            { key: "old", label: "Installed", className: "w-44", render: (p) => (p.OldVersion ? <span className="num font-mono" title={p.OldVersion}>{p.OldVersion}</span> : <span className="text-fg-3">-</span>) },
+            { key: "new", label: "New", className: "w-44", render: (p) => <span className="num font-mono text-fg" title={p.Version}>{p.Version}</span> },
+            { key: "origin", label: "Origin", className: "hidden w-32 @4xl:table-cell", sort: (p) => p.Origin, render: (p) => p.Origin },
+            { key: "desc", label: "Description", render: (p) => <span title={p.Title}>{p.Title}</span> },
+          ]}
+        />
+      )}
+      {notices}
+      {howTo}
+    </Section>
+  );
+  const ctSection = desk ? <CtUpdatesTable node={node} /> : <CtUpdatesSection node={node} />;
+
   return (
     <>
-      <div className="desk:grid desk:grid-cols-2 desk:items-start desk:gap-x-6">
-        <div>
+      {desk ? (
+        deskUpdates
+      ) : (
+        <>
           <Section>
             <Card>
               {!list ? (
@@ -202,54 +307,13 @@ export function UpdatesTab({ node }: { node: string }) {
                   </div>
                 </div>
               )}
-              {isLocal && reboot.data?.required && <RebootBanner status={reboot.data} className="mt-3" />}
-              {summary?.kernel && (
-                <p className="mt-3 flex gap-2 rounded-control bg-warn-soft p-3 text-13 leading-snug text-warn">
-                  <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-                  <span>Includes a new kernel: the node has to reboot after upgrading to run it.</span>
-                </p>
-              )}
+              {notices}
               {/* One row; they only wrap when large text leaves no room. */}
               <div className="mt-4 flex flex-wrap gap-2.5 [&>*]:w-auto [&>*]:grow">
-                <Button full icon={<RefreshCw size={17} aria-hidden />} loading={busy} disabled={!!block} onClick={() => void refresh()}>
-                  Refresh lists
-                </Button>
-                {canUpgrade ? (
-                  <Button
-                    full
-                    variant={list && list.length > 0 ? "primary" : "secondary"}
-                    icon={<SquareTerminal size={18} aria-hidden />}
-                    disabled={!!block || !list || list.length === 0}
-                    onClick={() => setConfirm(true)}
-                  >
-                    Upgrade…
-                  </Button>
-                ) : (
-                  <Button full to={`/console/node${nodeQuery(node, local)}`} icon={<SquareTerminal size={18} aria-hidden />}>
-                    Open shell
-                  </Button>
-                )}
+                {refreshButton({ full: true })}
+                {upgradeButton({ full: true })}
               </div>
-              <p className="mt-3 text-13 leading-snug text-fg-3">
-                {block ? <span className="text-warn">{block} </span> : null}
-                {canUpgrade ? (
-                  <>
-                    Upgrading runs <span className="whitespace-nowrap font-mono text-fg-2">apt-get dist-upgrade</span> in a terminal on the host, where
-                    you answer its questions.
-                  </>
-                ) : !isLocal && me?.features.upgrade ? (
-                  <>
-                    The upgrade terminal works over SSH, which only reaches <span className="font-mono">{local}</span>. On{" "}
-                    <span className="font-mono">{node}</span>, open the shell, log in and run{" "}
-                    <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
-                  </>
-                ) : (
-                  <>
-                    Upgrading asks questions, so it is not a button here: open the shell and run{" "}
-                    <span tabIndex={-1} className="select-text whitespace-nowrap font-mono text-fg-2">apt update &amp;&amp; apt dist-upgrade</span>.
-                  </>
-                )}
-              </p>
+              {howTo}
             </Card>
           </Section>
 
@@ -269,17 +333,17 @@ export function UpdatesTab({ node }: { node: string }) {
               </Card>
             </Section>
           )}
-        </div>
-        <After ready={!updates.isPending} className="desk:visible">
-          <After ready={!containersLoading}>
-            <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-card" />}>
-              <CtUpdatesSection node={node} />
-              {/* In the same boundary: it comes with what stands above it. */}
-              <Versions node={node} />
-            </Suspense>
-          </After>
+        </>
+      )}
+      <After ready={!updates.isPending}>
+        <After ready={!containersLoading}>
+          <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-card" />}>
+            {ctSection}
+            {/* In the same boundary: it comes with what stands above it. */}
+            <Versions node={node} />
+          </Suspense>
         </After>
-      </div>
+      </After>
 
       <Changelog node={node} p={changelog} onClose={() => setChangelog(undefined)} />
 
