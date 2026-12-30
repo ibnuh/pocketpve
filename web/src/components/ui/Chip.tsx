@@ -41,7 +41,7 @@ export interface TagProps {
   tagStyle?: TagStyle;
 }
 
-/** Small static label for PVE tags, coloured exactly like the Proxmox web UI draws it. IP
+/** Small static label for PVE tags, coloured like the Proxmox web UI draws it (see tagColor). IP
  *  addresses render in monospace without a fill so they read as data, not as a category. */
 export function Tag({ children, tagStyle }: TagProps) {
   const ip = isIpTag(children);

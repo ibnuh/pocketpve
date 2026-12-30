@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { pve, pvePath } from "./api.ts";
+import { contrast } from "./contrast.ts";
 
 /** Tag colours the way the Proxmox web UI draws them (proxmox-widget-toolkit `stringToRGB`,
  *  `getTextContrastClass`; pve-manager `parseTagOverrides`), so a tag looks the same here as
@@ -85,8 +86,10 @@ export function tagColor(tag: string, style?: TagStyle): TagColor {
   const o = style?.colors.get(tag);
   const bg = o?.bg ?? stringToRgb(tag);
   if (o?.fg) return { bg: css(bg), fg: css(o.fg) };
-  // PVE's light/dark classes are plain white / black text.
-  return { bg: css(bg), fg: textContrast(bg) === "light" ? "#fff" : "#000" };
+  // PVE's light/dark classes are plain white / black text. Where its pick is too faint to read
+  // at this size (under WCAG's 4.5:1, white on a mid green), the other one is used.
+  const [pick, other] = textContrast(bg) === "light" ? ["#fff", "#000"] : ["#000", "#fff"];
+  return { bg: css(bg), fg: contrast(pick, css(bg).replaceAll(" ", ",")) < 4.5 ? other : pick };
 }
 
 export const DEFAULT_TAG_STYLE: TagStyle = { colors: new Map(), sort: true };

@@ -218,6 +218,8 @@ From an audit of the whole app with Cloudflare's `security-audit` skill, run twi
 
 ### Fixed
 
+- Tag text takes black where white was too faint to read on the tag's colour (and the other way
+  round); the colour of the tag itself is the same as in Proxmox.
 - With scrollbars that take room, as with a mouse on Windows or Linux, the sidebar, the Ctrl+K
   results and dialogs no longer get narrower or jump sideways when a scrollbar appears.
 - Less moves while a screen loads: the cluster's facts, the template field of a new container, the
