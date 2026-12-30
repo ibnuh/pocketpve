@@ -66,7 +66,8 @@ export function CreateSummary({ items }: { items: KeyValueItem[] }) {
   return (
     <Section title="To be created">
       <Card pad="none">
-        <KeyValue items={items} />
+        {/* The value's box keeps its place as the value arrives. */}
+        <KeyValue items={items.map((it) => ({ ...it, grow: true }))} />
       </Card>
     </Section>
   );

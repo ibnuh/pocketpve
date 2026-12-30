@@ -65,6 +65,10 @@ const CT_PRESETS: readonly CtPreset[] = [
   { id: "app-heavy", title: "App / Heavy", spec: ["4 cores", "4 GiB", "32 GiB"], note: "1 GiB swap", cores: 4, memory: 4096, swap: 1024, diskGiB: 32 },
 ];
 
+/** The template's file under the picker. One line at `desk:`, so that any name is as high as the
+ *  placeholder's. */
+const FILE = "font-mono [overflow-wrap:anywhere] desk:inline-block desk:max-w-[65%] desk:truncate desk:align-bottom";
+
 export const reads: PageReads = () => {
   const node = selectedNodeName();
   return node ? [...storageReads(node), networkQuery(node), ...libraryReads(node, "vztmpl")] : [];
@@ -284,7 +288,7 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
             <div className="mb-1.5 text-13 font-medium text-fg-2">Template</div>
             <Skeleton className="h-12 w-full" />
             <p className="invisible mt-1.5 text-13" aria-hidden>
-              <span className="font-mono [overflow-wrap:anywhere]">debian-12-standard_12.7-1_amd64.tar.zst</span> on local. <span className="font-medium">More templates</span>
+              <span className={FILE}>debian-12-standard_12.7-1_amd64.tar.zst</span> on local. <span className="font-medium">More templates</span>
             </p>
           </div>
         ) : templates.length === 0 ? (
@@ -303,7 +307,7 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
             error={show("template", false)}
             hint={
               <>
-                <span className="font-mono [overflow-wrap:anywhere]">{volumeFile(ostemplate)}</span> on {ostemplate.split(":")[0]}.{" "}
+                <span className={FILE} title={volumeFile(ostemplate)}>{volumeFile(ostemplate)}</span> on {ostemplate.split(":")[0]}.{" "}
                 <Link to="/storage/library/templates" className="tap-area font-medium text-accent">
                   More templates
                 </Link>
