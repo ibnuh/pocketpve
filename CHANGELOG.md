@@ -37,6 +37,10 @@ All notable changes to PocketPVE are listed here. The format follows
   proxy with HTTP/2 it still takes 10 seconds or more, until the browser notices.
 - A long guest list opens sooner, and so does the full list after a search: the first screen of
   guests is drawn at once and the rest right after it.
+- On a desktop the sidebar lists every guest of the host, with its menu on a right click, and `g` then
+  a letter goes to a screen (`g g` guests, `g s` storage; `?` lists them all).
+- On a desktop, Home puts the host's four numbers in one row over two columns, and "Needs attention"
+  and search matches on other hosts are tables.
 - The quick switcher (Ctrl+K) keeps up with typing on hosts with hundreds of guests or more: each
   key and arrow takes a small part of the time it did.
 - Searching for an IP address answers at once with the addresses read in the last hour, instead of
