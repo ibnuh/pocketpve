@@ -10,7 +10,7 @@ import { cx } from "../lib/cx.ts";
 import { DASH, formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { keepGuestCounts, readGuestCounts } from "../lib/guest-counts.ts";
 import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
-import { GUEST_KIND, guestName, guestPath, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
+import { GUEST_KIND, guestName, guestPath, ipTags, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
 import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../lib/guest-row.ts";
 import { DEFAULT_DIR, sortGuests, type GuestSort, type SortDir } from "../lib/guest-sort.ts";
 import { useLongPress } from "../lib/hooks.ts";
@@ -326,6 +326,8 @@ export default function GuestList() {
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [all, tag]);
 
+  const showIp = useMemo(() => !!all?.some((g) => ipTags(g.tags).length), [all]);
+
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { all: 0, running: 0, stopped: 0, qemu: 0, lxc: 0 };
     for (const g of all ?? []) for (const x of FILTERS) if (matches(g, x.value)) c[x.value]++;
@@ -563,6 +565,7 @@ export default function GuestList() {
           limit={limit}
           protectedIds={protectedSet}
           showNode={cluster}
+          showIp={showIp}
           noConsole={noConsole}
           me={me}
           addresses={addresses}

@@ -25,6 +25,10 @@ All notable changes to PocketPVE are listed here. The format follows
   action menus open at the button or the right click instead of in the middle of the screen,
   detail screens show where they belong (Guests / jellyfin) instead of a back arrow, and j/k move
   through table rows. The node's services are a sortable table. Phones and tablets are unchanged.
+- On a desktop every row of the guest list is one line high: addresses among the tags have their own
+  column (the local one first), tags that do not fit are counted, as in +2, and hovering a cell
+  that is cut off shows all of it, in every table. The sidebar's guest list stays quick with
+  hundreds of guests.
 - Backup coverage opens faster when it was not read in the last minute: the host is asked for up to
   3 things at once (2 per node) instead of one after another.
 - Home keeps updating, and a Start tap goes through at once, while silent guest agents or a storage

@@ -1,20 +1,21 @@
 import { ArrowDown, ArrowUp, Check, Ellipsis, Lock, Minus, ShieldCheck, SquareTerminal } from "lucide-react";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { headerState, selectable } from "../../lib/bulk.ts";
+import { hideCellText, showCellText } from "../../lib/cell-text.ts";
 import { cx } from "../../lib/cx.ts";
 import { DASH, formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from "../../lib/format.ts";
 import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../../lib/guest-row.ts";
 import type { GuestSort, SortDir } from "../../lib/guest-sort.ts";
-import { GUEST_KIND, guestName, guestPath, isRunning, parseTags } from "../../lib/guests.ts";
+import { GUEST_KIND, guestName, guestPath, ipTags, isRunning, parseTags } from "../../lib/guests.ts";
 import { useDense } from "../../lib/media.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, type useSession } from "../../lib/queries.ts";
 import { openRowMenu, useRowKeys } from "../../lib/row-keys.ts";
 import { StartButton } from "./StartButton.tsx";
 import type { TagStyle } from "../../lib/tag-colors.ts";
-import { Card, IconButton, Meter, StatusDot, TagList } from "../ui/index.ts";
+import { Card, IconButton, Meter, StatusDot, TagLine } from "../ui/index.ts";
 
 const TH = "h-10 dense:h-9 px-3 text-left text-xs font-medium text-fg-2 first:pl-gutter last:pr-2";
 const TD = "px-3 py-1.5 dense:py-1 first:pl-gutter last:pr-2";
@@ -37,10 +38,10 @@ function SortHeader({ value, sort, dir, onSort, className, children }: { value: 
   );
 }
 
-function Usage({ value, label, text, textClass, warnAt, critAt }: { value: number | undefined; label: string; text?: string; textClass?: string; warnAt: number; critAt: number }) {
+function Usage({ value, label, meter, text, textClass, warnAt, critAt }: { value: number | undefined; label: string; meter: string; text?: string; textClass?: string; warnAt: number; critAt: number }) {
   return (
     <div className="flex items-center gap-2.5">
-      <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className="w-12 shrink-0 @5xl:w-16" />
+      <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className={cx("shrink-0", meter)} />
       <span className="num w-10 shrink-0 text-right">{formatPercent(value)}</span>
       {text && <span className={cx("num hidden truncate text-fg-3", textClass)}>{text}</span>}
     </div>
@@ -80,17 +81,51 @@ function SelectBox({ label, checked, mixed = false, onChange }: { label: string;
 }
 
 // The table is `@container`: columns come and go with the room it has, so names stay readable.
-// A cluster's extra Node column pays for itself by delaying the ones worth least.
+// A cluster's extra Node column and an IP address column pay for themselves by delaying the ones
+// worth least. `ip` is only used where some guest has an address among its tags.
+const CPU_COL = "w-32 @5xl:w-34";
+const METER = "w-12 @5xl:w-16";
 const ROOM = {
-  host: { memText: "@5xl:inline", memCol: "w-32 @5xl:w-64", uptime: "" },
-  cluster: { memText: "@7xl:inline", memCol: "w-32 @5xl:w-36 @7xl:w-64", uptime: "hidden @5xl:table-cell" },
+  host: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-64", memText: "@5xl:inline", disk: "hidden @5xl:table-cell", uptime: "", ip: "", tags: "w-36 @[84rem]:w-60" },
+  hostIp: { cpu: "w-27 @5xl:w-34", meter: "w-8 @5xl:w-16", mem: "w-27 @5xl:w-36 @6xl:w-64", memText: "@6xl:inline", disk: "hidden @7xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "", tags: "w-28 @5xl:w-36 @7xl:w-48 @[84rem]:w-60" },
+  cluster: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-36 @7xl:w-64", memText: "@7xl:inline", disk: "hidden @5xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "", tags: "w-36 @[92rem]:w-60" },
+  clusterIp: {
+    cpu: CPU_COL,
+    meter: METER,
+    mem: "w-32 @5xl:w-36 @7xl:w-64",
+    memText: "@7xl:inline",
+    disk: "hidden @[88rem]:table-cell",
+    uptime: "hidden @6xl:table-cell",
+    ip: "hidden @5xl:table-cell",
+    tags: "w-36 @[96rem]:w-60",
+  },
 };
-const room = (showNode: boolean) => ROOM[showNode ? "cluster" : "host"];
+const room = (showNode: boolean, showIp: boolean) => ROOM[showNode ? (showIp ? "clusterIp" : "cluster") : showIp ? "hostIp" : "host"];
+
+/** The width inside the Tags column. */
+function useTagRoom() {
+  const ref = useRef<HTMLTableCellElement>(null);
+  // Until it is measured, before the first paint, its narrowest.
+  const [width, setWidth] = useState(88);
+  useLayoutEffect(() => {
+    const th = ref.current;
+    if (!th) return;
+    const look = () => setWidth(Math.floor(th.offsetWidth - 24));
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(th);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
 
 interface RowProps {
   g: GuestResource;
   isProtected: boolean;
   showNode: boolean;
+  showIp: boolean;
+  /** Pixels for the tags. */
+  tagRoom: number;
   /** Consoles are refused (read-only server). */
   noConsole: boolean;
   /** Power actions are refused (read-only server, protected guest). */
@@ -104,12 +139,19 @@ interface RowProps {
 
 // The whole row is one real link (the name's `after:` layer covers it), so middle click and
 // "open in new tab" work; the buttons sit above that layer.
-function GuestTableRow({ g, isProtected, showNode, noConsole, noStart, onMore, tagStyle, selected, onSelect, address }: RowProps) {
+function GuestTableRow({ g, isProtected, showNode, showIp, tagRoom, noConsole, noStart, onMore, tagStyle, selected, onSelect, address }: RowProps) {
   const running = isRunning(g);
   const name = guestName(g);
+  const cols = room(showNode, showIp);
+  const tags = useMemo(() => parseTags(g.tags), [g.tags]);
+  const ips = useMemo(() => ipTags(g.tags), [g.tags]);
+  // The one that was searched for, when it is one of them.
+  const ip = address && ips.includes(address) ? address : ips[0];
   return (
     <tr
       className={cx("relative border-t border-line text-13 has-[[data-row-link]:focus-visible]:bg-surface-2", selected ? "bg-accent-soft" : "pressable")}
+      onMouseMove={showCellText}
+      onMouseLeave={hideCellText}
       onContextMenu={(e) => openRowMenu(e, () => onMore(g.id))}
     >
       <td className={SELECT_CELL}>
@@ -121,7 +163,7 @@ function GuestTableRow({ g, isProtected, showNode, noConsole, noStart, onMore, t
           <Link to={guestPath(g)} data-row-link className="truncate text-14 font-medium after:absolute after:inset-0">
             {name}
           </Link>
-          {address && <span className="num shrink-0 text-fg-2">{address}</span>}
+          {address && !(showIp && address === ip) && <span className="num shrink-0 text-fg-2">{address}</span>}
           {isProtected && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
           {g.lock && <Lock size={13} className="shrink-0 text-warn" aria-label={`locked: ${g.lock}`} />}
         </span>
@@ -133,10 +175,10 @@ function GuestTableRow({ g, isProtected, showNode, noConsole, noStart, onMore, t
       {running ? (
         <>
           <td className={TD}>
-            <Usage value={g.cpu} label={`CPU of ${name}`} {...CPU_LEVELS} />
+            <Usage value={g.cpu} label={`CPU of ${name}`} meter={cols.meter} {...CPU_LEVELS} />
           </td>
           <td className={TD}>
-            <Usage value={ratio(g.mem, g.maxmem)} label={`Memory of ${name}`} text={formatBytesPair(g.mem, g.maxmem)} textClass={room(showNode).memText} {...MEM_LEVELS} />
+            <Usage value={ratio(g.mem, g.maxmem)} label={`Memory of ${name}`} meter={cols.meter} text={formatBytesPair(g.mem, g.maxmem)} textClass={cols.memText} {...MEM_LEVELS} />
           </td>
         </>
       ) : (
@@ -144,10 +186,22 @@ function GuestTableRow({ g, isProtected, showNode, noConsole, noStart, onMore, t
           {g.template ? "template" : (g.status ?? "unknown")}
         </td>
       )}
-      <td className={cx(TD, "num hidden whitespace-nowrap text-fg-2 @5xl:table-cell")}>{g.maxdisk ? formatBytes(g.maxdisk) : DASH}</td>
-      <td className={cx(TD, "num whitespace-nowrap text-fg-2", room(showNode).uptime)}>{running && g.uptime ? formatUptime(g.uptime) : DASH}</td>
+      <td className={cx(TD, "num whitespace-nowrap text-fg-2", cols.disk)}>{g.maxdisk ? formatBytes(g.maxdisk) : DASH}</td>
+      <td className={cx(TD, "num whitespace-nowrap text-fg-2", cols.uptime)}>{running && g.uptime ? formatUptime(g.uptime) : DASH}</td>
+      {showIp && (
+        <td className={cx(TD, "num text-fg-2", cols.ip)}>
+          {ip ? (
+            <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs" data-full={ips.length > 1 ? ips.join("\n") : undefined}>
+              <span className="truncate">{ip}</span>
+              {ips.length > 1 && <span className="shrink-0 text-fg-3">+{ips.length - 1}</span>}
+            </span>
+          ) : (
+            DASH
+          )}
+        </td>
+      )}
       <td className={TD}>
-        <TagList tags={parseTags(g.tags)} tagStyle={tagStyle} />
+        <TagLine tags={tags} tagStyle={tagStyle} room={tagRoom} />
       </td>
       <td className={TD}>
         <span className="relative z-10 flex justify-end">
@@ -174,6 +228,8 @@ const Row = memo(
   (a, b) =>
     a.isProtected === b.isProtected &&
     a.showNode === b.showNode &&
+    a.showIp === b.showIp &&
+    a.tagRoom === b.tagRoom &&
     a.noConsole === b.noConsole &&
     a.noStart === b.noStart &&
     a.onMore === b.onMore &&
@@ -190,6 +246,8 @@ export interface GuestTableProps {
   limit: number;
   protectedIds: ReadonlySet<number>;
   showNode: boolean;
+  /** Some guest of the host has an address among its tags. */
+  showIp: boolean;
   noConsole: boolean;
   me: ReturnType<typeof useSession>;
   sort: GuestSort;
@@ -207,11 +265,13 @@ export interface GuestTableProps {
 }
 
 /** The guest list at the `desk:` breakpoint: every guest on one line, sorted by its headers. */
-export function GuestTable({ guests, limit, protectedIds, showNode, noConsole, me, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll, addresses }: GuestTableProps) {
+export function GuestTable({ guests, limit, protectedIds, showNode, showIp, noConsole, me, sort, dir, onSort, onMore, tagStyle, selected, onSelect, onSelectAll, addresses }: GuestTableProps) {
   const head = { sort, dir, onSort };
   const order = guests.filter(selectable).map((g) => g.id);
   const all = headerState(order, selected);
   const dense = useDense();
+  const cols = room(showNode, showIp);
+  const [tagsHead, tagRoom] = useTagRoom();
   useRowKeys();
   return (
     <Card pad="none" className="@container mx-gutter mt-3">
@@ -224,17 +284,18 @@ export function GuestTable({ guests, limit, protectedIds, showNode, noConsole, m
             <SortHeader value="name" {...head} className="pl-1">Name</SortHeader>
             <SortHeader value="vmid" {...head} className="w-21">ID</SortHeader>
             {showNode && <th scope="col" className={cx(TH, "w-24")}>Node</th>}
-            <SortHeader value="cpu" {...head} className="w-32 @5xl:w-34">CPU</SortHeader>
-            <SortHeader value="mem" {...head} className={room(showNode).memCol}>Memory</SortHeader>
-            <th scope="col" className={cx(TH, "hidden w-24 @5xl:table-cell")}>Disk size</th>
-            <th scope="col" className={cx(TH, "w-20", room(showNode).uptime)}>Uptime</th>
-            <th scope="col" className={cx(TH, "w-36")}>Tags</th>
+            <SortHeader value="cpu" {...head} className={cols.cpu}>CPU</SortHeader>
+            <SortHeader value="mem" {...head} className={cols.mem}>Memory</SortHeader>
+            <th scope="col" className={cx(TH, "w-24", cols.disk)}>Disk size</th>
+            <th scope="col" className={cx(TH, "w-20", cols.uptime)}>Uptime</th>
+            {showIp && <th scope="col" className={cx(TH, "w-37", cols.ip)}>IP address</th>}
+            <th ref={tagsHead} scope="col" className={cx(TH, cols.tags)}>Tags</th>
             <th scope="col" className={cx(TH, "w-24")}><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           {guests.slice(0, limit).map((g) => (
-            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} address={addresses?.get(g.id)} />
+            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} showIp={showIp} tagRoom={tagRoom} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} address={addresses?.get(g.id)} />
           ))}
         </tbody>
       </table>

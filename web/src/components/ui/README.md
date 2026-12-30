@@ -49,7 +49,7 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 | `Tabs` | `<Tabs label="Guest sections" items={[{value:"summary",label:"Summary"}]} value={tab} onChange={setTab} />` in `Page.toolbar` |
 | `Segmented` | `<Segmented label="Timeframe" items={[{value:"hour",label:"1h"}]} value={tf} onChange={setTf} />` |
 | `Chip` | `<Chip selected={f==="running"} count={14} onClick={…}>Running</Chip>` (filter toggle); `count={null}` on a chip or tab keeps the room of a count still loading |
-| `Tag` / `TagList` | `<TagList tags={tags} tagStyle={useTagStyle()} />`: PVE web UI colours (honours `tag-style`), wraps so no tag is cut off; IP-looking tags render monospace |
+| `Tag` / `TagList` | `<TagList tags={tags} tagStyle={useTagStyle()} />`: PVE web UI colours (honours `tag-style`), wraps so no tag is cut off; IP-looking tags render monospace. In a table `TagLine` with the `room` of its column: one line, and "+2" for the rest |
 | `Button` | `<Button variant="primary|secondary|ghost|danger|danger-soft" size="sm|md|lg" icon={<Play size={18}/>} loading full to="/x">Start</Button>` |
 | `IconButton` | `<IconButton label="Refresh" icon={<RotateCw size={20}/>} onClick={…} />` (`label` is required: it is the accessible name) |
 | `BottomSheet` | `<BottomSheet open={open} onClose={close} title="media" subtitle="CT 112" footer={…}>…</BottomSheet>`; the body is inset by the gutter (do not add `px-gutter` to its content); `pad="none"` for edge-to-edge content (`KeyValue` with `border-y`, sticky `Tabs`, custom full-width rows), which then insets everything else itself with `px-gutter`/`mx-gutter` |

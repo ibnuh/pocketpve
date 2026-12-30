@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { hideCellText, showCellText } from "../../lib/cell-text.ts";
 import { cx } from "../../lib/cx.ts";
 import { openRowMenu, useRowKeys } from "../../lib/row-keys.ts";
 import { sortRows, type Dir, type SortValue } from "../../lib/table-sort.ts";
@@ -137,6 +138,8 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
                 )}
                 <tr
                   className={cx("relative h-10 border-t border-line has-[[data-row-link]:focus-visible]:bg-surface-2", (href || onOpen) && "pressable")}
+                  onMouseMove={showCellText}
+                  onMouseLeave={hideCellText}
                   onContextMenu={onMenu && ((e) => openRowMenu(e, () => onMenu(row)))}
                 >
                   {columns.map((c, n) => (
