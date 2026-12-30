@@ -18,8 +18,7 @@ jobs:
   tested:
     name: Already tested?
     if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Merge pull request ')
-    # Our own runner (a VM on the berlin Proxmox node): no metered minutes. Queues while it is off.
-    runs-on: [self-hosted, berlin]
+    runs-on: ubuntu-slim # a third of the price, and enough for git and gh
     timeout-minutes: 5
     permissions:
       contents: read
@@ -52,7 +51,7 @@ jobs:
     name: Typecheck, test, build (Node ${{ matrix.node }})
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
-    runs-on: [self-hosted, berlin]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -86,7 +85,7 @@ jobs:
     name: Browser tests
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
-    runs-on: [self-hosted, berlin]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,7 +130,7 @@ jobs:
     name: Layout shift (${{ matrix.open }})
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
-    runs-on: [self-hosted, berlin]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
