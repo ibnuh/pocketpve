@@ -271,6 +271,22 @@ async function scrollbars() {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
+  await step(page, "scrollbars: the page reaches the window's right edge, and stays put when it scrolls", async () => {
+    const strip = page.getByRole("region", { name: "Demo" });
+    const about = strip.getByRole("link", { name: "About" });
+    const scrolls = () => page.evaluate(() => innerWidth > document.documentElement.clientWidth);
+    await page.setViewportSize({ width: 1440, height: 4000 });
+    await expect("no scrollbar", scrolls, false);
+    await expect("right edge", () => strip.evaluate((el) => el.getBoundingClientRect().right), 1440);
+    const before = await edges(about);
+    await page.setViewportSize({ width: 1440, height: 400 });
+    await expect("a scrollbar that takes room", scrolls, true);
+    await expect("its edges", () => edges(about), before);
+    await page.evaluate(() => scrollTo(100, 0));
+    await expect("scrolled sideways", () => page.evaluate(() => scrollX), 0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
   await step(page, "scrollbars: the results of Ctrl+K stay as wide as the list gets short", async () => {
     // What is running does not fit a window this high, and the search's results do.
     await page.setViewportSize({ width: 1440, height: 700 });
@@ -440,11 +456,11 @@ async function consoleWithMouse() {
     await keyBarEsc(page).first().waitFor({ state: "detached" });
   });
 
-  await step(page, "console: Back restores the scrollbar gutter", async () => {
+  await step(page, "console: Back lets the page scroll again", async () => {
     // A reload forgot the history, so Back goes to the guest.
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.waitForURL((u) => u.hash === "#/guests/lxc/112");
-    await expect("scrollbar-gutter", () => page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), "stable");
+    await expect("overflow-y", () => page.evaluate(() => getComputedStyle(document.documentElement).overflowY), "auto");
   });
   await context.close();
 }

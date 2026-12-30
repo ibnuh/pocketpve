@@ -309,7 +309,9 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
   return createPortal(
     <div
       className={cx(
-        "fixed inset-x-0 top-0 z-50 flex h-full overscroll-contain",
+        "fixed top-0 z-50 flex h-full overscroll-contain",
+        // A drawer and a menu stay clear of the page's scrollbar; a dialog stays centred.
+        isDrawer || isMenu ? "inset-x-0" : "inset-x-page",
         isDrawer ? "items-stretch justify-end" : "items-end justify-center desk:items-center",
       )}
       style={visible ? { top: visible.top, height: visible.height } : undefined}
@@ -406,7 +408,7 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
           <div
             className={cx(
               "min-h-0 flex-1 overflow-y-auto overscroll-contain",
-              isMenu ? "py-1" : "pb-2 [scrollbar-width:thin]",
+              isMenu ? "py-1" : "pb-2",
               padded && "overflow-x-hidden pl-gutter pt-1 [scrollbar-gutter:stable]",
               isDrawer && "[scrollbar-gutter:stable]",
             )}

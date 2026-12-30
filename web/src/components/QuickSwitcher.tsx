@@ -565,7 +565,7 @@ function QuickSwitcherDialog({
       </div>
       {/* A fixed height, so the dialog does not jump while typing. */}
       <div className="@container">
-      <div ref={list} className="h-[min(480px,54dvh)] overflow-y-auto overscroll-contain pl-2.5 [scrollbar-gutter:stable] [scrollbar-width:thin]">
+      <div ref={list} className="h-[min(480px,54dvh)] overflow-y-auto overscroll-contain pl-2.5 [scrollbar-gutter:stable]">
       <div className="pr-scroll-2.5">
         <div id={`${id}-list`} role="listbox" aria-label="Results">
           {groups.map(([group, members]) => (

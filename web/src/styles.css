@@ -199,15 +199,53 @@
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
-    scrollbar-gutter: stable;
+    /* Not left to the body, whose value would then be the page's. */
+    overflow-x: hidden;
   }
   body {
     font-size: calc(16px * var(--text-scale));
     min-height: 100dvh;
     background: var(--bg);
-    overflow-x: hidden;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+  /* As wide as the window, also when the page has a scrollbar that takes room: that lies over the
+     right margin, so nothing moves when it comes and no empty strip is kept for it. */
+  #root {
+    width: 100vw;
+  }
+  /* With a mouse: a slim scrollbar without arrows or track, in the app's own colours. */
+  @media (hover: hover) and (pointer: fine) {
+    ::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+    ::-webkit-scrollbar-thumb {
+      min-height: 32px;
+      min-width: 32px;
+      border: 3px solid transparent;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--fg-3) 50%, transparent) content-box;
+    }
+    ::-webkit-scrollbar-thumb:is(:hover, :active) {
+      border-width: 2px;
+      background-color: var(--fg-3);
+    }
+    /* Firefox. Elsewhere these two would switch the rules above off. */
+    @supports not selector(::-webkit-scrollbar) {
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--fg-3) 50%, transparent) transparent;
+      }
+    }
   }
   /* App lock: hidden with the lock on, the screen is covered (blurred and veiled) so the app
      switcher's snapshot shows no data. Set by lib/applock.ts. */
@@ -342,6 +380,13 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* `inset-x-0` for what is fixed to the window: as wide as the page (#root), so that it stays
+   centred over it with a scrollbar or without. */
+@utility inset-x-page {
+  left: 0;
+  right: calc(100% - 100vw);
 }
 
 /* The right padding of what is inside a box that scrolls with a stable scrollbar gutter: the

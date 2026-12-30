@@ -213,7 +213,7 @@ export function Dock({ nav }: { nav: boolean }) {
   return (
     <>
       <div
-        className={cx("pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2 px-3", nav && RAIL)}
+        className={cx("pointer-events-none fixed inset-x-page z-40 flex flex-col items-center gap-2 px-3", nav && RAIL)}
         style={{ bottom: `calc(${bottom} + ${toastH}px + 8px)` }}
       >
         <ConnectionPill />
@@ -226,7 +226,7 @@ export function Dock({ nav }: { nav: boolean }) {
       {createPortal(
         <div
           ref={toastLayer}
-          className={cx("pointer-events-none fixed inset-x-0 z-[55] flex flex-col items-center px-3", nav && RAIL)}
+          className={cx("pointer-events-none fixed inset-x-page z-[55] flex flex-col items-center px-3", nav && RAIL)}
           style={{ bottom }}
         >
           <Toaster />

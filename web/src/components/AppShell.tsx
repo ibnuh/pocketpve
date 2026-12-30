@@ -62,7 +62,7 @@ function NavProgress() {
   const busy = useNavigation().state !== "idle";
   if (!busy) return null;
   return (
-    <div className="fixed inset-x-0 top-0 z-[60] h-0.5 overflow-hidden" aria-hidden>
+    <div className="fixed inset-x-page top-0 z-[60] h-0.5 overflow-hidden" aria-hidden>
       <div className="h-full w-2/5 animate-indeterminate bg-accent" />
     </div>
   );
