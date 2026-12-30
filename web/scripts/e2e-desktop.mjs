@@ -83,6 +83,20 @@ async function table() {
     await expect("URL has dir=asc", () => /[?&]dir=asc\b/.test(hash(page)), true);
   });
 
+  await step(page, "table: every row is as high as the next, with tags on one line and the rest in the hover text", async () => {
+    for (const width of [1200, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(`row heights at ${width}`, () => page.locator("main tbody tr").evaluateAll((rows) => [...new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height)))].length), 1);
+      await expect(`names cut off at ${width}`, () => page.locator("main tbody [data-row-link]").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).length), 0);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const devbox = guestRows(page).filter({ hasText: "devbox" });
+    await devbox.getByText("10.20.0.103").hover({ force: true });
+    await expect("the other addresses", () => devbox.locator("[data-row-link]").getAttribute("title"), "10.20.0.103\n10.99.0.4\n100.64.0.7");
+    await page.mouse.move(0, 0);
+    await expect("gone again", () => devbox.locator("[data-row-link]").getAttribute("title"), null);
+  });
+
   await step(page, 'table: "/" focuses the search, which filters', async () => {
     await page.keyboard.press("/");
     await expect("search focused", searchFocused, true);

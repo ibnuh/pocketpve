@@ -1,5 +1,7 @@
+import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
+import { fitTags } from "../../lib/fit-tags.ts";
 import { isIpTag } from "../../lib/guests.ts";
 import { DEFAULT_TAG_STYLE, orderTags, tagColor, type TagStyle } from "../../lib/tag-colors.ts";
 
@@ -82,4 +84,61 @@ export function TagList({ tags, tagStyle, inline, className }: TagListProps) {
   ));
   if (inline) return <>{items}</>;
   return <span className={cx("flex min-w-0 flex-wrap items-center gap-1", className)}>{items}</span>;
+}
+
+/** Pixels between tags, and around the text in one. */
+const TAG_GAP = 4;
+const TAG_PAD = 8;
+
+const textWidths = new Map<string, number>();
+let canvas: CanvasRenderingContext2D | null | undefined;
+let tagFont: string | undefined;
+/** The font of a tag, at the chosen text size. Read once for all rows drawn in one go. */
+function readTagFont(): string {
+  if (!tagFont) {
+    const scale = Number(getComputedStyle(document.documentElement).getPropertyValue("--text-scale")) || 1;
+    tagFont = `500 ${10 * scale}px ${getComputedStyle(document.body).fontFamily}`;
+    queueMicrotask(() => (tagFont = undefined));
+  }
+  return tagFont;
+}
+
+/** The width of a tag's or count's text. Asked of a canvas: reading it off the page would lay out
+ *  the list once per row. */
+function textWidth(text: string): number {
+  const font = readTagFont();
+  const key = `${font}|${text}`;
+  let width = textWidths.get(key);
+  if (width === undefined) {
+    canvas ??= document.createElement("canvas").getContext("2d");
+    if (canvas) canvas.font = font;
+    width = canvas ? Math.ceil(canvas.measureText(text).width) + 1 : text.length * 6;
+    textWidths.set(key, width);
+  }
+  return width;
+}
+
+/** A guest's tags on one line `room` px wide, for tables, where every row is as high as the next:
+ *  those that fit, and how many more there are. Addresses are not among them (`ipTags`). */
+export function TagLine({ tags, tagStyle, room }: { tags: string[]; tagStyle?: TagStyle; room: number }) {
+  const shown = useMemo(() => orderTags(tags.filter((t) => !isIpTag(t)), tagStyle ?? DEFAULT_TAG_STYLE), [tags, tagStyle]);
+  if (!shown.length) return null;
+  const fit = fitTags(shown.map((t) => textWidth(t) + TAG_PAD), room, TAG_GAP, textWidth(`+${shown.length}`));
+  const more = shown.length - fit;
+  return (
+    <span className="flex min-w-0 items-center gap-1 overflow-hidden" data-full={more ? shown.join(", ") : undefined}>
+      {shown.slice(0, fit).map((t) => (
+        // Only one that is wider than the column on its own gives way.
+        <span key={t} className={cx("flex", fit === 1 ? "min-w-0" : "shrink-0")}>
+          <Tag tagStyle={tagStyle}>{t}</Tag>
+        </span>
+      ))}
+      {more > 0 && (
+        <span className="num shrink-0 text-10 font-medium text-fg-3">
+          <span aria-hidden>+{more}</span>
+          <span className="sr-only">{shown.slice(fit).join(", ")}</span>
+        </span>
+      )}
+    </span>
+  );
 }

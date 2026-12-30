@@ -12,7 +12,7 @@ export type { UsageLevel } from "./Meter.tsx";
 export { Stat } from "./Stat.tsx";
 export { Tabs, Segmented } from "./Tabs.tsx";
 export type { TabItem } from "./Tabs.tsx";
-export { Chip, Tag, TagList } from "./Chip.tsx";
+export { Chip, Tag, TagLine, TagList } from "./Chip.tsx";
 export { BottomSheet, SheetAction } from "./BottomSheet.tsx";
 export { SheetFooter } from "./SheetFooter.tsx";
 export { ConfirmSheet } from "./ConfirmSheet.tsx";

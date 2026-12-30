@@ -54,6 +54,22 @@ export function isIpTag(tag: string): boolean {
   return tag.includes(":") && /^[0-9a-f:]+(\/\d{1,3})?$/i.test(tag) && tag.length > 3;
 }
 
+/** The address to show first: one on a local network before a VPN's or a public one. */
+function addressRank(ip: string): number {
+  if (/^192\.168\./.test(ip)) return 0;
+  if (/^(10|172\.(1[6-9]|2\d|3[01]))\./.test(ip)) return 1;
+  // 100.64.0.0/10: Tailscale and the like.
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return 3;
+  return ip.includes(":") ? 4 : 2;
+}
+
+/** The addresses among a guest's tags, the most useful first. */
+export function ipTags(tags: string | undefined): string[] {
+  return parseTags(tags)
+    .filter(isIpTag)
+    .sort((a, b) => addressRank(a) - addressRank(b));
+}
+
 export type PowerAction = "start" | "shutdown" | "reboot" | "stop";
 
 export interface PowerActionDef {
