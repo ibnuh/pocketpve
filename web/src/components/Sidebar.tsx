@@ -232,8 +232,12 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
           </>
         )}
       </button>
-      {/* The links and, under them, the guests. Settings stays below, outside what scrolls. */}
-      <div data-sidebar-scroll className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-1 [scrollbar-width:thin]">
+      {/* The links and, under them, the guests. Approvals and Settings stay below, outside what scrolls. */}
+      {/* The scrollbar's room is kept and comes out of the right padding: the links stay as wide
+          and as central when the guests arrive and it appears. */}
+      <div className="@container flex min-h-0 flex-1 flex-col">
+      <div data-sidebar-scroll className="min-h-0 flex-1 overflow-y-auto pl-2.5 pb-1 [scrollbar-gutter:stable] [scrollbar-width:thin]">
+      <div className="pr-scroll-2.5">
       <nav aria-label="Main">
         {several && (
           <ul className="mb-3 space-y-0.5 border-b border-line pb-3" aria-label="Hosts">
@@ -303,10 +307,6 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
             compact={compact}
           />
           <Item to="/activity" label="Activity" icon={<History size={18} aria-hidden />} compact={compact} />
-          {/* Last: it comes and goes with the requests, and nothing above it moves. */}
-          {approvals > 0 && (
-            <Item to="/approvals" label="Approvals" icon={<Hand size={18} aria-hidden />} count={approvals} tone="warn" what="waiting" compact={compact} />
-          )}
         </ul>
         {hostFavs.length > 0 && (
           <div className="mt-3 border-t border-line pt-3">
@@ -360,6 +360,15 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
       </nav>
       {!compact && <SidebarGuests />}
       </div>
+      </div>
+      </div>
+      {/* Outside what scrolls: it comes and goes with the requests, and takes its room from the
+          bottom of the list, so nothing moves. A list of its own, so that Settings' does not. */}
+      {approvals > 0 && (
+        <ul className="shrink-0 px-2.5 pt-2">
+          <Item to="/approvals" label="Approvals" icon={<Hand size={18} aria-hidden />} count={approvals} tone="warn" what="waiting" compact={compact} />
+        </ul>
+      )}
       <ul className="shrink-0 space-y-0.5 px-2.5 pb-3 pt-2">
         <Item to="/settings" label="Settings" icon={<Settings size={18} aria-hidden />} compact={compact} />
         <li>

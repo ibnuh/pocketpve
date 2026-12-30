@@ -203,6 +203,11 @@ state machine are in `lib/pull-refresh.ts` (unit tested); `web/scripts/e2e-pull-
 drives it with touch events. `overscroll-behavior-y: none` on `html` stays: it stops the
 browser's own pull-to-refresh and iOS bounce from doubling up with this one.
 
+**Scrolling boxes.** A scrollbar takes room with a mouse on Windows and Linux, so a box whose
+content can grow past it must not get narrower when it does: `[scrollbar-gutter:stable]
+[scrollbar-width:thin]`, and to keep both sides as wide, `pl-4` on the box, `pr-scroll-4` on its
+child and `@container` on its parent (`Sidebar.tsx`, `BottomSheet.tsx`).
+
 **Sheets.** Forms and messages go straight into a `BottomSheet` (its body already has
 the gutter; wrap fields in `space-y-4`). Back, the scrim, a drag and Escape close the top
 sheet (`lib/sheets.ts`; no history entries). A sheet with a `footer` asks before they discard
