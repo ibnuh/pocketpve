@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ApiError, pve, pvePath, type PveChanges } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { useNow } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
 import type { NetIface } from "../../lib/node-queries.ts";
 import {
   APPLY_WAIT_MS,
@@ -24,7 +25,7 @@ import {
 } from "../../lib/network.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, Chip, ConfirmSheet, Switch, TextField } from "../ui/index.ts";
+import { BottomSheet, Button, Card, Chip, ConfirmSheet, KeyValue, Switch, TextField } from "../ui/index.ts";
 import { Notice } from "../guest/shared.tsx";
 
 /** The pending diff, coloured. `inline` renders spans so it can sit inside a paragraph. */
@@ -61,6 +62,33 @@ export function DiffView({ diff, label, inline }: { diff: string; label: string;
   );
 }
 
+/** Everything the list of interfaces knows about one, for the desktop drawers: its table has
+ *  room for less. */
+export function IfaceFacts({ i, className }: { i: NetIface; className?: string }) {
+  const fact = (label: string, value: string | number | undefined, mono = true) => value !== undefined && value !== "" && { label, value: String(value), mono, wrap: true };
+  return (
+    <KeyValue
+      className={className}
+      items={[
+        { label: "State", value: i.active ? "active" : i.exists === 0 ? "inactive, device not present" : "inactive" },
+        fact("Address", i.cidr ?? (i.address ? `${i.address}${i.netmask ? `/${i.netmask}` : ""}` : undefined)),
+        fact("Gateway", i.gateway),
+        fact("IPv6", i.cidr6 ?? i.address6),
+        fact("Gateway v6", i.gateway6),
+        fact("Ports", i.bridge_ports),
+        fact("VLAN IDs", i.bridge_vids),
+        fact("Members", i.slaves),
+        fact("Bond mode", i.bond_mode),
+        fact("Parent", i["vlan-raw-device"]),
+        fact("VLAN", i["vlan-id"]),
+        fact("MTU", i.mtu),
+        fact("Also known as", i.altnames?.join(", ")),
+        fact("Comment", i.comments?.trim(), false),
+      ]}
+    />
+  );
+}
+
 /** Apply and Revert under the pending diff. */
 export function PendingActions({ node, changes, locks }: { node: string; changes: PveChanges; locks: NetLocks | undefined }) {
   const me = useSession();
@@ -72,7 +100,7 @@ export function PendingActions({ node, changes, locks }: { node: string; changes
 
   return (
     <>
-      <div className="mt-3 flex gap-3">
+      <div className="mt-3 flex gap-3 desk:justify-end desk:[&>button]:w-auto desk:[&>button]:px-6">
         <Button variant="secondary" full icon={<RotateCcw size={18} />} disabled={!!block} onClick={() => setConfirm("revert")}>
           Revert
         </Button>
@@ -280,6 +308,7 @@ export function IfaceSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const desk = useDesk();
 
   // A poll hands in a new object while the sheet is open: it must not undo what was typed.
   useEffect(() => setForm((f) => (iface ? followIface(f, iface) : undefined)), [iface]);
@@ -316,6 +345,7 @@ export function IfaceSheet({
   return (
     <>
       <BottomSheet
+        desktopMode="drawer"
         open={!confirmDelete}
         onClose={onClose}
         locked={busy}
@@ -338,6 +368,7 @@ export function IfaceSheet({
           {lock && <Notice tone={hardLocked ? "blocked" : "info"}>{lock}</Notice>}
           {block && <Notice tone="blocked">{block}</Notice>}
           {current.conflict && <Notice tone="info">This interface changed on the host while you were editing. What you changed here is kept.</Notice>}
+          {desk && <IfaceFacts i={iface} className="-mx-gutter border-y border-line" />}
           <TextField label="Comment" value={comments} onChange={(v) => set({ comments: v })} disabled={frozen} maxLength={200} />
           <Switch
             label="Autostart"
@@ -447,6 +478,7 @@ export function NewBridgeSheet({ node, open, onClose, ifaces, locks }: { node: s
 
   return (
     <BottomSheet
+      desktopMode="drawer"
       open={open}
       onClose={onClose}
       locked={busy}
