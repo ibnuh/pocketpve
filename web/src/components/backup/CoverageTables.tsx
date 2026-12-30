@@ -1,5 +1,5 @@
 /** The Backups screen's lists as tables, for `desk:` screens. */
-import { Archive, MoreHorizontal, TestTube, Trash2 } from "lucide-react";
+import { Archive, CircleSlash, ExternalLink, Info, MoreHorizontal, TestTube, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { resultShort, resultTone, type TestResult } from "../../lib/backup-tests.ts";
@@ -146,12 +146,13 @@ export function GuestMenu({ g, onClose, onOpen, onTest }: { g: GuestCoverage | n
     <BottomSheet open={!!g} onClose={onClose} title={g ? label(g) : ""} subtitle={g ? `${kind(g)} on ${g.node}` : ""} pad="none" desktopMode="menu">
       {g && (
         <>
-          <SheetAction label="Details" onClick={run(onOpen)} />
+          <SheetAction icon={<Info size={18} aria-hidden />} label="Details" onClick={run(onOpen)} />
           <SheetAction icon={<TestTube size={18} aria-hidden />} label="Test newest backup" description={block} disabled={!g.last || !!block} onClick={run(onTest)} />
           <SheetAction icon={<Archive size={18} aria-hidden />} label={`Backups of ${label(g)}`} onClick={run((x) => void navigate(`/guests/${x.type}/${x.vmid}?tab=backups`))} />
-          <SheetAction label="Open the guest" onClick={run((x) => void navigate(guestPath({ type: x.type, vmid: x.vmid })))} />
+          <SheetAction icon={<ExternalLink size={18} aria-hidden />} label="Open the guest" onClick={run((x) => void navigate(guestPath({ type: x.type, vmid: x.vmid })))} />
           {!g.template && (
             <SheetAction
+              icon={<CircleSlash size={18} aria-hidden />}
               label={g.skipped ? "Backups needed" : "No backup needed"}
               description="Backup warnings for this guest"
               onClick={run((x) => void setSkipped(client, [x], !x.skipped).catch((e: unknown) => toast("Could not save", { tone: "error", detail: errorMessage(e) })))}
