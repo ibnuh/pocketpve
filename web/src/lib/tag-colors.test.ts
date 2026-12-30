@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { contrast as ratio } from "./contrast.ts";
 import { orderTags, parseColorMap, parseTagStyle, stringToRgb, tagColor, textContrast } from "./tag-colors.ts";
 
 // Reference values computed with proxmox-widget-toolkit's own stringToRGB/getTextContrastClass.
@@ -17,7 +18,23 @@ describe("tag colours match the Proxmox web UI", () => {
     const c = stringToRgb(tag);
     expect(c.map(Math.round)).toEqual(rgb);
     expect(textContrast(c)).toBe(contrast);
-    expect(tagColor(tag)).toEqual({ bg: `rgb(${rgb.join(" ")})`, fg: contrast === "light" ? "#fff" : "#000" });
+    expect(tagColor(tag).bg).toBe(`rgb(${rgb.join(" ")})`);
+  });
+});
+
+describe("tag text is readable", () => {
+  it("keeps PVE's pick where it reads, and takes the other colour where it does not", () => {
+    expect(tagColor("dev").fg).toBe("#fff");
+    expect(tagColor("gpu").fg).toBe("#000");
+    // PVE draws white on this one, at 2.6:1.
+    expect(tagColor("media").fg).toBe("#000");
+  });
+
+  it("reaches 4.5:1 for every hashed colour", () => {
+    for (let i = 0; i < 2000; i++) {
+      const { bg, fg } = tagColor(`tag-${i}`);
+      expect(ratio(fg, bg.replaceAll(" ", ","))).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 

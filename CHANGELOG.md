@@ -154,6 +154,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Fixed
 
+- Tag text takes black where white was too faint to read on the tag's colour (and the other way
+  round); the colour of the tag itself is the same as in Proxmox.
 - Peaks beside the Metrics charts are the true ones: they were taken from averaged points, so
   short bursts were missing (on a week, CPU could read 3% where it had reached 26%). Agents get
   the same from `guest_metrics` for a week.
