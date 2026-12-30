@@ -233,7 +233,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
         )}
       </button>
       {/* The links and, under them, the guests. Settings stays below, outside what scrolls. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-1 [scrollbar-width:thin]">
+      <div data-sidebar-scroll className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-1 [scrollbar-width:thin]">
       <nav aria-label="Main">
         {several && (
           <ul className="mb-3 space-y-0.5 border-b border-line pb-3" aria-label="Hosts">

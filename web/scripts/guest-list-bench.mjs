@@ -85,7 +85,8 @@ async function open(base, cpu = CPU) {
   return { context, page, slow };
 }
 const count = (page) => page.locator(ROWS).count();
-const filled = (page, n) => page.waitForFunction(([rows, n]) => document.querySelectorAll(rows).length === n, [ROWS, n]);
+// Not on every frame: with the CPU slowed that alone keeps the list from filling.
+const filled = (page, n) => page.waitForFunction(([rows, n]) => document.querySelectorAll(rows).length === n, [ROWS, n], { polling: 100 });
 const press = (loc) => (DEVICE === "phone" ? loc.tap() : loc.click());
 const guestsLink = (page) => page.getByRole("link", { name: "Guests", exact: true }).first();
 
@@ -185,7 +186,7 @@ async function check() {
   await page.evaluate(() => scrollTo(0, 6000));
   await sleep(300);
   // Not a real click: that would scroll the bar into view on the desktop.
-  await page.getByRole("button", { name: /^All/ }).evaluate((e) => e.click());
+  await page.getByRole("button", { name: /^All\s*\d/ }).evaluate((e) => e.click());
   const blank = await page.waitForFunction((rows) => document.querySelectorAll(rows).length > 200, ROWS).then(() =>
     page.evaluate((rows) => ![...document.querySelectorAll(rows)].some((e) => e.getBoundingClientRect().bottom >= innerHeight), ROWS),
   ).catch(String);
@@ -201,6 +202,26 @@ async function check() {
   } else {
     await page.getByRole("checkbox", { name: "Select all shown" }).check();
     ok("select all takes every guest", (await page.locator("tbody input:checked").count()) === n);
+  }
+  if (DEVICE === "desktop") {
+    // The sidebar draws only the lines near what is in view.
+    const seen = () =>
+      page.evaluate(() => {
+        const box = document.querySelector("[data-sidebar-scroll]").getBoundingClientRect();
+        const rows = [...document.querySelectorAll("nav[aria-label='Guest list'] a")];
+        const rects = rows.map((e) => e.getBoundingClientRect()).filter((r) => r.bottom > box.top && r.top < box.bottom);
+        const gap = rects.some((r, i) => i > 0 && Math.abs(r.top - rects[i - 1].top - 33) > 0.5);
+        return { drawn: rows.length, inView: rects.length, gap, end: Math.round(box.bottom - (rects.at(-1)?.bottom ?? 0)), last: rows.at(-1)?.textContent };
+      });
+    const scroll = (top) => page.locator("[data-sidebar-scroll]").evaluate((e, top) => (e.scrollTop = top), top).then(() => sleep(200));
+    const all = [];
+    for (const top of [0, 5000, 16000, 1e6, 9000]) {
+      await scroll(top);
+      all.push({ top, ...(await seen()) });
+    }
+    ok("the sidebar draws part of its guests", all.every((x) => x.drawn < 110), all.map((x) => x.drawn).join(", "));
+    ok("the sidebar is filled wherever it is scrolled", all.every((x) => x.inView > 5 && !x.gap && x.end < 34), JSON.stringify(all.map((x) => [x.top, x.inView, x.end])));
+    ok("the sidebar ends with the last guest", all[3].last.includes(last), all[3].last);
   }
   await context.close();
 

@@ -1,12 +1,12 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { Fragment, memo, useCallback, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { useIsCluster } from "../lib/cluster-queries.ts";
 import { cx } from "../lib/cx.ts";
 import { guestPath } from "../lib/guests.ts";
 import { useGuests, useResources } from "../lib/queries.ts";
 import { openRowMenu } from "../lib/row-keys.ts";
-import { sidebarGuests, type SidebarGuest } from "../lib/sidebar-guests.ts";
+import { drawnLines, lineTops, sidebarGuests, sidebarLines, type SidebarGuest } from "../lib/sidebar-guests.ts";
 import { GuestActionSheet } from "./GuestActionSheet.tsx";
 import { FastLink } from "./ui/FastLink.tsx";
 import { StatusDot } from "./ui/index.ts";
@@ -30,9 +30,10 @@ function writeOpen(open: boolean): void {
   }
 }
 
+/** 33px with its gap (GUEST_LINE). */
 const Row = memo(function Row({ g, active, onMenu }: { g: SidebarGuest; active: boolean; onMenu: (id: string) => void }) {
   return (
-    <li className="row-cv [--row-h:32px]">
+    <li className="mb-px h-8">
       <FastLink
         to={guestPath(g)}
         aria-current={active ? "page" : undefined}
@@ -58,12 +59,55 @@ function RowMenu({ id, onClose }: { id: string | undefined; onClose: () => void 
   return <GuestActionSheet guest={id ? guests.data?.find((g) => g.id === id) : undefined} onClose={onClose} />;
 }
 
+/** The guests, by node in a cluster. Of a long list only the lines near the visible part are
+ *  drawn: 1000 guests would add 6000 elements to every screen. */
+function List({ guests, byNode, onMenu }: { guests: readonly SidebarGuest[]; byNode: boolean; onMenu: (id: string) => void }) {
+  const { pathname } = useLocation();
+  const ref = useRef<HTMLUListElement>(null);
+  const lines = useMemo(() => sidebarLines(guests, byNode), [guests, byNode]);
+  const tops = useMemo(() => lineTops(lines), [lines]);
+  const [[from, to], setDrawn] = useState(() => drawnLines(tops, 0, 0));
+  useLayoutEffect(() => {
+    const list = ref.current;
+    const box = list?.closest<HTMLElement>("[data-sidebar-scroll]");
+    if (!list || !box) return;
+    const look = () => {
+      const top = box.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      const next = drawnLines(tops, top, top + box.clientHeight);
+      setDrawn((old) => (old[0] === next[0] && old[1] === next[1] ? old : next));
+    };
+    look();
+    box.addEventListener("scroll", look, { passive: true });
+    // The window's height, and the links above the list that push it down.
+    const ro = new ResizeObserver(look);
+    for (const el of [box, ...box.children]) ro.observe(el);
+    return () => {
+      box.removeEventListener("scroll", look);
+      ro.disconnect();
+    };
+  }, [tops]);
+  const end = Math.min(to, lines.length);
+  return (
+    <ul ref={ref} style={{ paddingTop: tops[Math.min(from, end)], paddingBottom: tops[lines.length]! - tops[end]! }}>
+      {lines.slice(from, end).map((l) =>
+        "node" in l ? (
+          // 26px (NODE_LINE).
+          <li key={`node/${l.node}`} className="h-6.5 truncate px-2.5 pt-2 font-mono text-11 font-medium text-fg-3">
+            {l.node}
+          </li>
+        ) : (
+          <Row key={l.guest.id} g={l.guest} active={pathname === guestPath(l.guest)} onMenu={onMenu} />
+        ),
+      )}
+    </ul>
+  );
+}
+
 /** Every guest of the selected host, as the Proxmox web UI has them in its tree. It scrolls
  *  with the links above it. */
 export function SidebarGuests() {
   const guests = useResources(sidebarGuests, { interval: false }).data;
   const cluster = useIsCluster();
-  const { pathname } = useLocation();
   const [open, setOpen] = useState(readOpen);
   const [menu, setMenu] = useState<string>();
   const [asked, setAsked] = useState(false);
@@ -94,14 +138,7 @@ export function SidebarGuests() {
       </h2>
       {open && (
         <nav aria-label="Guest list">
-          <ul className="space-y-px">
-            {guests.map((g, i) => (
-              <Fragment key={g.id}>
-                {cluster && g.node !== guests[i - 1]?.node && <li className="truncate px-2.5 pb-0.5 pt-2 font-mono text-11 font-medium text-fg-3 first:pt-0.5">{g.node}</li>}
-                <Row g={g} active={pathname === guestPath(g)} onMenu={onMenu} />
-              </Fragment>
-            ))}
-          </ul>
+          <List guests={guests} byNode={cluster} onMenu={onMenu} />
         </nav>
       )}
       {asked && <RowMenu id={menu} onClose={() => setMenu(undefined)} />}
