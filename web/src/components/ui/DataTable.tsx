@@ -71,7 +71,6 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
   };
 
   const cell = (c: Column<T>) => cx(TD, c.align === "right" && "num text-right", c.className);
-  const span = columns.length + (actions ? 1 : 0);
   return (
     <Card pad="none" className={cx("@container", className)}>
       <table className="w-full table-fixed text-13" aria-label={label} aria-busy={!rows || undefined}>
@@ -130,7 +129,8 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
               <Fragment key={rowKey(row)}>
                 {newGroup && (
                   <tr className="border-t border-line bg-surface-2/50">
-                    <th scope="colgroup" colSpan={span} className="h-8 px-gutter text-left text-xs font-semibold text-fg-2">
+                    {/* No colSpan: one over columns that are hidden for now would make them take room. */}
+                    <th scope="rowgroup" className="h-8 overflow-visible whitespace-nowrap px-gutter text-left text-xs font-semibold text-fg-2">
                       {heading}
                     </th>
                   </tr>
