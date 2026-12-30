@@ -113,7 +113,7 @@ export function ClusterCard() {
     <Section title="Cluster">
       <Card pad="none">
         {loading ? (
-          <SkeletonKeyValue count={4} />
+          <SkeletonKeyValue count={4} className={FACTS} />
         ) : (
         <KeyValue
           className={FACTS}

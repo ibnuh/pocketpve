@@ -70,7 +70,7 @@ export function GuestSwitcher({ g }: { g: GuestResource }) {
         >
           <SearchInput value={query} onChange={setQuery} placeholder="Name or ID" label="Search guests" />
         </div>
-        <div className="max-h-[min(24rem,60vh)] overflow-y-auto">
+        <div className="max-h-[min(24rem,60vh)] overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin]">
           {shown.length === 0 && <p className="px-3 py-2 text-13 text-fg-2">No guest matches.</p>}
           {shown.map((x) => (
             <SheetAction

@@ -1,6 +1,6 @@
 // The desktop layout of the in-browser demo with a mouse, against the static files of
 // site/demo: the guest table (sorting, "/" search, action dialog, row links), the sidebar's
-// host switcher, the icon rail below the breakpoint, Ctrl+K, actions on several guests, the console without and with its key
+// host switcher, the icon rail below the breakpoint, scrollbars that move nothing, Ctrl+K, actions on several guests, the console without and with its key
 // bar (and a phone, which keeps it), and no page overflow or page error on any screen.
 //
 //   pnpm build:demo && pnpm e2e:desktop
@@ -245,6 +245,55 @@ async function hosts() {
   await context.close();
 }
 
+// --- scrollbars ---------------------------------------------------------------------------
+/** Left and right edges, to the pixel: what moves or gets narrower when a scrollbar takes room. */
+const edges = (locator) => locator.evaluate((el) => `${Math.round(el.getBoundingClientRect().left)}..${Math.round(el.getBoundingClientRect().right)}`);
+async function scrollbars() {
+  const { context, page } = await open();
+  const side = page.locator("[data-sidebar-scroll]");
+  const link = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guests" });
+  const search = page.getByRole("button", { name: "Go to or run" });
+  await page.goto(`${BASE}#/?view=host`);
+
+  await step(page, "scrollbars: the sidebar's links stay where they are, with a scrollbar or without", async () => {
+    await page.getByRole("button", { name: /^All guests/ }).waitFor();
+    // Else this checks nothing: headless Chromium hides scrollbars unless told not to.
+    await expect("a scrollbar that takes room", () => side.evaluate((el) => el.offsetWidth > el.clientWidth), true);
+    for (const compact of [false, true]) {
+      if (compact) await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      for (const height of [400, 2000]) {
+        await page.setViewportSize({ width: 1440, height });
+        await expect(`scrolls at ${height}`, () => side.evaluate((el) => el.scrollHeight > el.clientHeight), height === 400);
+        await expect(`link edges ${compact ? "collapsed " : ""}at ${height}`, async () => edges(link), await edges(search));
+      }
+    }
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await step(page, "scrollbars: the results of Ctrl+K stay as wide as the list gets short", async () => {
+    // What is running does not fit a window this high, and the search's results do.
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await page.keyboard.press("Control+k");
+    const first = page.getByRole("option").first();
+    const scrolls = () =>
+      first.evaluate((el) => {
+        let box = el.parentElement;
+        while (getComputedStyle(box).overflowY !== "auto") box = box.parentElement;
+        return box.scrollHeight > box.clientHeight;
+      });
+    await first.waitFor();
+    // The dialog grows into place: measure it once it has.
+    await dialog(page).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    await expect("the list scrolls", () => scrolls(), true);
+    const before = await edges(first);
+    await page.getByRole("combobox").fill("pihole");
+    await expect("the list no longer scrolls", () => scrolls(), false);
+    await expect("its edges", () => edges(first), before);
+  });
+  await context.close();
+}
+
 // --- quick switcher -----------------------------------------------------------------------
 async function quickSwitcher() {
   const { context, page } = await open();
@@ -450,7 +499,7 @@ async function screens(width) {
   await context.close();
 }
 
-const PARTS = { table, hosts, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, screens1200: () => screens(1200), screens1440: () => screens(1440) };
+const PARTS = { table, hosts, scrollbars, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, screens1200: () => screens(1200), screens1440: () => screens(1440) };
 const only = arg("only", "");
 const parts = only ? only.split(",") : Object.keys(PARTS);
 const unknown = parts.filter((p) => !PARTS[p]);

@@ -564,7 +564,9 @@ function QuickSwitcherDialog({
         />
       </div>
       {/* A fixed height, so the dialog does not jump while typing. */}
-      <div ref={list} className="h-[min(480px,54dvh)] overflow-y-auto overscroll-contain px-2.5">
+      <div className="@container">
+      <div ref={list} className="h-[min(480px,54dvh)] overflow-y-auto overscroll-contain pl-2.5 [scrollbar-gutter:stable] [scrollbar-width:thin]">
+      <div className="pr-scroll-2.5">
         <div id={`${id}-list`} role="listbox" aria-label="Results">
           {groups.map(([group, members]) => (
             <div key={group} role="group" aria-labelledby={`${id}-group-${group}`}>
@@ -580,6 +582,8 @@ function QuickSwitcherDialog({
             {loading ? "Loading..." : finding ? "Searching..." : ["No match", unsearched].filter(Boolean).join(". ")}
           </p>
         )}
+      </div>
+      </div>
       </div>
       <p className="sr-only" role="status">
         {typed ? (none ? (loading || finding ? "Loading" : "No match") : `${rows.length} ${rows.length === 1 ? "result" : "results"}`) : ""}
