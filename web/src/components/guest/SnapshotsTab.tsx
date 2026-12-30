@@ -1,14 +1,16 @@
 import { Camera, CornerDownRight, History, MapPin, MemoryStick, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { pve } from "../../lib/api.ts";
-import { formatDateTime, formatRelative } from "../../lib/format.ts";
+import { DASH, formatDateTime, formatRelative } from "../../lib/format.ts";
 import { guestApi, useGuestSnapshots } from "../../lib/guest-queries.ts";
 import type { SnapshotInfo } from "../../lib/guest-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow, useLast } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
-import { BottomSheet, Button, Card, ConfirmSheet, EmptyState, ErrorState, Gap, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField, SheetFooter } from "../ui/index.ts";
+import { BottomSheet, Button, Card, ConfirmSheet, DataTable, EmptyState, ErrorState, Gap, IconButton, Meta, Section, SheetAction, SkeletonRows, Switch, Textarea, TextField, SheetFooter } from "../ui/index.ts";
 import { useSave } from "./EditSheets.tsx";
 import { defaultSnapshotName, orderSnapshots, snapshotNameError } from "./parse.ts";
 import { Notice } from "./shared.tsx";
@@ -117,6 +119,63 @@ function CreateSheet({
   );
 }
 
+/** The `desk:` list: one line per snapshot, oldest first until a heading sorts it. The tree is
+ *  in "Based on", so that it still reads when sorted. */
+function SnapshotTable({ rows, here, ram, block, onOpen, onAction }: {
+  rows: SnapshotInfo[] | undefined;
+  /** The snapshot the current state is based on. */
+  here: string | undefined;
+  /** Only a VM can have RAM in a snapshot. */
+  ram: boolean;
+  block: string | undefined;
+  onOpen: (s: SnapshotInfo) => void;
+  onAction: (s: SnapshotInfo, what: "rollback" | "delete") => void;
+}) {
+  const button = (s: SnapshotInfo, what: "rollback" | "delete", label: string, icon: ReactNode) => (
+    <IconButton label={`${label} ${s.name}`} title={block ?? `${label} ${s.name}`} icon={icon} className="size-8" disabled={!!block} onClick={() => onAction(s, what)} />
+  );
+  return (
+    <DataTable
+      label="Snapshots"
+      rows={rows}
+      rowKey={(s) => s.name}
+      onOpen={onOpen}
+      onMenu={onOpen}
+      skeleton={3}
+      columns={[
+        {
+          key: "name",
+          label: "Name",
+          className: "w-64",
+          sort: (s) => s.name,
+          render: (s) => (
+            <span className="flex items-center gap-2">
+              <span className="truncate font-mono">{s.name}</span>
+              {s.name === here && (
+                <span title="The current state is based on this snapshot" className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-accent">
+                  <MapPin size={13} aria-hidden />
+                  you are here
+                </span>
+              )}
+            </span>
+          ),
+        },
+        { key: "desc", label: "Description", render: (s) => <span title={s.description?.trim()}>{s.description?.trim()}</span> },
+        { key: "parent", label: "Based on", className: "hidden w-40 @4xl:table-cell", render: (s) => <span className="font-mono">{s.parent ?? DASH}</span> },
+        { key: "date", label: "Date", className: "w-40", sort: (s) => s.snaptime, render: (s) => <span className="num">{formatDateTime(s.snaptime)}</span> },
+        ...(ram ? [{ key: "ram", label: "RAM", className: "w-16", render: (s: SnapshotInfo) => (s.vmstate ? "yes" : "no") }] : []),
+      ]}
+      actionsClass="w-24"
+      actions={(s) => (
+        <>
+          {button(s, "rollback", "Roll back to", <History size={16} />)}
+          {button(s, "delete", "Delete", <Trash2 size={16} />)}
+        </>
+      )}
+    />
+  );
+}
+
 export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
   const me = useSession();
   const q = useGuestSnapshots(gref);
@@ -129,6 +188,7 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
   const [startAfter, setStartAfter] = useState(false);
   const p = useLast(picked);
   const c = useLast(confirm);
+  const desk = useDesk();
 
   const kind = GUEST_KIND[g.type];
   const name = guestName(g);
@@ -137,11 +197,11 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
   const createBlock = mutationBlock(me, g.vmid, "snapshot-create");
   const wasRunning = isRunning(g);
 
-  const open = (what: "rollback" | "delete") => {
-    if (!p) return;
+  const open = (what: "rollback" | "delete", snap: SnapshotInfo | undefined = p) => {
+    if (!snap) return;
     setPicked(undefined);
     setStartAfter(wasRunning);
-    setConfirm({ snap: p, what });
+    setConfirm({ snap, what });
   };
 
   const run = () => {
@@ -153,84 +213,122 @@ export function SnapshotsTab({ g, gref, block }: GuestTabProps) {
     );
   };
 
+  const take = (
+    <Button
+      variant="primary"
+      {...(desk ? { size: "sm" as const, ...(createBlock ? { title: createBlock } : {}) } : { full: true, className: "desk:w-auto desk:px-6" })}
+      icon={<Camera size={desk ? 16 : 18} aria-hidden />}
+      disabled={!!createBlock || !!g.template}
+      onClick={() => setCreate(true)}
+    >
+      Take snapshot
+    </Button>
+  );
+  const loadError = <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
+  const none = (
+    <EmptyState
+      icon={<Camera size={22} aria-hidden />}
+      title="No snapshots"
+      description="A snapshot records the disks at one moment, so you can roll back after a bad change."
+    />
+  );
+  const count = `${real.length} ${real.length === 1 ? "snapshot" : "snapshots"}`;
+
   return (
     <>
-      <Section>
-        <Button variant="primary" full className="desk:w-auto desk:px-6" icon={<Camera size={18} aria-hidden />} disabled={!!createBlock || !!g.template} onClick={() => setCreate(true)}>
-          Take snapshot
-        </Button>
-        {createBlock && <Notice tone="blocked" className="mt-2.5">{createBlock}</Notice>}
-      </Section>
-
-      {!q.data ? (
-        q.isError ? (
-          <ErrorState error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
-        ) : (
-          <Card pad="none">
-            <SkeletonRows count={3} />
-          </Card>
-        )
-      ) : real.length === 0 ? (
-        <EmptyState
-          icon={<Camera size={22} aria-hidden />}
-          title="No snapshots"
-          description="A snapshot records the disks at one moment, so you can roll back after a bad change."
-        />
-      ) : (
-        <Section title={`${real.length} ${real.length === 1 ? "snapshot" : "snapshots"}, oldest first`}>
-          <Card pad="none">
-            {rows.map((r) => {
-              const indent = Math.min(r.depth, 3) * 18;
-              if (r.isCurrent) {
-                return (
-                  <div key="current" className="flex min-h-14 items-center gap-3 py-2.5 pr-gutter" style={{ paddingLeft: 16 + indent }}>
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-                      <MapPin size={16} aria-hidden />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-15 font-medium leading-snug">You are here</span>
-                      <span className="block truncate text-13 leading-snug text-fg-2">
-                        Current state{r.snap.parent ? `, based on ${r.snap.parent}` : ""}
-                      </span>
-                    </span>
-                  </div>
-                );
-              }
-              const s = r.snap;
-              return (
-                <button
-                  key={s.name}
-                  type="button"
-                  onClick={() => setPicked(s)}
-                  className="pressable flex min-h-14 w-full items-center gap-3 py-2.5 pr-gutter text-left"
-                  style={{ paddingLeft: 16 + indent }}
-                >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-2">
-                    {r.depth > 0 ? <CornerDownRight size={16} aria-hidden /> : <Camera size={16} aria-hidden />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      <span className="truncate font-mono text-sm font-medium leading-snug">{s.name}</span>
-                      {!!s.vmstate && <MemoryStick size={13} className="shrink-0 text-fg-2" aria-label="includes RAM" />}
-                    </span>
-                    <span className="num block truncate text-13 leading-snug text-fg-2">
-                      {formatDateTime(s.snaptime)}
-                      {r.from ? <><Gap />from {r.from}</> : null}
-                    </span>
-                    {s.description?.trim() && <span className="block truncate text-13 leading-snug text-fg-2">{s.description.trim()}</span>}
-                  </span>
-                  <span className="num shrink-0 text-xs text-fg-2">{formatRelative((s.snaptime ?? 0) * 1000, Math.max(now, (s.snaptime ?? 0) * 1000))}</span>
-                </button>
-              );
-            })}
-          </Card>
+      {desk ? (
+        <Section title={q.data ? (real.length ? count : "Snapshots") : "Snapshots"} action={take}>
+          {createBlock && <Notice tone="blocked" className="mb-2.5">{createBlock}</Notice>}
+          {!q.data && q.isError ? (
+            loadError
+          ) : q.data && real.length === 0 ? (
+            none
+          ) : (
+            <SnapshotTable
+              rows={q.data ? real.map((r) => r.snap) : undefined}
+              here={rows.find((r) => r.isCurrent)?.snap.parent}
+              ram={g.type === "qemu"}
+              block={block}
+              onOpen={setPicked}
+              onAction={(snap, what) => open(what, snap)}
+            />
+          )}
         </Section>
+      ) : (
+        <>
+          <Section>
+            {take}
+            {createBlock && <Notice tone="blocked" className="mt-2.5">{createBlock}</Notice>}
+          </Section>
+
+          {!q.data ? (
+            q.isError ? (
+              loadError
+            ) : (
+              <Card pad="none">
+                <SkeletonRows count={3} />
+              </Card>
+            )
+          ) : real.length === 0 ? (
+            none
+          ) : (
+            <Section title={`${count}, oldest first`}>
+              <Card pad="none">
+                {rows.map((r) => {
+                  const indent = Math.min(r.depth, 3) * 18;
+                  if (r.isCurrent) {
+                    return (
+                      <div key="current" className="flex min-h-14 items-center gap-3 py-2.5 pr-gutter" style={{ paddingLeft: 16 + indent }}>
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+                          <MapPin size={16} aria-hidden />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-15 font-medium leading-snug">You are here</span>
+                          <span className="block truncate text-13 leading-snug text-fg-2">
+                            Current state{r.snap.parent ? `, based on ${r.snap.parent}` : ""}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  }
+                  const s = r.snap;
+                  return (
+                    <button
+                      key={s.name}
+                      type="button"
+                      onClick={() => setPicked(s)}
+                      className="pressable flex min-h-14 w-full items-center gap-3 py-2.5 pr-gutter text-left"
+                      style={{ paddingLeft: 16 + indent }}
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-2">
+                        {r.depth > 0 ? <CornerDownRight size={16} aria-hidden /> : <Camera size={16} aria-hidden />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-mono text-sm font-medium leading-snug">{s.name}</span>
+                          {!!s.vmstate && <MemoryStick size={13} className="shrink-0 text-fg-2" aria-label="includes RAM" />}
+                        </span>
+                        <span className="num block truncate text-13 leading-snug text-fg-2">
+                          {formatDateTime(s.snaptime)}
+                          {r.from ? <><Gap />from {r.from}</> : null}
+                        </span>
+                        {s.description?.trim() && <span className="block truncate text-13 leading-snug text-fg-2">{s.description.trim()}</span>}
+                      </span>
+                      <span className="num shrink-0 text-xs text-fg-2">{formatRelative((s.snaptime ?? 0) * 1000, Math.max(now, (s.snaptime ?? 0) * 1000))}</span>
+                    </button>
+                  );
+                })}
+              </Card>
+            </Section>
+          )}
+        </>
       )}
 
       <CreateSheet open={create} onClose={() => setCreate(false)} g={g} gref={gref} existing={real.map((r) => r.snap.name)} block={createBlock} />
 
       <BottomSheet
         pad="none"
+        desktopMode="menu"
         open={!!picked}
         onClose={() => setPicked(undefined)}
         title={<span className="font-mono">{p?.name}</span>}

@@ -117,6 +117,7 @@ export function CloneSheet({ guest, onClose }: { guest: GuestResource | undefine
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title={`Clone ${guestName(g)}`}
       subtitle={
         <span className="num">

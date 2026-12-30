@@ -46,6 +46,9 @@ All notable changes to PocketPVE are listed here. The format follows
 - Searching for an IP address answers at once with the addresses read in the last hour, instead of
   waiting up to 4 seconds for silent guest agents, and goes on filling in the rest while it is open.
   "No match" appears only once every guest has answered, or after a minute.
+- On a desktop, a guest's page has Console and the power buttons in its header on every tab, and a
+  switcher next to the name (`[` and `]` step through the guests). Its snapshots, backups and tasks
+  are sortable tables, and its hardware is listed as compact rows.
 - A host with SSH but without `lm-sensors` sees about one login every ten minutes from PocketPVE
   instead of one almost every minute.
 - Agents: `task_log` gives the end of a long task log instead of its start, with the errors and
