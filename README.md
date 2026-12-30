@@ -115,7 +115,7 @@ More in [docs/security.md](docs/security.md). To report a vulnerability, see
 
 ## Limitations
 
-- **Early software.** This is 0.1; expect rough edges.
+- **Early software.** This is 0.2; expect rough edges.
 - **Tested on Proxmox VE 9 only.** Version 8 may work. Large clusters have not been tried.
 - **One user.** There are no accounts, roles or per-user permissions.
 - **Not the whole Proxmox UI.** Users and permissions, storage, SDN, HA and Ceph

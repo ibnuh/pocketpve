@@ -6,6 +6,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 Upgrade soon: this fixes many security problems, found in an audit of the whole app. It is also
 much faster, has real desktop screens, and shows more about your storage, memory and traffic.
 
