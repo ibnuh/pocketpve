@@ -20,7 +20,7 @@ const LANDING_URL = "https://ibnuhx.com/pocketpve";
  *  gives it its place and height. */
 export function DemoStrip() {
   return (
-    <div role="region" aria-label="Demo" className="flex h-full items-center pl-[var(--sal)] pr-[var(--sar)] desk:pl-[var(--rail)]">
+    <div role="region" aria-label="Demo" className="absolute inset-x-0 bottom-0 flex h-[var(--demo-h)] items-center pl-[var(--sal)] pr-[var(--sar)] desk:pl-[var(--rail)]">
       <div className="mx-auto flex w-full max-w-page items-center gap-2 px-gutter text-13 desk:max-w-desk desk:px-8">
         <span className="rounded-chip bg-accent px-1.5 py-0.5 text-2xs font-semibold text-accent-fg" data-testid="demo-badge">
           Demo
