@@ -104,7 +104,7 @@ export function GuestCoverageTable({ rows, testOf, onOpen, onMenu, onTest }: {
           render: (g) => {
             const t = testOf(g);
             // The column says "restore test" already.
-            const text = t && resultShort(t).replace(/^restore test(ed)? /, "").replace(/^failed/, "failed");
+            const text = t && resultShort(t).replace(/^restore test(ed)? /, "");
             return t ? <span className={resultTone(t)} title={resultShort(t)}>{t.outcome === "passed" ? `passed ${text}` : text}</span> : "–";
           },
         },
