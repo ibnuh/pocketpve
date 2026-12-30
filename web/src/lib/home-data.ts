@@ -36,14 +36,14 @@ export interface ConsumerRowData {
   text: string;
 }
 
-/** The five running guests using the most CPU or memory, ties by id. */
-export function topConsumers(resources: ClusterResource[], by: ConsumerRank): ConsumerRowData[] {
+/** The running guests using the most CPU or memory, ties by id; five unless asked for more. */
+export function topConsumers(resources: ClusterResource[], by: ConsumerRank, limit = 5): ConsumerRowData[] {
   const key = (g: { cpu?: number; mem?: number }) => (by === "cpu" ? (g.cpu ?? 0) : (g.mem ?? 0));
   return resources
     .filter(isGuest)
     .filter(isRunning)
     .sort((a, b) => key(b) - key(a) || a.vmid - b.vmid)
-    .slice(0, 5)
+    .slice(0, limit)
     .map((g) => ({
       id: g.id,
       path: guestPath(g),
