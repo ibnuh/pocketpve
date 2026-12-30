@@ -10,6 +10,7 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - Typing a long image name with a wrong character no longer freezes the page (pulling a Docker
   image as a container template).
+- Demo: the "Simulated data" strip stays at the top instead of moving with the page as you scroll.
 
 ## [0.2.0] - 2026-12-30
 
