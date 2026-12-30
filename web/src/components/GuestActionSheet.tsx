@@ -147,6 +147,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
     <>
       <BottomSheet
         pad="none"
+        desktopMode="menu"
         open={!!guest}
         onClose={onClose}
         title={guestName(g)}
@@ -157,7 +158,7 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
           </span>
         }
       >
-        <div className="flex flex-wrap items-center gap-2 px-gutter pb-2">
+        <div className="flex flex-wrap items-center gap-2 px-gutter pb-2 desk:px-3 desk:pt-1">
           {g.template ? (
             <StatusBadge tone="accent" label="Template" />
           ) : (

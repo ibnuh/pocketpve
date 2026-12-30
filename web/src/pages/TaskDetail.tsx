@@ -32,7 +32,7 @@ export default function TaskDetail() {
 
   if (!parsed) {
     return (
-      <Page back="/tasks" title="Task">
+      <Page back="/tasks" parent={{ label: "Tasks", to: "/tasks" }} title="Task">
         <EmptyState
           icon={<FileQuestion size={22} aria-hidden />}
           title="Not a valid task ID"
@@ -55,6 +55,7 @@ export default function TaskDetail() {
     <Page
       desk
       back="/tasks"
+      parent={{ label: "Tasks", to: "/tasks" }}
       title={info.title}
       subtitle={
         <span className="num">

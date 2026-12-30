@@ -45,7 +45,7 @@ export function ListRow({
   const stack = align === "start";
   const inner = cx(
     "flex min-h-14 min-w-0 flex-1 gap-3 py-2.5 pl-gutter text-left",
-    !stack && "desk:@3xl:min-h-12 desk:@3xl:py-2",
+    !stack && "desk:@3xl:min-h-12 desk:@3xl:py-2 dense:@3xl:min-h-10 dense:@3xl:py-1.5",
     align === "center" ? "items-center" : "items-start",
     action ? "pr-1" : "pr-gutter",
     interactive && "pressable",
@@ -56,7 +56,7 @@ export function ListRow({
     <>
       {leading !== undefined && <div className="flex shrink-0 items-center justify-center">{leading}</div>}
       <div className={cx("min-w-0 flex-1", !stack && "desk:@3xl:flex desk:@3xl:items-center desk:@3xl:gap-6")}>
-        <div className={cx("truncate text-15 font-medium leading-snug", !stack && "desk:@3xl:w-2/5 desk:@3xl:shrink-0")}>{title}</div>
+        <div className={cx("truncate text-15 font-medium leading-snug dense:text-14", !stack && "desk:@3xl:w-2/5 desk:@3xl:shrink-0")}>{title}</div>
         {subtitle !== undefined && subtitle !== null && (
           <div className={cx("mt-0.5 truncate text-13 leading-snug text-fg-2", !stack && "desk:@3xl:mt-0 desk:@3xl:min-w-0 desk:@3xl:flex-1")}>
             {subtitle}

@@ -44,6 +44,7 @@ export default function IsoImages() {
     <Page
       desk
       back="/storage"
+      parent={{ label: "Storage", to: "/storage" }}
       title="ISO images"
       subtitle={storages.data ? <span className="num">{count} on {node}</span> : storages.isError ? undefined : ""}
     >

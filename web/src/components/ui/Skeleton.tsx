@@ -10,7 +10,7 @@ export function SkeletonKeyValue({ count = 3 }: { count?: number }) {
   return (
     <div role="status" aria-label="Loading" className="divide-y divide-line">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex min-h-11 items-center justify-between gap-4 px-gutter">
+        <div key={i} className="flex min-h-11 items-center dense:min-h-9 justify-between gap-4 px-gutter">
           <Skeleton className="h-3.5 w-20" />
           <Skeleton className={i % 2 ? "h-3.5 w-16" : "h-3.5 w-28"} />
         </div>
@@ -48,7 +48,7 @@ export function SkeletonRows({ count = 5 }: { count?: number }) {
   return (
     <div role="status" aria-label="Loading" className="divide-y divide-line">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex min-h-14 items-center gap-3 px-gutter py-2.5">
+        <div key={i} className="flex min-h-14 items-center gap-3 px-gutter py-2.5 desk:@3xl:min-h-12 desk:@3xl:py-2 dense:@3xl:min-h-10 dense:@3xl:py-1.5">
           <Skeleton className="size-3 rounded-full" />
           <div className="flex-1 space-y-2">
             <Skeleton className={i % 2 ? "h-3.5 w-2/5" : "h-3.5 w-3/5"} />

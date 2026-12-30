@@ -4,6 +4,8 @@ export type { ButtonProps } from "./Button.tsx";
 export { Page } from "./Page.tsx";
 export { Card, Section } from "./Card.tsx";
 export { ListRow } from "./ListRow.tsx";
+export { DataTable } from "./DataTable.tsx";
+export type { Column, DataTableProps } from "./DataTable.tsx";
 export { StatusDot, StatusBadge, TONE_SOFT, TONE_TEXT } from "./Status.tsx";
 export { Meter, MeterRow, usageLevel } from "./Meter.tsx";
 export type { UsageLevel } from "./Meter.tsx";

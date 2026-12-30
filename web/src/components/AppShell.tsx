@@ -160,6 +160,7 @@ function QuickSwitch() {
 const SHORTCUTS: { keys: string[]; label: string; detail: string }[] = [
   { keys: APPLE ? ["⌘", "K"] : ["Ctrl", "K"], label: "Command palette", detail: "Jump to a guest, page, host, or run a command" },
   { keys: ["/"], label: "Focus search", detail: "Move focus to the search field on the current page" },
+  { keys: ["J", "K"], label: "Next or previous row", detail: "Move through a table, then Enter to open the row" },
   { keys: ["Shift", "Enter"], label: "Open console", detail: "Launch the console for the selected guest in the command palette" },
   { keys: ["?"], label: "Keyboard shortcuts", detail: "Show or hide this reference" },
   { keys: ["Esc"], label: "Close or clear", detail: "Close the active dialog or clear the current selection" },

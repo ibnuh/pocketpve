@@ -1,21 +1,25 @@
 import { CircleSlash, Play, RotateCw, ScrollText, Square } from "lucide-react";
 import { memo, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
 import { useLast } from "../../lib/hooks.ts";
 import { serviceLevel, serviceName, serviceRisk, sortServices, useServices } from "../../lib/node-queries.ts";
 import type { NodeService, ServiceLevel } from "../../lib/node-queries.ts";
 import { useIsCluster } from "../../lib/cluster-queries.ts";
+import { useDesk } from "../../lib/media.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import {
   BottomSheet,
   Card,
   ConfirmSheet,
+  DataTable,
   EmptyState,
   ErrorState,
   Freshness,
   Gap,
+  IconButton,
   KeyValue,
   ListRow,
   Section,
@@ -58,12 +62,76 @@ const ServiceRow = memo(function ServiceRow({ s, standalone, onOpen }: { s: Node
   );
 });
 
+/** Every service on one line, with its commands at the end of the row. */
+function ServiceTable({ rows, standalone, blocked, onOpen, onCommand, onLog }: { rows: NodeService[] | undefined; standalone: boolean; blocked: boolean; onOpen: (service: string) => void; onCommand: (s: NodeService, cmd: Command) => void; onLog: (service: string) => void }) {
+  const button = (s: NodeService, label: string, icon: ReactNode, onClick: () => void, disabled = false) => (
+    <IconButton label={`${label} ${serviceName(s)}`} icon={icon} className="size-8" onClick={onClick} disabled={disabled} />
+  );
+  return (
+    <DataTable
+      label="Services"
+      rows={rows}
+      rowKey={(s) => s.service}
+      onOpen={(s) => onOpen(s.service)}
+      muted={(s) => ["unused", "off", "absent"].includes(serviceLevel(s, standalone))}
+      skeleton={12}
+      columns={[
+        {
+          key: "name",
+          label: "Service",
+          className: "w-64",
+          sort: serviceName,
+          render: (s) => {
+            const l = LEVEL[serviceLevel(s, standalone)];
+            return (
+              <span className="flex items-center gap-2.5">
+                <StatusDot tone={l.tone} status={l.word} />
+                <span className="truncate">{serviceName(s)}</span>
+              </span>
+            );
+          },
+        },
+        {
+          key: "state",
+          label: "State",
+          className: "w-32",
+          sort: (s) => LEVEL[serviceLevel(s, standalone)].word,
+          render: (s) => {
+            const level = serviceLevel(s, standalone);
+            return <span className={level === "failed" ? "text-err" : level === "down" ? "text-warn" : undefined}>{LEVEL[level].word}</span>;
+          },
+        },
+        { key: "unit", label: "At boot", className: "w-28", sort: (s) => s["unit-state"], render: (s) => s["unit-state"] },
+        { key: "desc", label: "Description", render: (s) => s.desc },
+      ]}
+      actionsClass="w-32"
+      actions={(s) => {
+        const level = serviceLevel(s, standalone);
+        return (
+          <>
+            {level === "running" ? (
+              <>
+                {button(s, "Restart", <RotateCw size={16} />, () => onCommand(s, "restart"), blocked)}
+                {button(s, "Stop", <Square size={16} />, () => onCommand(s, "stop"), blocked)}
+              </>
+            ) : (
+              level !== "absent" && button(s, "Start", <Play size={16} />, () => onCommand(s, "start"), blocked)
+            )}
+            {button(s, "Log of", <ScrollText size={16} />, () => onLog(s.service))}
+          </>
+        );
+      }}
+    />
+  );
+}
+
 export function ServicesTab({ node }: { node: string }) {
   const services = useServices(node);
   const me = useSession();
   const navigate = useNavigate();
   const [open, setOpen] = useState<string | undefined>();
   const [confirm, setConfirm] = useState<{ s: NodeService; cmd: Command } | undefined>();
+  const desk = useDesk();
   const standalone = !useIsCluster();
   const list = useMemo(() => (services.data ? sortServices(services.data, standalone) : undefined), [services.data, standalone]);
 
@@ -74,6 +142,8 @@ export function ServicesTab({ node }: { node: string }) {
   if (!list) {
     return services.isError ? (
       <ErrorState error={services.error} onRetry={() => void services.refetch()} retrying={services.isFetching} />
+    ) : desk ? (
+      <ServiceTable rows={undefined} standalone={standalone} blocked onOpen={setOpen} onCommand={() => {}} onLog={() => {}} />
     ) : (
       <Card pad="none">
         <SkeletonRows count={8} />
@@ -95,6 +165,11 @@ export function ServicesTab({ node }: { node: string }) {
     setConfirm({ s, cmd });
   };
 
+  const openLog = (service: string) => {
+    setOpen(undefined);
+    void navigate(`/node?tab=logs&service=${encodeURIComponent(service)}`, { replace: true });
+  };
+
   return (
     <Section
       title={
@@ -106,11 +181,15 @@ export function ServicesTab({ node }: { node: string }) {
       }
       action={<Freshness className="text-xs" updatedAt={services.dataUpdatedAt} stale={services.isError} />}
     >
-      <Card pad="none">
-        {list.map((x) => (
-          <ServiceRow key={x.service} s={x} standalone={standalone} onOpen={setOpen} />
-        ))}
-      </Card>
+      {desk ? (
+        <ServiceTable rows={list} standalone={standalone} blocked={!!block} onOpen={setOpen} onCommand={(x, cmd) => setConfirm({ s: x, cmd })} onLog={openLog} />
+      ) : (
+        <Card pad="none">
+          {list.map((x) => (
+            <ServiceRow key={x.service} s={x} standalone={standalone} onOpen={setOpen} />
+          ))}
+        </Card>
+      )}
 
       {s && (
         <BottomSheet pad="none" open={!!current} onClose={() => setOpen(undefined)} title={serviceName(s)} subtitle={s.desc}>
@@ -161,10 +240,7 @@ export function ServicesTab({ node }: { node: string }) {
             <SheetAction
               icon={<ScrollText size={18} aria-hidden />}
               label="View log"
-              onClick={() => {
-                setOpen(undefined);
-                void navigate(`/node?tab=logs&service=${encodeURIComponent(s.service)}`, { replace: true });
-              }}
+              onClick={() => openLog(s.service)}
             />
           </div>
         </BottomSheet>

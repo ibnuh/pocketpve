@@ -8,16 +8,19 @@ import { DASH, formatBytes, formatBytesPair, formatPercent, formatUptime, ratio 
 import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../../lib/guest-row.ts";
 import type { GuestSort, SortDir } from "../../lib/guest-sort.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning, parseTags } from "../../lib/guests.ts";
+import { useDense } from "../../lib/media.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { mutationBlock, type useSession } from "../../lib/queries.ts";
+import { openRowMenu, useRowKeys } from "../../lib/row-keys.ts";
 import { StartButton } from "./StartButton.tsx";
 import type { TagStyle } from "../../lib/tag-colors.ts";
 import { Card, IconButton, Meter, StatusDot, TagList } from "../ui/index.ts";
 
-const TH = "h-10 px-3 text-left text-xs font-medium text-fg-2 first:pl-gutter last:pr-2";
-const TD = "px-3 py-1.5 first:pl-gutter last:pr-2";
+const TH = "h-10 dense:h-9 px-3 text-left text-xs font-medium text-fg-2 first:pl-gutter last:pr-2";
+const TD = "px-3 py-1.5 dense:py-1 first:pl-gutter last:pr-2";
 /** A row with its line. */
 const ROW_HEIGHT = 49;
+const DENSE_ROW_HEIGHT = 41;
 /** The checkbox column; the name follows it closely. */
 const SELECT_CELL = "w-12 pl-1.5 pr-0";
 
@@ -54,7 +57,7 @@ function SelectBox({ label, checked, mixed = false, onChange }: { label: string;
   const on = checked || mixed;
   const Mark = mixed ? Minus : Check;
   return (
-    <span className="relative z-10 flex size-9 select-none items-center justify-center">
+    <span className="relative z-10 flex size-9 select-none dense:size-8 items-center justify-center">
       <input
         ref={ref}
         type="checkbox"
@@ -105,14 +108,17 @@ function GuestTableRow({ g, isProtected, showNode, noConsole, noStart, onMore, t
   const running = isRunning(g);
   const name = guestName(g);
   return (
-    <tr className={cx("relative border-t border-line text-13", selected ? "bg-accent-soft" : "pressable")}>
+    <tr
+      className={cx("relative border-t border-line text-13 has-[[data-row-link]:focus-visible]:bg-surface-2", selected ? "bg-accent-soft" : "pressable")}
+      onContextMenu={(e) => openRowMenu(e, () => onMore(g.id))}
+    >
       <td className={SELECT_CELL}>
         {selectable(g) && <SelectBox label={`Select ${name}`} checked={selected} onChange={(checked, shift) => onSelect(g.id, checked, shift)} />}
       </td>
       <td className={cx(TD, "pl-1")}>
         <span className="flex min-w-0 items-center gap-2.5">
           <StatusDot status={g.status ?? "unknown"} />
-          <Link to={guestPath(g)} className="truncate text-14 font-medium after:absolute after:inset-0">
+          <Link to={guestPath(g)} data-row-link className="truncate text-14 font-medium after:absolute after:inset-0">
             {name}
           </Link>
           {address && <span className="num shrink-0 text-fg-2">{address}</span>}
@@ -146,17 +152,17 @@ function GuestTableRow({ g, isProtected, showNode, noConsole, noStart, onMore, t
       <td className={TD}>
         <span className="relative z-10 flex justify-end">
           {g.status === "stopped" && !g.template && !noStart ? (
-            <StartButton g={g} name={name} size={18} className="size-9" />
+            <StartButton g={g} name={name} size={18} className="size-9 dense:size-8" />
           ) : !g.template ? (
             <IconButton
               label={`Console of ${name}`}
               icon={<SquareTerminal size={18} />}
-              className="size-9"
+              className="size-9 dense:size-8"
               disabled={!running || noConsole}
               to={`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`}
             />
           ) : null}
-          <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={18} />} className="size-9" onClick={() => onMore(g.id)} />
+          <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={18} />} className="size-9 dense:size-8" onClick={() => onMore(g.id)} />
         </span>
       </td>
     </tr>
@@ -205,6 +211,8 @@ export function GuestTable({ guests, limit, protectedIds, showNode, noConsole, m
   const head = { sort, dir, onSort };
   const order = guests.filter(selectable).map((g) => g.id);
   const all = headerState(order, selected);
+  const dense = useDense();
+  useRowKeys();
   return (
     <Card pad="none" className="@container mx-gutter mt-3">
       <table className="w-full table-fixed">
@@ -230,7 +238,7 @@ export function GuestTable({ guests, limit, protectedIds, showNode, noConsole, m
           ))}
         </tbody>
       </table>
-      {guests.length > limit && <div aria-hidden style={{ height: (guests.length - limit) * ROW_HEIGHT }} />}
+      {guests.length > limit && <div aria-hidden style={{ height: (guests.length - limit) * (dense ? DENSE_ROW_HEIGHT : ROW_HEIGHT) }} />}
     </Card>
   );
 }

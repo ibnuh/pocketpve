@@ -6,6 +6,7 @@ import { useDesk } from "../../lib/media.ts";
 import { openQuickSwitcher } from "../../lib/quick-open.ts";
 import { HostScope } from "../HostSwitcher.tsx";
 import { IconButton } from "./Button.tsx";
+import { FastLink } from "./FastLink.tsx";
 
 /** Sections that show one host: their phone and tablet header names it (see HostScope). */
 const HOST_SECTIONS = ["/guests", "/storage", "/tasks", "/node", "/backups"];
@@ -17,6 +18,9 @@ export interface PageProps {
   /** Show a back button. A string is the fallback route when there is no history
    *  (deep link / PWA cold start), default "/". */
   back?: boolean | string;
+  /** Where this screen belongs. At `desk:` a link to it stands before the title, in place of the
+   *  back button. */
+  parent?: { label: string; to: string };
   /** The desktop sidebar links here directly, so the back button is dropped at `desk:`. */
   inSidebar?: boolean;
   /** Buttons that come and go: left of the search button, so that nothing moves when one does. */
@@ -52,7 +56,7 @@ export interface PageProps {
  *  shell sets --page-sal to 0 where its side rail already clears the left inset. */
 const SAFE_X = "pl-[var(--page-sal,var(--sal))] pr-[var(--sar)]";
 
-export function Page({ title, subtitle, back, inSidebar, leadingActions, actions, quickSearch, toolbar, wide, desk, fill, flush, bodyKey, bodyHidden, children }: PageProps) {
+export function Page({ title, subtitle, back, parent, inSidebar, leadingActions, actions, quickSearch, toolbar, wide, desk, fill, flush, bodyKey, bodyHidden, children }: PageProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const isDesk = useDesk();
@@ -60,6 +64,9 @@ export function Page({ title, subtitle, back, inSidebar, leadingActions, actions
   const section = isDesk || fill ? undefined : HOST_SECTIONS.find((p) => pathname === p || pathname.startsWith(`${p}/`));
   const hasRight = showSearch || !!actions || !!leadingActions;
   const column = cx(wide ? "max-w-wide" : "max-w-page", (wide || desk) && "desk:max-w-desk");
+
+  const crumb = isDesk ? parent : undefined;
+  const showBack = back && !crumb;
 
   const goBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
@@ -70,10 +77,20 @@ export function Page({ title, subtitle, back, inSidebar, leadingActions, actions
   return (
     <div className={cx(fill && "flex h-dvh flex-col")} data-page-fill={fill ? "" : undefined}>
       <header data-page-header className={cx("sticky top-0 z-30 border-b border-line bg-bg/85 pt-sat backdrop-blur-md", SAFE_X)}>
-        <div className={cx("mx-auto flex h-header items-center gap-1", column, back ? (inSidebar ? "pl-1 desk:pl-8" : "pl-1 desk:pl-5") : "pl-gutter desk:pl-8", "pr-1 desk:pr-6")}>
-          {back && <IconButton label="Back" icon={<ChevronLeft size={24} />} onClick={goBack} {...(inSidebar ? { className: "desk:hidden" } : {})} />}
+        <div className={cx("mx-auto flex h-header items-center gap-1", column, showBack ? (inSidebar ? "pl-1 desk:pl-8" : "pl-1 desk:pl-5") : "pl-gutter desk:pl-8", "pr-1 desk:pr-6")}>
+          {showBack && <IconButton label="Back" icon={<ChevronLeft size={24} />} onClick={goBack} {...(inSidebar ? { className: "desk:hidden" } : {})} />}
           <div className="min-w-0 flex-1 py-1">
-            <h1 className="truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
+            <div className="flex min-w-0 items-baseline gap-2">
+              {crumb && (
+                <nav aria-label="Breadcrumb" className="flex shrink-0 items-baseline gap-2 text-xl leading-tight text-fg-3">
+                  <FastLink to={crumb.to} className="text-fg-2 hover:text-fg">
+                    {crumb.label}
+                  </FastLink>
+                  <span aria-hidden>/</span>
+                </nav>
+              )}
+              <h1 className="min-w-0 truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
+            </div>
             {(section || subtitle || subtitle === "") && (
               <div className={cx("mt-0.5 flex min-w-0 items-center text-xs leading-tight text-fg-2", section === pathname ? "gap-1.5" : "gap-1", "[&:has(>div:only-child:empty)]:hidden")}>
                 {section && <HostScope menu={pathname === section} more={!!subtitle} />}

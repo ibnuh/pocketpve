@@ -182,6 +182,7 @@ function Body({ g, gref }: { g: GuestResource; gref: GuestRef }) {
     <Page
       desk
       back="/guests"
+      parent={{ label: "Guests", to: "/guests" }}
       title={
         <span className="flex items-center gap-2">
           <StatusDot status={g.template ? "stopped" : shownStatus} />
@@ -254,7 +255,7 @@ function NoGuest({ type, vmid, valid }: { type: string | undefined; vmid: string
   const guests = useGuests();
   const label = isGuestType(type) ? `${GUEST_KIND[type].short} ${vmid ?? ""}` : "Guest";
   return (
-    <Page desk back="/guests" title={label}>
+    <Page desk back="/guests" parent={{ label: "Guests", to: "/guests" }} title={label}>
       {!valid ? (
         <EmptyState
           icon={<SearchX size={22} aria-hidden />}

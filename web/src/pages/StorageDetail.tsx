@@ -144,6 +144,7 @@ export default function StorageDetail() {
     <Page
       desk
       back="/storage"
+      parent={{ label: "Storage", to: "/storage" }}
       title={
         canSwitch ? (
           <button

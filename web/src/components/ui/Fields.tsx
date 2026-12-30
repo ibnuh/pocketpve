@@ -63,7 +63,7 @@ export function TextField({ label, hint, error, value, onChange, onEnter, mono, 
           onKeyDown={onEnter ? (e) => e.key === "Enter" && onEnter() : undefined}
           aria-invalid={error ? true : undefined}
           aria-describedby={error || hint ? `${fid}-msg` : undefined}
-          className={cx(CONTROL, "h-12", mono && "font-mono", trailing ? "pr-12" : "", error ? "border-err" : "")}
+          className={cx(CONTROL, "h-field", mono && "font-mono", trailing ? "pr-12" : "", error ? "border-err" : "")}
           {...rest}
         />
         {trailing && <div className="absolute inset-y-0 right-0.5 flex items-center">{trailing}</div>}
@@ -134,7 +134,7 @@ export function Select<T extends string>({ label, hint, error, value, onChange, 
         CONTROL,
         "appearance-none pr-9",
         // Touch screens keep the base 16px (iOS zooms the page into a smaller control on focus).
-        compact ? "h-9 rounded-full border-line bg-surface pl-3 font-medium text-fg-2 pointer-fine:text-13" : "h-12",
+        compact ? "h-9 dense:h-8 rounded-full dense:rounded-control border-line bg-surface pl-3 font-medium text-fg-2 pointer-fine:text-13" : "h-field",
         error ? "border-err" : "",
       )}
     >
@@ -186,23 +186,23 @@ export function Switch({ label, description, checked, onChange, disabled, classN
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={cx("flex min-h-13 w-full items-center gap-4 py-2 text-left disabled:opacity-50", className)}
+      className={cx("flex min-h-13 w-full items-center gap-4 py-2 text-left dense:min-h-10 dense:py-1.5 disabled:opacity-50", className)}
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-15 font-medium">{label}</span>
+        <span className="block text-15 font-medium dense:text-14">{label}</span>
         {description && <span className="block text-13 leading-snug text-fg-2">{description}</span>}
       </span>
       <span
         className={cx(
-          "relative h-7 w-12 shrink-0 rounded-full transition-colors duration-150",
+          "relative h-7 w-12 shrink-0 dense:h-5 dense:w-9 rounded-full transition-colors duration-150",
           checked ? "bg-accent" : "bg-surface-3",
         )}
         aria-hidden
       >
         <span
           className={cx(
-            "absolute top-0.5 left-0.5 size-6 rounded-full bg-white shadow transition-transform duration-150",
-            checked && "translate-x-5",
+            "absolute top-0.5 left-0.5 size-6 rounded-full dense:size-4 bg-white shadow transition-transform duration-150",
+            checked && "translate-x-5 dense:translate-x-4",
           )}
         />
       </span>

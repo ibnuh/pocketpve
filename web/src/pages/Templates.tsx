@@ -145,6 +145,7 @@ export default function Templates() {
     <Page
       desk
       back="/storage"
+      parent={{ label: "Storage", to: "/storage" }}
       title="CT templates"
       subtitle={tab === "oci" ? `Docker/OCI images on ${node}` : apl.data ? <span className="num">{total} available on {node}</span> : apl.isError ? undefined : ""}
       toolbar={
