@@ -1,23 +1,30 @@
-import { Box, Download, ExternalLink, PackageOpen, SearchX, SquareTerminal } from "lucide-react";
+import { Box, Download, ExternalLink, PackageOpen, SearchX, SquareTerminal, Trash2 } from "lucide-react";
+import { useNavigate } from "react-router";
 import { useDeferredValue, useMemo, useState } from "react";
 import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import { useDebouncedUrlParam, useUrlParam } from "../components/node/url.ts";
 import { Notice } from "../components/guest/shared.tsx";
 import { OciImagePanel } from "../components/storage/OciImagePanel.tsx";
+import { VolumeSheet } from "../components/storage/VolumeSheet.tsx";
 import { pve, pvePath } from "../lib/api.ts";
 import type { PageReads } from "../lib/ahead.ts";
 import { libraryReads, useAplinfo, useDownloadAccess, useStorageContentOf } from "../lib/download-queries.ts";
 import { applianceTitle, downloadTargets, groupAppliances, safeInfoPage, sectionLabel, storageOptions, templatesOnStorage } from "../lib/downloads.ts";
 import type { Appliance } from "../lib/downloads.ts";
-import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
-import { storageReads, useNodeStorages } from "../lib/storage-queries.ts";
+import type { StorageVolume } from "../lib/storage-queries.ts";
+import { useDesk } from "../lib/media.ts";
+import { formatBytes, formatDateTime } from "../lib/format.ts";
+import { mutationBlock, selectedNodeName, useGuests, useNodeName, useSession } from "../lib/queries.ts";
+import { deleteBlock, parseVolid, storageReads, toNum, useNodeStorages, volumePathBlock, volumeVmid } from "../lib/storage-queries.ts";
 import { runTask } from "../lib/tasks.ts";
 import {
   BottomSheet,
   Button,
   Card,
+  DataTable,
   EmptyState,
   ErrorState,
+  IconButton,
   KeyValue,
   ListRow,
   Meta,
@@ -39,6 +46,77 @@ type Tab = (typeof TABS)[number]["value"];
 /** Rows shown per section before "Show all". */
 const SECTION_PREVIEW = 30;
 
+const download = (node: string, storage: string, template: string) =>
+  void runTask(`Download ${template}`, () => pve.post(pvePath("nodes", node, "aplinfo"), { storage, template }));
+
+const containerFrom = (storage: string, template: string) => `/guests/new/ct?template=${encodeURIComponent(`${storage}:vztmpl/${template}`)}`;
+
+/** The catalogue as one table, grouped by section until a heading sorts it. */
+function CatalogueTable({ groups, node, storage, volumes, block, onOpen, onDelete }: {
+  groups: { section: string; items: Appliance[] }[] | undefined;
+  node: string;
+  storage: string;
+  /** The templates on the chosen storage, by file name. */
+  volumes: ReadonlyMap<string, StorageVolume>;
+  block: string | undefined;
+  onOpen: (a: Appliance) => void;
+  onDelete: (volid: string) => void;
+}) {
+  const me = useSession();
+  const navigate = useNavigate();
+  const rows = useMemo(() => groups?.flatMap((g) => g.items), [groups]);
+  const vol = (a: Appliance) => volumes.get(a.template);
+  const archOf = (a: Appliance) => (a.architecture && a.architecture !== "amd64" ? a.architecture : undefined);
+  return (
+    <DataTable
+      label="Container templates"
+      rows={rows}
+      rowKey={(a) => a.template}
+      onOpen={onOpen}
+      group={(a) => sectionLabel(a.section ?? "")}
+      skeleton={10}
+      columns={[
+        {
+          key: "name",
+          label: "Name",
+          sort: applianceTitle,
+          render: (a) => (
+            <span title={a.description}>
+              {applianceTitle(a)}
+              {archOf(a) && <span className="font-normal text-fg-2"> ({archOf(a)})</span>}
+            </span>
+          ),
+        },
+        { key: "version", label: "Version", className: "w-32", sort: (a) => a.version, render: (a) => <span className="num font-mono">{a.version ?? "–"}</span> },
+        { key: "size", label: "Size", className: "w-28", align: "right", sort: (a) => toNum(vol(a)?.size), render: (a) => formatBytes(toNum(vol(a)?.size)) },
+        { key: "date", label: "Downloaded", className: "w-40", sort: (a) => toNum(vol(a)?.ctime), render: (a) => <span className="num">{formatDateTime(toNum(vol(a)?.ctime))}</span> },
+        {
+          key: "state",
+          label: "State",
+          className: "w-36",
+          sort: (a) => (vol(a) ? "a" : "b"),
+          render: (a) => (vol(a) ? <StatusBadge tone="ok" label={`on ${storage}`} /> : "–"),
+        },
+      ]}
+      actions={(a) => {
+        const v = vol(a);
+        const title = applianceTitle(a);
+        if (!v) {
+          return <IconButton label={`Download ${title} to ${storage || "a storage"}`} title={block ?? `Download to ${storage}`} icon={<Download size={16} aria-hidden />} className="size-8" disabled={!!block || !storage} onClick={() => download(node, storage, a.template)} />;
+        }
+        const del = mutationBlock(me, volumeVmid(v)) ?? volumePathBlock(v.volid) ?? deleteBlock(v);
+        const create = mutationBlock(me);
+        return (
+          <>
+            <IconButton label={`New container from ${title}`} title={create ?? "New container from it"} icon={<Box size={16} aria-hidden />} className="size-8" disabled={!!create} onClick={() => void navigate(containerFrom(storage, a.template))} />
+            <IconButton label={`Delete ${title} from ${storage}`} title={del ?? "Delete"} icon={<Trash2 size={16} aria-hidden />} className="size-8" disabled={!!del} onClick={() => onDelete(v.volid)} />
+          </>
+        );
+      }}
+    />
+  );
+}
+
 function TemplateSheet({
   a,
   open,
@@ -57,24 +135,25 @@ function TemplateSheet({
   block: string | undefined;
 }) {
   if (!a) return null;
-  const download = () => {
+  const start = () => {
     onClose();
-    void runTask(`Download ${a.template}`, () => pve.post(pvePath("nodes", node, "aplinfo"), { storage, template: a.template }));
+    download(node, storage, a.template);
   };
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
       pad="none"
+      desktopMode="drawer"
       title={applianceTitle(a)}
       subtitle={<span className="font-mono">{a.template}</span>}
       footer={
         present ? (
-          <Button variant="primary" full icon={<Box size={18} aria-hidden />} disabled={!!block} to={`/guests/new/ct?template=${encodeURIComponent(`${storage}:vztmpl/${a.template}`)}`}>
+          <Button variant="primary" full icon={<Box size={18} aria-hidden />} disabled={!!block} to={containerFrom(storage, a.template)}>
             New container from it
           </Button>
         ) : (
-          <Button variant="primary" full icon={<Download size={18} aria-hidden />} disabled={!!block || !storage} onClick={download}>
+          <Button variant="primary" full icon={<Download size={18} aria-hidden />} disabled={!!block || !storage} onClick={start}>
             Download to {storage || "…"}
           </Button>
         )
@@ -140,6 +219,11 @@ export default function Templates() {
   const access = useDownloadAccess("template", node, storage || undefined);
   const block = mutationBlock(me) ?? access;
   const total = apl.data?.length ?? 0;
+  const desk = useDesk();
+  const guests = useGuests().data;
+  const volumes = useMemo(() => new Map((onStorage.data ?? []).map((v) => [parseVolid(v.volid).name, v])), [onStorage.data]);
+  const [deleting, setDeleting] = useState<string>();
+  const count = storage ? `${present.size} ${present.size === 1 ? "template" : "templates"} on ${storage}` : undefined;
 
   return (
     <Page
@@ -147,13 +231,29 @@ export default function Templates() {
       back="/storage"
       parent={{ label: "Storage", to: "/storage" }}
       title="CT templates"
-      subtitle={tab === "oci" ? `Docker/OCI images on ${node}` : apl.data ? <span className="num">{total} available on {node}</span> : apl.isError ? undefined : ""}
+      subtitle={
+        tab === "oci" ? (
+          `Docker/OCI images on ${node}`
+        ) : apl.data ? (
+          <span className="num">
+            <Meta items={[`${total} available on ${node}`, desk && count]} />
+          </span>
+        ) : apl.isError ? undefined : (
+          ""
+        )
+      }
       toolbar={
         <>
           <Tabs label="Template sources" items={[...TABS]} value={tab} onChange={setTab} />
           {tab === "catalogue" && (total > 0 || apl.isPending) && (
-            <div className="px-gutter py-2 desk:px-4">
-              <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, OS, description" label="Search templates" />
+            <div className="px-gutter py-2 desk:flex desk:items-center desk:gap-3 desk:px-4">
+              <SearchInput value={q} onChange={setQ} onBlur={flushQ} placeholder="Name, OS, description" label="Search templates" className="desk:max-w-xl desk:flex-1" />
+              {desk && (
+                <span className="flex shrink-0 items-center gap-2 text-13 text-fg-2">
+                  <span aria-hidden>Download to</span>
+                  <Select compact label="Download to" value={storage} onChange={(v) => setStorageParam(v)} options={storageOptions(targets)} disabled={targets.length === 0} />
+                </span>
+              )}
             </div>
           )}
         </>
@@ -163,6 +263,12 @@ export default function Templates() {
         <OciImagePanel node={node ?? ""} storage={storage} onStorage={(v) => setStorageParam(v)} targets={targets} storagesLoaded={!!storages.data} />
       ) : (
       <>
+      {desk ? (
+        <>
+          {block && <Notice tone="blocked" className="mb-3">{block}</Notice>}
+          {storages.data && targets.length === 0 && <Notice className="mb-3">No active storage on {node} holds container templates.</Notice>}
+        </>
+      ) : (
       <Section>
         <Select
           label="Download to"
@@ -183,10 +289,13 @@ export default function Templates() {
         />
         {block && <Notice tone="blocked" className="mt-3">{block}</Notice>}
       </Section>
+      )}
 
       {!apl.data ? (
         apl.isError ? (
           <ErrorState error={apl.error} onRetry={() => void apl.refetch()} retrying={apl.isFetching} />
+        ) : desk ? (
+          <CatalogueTable groups={undefined} node={node ?? ""} storage={storage} volumes={volumes} block={block} onOpen={setSheet} onDelete={setDeleting} />
         ) : (
           <Card pad="none">
             <SkeletonRows count={6} />
@@ -210,6 +319,19 @@ export default function Templates() {
           icon={<SearchX size={22} aria-hidden />}
           title="No template matches"
           action={<Button onClick={() => setQ("")}>Clear search</Button>}
+        />
+      ) : desk ? (
+        <CatalogueTable
+          groups={groups}
+          node={node ?? ""}
+          storage={storage}
+          volumes={volumes}
+          block={block}
+          onOpen={(a) => {
+            setSheet(a);
+            setOpen(true);
+          }}
+          onDelete={setDeleting}
         />
       ) : (
         groups.map((g) => {
@@ -267,6 +389,9 @@ export default function Templates() {
         // A template already there needs no download, so no download privilege.
         block={sheet && present.has(sheet.template) ? mutationBlock(me) : block}
       />
+      {node && (
+        <VolumeSheet volume={onStorage.data?.find((v) => v.volid === deleting)} mode="delete" node={node} storage={storage} guests={guests} onClose={() => setDeleting(undefined)} />
+      )}
       <DockSpacer />
     </Page>
   );
