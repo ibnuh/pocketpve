@@ -128,9 +128,9 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
             return (
               <Fragment key={rowKey(row)}>
                 {newGroup && (
-                  <tr className="border-t border-line bg-surface-2/50">
+                  <tr className="relative border-t border-line">
                     {/* No colSpan: one over columns that are hidden for now would make them take room. */}
-                    <th scope="rowgroup" className="h-8 overflow-visible whitespace-nowrap px-gutter text-left text-xs font-semibold text-fg-2">
+                    <th scope="rowgroup" className="h-8 overflow-visible whitespace-nowrap px-gutter before:pointer-events-none before:absolute before:inset-0 before:bg-surface-2/50 text-left text-xs font-semibold text-fg-2">
                       {heading}
                     </th>
                   </tr>
