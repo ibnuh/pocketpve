@@ -253,7 +253,12 @@ export default function Settings() {
             <div>
               <Section title="App">
                 <Card pad="none">
-                  <KeyValue items={[{ label: "Version", value: __APP_VERSION__, mono: true }]} />
+                  <KeyValue
+                    items={[
+                      { label: "Version", value: __APP_VERSION__, mono: true },
+                      { label: "Libraries and fonts", value: <a href={`${import.meta.env.BASE_URL}licenses.txt`} target="_blank" rel="noopener" className="text-accent underline">Licences</a> },
+                    ]}
+                  />
                   <div className="p-3">
                     <Button full onClick={() => void update()} loading={checking} icon={<RefreshCw size={16} aria-hidden />}>
                       Check for update

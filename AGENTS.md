@@ -1,7 +1,7 @@
 # PocketPVE for coding agents
 
 Phone-first web app for Proxmox VE: Node server in `server/` (TypeScript run directly, no build
-step), React app in `web/`, installers in `install.sh` and `scripts/`, website in `site/`.
+step), React app in `web/`, installers in `install.sh` and `scripts/`, screenshots in `site/` (the website itself is in another repo).
 [CONTRIBUTING.md](CONTRIBUTING.md) has the commands, layout and conventions. Read it before the
 first change, and `web/src/components/ui/README.md` before touching a screen.
 

@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -10,7 +10,7 @@ import pkg from "./package.json" with { type: "json" };
 const api = `http://127.0.0.1:${process.env.PORT ?? 8600}`;
 
 /** `pnpm build:demo` (mode "demo"): the in-browser demo with a simulated backend, written to
- *  site/demo/ for the landing page. The base is relative and the router uses the URL hash, so
+ *  site/demo/ for the website. The base is relative and the router uses the URL hash, so
  *  the static files work under any sub-path (/demo/, /pocketpve/demo/) without a fallback
  *  route. Every demo-only branch is guarded by `import.meta.env.VITE_DEMO`, a literal
  *  `false` in the normal build, so none of it reaches dist/. */
@@ -48,6 +48,18 @@ function packedCopies(): Plugin {
   };
 }
 
+/** licenses.txt gets the npm packages in the build from Vite (build.license); this adds the fonts. */
+function fontLicenses(): Plugin {
+  return {
+    name: "pocketpve:font-licenses",
+    apply: "build",
+    writeBundle: { order: "post", sequential: true, handler: (out) => {
+      const fonts = ["jetbrains-mono", "fira-code"].map((f) => `\n## ${f} (font)\n\n${readFileSync(`web/src/assets/fonts/${f}/OFL.txt`, "utf8").trim()}\n`);
+      appendFileSync(join(out.dir ?? "dist", "licenses.txt"), fonts.join(""));
+    } },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const demo = mode === "demo";
   const base = demo ? "./" : "/";
@@ -55,10 +67,11 @@ export default defineConfig(({ mode }) => {
   root: "web",
   base,
   define: { __APP_VERSION__: JSON.stringify(pkg.version), "import.meta.env.VITE_DEMO": JSON.stringify(demo) },
-  plugins: [react(), tailwindcss(), ...(demo ? [demoPublicFiles()] : [packedCopies()])],
+  plugins: [react(), tailwindcss(), fontLicenses(), ...(demo ? [demoPublicFiles()] : [packedCopies()])],
   build: {
     outDir: demo ? "../site/demo" : "../dist",
     emptyOutDir: true,
+    license: { fileName: "licenses.txt" },
     target: "es2022",
     rolldownOptions: {
       // Without this every module behind the ui/index.ts barrel counts as needed at startup,

@@ -8,6 +8,7 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Added
 
+- The licences of the libraries and fonts inside the app come with it, in Settings, under App.
 - A running VM with the guest agent shows how full each of its filesystems is, on its Summary tab,
   fullest first (Proxmox VE 9: `VM.GuestAgent.Audit`, which the setup script grants; Proxmox VE 8:
   `VM.Monitor`, its `--vm-monitor` option).
@@ -100,7 +101,7 @@ All notable changes to PocketPVE are listed here. The format follows
 - The server needs much less CPU for each request: answers under 1 KB are no longer compressed,
   and the temperature history is built once a minute instead of on every request.
 - A shorter README and installation guide. The separate guide for installing with an AI agent is
-  gone: the [website's guide](https://ibnuh.github.io/pocketpve/install/#agent) has a prompt that
+  gone: the [website's guide](https://ibnuhx.com/pocketpve/install#agent) has a prompt that
   follows the normal one.
 - Tasks, Storage and Templates ask Proxmox for the guest list less often: a lost connection or a
   renamed guest can take up to 15 seconds to show there, not 5.

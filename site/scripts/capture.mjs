@@ -1,4 +1,4 @@
-// Produces every screenshot used by the landing page, from invented demo data only.
+// Produces every screenshot used by the website and the docs, from invented demo data only.
 //
 //   pnpm dev:web                         (Vite on :5173; no backend needed)
 //   node site/scripts/capture.mjs        (run from the repository root)
@@ -9,8 +9,8 @@
 //          --skip-extras                  (do not regenerate the OG image and favicons)
 //          --force                        (encode into site/assets even when the run had problems)
 //
-// Output: site/assets/screens/<scene>-<dark|light>.webp (780x1688); for the scenes the home
-//         page shows also <scene>-dark.jpg (fallback for browsers without WebP) and
+// Output: site/assets/screens/<scene>-<dark|light>.webp (780x1688); for the scenes on
+//         the website also <scene>-dark.jpg (fallback for browsers without WebP) and
 //         <scene>-small-<theme>.webp (390x844, for standard-density displays);
 //         site/assets/og.png, favicons.
 //
@@ -39,7 +39,12 @@ const RAW = resolve(arg("raw", join(SITE, "..", "shots", "site-raw")));
 const OUT = join(SITE, "assets", "screens");
 const OUT_W = 780;
 const OUT_H = 1688;
-const HOME_PAGE = readFileSync(join(SITE, "index.html"), "utf8");
+/** Scenes on the website, which also need the small and JPEG versions. `pnpm site:copy` fails when
+ *  a page uses an image that is missing here. */
+const WEBSITE = new Set([
+  "activity", "alerts", "backups", "console", "create-ct", "guest-config", "guest-confirm", "guest-firewall", "guest-metrics",
+  "guest-protected", "guests", "guests-search", "home", "home-hosts", "node-disks", "node-updates", "storage-forecast", "task-log", "themes",
+]);
 mkdirSync(RAW, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 
@@ -71,6 +76,7 @@ function mock(method, path, q, state, host = "home") {
   if (path === "approvals") return ok({ approvals: [], pending: 0 });
   if (path === "agents")
     return ok({ tokens: [], hosts: fx.me.hosts?.map(({ id, name }) => ({ id, name })) ?? [], scopes: ["read", "operate", "admin"], approvalKeys: [], defaults: { approval: {}, ratePerMin: 60, approvalTimeoutMin: 15 }, pending: 0 });
+  if (path === "guests/find") return ok(fx.guestFind());
   if (path === "backup-tests") return ok({ available: true, reason: null, active: null, leftovers: [], results: [], last: null });
   if (/^hosts\/[^/]+\/status$/.test(path)) return ok({ online: !path.includes("/lab/") });
   if (!path.startsWith("pve/")) return undefined;
@@ -365,7 +371,7 @@ async function encode(page, item) {
         small: small ? draw(w / 2, h / 2).toDataURL("image/webp", 0.82) : null,
       };
     },
-    { b64, w: OUT_W, h: OUT_H, jpeg: HOME_PAGE.includes(`/${item.name}.jpg`), small: HOME_PAGE.includes(`/${item.scene}-small-`) },
+    { b64, w: OUT_W, h: OUT_H, jpeg: item.theme === "dark" && WEBSITE.has(item.scene), small: WEBSITE.has(item.scene) },
   );
   const save = (dataUrl, ext, name = item.name) => {
     const buf = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");

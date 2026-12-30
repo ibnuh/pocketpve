@@ -13,8 +13,8 @@ import { ConsoleFrame, ConsoleOverlay } from "../components/console/ConsoleFrame
 import { demoServer } from "./server.ts";
 
 export const GITHUB_URL = "https://github.com/ibnuh/pocketpve";
-/** The landing page: the demo is published in its `demo/` folder. */
-const LANDING_URL = "../";
+/** The website: the demo is published in its `demo/` folder. */
+const LANDING_URL = "https://ibnuhx.com/pocketpve";
 
 /** Thin strip above every screen: says this is the demo, links to its explanation. */
 export function DemoStrip() {
