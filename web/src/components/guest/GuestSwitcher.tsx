@@ -7,7 +7,7 @@ import { useGuests } from "../../lib/queries.ts";
 import { BottomSheet, SearchInput, SheetAction, StatusDot } from "../ui/index.ts";
 
 const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
-const byName = (a: GuestResource, b: GuestResource) => guestName(a).localeCompare(guestName(b)) || a.vmid - b.vmid;
+const byName = (a: GuestResource, b: GuestResource) => guestName(a).localeCompare(guestName(b), undefined, { numeric: true }) || a.vmid - b.vmid;
 
 /** Another guest of this host, from the `desk:` title: a searchable list, and "[" and "]" for
  *  the previous and next one by name. The open tab stays. */
