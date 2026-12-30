@@ -304,7 +304,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
       )}
       {away && state.status === "ready" && total > 0 && (
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--spacing-nav-outer)+var(--sab)+12px)] z-20 flex justify-end px-gutter wide:bottom-6"
+          className="pointer-events-none fixed inset-x-page bottom-[calc(var(--spacing-nav-outer)+var(--sab)+12px)] z-20 flex justify-end px-gutter wide:bottom-6"
           style={pills ? { marginBottom: pills * 64 } : undefined}
         >
           <IconButton

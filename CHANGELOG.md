@@ -6,6 +6,15 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- With a mouse, scrollbars are slim and take the app's colours, without arrows or a track.
+
+### Fixed
+
+- On a desktop, screens reach the right edge of the window: an empty strip was kept there for the
+  scrollbar, also when there was none.
+
 ## [0.1.2] - 2026-12-30
 
 Upgrade soon: this fixes many security problems, found in an audit of the whole app. It is also

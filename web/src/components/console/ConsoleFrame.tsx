@@ -132,17 +132,14 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
-    const prev = { ho: html.style.overflow, bo: body.style.overflow, hb: html.style.overscrollBehavior, sg: html.style.scrollbarGutter };
+    const prev = { ho: html.style.overflow, bo: body.style.overflow, hb: html.style.overscrollBehavior };
     html.style.overflow = "hidden";
     body.style.overflow = "hidden";
     html.style.overscrollBehavior = "none";
-    // Nothing scrolls here, and the reserved scrollbar strip would cover the right edge.
-    html.style.scrollbarGutter = "auto";
     return () => {
       html.style.overflow = prev.ho;
       body.style.overflow = prev.bo;
       html.style.overscrollBehavior = prev.hb;
-      html.style.scrollbarGutter = prev.sg;
     };
   }, []);
 

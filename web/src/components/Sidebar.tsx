@@ -236,7 +236,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
       {/* The scrollbar's room is kept and comes out of the right padding: the links stay as wide
           and as central when the guests arrive and it appears. */}
       <div className="@container flex min-h-0 flex-1 flex-col">
-      <div data-sidebar-scroll className="min-h-0 flex-1 overflow-y-auto pl-2.5 pb-1 [scrollbar-gutter:stable] [scrollbar-width:thin]">
+      <div data-sidebar-scroll className="min-h-0 flex-1 overflow-y-auto pl-2.5 pb-1 [scrollbar-gutter:stable]">
       <div className="pr-scroll-2.5">
       <nav aria-label="Main">
         {several && (

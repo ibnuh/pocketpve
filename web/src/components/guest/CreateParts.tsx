@@ -56,7 +56,7 @@ export function CreateLayout({ aside, action, children }: { aside: ReactNode; ac
           {/* The scrollbar lies beside the cards, in the page's margin: they stay as wide as the
               button, whether or not there is one. */}
           <div className="@container flex min-h-0 flex-col">
-            <div className="-mr-2.5 min-h-0 overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin]">
+            <div className="-mr-2.5 min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
               <div className="pr-[max(0px,calc(100%-100cqw))]">{aside}</div>
             </div>
           </div>
@@ -662,7 +662,7 @@ export function CreateBar({ summary, invalid, disabled, onReview }: { summary: R
       <div style={{ height }} aria-hidden />
       <div
         ref={setBar}
-        className="fixed right-0 bottom-[calc(var(--spacing-nav-outer)+var(--sab))] left-0 z-30 border-t border-line bg-surface px-gutter py-2.5 wide:bottom-0 wide:left-[calc(var(--rail)+var(--sal))] wide:pb-[calc(var(--sab)+0.625rem)]"
+        className="fixed inset-x-page bottom-[calc(var(--spacing-nav-outer)+var(--sab))] z-30 border-t border-line bg-surface px-gutter py-2.5 wide:bottom-0 wide:left-[calc(var(--rail)+var(--sal))] wide:pb-[calc(var(--sab)+0.625rem)]"
       >
         <div className="mx-auto flex max-w-page items-center gap-3">
           <p className="num min-w-0 flex-1 text-13 leading-snug text-fg-2">{problem || summary}</p>

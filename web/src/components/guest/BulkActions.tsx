@@ -116,7 +116,7 @@ export default function BulkActions({ guests, selected, visible, me, showNode, o
           <div style={{ height }} aria-hidden />
           <div
             ref={setBar}
-            className="pointer-events-none fixed bottom-[calc(var(--spacing-nav-outer)+var(--sab)+8px)] right-0 left-0 z-30 flex justify-center px-gutter wide:bottom-0 wide:left-[calc(var(--rail)+var(--sal))] wide:pb-[calc(var(--sab)+1rem)]"
+            className="pointer-events-none fixed bottom-[calc(var(--spacing-nav-outer)+var(--sab)+8px)] inset-x-page z-30 flex justify-center px-gutter wide:bottom-0 wide:left-[calc(var(--rail)+var(--sal))] wide:pb-[calc(var(--sab)+1rem)]"
           >
             <div
               role="region"

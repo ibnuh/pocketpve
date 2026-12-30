@@ -58,7 +58,7 @@ function MacroPicker({ value, onChange, error }: { value: string; onChange: (v: 
         </div>
       )}
       <SearchInput value={q} onChange={setQ} placeholder="Search macros (SSH, HTTP, DNS…)" label="Search macros" />
-      <div className="max-h-56 overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin] rounded-control border border-line" role="listbox" aria-label="Macros">
+      <div className="max-h-56 overflow-y-auto [scrollbar-gutter:stable] rounded-control border border-line" role="listbox" aria-label="Macros">
         {macros.isError ? (
           <p className="p-3 text-13 text-err">Could not read the macro list.</p>
         ) : !macros.data ? (
