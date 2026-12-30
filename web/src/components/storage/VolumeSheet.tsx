@@ -1,5 +1,5 @@
 import { ArchiveRestore, Copy, ExternalLink, Lock, LockOpen, TestTube, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { pve } from "../../lib/api.ts";
 import { resultLine, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
@@ -38,11 +38,23 @@ export interface VolumeSheetProps {
   storage: string;
   guests: readonly GuestLabel[] | undefined;
   onClose: () => void;
+  /** At `desk:`: "menu" is only the actions (a row's right click). "restore" and "delete" go
+   *  straight to that question, for a row's own button. */
+  mode?: VolumeMode;
+}
+
+export type VolumeMode = "sheet" | "menu" | "restore" | "delete";
+
+/** Protect or unprotect one backup (pruning and delete skip a protected one). */
+export function toggleProtection(node: string, storage: string, v: StorageVolume): void {
+  const { name } = parseVolid(v.volid);
+  const locked = isProtected(v);
+  void runTask(locked ? `Unprotect ${name}` : `Protect ${name}`, () => pve.put(volumePath(node, storage, v.volid), { protected: !locked }));
 }
 
 /** Details and actions for one volume. Delete exists only for backups, ISO images and
  *  container templates; guest disks are read-only here by design. */
-export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSheetProps) {
+export function VolumeSheet({ volume, node, storage, guests, onClose, mode = "sheet" }: VolumeSheetProps) {
   const me = useSession();
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState<StorageVolume | undefined>();
@@ -53,8 +65,20 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
   const restoreType = r ? backupGuestType(r) : undefined;
   const v = useLast(volume);
   const c = useLast(confirm);
+  // Kept while the sheet animates out, as the volume is.
+  const shape = useLast(volume ? mode : undefined) ?? "sheet";
+
+  useEffect(() => {
+    if (!volume || (mode !== "delete" && mode !== "restore")) return;
+    if (mode === "delete") setConfirm(volume);
+    else setRestore(volume);
+    onClose();
+    // Once per request: the volume object changes with every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [volume?.volid, mode]);
 
   if (!v) return null;
+  const menu = shape === "menu";
   const { name } = parseVolid(v.volid);
   const vmid = volumeVmid(v);
   const guest = vmid !== undefined ? guests?.find((g) => g.vmid === vmid) : undefined;
@@ -71,20 +95,21 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
 
   const toggleProtected = () => {
     onClose();
-    void runTask(locked ? `Unprotect ${name}` : `Protect ${name}`, () =>
-      pve.put(volumePath(node, storage, v.volid), { protected: !locked }),
-    );
+    toggleProtection(node, storage, v);
   };
 
   return (
     <>
       <BottomSheet
         pad="none"
-        open={!!volume}
+        open={!!volume && (mode === "sheet" || mode === "menu")}
         onClose={onClose}
-        title={contentLabel(v.content)}
+        desktopMode={menu ? "menu" : "drawer"}
+        title={menu ? name : contentLabel(v.content)}
         subtitle={<span className="num">{formatBytes(size)} on {storage}</span>}
       >
+        {!menu && (
+        <>
         <div className="px-gutter pb-3">
           <div className="rounded-control border border-line bg-surface-2 p-3">
             <div className="mb-1 text-xs font-medium text-fg-3">Volume ID</div>
@@ -122,7 +147,9 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
             !!v.encrypted && { label: "Encrypted", value: "yes" },
           ]}
         />
-        <div className="pt-1">
+        </>
+        )}
+        <div className={menu ? undefined : "pt-1"}>
           <SheetAction
             icon={<Copy size={18} aria-hidden />}
             label="Copy volume ID"
@@ -191,7 +218,7 @@ export function VolumeSheet({ volume, node, storage, guests, onClose }: VolumeSh
               }}
             />
           ) : (
-            (v.content === "images" || v.content === "rootdir") && (
+            !menu && (v.content === "images" || v.content === "rootdir") && (
               <p className="px-gutter pt-2 pb-1 text-13 leading-snug text-fg-3">
                 This is a guest disk. Remove or move it from the guest's hardware settings, not from here.
               </p>

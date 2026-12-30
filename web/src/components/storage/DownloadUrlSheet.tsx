@@ -189,6 +189,7 @@ function DownloadForm({ open, onClose, node, storage: initialStorage, content: i
       open={open}
       onClose={onClose}
       locked={busy}
+      desktopMode="drawer"
       title="Download from URL"
       subtitle={`Proxmox fetches the file onto ${storage || "a storage"} on ${node}`}
       footer={
