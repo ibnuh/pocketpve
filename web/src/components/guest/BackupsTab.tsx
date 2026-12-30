@@ -1,14 +1,17 @@
-import { Archive, ArchiveRestore, DatabaseBackup, ShieldCheck, ShieldOff, TestTube, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, DatabaseBackup, Ellipsis, ShieldCheck, ShieldOff, TestTube, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { resultLine, resultShort, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
+import type { TestResult } from "../../lib/backup-tests.ts";
 import { cx } from "../../lib/cx.ts";
-import { formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts";
+import { DASH, formatBytes, formatDateTime, formatRelative } from "../../lib/format.ts";
 import { useGuestBackups } from "../../lib/guest-queries.ts";
 import type { BackupVolume } from "../../lib/guest-queries.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { GUEST_KIND, guestName, isRunning } from "../../lib/guests.ts";
 import { useNow, useLast } from "../../lib/hooks.ts";
+import { useDesk } from "../../lib/media.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { isProtected, parseVolid, volumePath } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
@@ -17,9 +20,11 @@ import {
   Button,
   Card,
   ConfirmSheet,
+  DataTable,
   EmptyState,
   ErrorState,
   Gap,
+  IconButton,
   KeyValue,
   Meta,
   Section,
@@ -144,6 +149,7 @@ function BackupSheet({
       <BottomSheet
         open={open && !confirm}
         onClose={onClose}
+        desktopMode="drawer"
         locked={busy}
         title="Back up now"
         subtitle={<Meta items={[guestName(g), idLabel]} />}
@@ -207,12 +213,88 @@ function BackupSheet({
   );
 }
 
+/** The `desk:` list: one line per backup, newest first. */
+function BackupTable({ rows, testOf, now, block, volBlock, onOpen, onMenu, onRestore, onDelete }: {
+  rows: BackupVolume[] | undefined;
+  testOf: (volid: string) => TestResult | undefined;
+  now: number;
+  /** Why restoring is refused, and why deleting is. */
+  block: string | undefined;
+  volBlock: string | undefined;
+  onOpen: (b: BackupVolume) => void;
+  onMenu: (b: BackupVolume) => void;
+  onRestore: (b: BackupVolume) => void;
+  onDelete: (b: BackupVolume) => void;
+}) {
+  const button = (label: string, icon: ReactNode, why: string | undefined, onClick: () => void) => (
+    <IconButton label={label} title={why ?? label} icon={icon} className="size-8" disabled={!!why} onClick={onClick} />
+  );
+  const tested = !!rows?.some((b) => testOf(b.volid));
+  const storageOf = (b: BackupVolume) => parseVolid(b.volid).storage;
+  return (
+    <DataTable
+      label="Backups"
+      rows={rows}
+      rowKey={(b) => b.volid}
+      onOpen={onOpen}
+      onMenu={onMenu}
+      initialSort={{ key: "date", dir: "desc" }}
+      skeleton={4}
+      columns={[
+        { key: "date", label: "Date", className: "w-44", sort: (b) => b.ctime, render: (b) => <span data-backup={b.volid} className="num">{formatDateTime(b.ctime)}</span> },
+        { key: "storage", label: "Storage", className: "w-32", sort: storageOf, render: storageOf },
+        { key: "size", label: "Size", className: "w-24", align: "right", sort: (b) => b.size, render: (b) => formatBytes(b.size) },
+        { key: "notes", label: "Notes", render: (b) => <span title={b.notes?.trim()}>{b.notes?.trim().split("\n")[0]}</span> },
+        ...(tested
+          ? [
+              {
+                key: "test",
+                label: "Restore test",
+                className: "hidden w-44 @3xl:table-cell",
+                render: (b: BackupVolume) => {
+                  const t = testOf(b.volid);
+                  return t ? <span className={cx("num", resultTone(t))} title={resultLine(t, now)}>{resultShort(t, now)}</span> : DASH;
+                },
+              },
+            ]
+          : []),
+        {
+          key: "protected",
+          label: "Protected",
+          className: "w-28",
+          sort: (b) => (isProtected(b) ? "yes" : "no"),
+          render: (b) =>
+            isProtected(b) ? (
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck size={14} className="text-accent" aria-hidden />
+                yes
+              </span>
+            ) : (
+              "no"
+            ),
+        },
+      ]}
+      actionsClass="w-32"
+      actions={(b) => (
+        <>
+          {button("Restore", <ArchiveRestore size={16} />, block, () => onRestore(b))}
+          {button("Delete backup", <Trash2 size={16} />, volBlock ?? (isProtected(b) ? "Protected: remove the protection first" : undefined), () => onDelete(b))}
+          <IconButton label="More backup actions" icon={<Ellipsis size={16} />} className="size-8" onClick={() => onMenu(b)} />
+        </>
+      )}
+    />
+  );
+}
+
 export function BackupsTab({ g }: GuestTabProps) {
   const me = useSession();
   const backups = useGuestBackups(g);
   const now = useNow(30_000);
   const [sheet, setSheet] = useState(false);
-  const [picked, setPicked] = useState<string | undefined>();
+  /** `menu`: asked for its actions, on the desktop. Otherwise everything about it. */
+  const [picked, setPicked] = useState<{ volid: string; menu?: boolean } | undefined>();
+  const desk = useDesk();
+  const asMenu = !!useLast(picked)?.menu;
   const [del, setDel] = useState<BackupVolume | undefined>();
   const [restore, setRestore] = useState<BackupVolume | undefined>();
   const [test, setTest] = useState<TestTarget | null>(null);
@@ -237,7 +319,7 @@ export function BackupsTab({ g }: GuestTabProps) {
   const partial = backups.isLoading && list.length > 0;
   const settled = useSettled(!partial, 1000);
   const holding = backups.isLoading && (list.length === 0 || !settled);
-  const p = list.find((b) => b.volid === picked);
+  const p = list.find((b) => b.volid === picked?.volid);
   const shown = useLast(p);
   const storages = backups.storages ?? [];
 
@@ -246,70 +328,112 @@ export function BackupsTab({ g }: GuestTabProps) {
       pve.put(volumePath(g.node, parseVolid(b.volid).storage, b.volid), { protected: on ? 1 : 0 }),
     );
 
+  const now_ = (
+    <Button
+      variant="primary"
+      {...(desk ? { size: "sm" as const, ...(block ? { title: block } : {}) } : { full: true, className: "desk:w-auto desk:px-6" })}
+      icon={<DatabaseBackup size={desk ? 16 : 18} aria-hidden />}
+      disabled={!!block || storages.length === 0 || !!g.template}
+      onClick={() => setSheet(true)}
+    >
+      Back up now
+    </Button>
+  );
+  const refused = (space: string) => (
+    <>
+      {block && <Notice tone="blocked" className={space}>{block}</Notice>}
+      {backups.storages && storages.length === 0 && (
+        <Notice className={space}>No storage on {g.node} accepts backups. Enable the "backup" content type on one first.</Notice>
+      )}
+    </>
+  );
+  const unlisted = backups.failed.length > 0 && list.length > 0 && !holding && (
+    <Notice tone="warn" className="mb-5" copyable>
+      Could not list {backups.failed.map((f) => f.storage).join(", ")}: {errorMessage(backups.failed[0]?.error)}
+    </Notice>
+  );
+  const loadError = <ErrorState error={backups.error} onRetry={backups.refetch} retrying={backups.isFetching} />;
+  const none = (
+    <EmptyState
+      icon={<Archive size={22} aria-hidden />}
+      title="No backups"
+      description={`No backup of ${name} was found on ${storages.map((s) => s.storage).join(", ") || "any storage"}.`}
+    />
+  );
+  const count = `${list.length} ${list.length === 1 ? "backup" : "backups"}`;
+
   return (
     <>
-      <Section>
-        <Button
-          variant="primary"
-          full
-          className="desk:w-auto desk:px-6"
-          icon={<DatabaseBackup size={18} aria-hidden />}
-          disabled={!!block || storages.length === 0 || !!g.template}
-          onClick={() => setSheet(true)}
-        >
-          Back up now
-        </Button>
-        {block && <Notice tone="blocked" className="mt-2.5">{block}</Notice>}
-        {backups.storages && storages.length === 0 && (
-          <Notice className="mt-2.5">No storage on {g.node} accepts backups. Enable the "backup" content type on one first.</Notice>
-        )}
-      </Section>
-
-      {backups.failed.length > 0 && list.length > 0 && !holding && (
-        <Notice tone="warn" className="mb-5" copyable>
-          Could not list {backups.failed.map((f) => f.storage).join(", ")}: {errorMessage(backups.failed[0]?.error)}
-        </Notice>
-      )}
-
-      {holding ? (
-        <Card pad="none">
-          <SkeletonRows count={4} />
-        </Card>
-      ) : backups.error !== undefined ? (
-        <ErrorState error={backups.error} onRetry={backups.refetch} retrying={backups.isFetching} />
-      ) : list.length === 0 ? (
-        <EmptyState
-          icon={<Archive size={22} aria-hidden />}
-          title="No backups"
-          description={`No backup of ${name} was found on ${storages.map((s) => s.storage).join(", ") || "any storage"}.`}
-        />
+      {desk ? (
+        <>
+          {unlisted}
+          <Section title={holding || !list.length ? "Backups" : count} action={now_}>
+            {refused("mb-2.5")}
+            {!holding && backups.error !== undefined ? (
+              loadError
+            ) : !holding && list.length === 0 ? (
+              none
+            ) : (
+              <BackupTable
+                rows={holding ? undefined : list}
+                testOf={testOf}
+                now={now}
+                block={block}
+                volBlock={volBlock}
+                onOpen={(b) => setPicked({ volid: b.volid })}
+                onMenu={(b) => setPicked({ volid: b.volid, menu: true })}
+                onRestore={setRestore}
+                onDelete={setDel}
+              />
+            )}
+          </Section>
+        </>
       ) : (
-        <Section title={`${list.length} ${list.length === 1 ? "backup" : "backups"}, newest first`}>
-          <Card pad="none">
-            {list.map((b) => (
-              <button
-                key={b.volid}
-                type="button"
-                data-backup={b.volid}
-                onClick={() => setPicked(b.volid)}
-                className="pressable flex min-h-14 w-full items-center gap-3 px-gutter py-2.5 text-left"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <span className="num truncate text-15 font-medium leading-snug">{formatDateTime(b.ctime)}</span>
-                    {isProtected(b) && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
-                  </span>
-                  <span className="num block truncate text-13 leading-snug text-fg-2">
-                    {formatBytes(b.size)}<Gap />{parseVolid(b.volid).storage}
-                    {b.notes?.trim() ? <><Gap />{b.notes.trim().split("\n")[0]}</> : null}
-                  </span>
-                  {testOf(b.volid) && <span className={cx("num block truncate text-13 leading-snug", resultTone(testOf(b.volid)!))}>{resultShort(testOf(b.volid)!, now)}</span>}
-                </span>
-                <span className="num shrink-0 text-xs text-fg-2">{formatRelative((b.ctime ?? 0) * 1000, Math.max(now, (b.ctime ?? 0) * 1000))}</span>
-              </button>
-            ))}
-          </Card>
-        </Section>
+        <>
+          <Section>
+            {now_}
+            {refused("mt-2.5")}
+          </Section>
+
+          {unlisted}
+
+          {holding ? (
+            <Card pad="none">
+              <SkeletonRows count={4} />
+            </Card>
+          ) : backups.error !== undefined ? (
+            loadError
+          ) : list.length === 0 ? (
+            none
+          ) : (
+            <Section title={`${count}, newest first`}>
+              <Card pad="none">
+                {list.map((b) => (
+                  <button
+                    key={b.volid}
+                    type="button"
+                    data-backup={b.volid}
+                    onClick={() => setPicked({ volid: b.volid })}
+                    className="pressable flex min-h-14 w-full items-center gap-3 px-gutter py-2.5 text-left"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="num truncate text-15 font-medium leading-snug">{formatDateTime(b.ctime)}</span>
+                        {isProtected(b) && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
+                      </span>
+                      <span className="num block truncate text-13 leading-snug text-fg-2">
+                        {formatBytes(b.size)}<Gap />{parseVolid(b.volid).storage}
+                        {b.notes?.trim() ? <><Gap />{b.notes.trim().split("\n")[0]}</> : null}
+                      </span>
+                      {testOf(b.volid) && <span className={cx("num block truncate text-13 leading-snug", resultTone(testOf(b.volid)!))}>{resultShort(testOf(b.volid)!, now)}</span>}
+                    </span>
+                    <span className="num shrink-0 text-xs text-fg-2">{formatRelative((b.ctime ?? 0) * 1000, Math.max(now, (b.ctime ?? 0) * 1000))}</span>
+                  </button>
+                ))}
+              </Card>
+            </Section>
+          )}
+        </>
       )}
 
       <BackupSheet
@@ -324,6 +448,7 @@ export function BackupsTab({ g }: GuestTabProps) {
 
       <BottomSheet
         pad="none"
+        desktopMode={asMenu ? "menu" : "drawer"}
         open={!!p}
         onClose={() => setPicked(undefined)}
         title={<span className="num">Backup of {formatDateTime(shown?.ctime)}</span>}
@@ -331,6 +456,7 @@ export function BackupsTab({ g }: GuestTabProps) {
       >
         {shown && (
           <>
+            {!(desk && asMenu) && (
             <KeyValue
               className="mb-1 border-y border-line"
               items={[
@@ -343,7 +469,8 @@ export function BackupsTab({ g }: GuestTabProps) {
                 { label: "Protected", value: isProtected(shown) ? "Yes" : "No" },
               ]}
             />
-            {testOf(shown.volid) && (
+            )}
+            {testOf(shown.volid) && !(desk && asMenu) && (
               <p tabIndex={-1} data-testid="test-result" className={cx("num select-text px-gutter py-2 text-13 leading-snug", resultTone(testOf(shown.volid)!))}>
                 {resultLine(testOf(shown.volid)!, now)}
               </p>
