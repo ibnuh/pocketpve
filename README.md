@@ -79,7 +79,7 @@ The full list, with the Proxmox privileges each feature needs, is in
 You need Proxmox VE 9. In the host's shell, as root:
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+bash -c "$(curl -fsSL https://ibnuhx.com/pocketpve/pve-install.sh)"
 ```
 
 It shows its plan and waits for Enter. Then it creates a small unprivileged Debian container

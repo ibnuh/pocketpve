@@ -6,6 +6,80 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-30
+
+Upgrade soon: this fixes many security problems, found in an audit of the whole app. It is also
+much faster, has real desktop screens, and shows more about your storage, memory and traffic.
+
+### Before you upgrade
+
+- **First upgrade of a container made by the Proxmox host script**: it asks you to confirm that
+  the container is PocketPVE's, or needs `--adopt` when it cannot ask. The script then records an
+  install id in the container's notes and in its API token, and later upgrades do not ask.
+- With OpenID Connect or `AUTH_REQUIRE_2FA=1`, this update signs every device out once and drops
+  its push subscription: sign in and turn notifications on again.
+- **Proxmox VE 8**: the default role no longer has `VM.Monitor`, which reaches files and commands
+  on the host. Running `pve-setup.sh` again takes it away, and VM addresses from the guest agent
+  are then not shown; `--vm-monitor` keeps it. Until then an existing token keeps the right.
+- A passkey works only at the address it was added at. If you moved PocketPVE to another port of
+  the same name, list that `host:port` in `APP_ALLOWED_HOSTS` with every other address you use, or
+  add a new passkey there.
+
+### Security
+
+From an audit of the whole app with Cloudflare's `security-audit` skill, run twice.
+
+- On Proxmox VE 8 with the default role, a signed-in session could run commands and read files as
+  root inside a VM through its guest agent, without a guest login. Reading files worked for
+  protected guests and in read-only mode too. PocketPVE now passes on only the agent's reports
+  (such as a VM's addresses), and not the QEMU monitor.
+- Signing out ends the session on the server: a copy of its cookie no longer works. Taking
+  someone off the OpenID Connect rules (and restarting) now ends their sessions, the passkeys
+  they added, their push subscriptions and the agent tokens they make from now on. Before, a
+  session renewed itself for as long as it was used.
+- Where the password alone does not sign in, it no longer adds or removes passkeys and codes
+  alone either. A sign-in that the provider answers from its own open session no longer counts
+  as a fresh check.
+- Wrong authenticator codes are limited across all addresses, not only per address.
+- App lock: tasks, logs and consoles left open in the background no longer keep it from locking,
+  nor does another page on the same site, input that arrives after the timeout is dropped, and
+  coming back to the app or reloading it does not start the time again. Locking and signing out
+  also clear what the app still held in memory.
+- `PROTECTED_VMIDS` now also covers pool changes, HA groups, bulk actions without a readable guest
+  list, resizing or copying a protected guest's disk through another guest, switching on or
+  rescheduling a stored backup job that would stop a protected guest or prune its backups, and
+  changing or deleting an HA rule that holds one, and migrating a guest that an HA rule keeps
+  together with one. A token limited to some guests cannot move others that way either.
+- The network guard follows Open vSwitch ports and a host name in `PVE_URL`, and refuses to give
+  another interface, or a virtual network (SDN), an address inside the management network.
+- Agent tokens limited to some guests or hosts can no longer wake a whole host, reach another
+  guest's attached disk, read other guests' task logs, or learn counts, ids and host names
+  outside their limit, also from HA rules. A token revoked while its request is under way is refused.
+- Approvals show paths as they read and values in full, spell out invisible characters, and
+  ignore a tap on Approve right after the list moved.
+- A guest can no longer stall the server or the app: with crafted backup log lines (which
+  could also show another guest's backup as failed), endless or odd guest agent answers, or notes
+  that are slow to show (those are now plain text). Text a guest reports as its IP address is
+  checked before you can copy it, and a note cannot draw a window over the app.
+- Another service on a port of PocketPVE's host name can no longer sign in with a passkey you use
+  on its page.
+- A recovery code that cannot be saved as used is not accepted, so it never works twice.
+- Agent tokens limited to some guests do not reach the temporary copy a backup test makes.
+- "Block this IP" no longer counts a rule that is off, narrower or below an accepting one as
+  already blocking the address, and warns wherever the block would not apply.
+- Nobody can push the history out of the activity log with refused requests, or forge lines in
+  the server log. Every action records the client address, a started backup test names the device,
+  and push devices are logged, and so is a right password that did not sign anyone in.
+- An SSH key taken off the host stops working within 10 minutes, however busy the connection is.
+- Webhooks and other notifications cannot be sent to cloud metadata addresses, and a mail server
+  that never finishes cannot hold up the daily summary.
+- Installers: an upgrade no longer sends the password to another program that took the port while
+  the service was stopped, the build runs without the settings and `GITHUB_TOKEN` in its
+  environment, root loads nothing from files the build could change, an uninstall needs the same
+  proof as an upgrade, text from the container cannot control the host's terminal, the one-line
+  install never runs a script from the current folder, and a setting with spaces in it is no
+  longer dropped without a word. An upgrade says that it does not apply `--strict`.
+
 ### Added
 
 - The licences of the libraries and fonts inside the app come with it, in Settings, under App.
@@ -19,6 +93,13 @@ All notable changes to PocketPVE are listed here. The format follows
 - A thin storage's page (LVM-thin, Ceph RBD, Btrfs) shows the total size of its guest disks
   against its capacity. The API token needs `VM.Config.Disk` to see them, which the default token
   does not have.
+- "16 guests are not in any backup job" can be dismissed, on the node's overview and the Backups
+  screen: pick the guests that need no backup, and warnings and backup age alerts about them stop
+  on every device. New guests still get them. To undo it, open the guest on the Backups screen.
+- Settings > Security: **Sign out other devices**, for a lost phone or a removed passkey. It also
+  takes them off push notifications, and passkeys of OpenID Connect users then need one sign-in
+  through the provider.
+- Settings > Notifications lists the devices that get push notifications, and removes them.
 
 ### Changed
 
@@ -105,27 +186,16 @@ All notable changes to PocketPVE are listed here. The format follows
   follows the normal one.
 - Tasks, Storage and Templates ask Proxmox for the guest list less often: a lost connection or a
   renamed guest can take up to 15 seconds to show there, not 5.
-- **First upgrade of a container made by the Proxmox host script**: it asks you to confirm that
-  the container is PocketPVE's, or needs `--adopt` when it cannot ask. The script then records an
-  install id in the container's notes and in its API token, and later upgrades do not ask.
-- With OpenID Connect or `AUTH_REQUIRE_2FA=1`, this update signs every device out once and drops
-  its push subscription: sign in and turn notifications on again.
 - Agent tokens: a backup with `protected=1` always waits for approval, one with `stop` needs the
   `admin` scope, and a request with more than 200 parameters is refused. A write that a token is
   limited out of is answered the same whether or not the host exists.
 - A webhook address and an ntfy topic can hold a secret, so Settings no longer shows the saved one.
 - `pve-setup.sh` keeps a role made with `--strict` strict when it runs again; `--no-strict` widens
   it.
-- **Proxmox VE 8**: the default role no longer has `VM.Monitor`, which reaches files and commands
-  on the host. Running `pve-setup.sh` again takes it away, and VM addresses from the guest agent
-  are then not shown; `--vm-monitor` keeps it. Until then an existing token keeps the right.
 - With OpenID Connect, sessions and the passkeys added from them need a sign-in through the
   provider every 30 days, so that someone removed only there does not stay in.
 - While any device has the app lock on, every OpenID Connect sign-in asks the provider for a
   fresh login.
-- A passkey works only at the address it was added at. If you moved PocketPVE to another port of
-  the same name, list that `host:port` in `APP_ALLOWED_HOSTS` with every other address you use, or
-  add a new passkey there.
 - Agent tokens: HA changes, container migrations with a restart and migrations to another cluster
   now also wait for approval when stopping a guest does, and so does creating or editing a backup
   job unless the request says `mode=snapshot`. Disk changes, migrations to another cluster, backup
@@ -141,16 +211,8 @@ All notable changes to PocketPVE are listed here. The format follows
   the page, and the guide links to the configuration reference instead of keeping its own table.
 - Demo: the activity log and the checks of alert settings work and read as on a real server. A demo
   opened before starts afresh once.
-
-### Added
-
-- "16 guests are not in any backup job" can be dismissed, on the node's overview and the Backups
-  screen: pick the guests that need no backup, and warnings and backup age alerts about them stop
-  on every device. New guests still get them. To undo it, open the guest on the Backups screen.
-- Settings > Security: **Sign out other devices**, for a lost phone or a removed passkey. It also
-  takes them off push notifications, and passkeys of OpenID Connect users then need one sign-in
-  through the provider.
-- Settings > Notifications lists the devices that get push notifications, and removes them.
+- The install commands download from `ibnuhx.com/pocketpve`, a copy of the scripts from the latest
+  release. The app itself still comes from GitHub.
 
 ### Fixed
 
@@ -228,61 +290,6 @@ All notable changes to PocketPVE are listed here. The format follows
   `TRUSTED_PROXIES` is needed.
 - Demo: the schedule check, IPv6 firewall rules, stopping a task, storage figures, the log of a
   backup of several guests, and Reset demo behave as they should.
-
-### Security
-
-From an audit of the whole app with Cloudflare's `security-audit` skill, run twice.
-
-- On Proxmox VE 8 with the default role, a signed-in session could run commands and read files as
-  root inside a VM through its guest agent, without a guest login. Reading files worked for
-  protected guests and in read-only mode too. PocketPVE now passes on only the agent's reports
-  (such as a VM's addresses), and not the QEMU monitor.
-- Signing out ends the session on the server: a copy of its cookie no longer works. Taking
-  someone off the OpenID Connect rules (and restarting) now ends their sessions, the passkeys
-  they added, their push subscriptions and the agent tokens they make from now on. Before, a
-  session renewed itself for as long as it was used.
-- Where the password alone does not sign in, it no longer adds or removes passkeys and codes
-  alone either. A sign-in that the provider answers from its own open session no longer counts
-  as a fresh check.
-- Wrong authenticator codes are limited across all addresses, not only per address.
-- App lock: tasks, logs and consoles left open in the background no longer keep it from locking,
-  nor does another page on the same site, input that arrives after the timeout is dropped, and
-  coming back to the app or reloading it does not start the time again. Locking and signing out
-  also clear what the app still held in memory.
-- `PROTECTED_VMIDS` now also covers pool changes, HA groups, bulk actions without a readable guest
-  list, resizing or copying a protected guest's disk through another guest, switching on or
-  rescheduling a stored backup job that would stop a protected guest or prune its backups, and
-  changing or deleting an HA rule that holds one, and migrating a guest that an HA rule keeps
-  together with one. A token limited to some guests cannot move others that way either.
-- The network guard follows Open vSwitch ports and a host name in `PVE_URL`, and refuses to give
-  another interface, or a virtual network (SDN), an address inside the management network.
-- Agent tokens limited to some guests or hosts can no longer wake a whole host, reach another
-  guest's attached disk, read other guests' task logs, or learn counts, ids and host names
-  outside their limit, also from HA rules. A token revoked while its request is under way is refused.
-- Approvals show paths as they read and values in full, spell out invisible characters, and
-  ignore a tap on Approve right after the list moved.
-- A guest can no longer stall the server or the app: with crafted backup log lines (which
-  could also show another guest's backup as failed), endless or odd guest agent answers, or notes
-  that are slow to show (those are now plain text). Text a guest reports as its IP address is
-  checked before you can copy it, and a note cannot draw a window over the app.
-- Another service on a port of PocketPVE's host name can no longer sign in with a passkey you use
-  on its page.
-- A recovery code that cannot be saved as used is not accepted, so it never works twice.
-- Agent tokens limited to some guests do not reach the temporary copy a backup test makes.
-- "Block this IP" no longer counts a rule that is off, narrower or below an accepting one as
-  already blocking the address, and warns wherever the block would not apply.
-- Nobody can push the history out of the activity log with refused requests, or forge lines in
-  the server log. Every action records the client address, a started backup test names the device,
-  and push devices are logged, and so is a right password that did not sign anyone in.
-- An SSH key taken off the host stops working within 10 minutes, however busy the connection is.
-- Webhooks and other notifications cannot be sent to cloud metadata addresses, and a mail server
-  that never finishes cannot hold up the daily summary.
-- Installers: an upgrade no longer sends the password to another program that took the port while
-  the service was stopped, the build runs without the settings and `GITHUB_TOKEN` in its
-  environment, root loads nothing from files the build could change, an uninstall needs the same
-  proof as an upgrade, text from the container cannot control the host's terminal, the one-line
-  install never runs a script from the current folder, and a setting with spaces in it is no
-  longer dropped without a word. An upgrade says that it does not apply `--strict`.
 
 ## [0.1.1] - 2026-12-24
 

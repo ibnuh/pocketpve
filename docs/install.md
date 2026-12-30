@@ -38,7 +38,7 @@ downloading the installers from GitHub.
 In the Proxmox host's shell, as root:
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+bash -c "$(curl -fsSL https://ibnuhx.com/pocketpve/pve-install.sh)"
 ```
 
 It shows its plan and waits: Enter installs, `e` changes the values, Ctrl-C cancels. It then
@@ -51,7 +51,7 @@ into `PROTECTED_VMIDS`.
 Options go after `_`, or download the script first. `--help` lists them all:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh
+curl -fsSLO https://ibnuhx.com/pocketpve/pve-install.sh
 bash pve-install.sh --help
 bash pve-install.sh --ip 192.0.2.50/24 --gateway 192.0.2.1 --storage local-zfs
 ```
@@ -98,7 +98,7 @@ your LAN as plain HTTP; `HOST=127.0.0.1` in `/opt/pocketpve/.env` closes it.
 On the **Proxmox host**, as root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-setup.sh | bash
+curl -fsSL https://ibnuhx.com/pocketpve/pve-setup.sh | bash
 ```
 
 It creates a user `pocketpve@pve` without a password, a role `PocketPVE`, an ACL entry on
@@ -165,7 +165,7 @@ In a checkout of this repository, use its [docker-compose.yml](../docker-compose
 empty directory, fetch it:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/ibnuh/pocketpve/main/docker-compose.yml
+curl -fsSLO https://ibnuhx.com/pocketpve/docker-compose.yml
 ```
 
 Next to it, a `.env` (`chmod 600 .env`):
@@ -209,7 +209,7 @@ On a fresh Debian 12/13 or Ubuntu 22.04+ container or VM, as root (or replace `b
 with `sudo bash`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | bash
+curl -fsSL https://ibnuhx.com/pocketpve/install.sh | bash
 ```
 
 It asks for the values from step 1, shows the certificate fingerprint of the Proxmox host and
@@ -222,7 +222,7 @@ It listens on `0.0.0.0`, which is plain HTTP on your LAN until you do step 3. Wi
 `tailscale serve` on the same machine, listen on this machine only:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/install.sh | bash -s -- --listen 127.0.0.1
+curl -fsSL https://ibnuhx.com/pocketpve/install.sh | bash -s -- --listen 127.0.0.1
 ```
 
 `--docker` runs the container image instead, and `--local PATH` installs a checkout. `--help`
@@ -810,7 +810,7 @@ Back up first (above), and read [CHANGELOG.md](../CHANGELOG.md) for settings tha
   remove PocketPVE's key from `/root/.ssh/authorized_keys` if you enabled the SSH features:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-setup.sh | bash -s -- --remove
+  curl -fsSL https://ibnuhx.com/pocketpve/pve-setup.sh | bash -s -- --remove
   ```
 
 ## Troubleshooting

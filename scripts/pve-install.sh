@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PocketPVE: one-command install from the Proxmox VE host shell.
 #
-#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+#   bash -c "$(curl -fsSL https://ibnuhx.com/pocketpve/pve-install.sh)"
 #
 # Run it as root on the Proxmox VE host. It creates an API token (with pve-setup.sh), a
 # small unprivileged Debian container, and installs PocketPVE inside it with install.sh.
@@ -91,7 +91,7 @@ usage() {
   cat <<'USAGE'
 PocketPVE: install from the Proxmox VE host
 
-  bash -c "$(curl -fsSL https://raw.githubusercontent.com/ibnuh/pocketpve/main/scripts/pve-install.sh)"
+  bash -c "$(curl -fsSL https://ibnuhx.com/pocketpve/pve-install.sh)"
   bash pve-install.sh [options]
 
 Run as root on the Proxmox VE host. It creates an API token for PocketPVE, a small

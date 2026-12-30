@@ -1,4 +1,5 @@
-// Builds the demo and copies it, with the images the pages use, into a checkout of ibnuhx.com:
+// Builds the demo and copies it, with the images the pages use and the files the install commands
+// download, into a checkout of ibnuhx.com:
 //
 //   pnpm site:copy ../ibnuhx.com
 //
@@ -22,4 +23,7 @@ await build({ mode: "demo", base: "/pocketpve/demo/", logLevel: "warn", build: {
 rmSync(join(target, "assets"), { recursive: true, force: true });
 mkdirSync(join(target, "assets", "screens"), { recursive: true });
 for (const f of images) copyFileSync(join("site", "assets", f), join(target, "assets", f));
-console.log(`Demo and ${images.length} images copied to ${target}`);
+// Not `.env.example`: hosts tend to leave out files that start with a dot.
+const downloads = { "install.sh": "install.sh", "scripts/pve-install.sh": "pve-install.sh", "scripts/pve-setup.sh": "pve-setup.sh", "docker-compose.yml": "docker-compose.yml", ".env.example": "env.example" };
+for (const [from, to] of Object.entries(downloads)) copyFileSync(from, join(target, to));
+console.log(`Install files, demo and ${images.length} images copied to ${target}`);
