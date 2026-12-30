@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
+  <a href="https://ibnuhx.com/pocketpve"><strong>Website</strong></a> ·
   <a href="https://ibnuhx.com/pocketpve/demo"><strong>Try the demo</strong></a> ·
+  <a href="https://ibnuhx.com/pocketpve#watch">Video</a> ·
+  <a href="https://ibnuhx.com/pocketpve/install">Install guide</a> ·
   <a href="docs/features.md">Features</a> ·
-  <a href="docs/screenshots.md">Screenshots</a> ·
-  <a href="docs/install.md">Install guide</a> ·
-  <a href="docs/configuration.md">Configuration</a> ·
   <a href="docs/security.md">Security model</a>
 </p>
 
@@ -30,7 +30,15 @@ A small Node server on your own network holds the Proxmox API token, so the brow
 sees it. Reach it over your LAN, Tailscale or WireGuard; it is not meant for the open
 internet.
 
-## Screenshots
+## See it in use
+
+<p align="center">
+  <a href="https://ibnuhx.com/pocketpve#watch"><img src="docs/assets/readme/video.webp" width="760" alt="Play the video on the website: PocketPVE on a phone shows three hosts, one of them down with a Wake host button."></a><br>
+  <sub>One minute of PocketPVE, or a two-minute tour of every main screen, <a href="https://ibnuhx.com/pocketpve#watch">on the website</a>.</sub>
+</p>
+
+The [demo](https://ibnuhx.com/pocketpve/demo) runs in your browser with made-up data, nothing
+to install.
 
 <table>
   <tr>
@@ -41,9 +49,7 @@ internet.
   </tr>
 </table>
 
-All 30 screens, in light and dark, are in [docs/screenshots.md](docs/screenshots.md). Or try the
-[demo](https://ibnuhx.com/pocketpve/demo): it runs in your browser with made-up data,
-nothing to install.
+All 30 screens, in light and dark, are in [docs/screenshots.md](docs/screenshots.md).
 
 ## Why I built this
 
@@ -88,7 +94,8 @@ password. PocketPVE never runs on the host itself. Run the command again to upgr
 `--uninstall` removes it.
 
 To use Docker, an existing machine or a manual install instead, follow the
-[install guide](docs/install.md).
+[install guide](https://ibnuhx.com/pocketpve/install). Every option is in
+[docs/install.md](docs/install.md).
 
 Your phone needs HTTPS to install the app, get push notifications and use passkeys. The
 shortest way is [Tailscale](docs/install.md#step-3-https-and-your-phone) on the machine that runs PocketPVE:
