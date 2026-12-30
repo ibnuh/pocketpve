@@ -25,7 +25,7 @@ export function KeyValue({ items, className }: KeyValueProps) {
     <dl className={cx("divide-y divide-line", className)}>
       {items.map((it) =>
         it ? (
-          <div key={it.label} className="flex min-h-11 items-baseline justify-between gap-4 px-gutter py-2.5">
+          <div key={it.label} className="flex min-h-11 items-baseline justify-between gap-4 px-gutter py-2.5 dense:min-h-9 dense:py-1.5">
             <dt className="shrink-0 text-sm text-fg-2">{it.label}</dt>
             <dd
               tabIndex={-1}

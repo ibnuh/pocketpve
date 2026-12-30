@@ -15,9 +15,9 @@ const VARIANT: Record<ButtonVariant, string> = {
 };
 const SIZE: Record<ButtonSize, string> = {
   // 36 px to look at, 44 px to touch.
-  sm: "tap-area h-9 px-3 text-sm gap-1.5",
-  md: "h-touch px-4 text-15 gap-2",
-  lg: "h-13 px-5 text-base gap-2",
+  sm: "tap-area h-9 px-3 text-sm gap-1.5 dense:h-8",
+  md: "h-touch px-4 text-15 gap-2 dense:px-3.5 dense:text-14",
+  lg: "h-field-lg px-5 text-base gap-2 dense:text-14",
 };
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
