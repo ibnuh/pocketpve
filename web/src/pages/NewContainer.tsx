@@ -5,12 +5,15 @@ import { DockSpacer } from "../components/node/DockSpacer.tsx";
 import {
   CoresStepper,
   CreateBar,
+  CreateLayout,
+  CreateSummary,
   DraftNote,
   DiskFields,
   FormJumpStrip,
   FormSection,
   HostHeadroom,
   MemoryStepper,
+  Pair,
   PresetStrip,
   Restartable,
   ReviewSheet,
@@ -43,6 +46,7 @@ import type { PageReads } from "../lib/ahead.ts";
 import { libraryReads, useContentOnStorages } from "../lib/download-queries.ts";
 import { formatBytes } from "../lib/format.ts";
 import { networkQuery, useNetwork } from "../lib/node-queries.ts";
+import { useDesk } from "../lib/media.ts";
 import { dropDraft, hasDraft, keepDraft, useDraftField } from "../lib/drafts.ts";
 import { mutationBlock, selectedNodeName, useNodeName, useSession } from "../lib/queries.ts";
 import { storageReads, toNum, useNodeStorages } from "../lib/storage-queries.ts";
@@ -78,6 +82,7 @@ export default function NewContainer() {
 function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
   const [restored] = useState(() => hasDraft("ct"));
   const me = useSession();
+  const desk = useDesk();
   const node = useNodeName();
   const storagesQ = useNodeStorages(node);
   const net = useNetwork(node);
@@ -223,6 +228,32 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
     [errors.template, errors.vmid, errors.hostname, errors.storage, errors.disk, hasCredErr, credTouched, hasNetErr, netTouched, attempted, hostname, templatePending, storageLoading],
   );
 
+  const headroom = <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} />;
+  const createBar = (
+    <CreateBar
+      summary={<Meta items={[`${cores} ${cores === 1 ? "core" : "cores"}`, formatMiB(memory), `${diskGiB} GiB`]} />}
+      invalid={attempted && invalid}
+      disabled={!!block}
+      onReview={openReview}
+    />
+  );
+  const summary = (
+    <>
+      <CreateSummary
+        items={[
+          { label: "Template", value: ostemplate && <span title={volumeFile(ostemplate)}>{volumeFile(ostemplate)}</span>, mono: true },
+          { label: "Hostname", value: hostname.trim(), mono: true },
+          { label: "VMID", value: vmid.text, mono: true },
+          { label: "Cores", value: cores },
+          { label: "Memory", value: swap ? `${formatMiB(memory)} + ${formatMiB(swap)} swap` : formatMiB(memory) },
+          { label: "Disk", value: `${diskGiB} GiB${storage ? ` on ${storage}` : ""}` },
+          { label: "Network", value: `${netForm.bridge}, ${netForm.ip4 === "static" ? netForm.address4 || "static IPv4" : netForm.ip4 === "dhcp" ? "DHCP" : "no IPv4"}`, mono: true },
+        ]}
+      />
+      {headroom}
+    </>
+  );
+
   // Without the storages there is nothing to pick a disk or a template from.
   if (!storagesQ.data && storagesQ.isError) {
     return (
@@ -233,7 +264,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
   }
 
   return (
-    <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New container" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
+    <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New container" subtitle={node ? `on ${node}` : undefined} desk toolbar={desk ? undefined : <FormJumpStrip sections={jumpSections} />}>
+      <CreateLayout aside={summary} action={createBar}>
       {block && (
         <Notice tone="blocked" className="mb-4">
           {block}
@@ -242,7 +274,7 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
 
       {restored && <DraftNote onStartOver={onStartOver} />}
       <PresetStrip presets={CT_PRESETS} activeId={activePreset} onSelect={applyPreset} />
-      <HostHeadroom node={node} cores={cores} memoryMiB={memory} storage={picked} diskGiB={diskGiB} />
+      {!desk && headroom}
 
       <FormSection id="ct-template" title="Template">
         {templatePending ? (
@@ -282,42 +314,46 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
       </FormSection>
 
       <FormSection id="ct-identity" title="Identity">
-        <VmidField v={vmid} show={attempted} />
-        <TextField
-          label="Hostname"
-          value={hostname}
-          onChange={setHostname}
-          error={show("hostname", hostname !== "")}
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          mono
-        />
+        <Pair>
+          <VmidField v={vmid} show={attempted} />
+          <TextField
+            label="Hostname"
+            value={hostname}
+            onChange={setHostname}
+            error={show("hostname", hostname !== "")}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            mono
+          />
+        </Pair>
       </FormSection>
 
       <FormSection id="ct-access" title="Access">
-        <TextField
-          label="Root password"
-          type={showPw ? "text" : "password"}
-          value={password}
-          onChange={setPassword}
-          autoComplete="new-password"
-          error={show("password", password !== "")}
-          hint="At least 5 characters. Optional with an SSH key."
-          trailing={
-            <IconButton label={showPw ? "Hide password" : "Show password"} icon={showPw ? <EyeOff size={18} /> : <Eye size={18} />} onClick={() => setShowPw((v) => !v)} />
-          }
-        />
-        {password !== "" && (
+        <Pair>
           <TextField
-            label="Confirm password"
+            label="Root password"
             type={showPw ? "text" : "password"}
-            value={confirm}
-            onChange={setConfirm}
+            value={password}
+            onChange={setPassword}
             autoComplete="new-password"
-            error={show("confirm", confirm !== "")}
+            error={show("password", password !== "")}
+            hint="At least 5 characters. Optional with an SSH key."
+            trailing={
+              <IconButton label={showPw ? "Hide password" : "Show password"} icon={showPw ? <EyeOff size={18} /> : <Eye size={18} />} onClick={() => setShowPw((v) => !v)} />
+            }
           />
-        )}
+          {password !== "" && (
+            <TextField
+              label="Confirm password"
+              type={showPw ? "text" : "password"}
+              value={confirm}
+              onChange={setConfirm}
+              autoComplete="new-password"
+              error={show("confirm", confirm !== "")}
+            />
+          )}
+        </Pair>
         <Textarea
           label="SSH public keys (optional)"
           value={sshKeys}
@@ -331,19 +367,23 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
           autoCorrect="off"
           spellCheck={false}
         />
-        <Switch
-          label="Unprivileged container"
-          description="Root inside is not root on the host. Leave on unless the container needs host devices or NFS mounts."
-          checked={unprivileged}
-          onChange={setUnprivileged}
-        />
-        <Switch label="Nesting" description="Lets systemd and Docker run properly inside. PVE turns it on for new containers." checked={nesting} onChange={setNesting} />
+        <Pair>
+          <Switch
+            label="Unprivileged container"
+            description="Root inside is not root on the host. Leave on unless the container needs host devices or NFS mounts."
+            checked={unprivileged}
+            onChange={setUnprivileged}
+          />
+          <Switch label="Nesting" description="Lets systemd and Docker run properly inside. PVE turns it on for new containers." checked={nesting} onChange={setNesting} />
+        </Pair>
       </FormSection>
 
       <FormSection id="ct-resources" title="Resources">
-        <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
-        <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
-        <MemoryStepper label="Swap" value={swap} onChange={setSwap} min={0} max={Math.min(limits.memMiB, 65536)} />
+        <Pair>
+          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
+          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
+          <MemoryStepper label="Swap" value={swap} onChange={setSwap} min={0} max={Math.min(limits.memMiB, 65536)} />
+        </Pair>
       </FormSection>
 
       <FormSection id="ct-disk" title="Root disk">
@@ -359,13 +399,16 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
       </FormSection>
 
       <FormSection id="ct-network" title="Network">
-        <Select
-          label="Bridge"
-          value={netForm.bridge}
-          onChange={(v) => setN({ bridge: v })}
-          options={(bridges.length ? bridges : [netForm.bridge]).map((b) => ({ value: b, label: b }))}
-          error={show("bridge", false)}
-        />
+        <Pair>
+          <Select
+            label="Bridge"
+            value={netForm.bridge}
+            onChange={(v) => setN({ bridge: v })}
+            options={(bridges.length ? bridges : [netForm.bridge]).map((b) => ({ value: b, label: b }))}
+            error={show("bridge", false)}
+          />
+          {desk && <Switch className="desk:mt-6" label="Firewall" checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />}
+        </Pair>
         <div>
           <div className="mb-1.5 text-13 font-medium text-fg-2">IPv4</div>
           <Segmented<Ip4Mode>
@@ -381,10 +424,10 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
           />
         </div>
         {netForm.ip4 === "static" && (
-          <>
-            <TextField label="IPv4 address" value={netForm.address4} onChange={(v) => setN({ address4: v })} placeholder="192.168.1.20/24" mono error={show("address4", netForm.address4 !== "")} />
-            <TextField label="IPv4 gateway (optional)" value={netForm.gateway4} onChange={(v) => setN({ gateway4: v })} placeholder="192.168.1.1" mono error={show("gateway4", netForm.gateway4 !== "")} />
-          </>
+          <Pair>
+              <TextField label="IPv4 address" value={netForm.address4} onChange={(v) => setN({ address4: v })} placeholder="192.168.1.20/24" mono error={show("address4", netForm.address4 !== "")} />
+              <TextField label="IPv4 gateway (optional)" value={netForm.gateway4} onChange={(v) => setN({ gateway4: v })} placeholder="192.168.1.1" mono error={show("gateway4", netForm.gateway4 !== "")} />
+          </Pair>
         )}
         <div>
           <div className="mb-1.5 text-13 font-medium text-fg-2">IPv6</div>
@@ -402,12 +445,12 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
           />
         </div>
         {netForm.ip6 === "static" && (
-          <>
-            <TextField label="IPv6 address" value={netForm.address6} onChange={(v) => setN({ address6: v })} placeholder="2001:db8::20/64" mono error={show("address6", netForm.address6 !== "")} autoCapitalize="off" />
-            <TextField label="IPv6 gateway (optional)" value={netForm.gateway6} onChange={(v) => setN({ gateway6: v })} placeholder="2001:db8::1" mono error={show("gateway6", netForm.gateway6 !== "")} autoCapitalize="off" />
-          </>
+          <Pair>
+              <TextField label="IPv6 address" value={netForm.address6} onChange={(v) => setN({ address6: v })} placeholder="2001:db8::20/64" mono error={show("address6", netForm.address6 !== "")} autoCapitalize="off" />
+              <TextField label="IPv6 gateway (optional)" value={netForm.gateway6} onChange={(v) => setN({ gateway6: v })} placeholder="2001:db8::1" mono error={show("gateway6", netForm.gateway6 !== "")} autoCapitalize="off" />
+          </Pair>
         )}
-        <Switch label="Firewall" checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />
+        {!desk && <Switch label="Firewall" checked={netForm.firewall} onChange={(v) => setN({ firewall: v })} />}
       </FormSection>
 
       <FormSection id="ct-finish" title="Finish">
@@ -415,13 +458,9 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
         <Switch className="relative before:absolute before:-inset-4" label="Start after creating" checked={start} onChange={setStart} />
       </FormSection>
 
-      <CreateBar
-        summary={<Meta items={[`${cores} ${cores === 1 ? "core" : "cores"}`, formatMiB(memory), `${diskGiB} GiB`]} />}
-        invalid={attempted && invalid}
-        disabled={!!block}
-        onReview={openReview}
-      />
+      {!desk && createBar}
       <DockSpacer />
+      </CreateLayout>
 
       <ReviewSheet
         open={review}
