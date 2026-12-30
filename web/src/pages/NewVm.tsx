@@ -189,14 +189,14 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
   // Without the storages there is nothing to pick a disk from.
   if (!storagesQ.data && storagesQ.isError) {
     return (
-      <Page back="/guests" title="New virtual machine">
+      <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New virtual machine">
         <ErrorState error={storagesQ.error} onRetry={() => void storagesQ.refetch()} retrying={storagesQ.isFetching} />
       </Page>
     );
   }
 
   return (
-    <Page back="/guests" title="New virtual machine" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
+    <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New virtual machine" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
       {block && (
         <Notice tone="blocked" className="mb-4">
           {block}

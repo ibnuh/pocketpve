@@ -226,14 +226,14 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
   // Without the storages there is nothing to pick a disk or a template from.
   if (!storagesQ.data && storagesQ.isError) {
     return (
-      <Page back="/guests" title="New container">
+      <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New container">
         <ErrorState error={storagesQ.error} onRetry={() => void storagesQ.refetch()} retrying={storagesQ.isFetching} />
       </Page>
     );
   }
 
   return (
-    <Page back="/guests" title="New container" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
+    <Page back="/guests" parent={{ label: "Guests", to: "/guests" }} title="New container" subtitle={node ? `on ${node}` : undefined} toolbar={<FormJumpStrip sections={jumpSections} />}>
       {block && (
         <Notice tone="blocked" className="mb-4">
           {block}
