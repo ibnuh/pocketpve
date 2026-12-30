@@ -21,6 +21,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- On a desktop with a mouse the app no longer looks like a wide phone: controls and rows are smaller,
+  action menus open at the button or the right click instead of in the middle of the screen,
+  detail screens show where they belong (Guests / jellyfin) instead of a back arrow, and j/k move
+  through table rows. The node's services are a sortable table. Phones and tablets are unchanged.
 - Backup coverage opens faster when it was not read in the last minute: the host is asked for up to
   3 things at once (2 per node) instead of one after another.
 - Home keeps updating, and a Start tap goes through at once, while silent guest agents or a storage

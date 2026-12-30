@@ -17,10 +17,10 @@ palette and fails when the CSS is stale. Never hardcode a colour that a palette 
 | Text | `text-fg` (primary), `text-fg-2` (secondary), `text-fg-3` (faint: hints, units only) |
 | Accent | `text-accent`, `bg-accent` + `text-accent-fg`, `bg-accent-soft` |
 | Status | `ok` running/success, `warn` warning, `err` error (`bg-err-solid` + white for danger buttons), `paused`, `off` stopped; each has `text-*`, `bg-*`, `bg-*-soft` |
-| Radii | `rounded-chip` 6, `rounded-control` 10, `rounded-card` 14, `rounded-sheet` 20 |
+| Radii | `rounded-chip` 6, `rounded-control` 10, `rounded-card` 14, `rounded-sheet` 20 (8, 10, 14 at `dense:`) |
 | Tap area | `tap-area` on a control smaller than 44 px (chips, pills, inline links): 44 px to touch, nothing moves. A scrolling row clips it, so give the row `-my-1 py-1` |
-| Spacing | `px-gutter` 16 (page side padding), `h-touch`/`size-touch` 44 (min touch target), `h-header` 52 (64 at `desk:`), `h-nav` 56, `pt-sat`/`pb-sab` safe areas |
-| Widths | `max-w-page` 720 (default column), `max-w-wide` 1120 (dashboards), `max-w-desk` 1400 (`desk:` only) |
+| Spacing | `px-gutter` 16 (page side padding), `h-touch`/`size-touch` 44 (min touch target, 36 at `dense:`), `h-field` 48 (36 at `dense:`), `h-header` 52 (64 at `desk:`, 56 at `dense:`), `h-nav` 56, `pt-sat`/`pb-sab` safe areas |
+| Widths | `max-w-page` 720 (default column), `max-w-wide` 1120 (dashboards), `max-w-desk` 1600 (`desk:` only) |
 | Breakpoints | `wide:` >= 900 px (nav becomes a left rail, Home goes two columns); `desk:` >= 1200 px (see Desktop below). Both are in px and Tailwind's `sm:`/`md:` in rem, which it sorts apart: `sm:` beats `wide:`/`desk:` on the same property, so write `sm:max-desk:` |
 | Headings | sentence case, never upper case: `Section` title `text-14 font-semibold text-fg`; day and group heads inside a list `text-13 font-semibold text-fg-2`; labels in menus `text-xs font-medium text-fg-3` |
 | Type | body `text-15` rows, `text-13` secondary, `text-2xs` 11 px labels. Use the named sizes (`text-10`..`text-26`, `text-xs`..`text-2xl`), never `text-[Npx]`: they follow the user's text size (`--text-scale`); **every number gets `num`** (tabular figures); ids/IPs/versions use `font-mono` |
@@ -35,10 +35,11 @@ Usage thresholds are shared: `usageLevel(v)` gives `normal` < 75 % <= `warn` < 9
 
 | Component | Usage |
 |---|---|
-| `Page` | `<Page title="Guests" subtitle="18 guests" back="/guests" actions={<IconButton .../>} toolbar={<Tabs .../>}>…</Page>`; props `leadingActions` (header buttons that come and go, left of search), `subtitle=""` (keeps the line while it loads), `wide`, `desk` (full desktop width; leave it off for forms), `inSidebar` (no back button at `desk:`), `flush` (edge-to-edge list), `fill` (full-height, console) |
+| `Page` | `<Page title="Guests" subtitle="18 guests" back="/guests" actions={<IconButton .../>} toolbar={<Tabs .../>}>…</Page>`; props `leadingActions` (header buttons that come and go, left of search), `subtitle=""` (keeps the line while it loads), `wide`, `desk` (full desktop width; leave it off for forms), `inSidebar` (no back button at `desk:`), `parent={{ label: "Guests", to: "/guests" }}` (at `desk:` a breadcrumb in place of the back button), `flush` (edge-to-edge list), `fill` (full-height, console) |
 | `Section` | `<Section title="Storage" to="/storage" toLabel="All storage">…</Section>` or `action={<Segmented .../>}` |
 | `Card` | `<Card>…</Card>`; for lists `<Card pad="none">` (adds dividers between children) |
 | `ListRow` | `<ListRow leading={<StatusDot status={g.status}/>} title={name} subtitle="CT 104" trailing={<span className="num">3%</span>} chevron to="/guests/lxc/104" />`; `action={<IconButton/>}` renders a sibling control, `pressProps={useLongPress(fn)}` |
+| `DataTable` | `desk:` only, where the phone has a list of `ListRow`s: `<DataTable label="Services" rows={list} rowKey={(s) => s.id} to={(s) => path} columns={[{ key: "name", label: "Name", sort: (s) => s.name, render: (s) => s.name, className: "w-64" }]} actions={(s) => <IconButton className="size-8" …/>} onMenu={(s) => openMenu(s)} />`; `rows={undefined}` draws its placeholder, `group` puts heading rows between days or owners. Example: `node/ServicesTab.tsx` |
 | `StatusDot` | `<StatusDot status="running" />` or `tone="ok|off|paused|warn|err|accent"` (shape changes with state) |
 | `StatusBadge` | `<StatusBadge status={g.status} />` or `<StatusBadge tone="warn" label="read-only" />`; only exceptions get a pill, `tone="ok"` is a plain glyph and text |
 | `Meta` / `Gap` | `<Meta items={["CT 112", up && `up ${up}`]} />`: short facts on one line, with a dot between them; empty items are left out, but `0` is shown, so write `!!flag && "…"` for PVE's 0/1 flags |
@@ -97,6 +98,15 @@ phone should not download them.
   `desk:` the dock shows at most four task pills, failed ones first, and links to the rest.
 - `components/QuickSwitcher.tsx` is the Ctrl+K dialog (every width, loaded on first use). Add
   a new page or node tab to its `pageEntries`; ranking is in `lib/quick-search.ts`.
+- `dense:` is `desk:` with a mouse (`useDense()`): controls are 36 px instead of 44, corners
+  tighter. The tokens do most of it (`h-touch`, `h-field`, `rounded-card` follow it); use the
+  variant for a height of your own. A touch screen of any width keeps the large sizes.
+- A sheet that is only a list of `SheetAction`s takes `desktopMode="menu"`: a small menu at the
+  button or right click that opened it (`lib/menu-anchor.ts` remembers where, nothing to pass).
+  Descriptions become tooltips there. A long form or a detail view takes `"drawer"`.
+- Rows in tables are one line, with their most used actions as icons at the end and the rest in
+  a menu that a right click opens too (`openRowMenu`). j/k and the arrows move through the rows
+  of any table whose links carry `data-row-link` (`useRowKeys`).
 - `ListRow` goes on one line in a wide container; `BottomSheet` is a centred dialog.
 - Detail screens use two columns. Page-level `full` buttons get `desk:w-auto desk:px-6`.
 - Hover goes through `hover:` or `pressable`, which only answer to a real pointer. For "mouse

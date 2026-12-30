@@ -5,7 +5,8 @@
 //
 //   pnpm build:demo && pnpm e2e:desktop
 //
-// Options: --out=shots/e2e-desktop (screenshots), --site=<dir containing demo/>, --headed
+// Options: --out=shots/e2e-desktop (screenshots), --site=<dir containing demo/>, --headed,
+// --only=table,bulk (parts: see the end), --timeout=5000 (ms per action, to fail sooner)
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -13,6 +14,8 @@ import { arg, checker, chromePath, serveDemoSite } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-desktop");
 mkdirSync(OUT, { recursive: true });
+
+const TIMEOUT = Number(arg("timeout", 30_000));
 
 const { origin: ORIGIN, close } = await serveDemoSite();
 const BASE = `${ORIGIN}/demo/`;
@@ -45,7 +48,7 @@ const errors = [];
 /** A fresh context is a fresh demo: its state lives in the browser's storage. */
 async function open(options = { viewport: { width: 1440, height: 900 } }) {
   const context = await browser.newContext({ colorScheme: "dark", ...options });
-  context.setDefaultTimeout(30_000); // a busy machine is slow, not broken
+  context.setDefaultTimeout(TIMEOUT); // a busy machine is slow, not broken
   context.on("weberror", (e) => errors.push(`${e.page()?.url()}: ${e.error().message}`));
   context.on("console", (m) => m.type() === "error" && errors.push(`${m.page()?.url()}: ${m.text()}`));
   const page = await context.newPage();
@@ -90,15 +93,16 @@ async function table() {
     await expect("rows", () => guestRows(page).count(), 1);
   });
 
-  await step(page, "table: the actions dialog is centred, keeps the keyboard and gives focus back", async () => {
+  await step(page, "table: the actions menu opens at its button, keeps the keyboard and gives focus back", async () => {
+    // Read first: an open menu takes the page behind it out of reach, for getByRole too.
+    const button = await actions.boundingBox();
     await actions.click();
     await dialog(page).waitFor();
     await expect(
-      "dialog centred",
+      "menu under its button",
       async () => {
-        const box = await dialog(page).boundingBox();
-        const width = await page.evaluate(() => document.documentElement.clientWidth);
-        return Math.abs(box.x + box.width / 2 - width / 2) <= 10;
+        const menu = await dialog(page).boundingBox();
+        return Math.abs(menu.x + menu.width - (button.x + button.width)) <= 2 && (Math.abs(menu.y - (button.y + button.height)) <= 8 || Math.abs(menu.y + menu.height - button.y) <= 8);
       },
       true,
     );
@@ -108,6 +112,34 @@ async function table() {
     await page.keyboard.press("Escape");
     await dialog(page).waitFor({ state: "detached" });
     await expect("focused", () => page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Actions for pihole");
+  });
+
+  await step(page, "table: a right click opens the same menu at the pointer, arrows move in it", async () => {
+    const row = await guestRow(page, "pihole").boundingBox();
+    await page.mouse.click(row.x + 300, row.y + 10, { button: "right" });
+    await dialog(page).waitFor();
+    await expect("menu at the pointer", async () => Math.abs((await dialog(page).boundingBox()).x - (row.x + 300)) <= 2, true);
+    await page.keyboard.press("ArrowDown");
+    await expect("first entry focused", () => dialog(page).getByRole("button").first().evaluate((el) => el === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+  });
+
+  await step(page, "table: j and k move through the rows", async () => {
+    await search.fill("");
+    await search.blur();
+    await expect("rows are back", async () => (await guestRows(page).count()) > 2, true);
+    const focused = () => page.evaluate(() => [...document.querySelectorAll("[data-row-link]")].indexOf(document.activeElement));
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press("j");
+    await expect("row in focus", focused, 0);
+    await page.keyboard.press("j");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("k");
+    await expect("row in focus", focused, 1);
+    await page.keyboard.press("/");
+    await search.fill("pihole");
+    await expect("rows", () => guestRows(page).count(), 1);
   });
 
   await step(page, "table: Ctrl+click on a row opens a tab, a click navigates", async () => {
@@ -376,7 +408,7 @@ const ROUTES = [
   "/storage/local",
   "/tasks",
   "/node",
-  ...["metrics", "disks", "network", "updates", "logs"].map((t) => `/node?tab=${t}`),
+  ...["metrics", "services", "disks", "network", "updates", "logs"].map((t) => `/node?tab=${t}`),
   "/backups",
   "/alerts",
   "/activity",
@@ -404,7 +436,12 @@ async function screens(width) {
   await context.close();
 }
 
-await Promise.all([table(), hosts(), quickSwitcher(), bulk(), consoleWithMouse(), consoleOnPhone(), screens(1200), screens(1440)]);
+const PARTS = { table, hosts, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, screens1200: () => screens(1200), screens1440: () => screens(1440) };
+const only = arg("only", "");
+const parts = only ? only.split(",") : Object.keys(PARTS);
+const unknown = parts.filter((p) => !PARTS[p]);
+if (unknown.length) throw new Error(`no part ${unknown.join(", ")}; there are ${Object.keys(PARTS).join(", ")}`);
+await Promise.all(parts.map((p) => PARTS[p]()));
 check("no page or console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 
 await browser.close();
