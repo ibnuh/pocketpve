@@ -45,7 +45,8 @@ export function CreateLayout({ aside, action, children }: { aside: ReactNode; ac
   const desk = useDesk();
   return (
     <div className="desk:mx-auto desk:flex desk:max-w-[72rem] desk:items-start desk:gap-6">
-      <div className="min-w-0 desk:flex-1">{children}</div>
+      {/* A mouse cannot swipe the steppers' quick values, so here they wrap. */}
+      <div className="min-w-0 desk:flex-1 desk:[&_[aria-label='Quick_values']]:flex-wrap">{children}</div>
       {desk && (
         <aside
           aria-label="Summary"
