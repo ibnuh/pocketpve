@@ -13,7 +13,7 @@
     "mobile",
     "self-hosted"
   ],
-  "homepage": "https://ibnuh.github.io/pocketpve/",
+  "homepage": "https://ibnuhx.com/pocketpve",
   "bugs": {
     "url": "https://github.com/ibnuh/pocketpve/issues"
   },
@@ -26,6 +26,7 @@
     "dev:web": "vite",
     "build": "vite build",
     "build:demo": "vite build --mode demo",
+    "site:copy": "node site/scripts/copy-to-website.mjs",
     "e2e:demo": "node web/scripts/e2e-demo.mjs",
     "e2e:desktop": "node web/scripts/e2e-desktop.mjs",
     "bench:shift": "node web/scripts/layout-shift.mjs",

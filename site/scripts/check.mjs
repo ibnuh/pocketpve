@@ -1,7 +1,9 @@
-// Checks the built site. Serve it first, then run from the repository root:
+// Checks the website, which is kept in the ibnuhx.com repository (apps/pocketpve/public):
 //
-//   python3 -m http.server 8620 -d site &
-//   node site/scripts/check.mjs [--base=http://localhost:8620/] [--shots=shots/site] [--no-shots]
+//   node site/scripts/check.mjs --site=<checkout>/apps/pocketpve/public [--shots=shots/site] [--no-shots]
+//
+// It serves the folder at /pocketpve like Vercel does: a folder's page without a redirect to
+// the address with a slash at the end.
 //
 // 1. Static: every relative link, image and anchor resolves; no duplicate ids; every
 //    <img> has width, height and alt.
@@ -9,16 +11,16 @@
 //    from 360 px up, tabs / copy buttons / theme toggle work, page works without JS,
 //    transfer size of the first view, screenshots in both themes.
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
+import { extname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { arg, chromePath } from "../../web/scripts/lib.mjs";
 
-const SITE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BASE = String(arg("base", "http://localhost:8620/")).replace(/\/?$/, "/");
-const SHOTS = resolve(arg("shots", join(SITE, "..", "shots", "site")));
+const SITE = resolve(arg("site", "../ibnuhx.com/apps/pocketpve/public"));
+const PREFIX = "/pocketpve";
+const SHOTS = resolve(arg("shots", "shots/site"));
 const NO_SHOTS = !!arg("no-shots", false);
-const PAGES = ["index.html", "install/index.html", "404.html"];
+const PAGES = ["index.html", "install/index.html"];
 const problems = [];
 const note = (m) => console.log(m);
 
@@ -48,18 +50,21 @@ for (const rel of PAGES) {
       if (/^http:/.test(url)) problems.push(`${rel}: insecure link ${url}`);
       continue;
     }
-    if (url.startsWith("/")) problems.push(`${rel}: root-absolute URL breaks under a sub-path: ${url}`);
     const [path, hash] = url.split("#");
     let target = rel;
     if (path) {
-      target = join(dirname(rel), path);
+      if (path !== PREFIX && !path.startsWith(`${PREFIX}/`)) {
+        problems.push(`${rel}: ${url} does not start with ${PREFIX}`);
+        continue;
+      }
+      target = path.slice(PREFIX.length + 1) || "index.html";
       if (existsSync(join(SITE, target)) && statSync(join(SITE, target)).isDirectory()) target = join(target, "index.html");
       if (!existsSync(join(SITE, target))) {
         problems.push(`${rel}: broken link ${url}`);
         continue;
       }
     }
-    if (hash && target.endsWith(".html") && !ids[target.replace(/^\.\//, "")]?.includes(hash)) problems.push(`${rel}: anchor #${hash} not found in ${target}`);
+    if (hash && target.endsWith(".html") && !ids[target]?.includes(hash)) problems.push(`${rel}: anchor #${hash} not found in ${target}`);
   }
 }
 note(`static: ${PAGES.length} pages, ${refs} references checked`);
@@ -69,6 +74,16 @@ const all = readFileSync(join(SITE, "index.html"), "utf8") + readFileSync(join(S
 for (const f of readdirSync(join(SITE, "assets", "screens"))) if (!all.includes(`assets/screens/${f}`)) note(`  note: assets/screens/${f} is not referenced by any page`);
 
 // ---------- 2. browser ----------
+const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2" };
+const server = createServer((req, res) => {
+  const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  let file = join(SITE, path.slice(PREFIX.length));
+  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
+  if ((path !== PREFIX && !path.startsWith(`${PREFIX}/`)) || !existsSync(file)) return res.writeHead(404).end();
+  res.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const BASE = `http://localhost:${server.address().port}${PREFIX}`;
 const browser = await chromium.launch({ executablePath: chromePath() });
 if (!NO_SHOTS) mkdirSync(SHOTS, { recursive: true });
 const origin = new URL(BASE).origin;
@@ -88,7 +103,7 @@ async function open(path, { width, height, theme, js = true, tag }) {
     const body = await r.body().catch(() => null);
     if (body) sizes.push({ url: r.url().replace(BASE, ""), bytes: body.length });
   });
-  await page.goto(BASE + path, { waitUntil: "load" });
+  await page.goto(path ? `${BASE}/${path}` : BASE, { waitUntil: "load" });
   await page.waitForTimeout(400);
   return { context, page, sizes };
 }
@@ -102,7 +117,7 @@ const VIEWS = [
   { width: 768, height: 1024 },
   { width: 1440, height: 900 },
 ];
-const views = ["", "install/"].flatMap((path) => VIEWS.flatMap((view) => ["dark", "light"].map((theme) => ({ path, view, theme }))));
+const views = ["", "install"].flatMap((path) => VIEWS.flatMap((view) => ["dark", "light"].map((theme) => ({ path, view, theme }))));
 // Several at a time: each has its own browser context, and none of them measures time.
 await Promise.all(Array.from({ length: 5 }, async () => {
   for (let v = views.shift(); v; v = views.shift()) await checkView(v);
@@ -224,25 +239,18 @@ async function checkView({ path, view, theme }) {
   await context.close();
 }
 
-// 404 page, as GitHub Pages serves it: at a nested path that does not exist.
+// The demo opens from the button, at an address without a slash at the end.
 {
-  const tag = "404";
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
-  const page = await context.newPage();
-  const html = readFileSync(join(SITE, "404.html"), "utf8");
-  await page.route("**/*", (r) => r.fulfill({ status: 404, contentType: "text/html", body: html }));
-  page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
-  for (const [url, want] of [["https://ibnuh.github.io/pocketpve/some/deep/missing/", "/pocketpve/"], ["https://pocketpve.example/some/deep/missing/", "/"]]) {
-    await page.goto(url);
-    const home = await page.locator("#home").evaluate((a) => new URL(a.href).pathname);
-    const guide = await page.locator("#guide").evaluate((a) => new URL(a.href).pathname);
-    if (home !== want || guide !== `${want}install/`) problems.push(`${tag}: at ${url} links go to ${home} and ${guide}`);
-  }
-  if (!NO_SHOTS) await page.screenshot({ path: join(SHOTS, "404-390-dark.png") });
+  const tag = "demo";
+  const { context, page } = await open("", { width: 390, height: 844, theme: "dark", tag });
+  await page.getByRole("link", { name: "Try the demo" }).click();
+  await page.getByTestId("demo-badge").waitFor({ timeout: 10_000 }).catch(() => problems.push(`${tag}: did not start`));
+  await page.waitForTimeout(500);
   await context.close();
 }
 
 await browser.close();
+server.close();
 if (problems.length) {
   console.log("\nPROBLEMS");
   for (const p of [...new Set(problems)]) console.log(` - ${p}`);

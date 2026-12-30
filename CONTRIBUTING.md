@@ -107,7 +107,9 @@ running task's log takes to open on a slow phone link. `--lines=300` for a short
 - `scripts/pve-setup.sh`, `install.sh`, `scripts/pve-install.sh`: the token setup, the
   installer and the one-command install on the Proxmox host (a new LXC container running
   `install.sh`) (bash, shellcheck clean).
-- `site/`: the static project page, published to GitHub Pages.
+- `site/`: the screenshots, the scripts that make them, and the built demo. The website,
+  <https://ibnuhx.com/pocketpve>, is kept in the repository of ibnuhx.com;
+  `pnpm site:copy <its checkout>` builds the demo and copies it there with the images the pages use.
 - `AGENTS.md`, `.claude/`: what coding agents are told in this repo; [evals/](evals/README.md)
   measures whether a change to them helps.
 - `docs/`: installation guide, configuration reference, feature list, API reference, and
@@ -136,7 +138,7 @@ running task's log takes to open on a slow phone link. `--lines=300` for a short
 
 `web/scripts/shots.mjs --mock` screenshots every route from invented data in
 `web/scripts/fixtures.mjs` with no server; `site/scripts/capture.mjs` produces the
-images on the project page and in the README from `site/scripts/demo-fixtures.mjs`. It
+images on the website and in the README from `site/scripts/demo-fixtures.mjs`. It
 answers every `/api` request itself, never forwards one, and refuses to write images when a
 request was not mocked. Both need Vite running (`pnpm dev:web`, or `pnpm exec vite` alone
 with `--base=` pointing at it) and a Chromium that Playwright can launch. Screenshots go to `shots/`,
