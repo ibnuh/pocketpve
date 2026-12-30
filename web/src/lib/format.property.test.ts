@@ -1,5 +1,5 @@
 // Property tests for the formatting helpers: the rules their comments and example tests state.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   DASH,

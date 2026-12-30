@@ -1,5 +1,5 @@
 // Invariants of the storage fill forecast (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { DAY, MAX_DAYS, forecastStorage, type Forecast, type RrdSample } from "./forecast.ts";
 

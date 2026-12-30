@@ -1,7 +1,7 @@
 // The credential boundary and the response framing of the passthrough (docs/invariants.md): the
 // browser never receives the Proxmox API token, whatever Proxmox answers.
 import type { IncomingMessage } from "node:http";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";

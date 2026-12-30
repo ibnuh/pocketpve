@@ -1,5 +1,5 @@
 // Invariants of TOTP and recovery codes (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { TOTP_STEP_S, base32Decode, base32Encode, generateRecoveryCode, normalizeRecoveryCode, totpCode, totpCounter, verifyTotp } from "./totp.ts";
 

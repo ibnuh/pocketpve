@@ -1,5 +1,5 @@
 // Property test for reading PVE's loosely typed numbers.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { ClusterResource, GuestResource } from "./pve-types.ts";

@@ -1,5 +1,5 @@
 // Invariants of session cookies and the login limiter (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { Sessions } from "./auth/sessions.ts";
 import { LOCK_MINUTES, LoginLimiter, SESSION_TTL_S, claimsOf, limiterKey, signClaims, verifySession, type AuthMethod, type SessionClaims } from "./session.ts";

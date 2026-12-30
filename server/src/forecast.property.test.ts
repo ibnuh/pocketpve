@@ -1,5 +1,5 @@
 // Property test for the storage forecast reading PVE's RRD rows.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { DAY, forecastStorage } from "./forecast.ts";
 

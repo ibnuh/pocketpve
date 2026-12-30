@@ -1,5 +1,5 @@
 // Property test for the demo's cached temperature history (commit 2432082 added the cache).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { memoryStore } from "./db.ts";
 import { DemoServer } from "./server.ts";

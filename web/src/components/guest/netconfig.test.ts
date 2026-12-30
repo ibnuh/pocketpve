@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { applyIpconfig, applyNet, formFromNet, freeName, freeNetIndex, gatewayWarning, hasCloudInit, isStaleConfig, joinParts, macOf, newNet, newNicForm, nicChanges, nicErrors, splitParts } from "./netconfig.ts";
 import type { NicForm } from "./netconfig.ts";

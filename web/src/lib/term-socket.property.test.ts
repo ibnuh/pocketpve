@@ -1,5 +1,5 @@
 // Property test for the terminal input framing.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { encodeInput } from "./term-socket.ts";
 

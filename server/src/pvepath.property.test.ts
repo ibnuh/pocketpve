@@ -1,6 +1,6 @@
 // Property tests for the PVE passthrough guards. Each property states the general rule behind
 // a guard whose comment names the failure it prevents (see the comments in pvepath.ts).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { guardDecision, mergeParams, parsePvePath } from "./pvepath.ts";
 

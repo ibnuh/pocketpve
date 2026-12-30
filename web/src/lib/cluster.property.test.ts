@@ -1,5 +1,5 @@
 // Property test for reading PVE's loosely typed booleans and numbers in the migrate precheck.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parseMigratePrecheck } from "./cluster.ts";
 

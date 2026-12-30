@@ -1,6 +1,6 @@
 // Invariants of the PVE passthrough helpers (docs/invariants.md).
 // FC_RUNS sets the fast-check run count (exploration ran with FC_RUNS=2000).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { canonicalQuery, encodePvePath, guardDecision, mergeParams, parsePvePath, toForm, volumeOwners } from "./pvepath.ts";
 

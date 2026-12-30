@@ -1,5 +1,5 @@
 // Invariants of the web formatting and chart helpers (docs/invariants.md).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { binaryTicks, formatBytes, formatPercent, rate } from "./format.ts";
 import { parseUpid } from "./tasks.ts";
