@@ -87,7 +87,7 @@ const CPU_COL = "w-32 @5xl:w-34";
 const METER = "w-12 @5xl:w-16";
 const ROOM = {
   host: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-64", memText: "@5xl:inline", disk: "hidden @5xl:table-cell", uptime: "", ip: "", tags: "w-36 @[84rem]:w-60" },
-  hostIp: { cpu: "w-27 @5xl:w-34", meter: "w-8 @5xl:w-16", mem: "w-27 @5xl:w-36 @6xl:w-64", memText: "@6xl:inline", disk: "hidden @7xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "", tags: "w-28 @5xl:w-36 @7xl:w-48 @[84rem]:w-60" },
+  hostIp: { cpu: "w-27 @5xl:w-34", meter: "w-8 @5xl:w-16", mem: "w-27 @5xl:w-36 @6xl:w-64", memText: "@6xl:inline", disk: "hidden @7xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "w-34 @5xl:w-37", tags: "w-28 @5xl:w-36 @7xl:w-48 @[84rem]:w-60" },
   cluster: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-36 @7xl:w-64", memText: "@7xl:inline", disk: "hidden @5xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "", tags: "w-36 @[92rem]:w-60" },
   clusterIp: {
     cpu: CPU_COL,
@@ -96,7 +96,7 @@ const ROOM = {
     memText: "@7xl:inline",
     disk: "hidden @[88rem]:table-cell",
     uptime: "hidden @6xl:table-cell",
-    ip: "hidden @5xl:table-cell",
+    ip: "hidden w-37 @5xl:table-cell",
     tags: "w-36 @[96rem]:w-60",
   },
 };
@@ -288,7 +288,7 @@ export function GuestTable({ guests, limit, protectedIds, showNode, showIp, noCo
             <SortHeader value="mem" {...head} className={cols.mem}>Memory</SortHeader>
             <th scope="col" className={cx(TH, "w-24", cols.disk)}>Disk size</th>
             <th scope="col" className={cx(TH, "w-20", cols.uptime)}>Uptime</th>
-            {showIp && <th scope="col" className={cx(TH, "w-37", cols.ip)}>IP address</th>}
+            {showIp && <th scope="col" className={cx(TH, cols.ip)}>IP address</th>}
             <th ref={tagsHead} scope="col" className={cx(TH, cols.tags)}>Tags</th>
             <th scope="col" className={cx(TH, "w-24")}><span className="sr-only">Actions</span></th>
           </tr>
