@@ -1,12 +1,12 @@
-import { ArchiveX, CalendarClock, Download, Power, RotateCw, ShieldAlert, SquareTerminal, TriangleAlert } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArchiveX, CalendarClock, Download, ShieldAlert, TriangleAlert } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { app, errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { useDesk } from "../../lib/media.ts";
 import { DASH, formatBytes, formatBytesPair, formatDateTime, formatPercent, formatUptime, ratio, shortPveVersion } from "../../lib/format.ts";
-import { GUEST_KIND, isRunning } from "../../lib/guests.ts";
+import { GUEST_KIND } from "../../lib/guests.ts";
 import { useNow } from "../../lib/hooks.ts";
 import {
   backupSelection,
@@ -24,7 +24,7 @@ import type { NodeStatusFull } from "../../lib/node-queries.ts";
 import { isNode } from "../../lib/pve-types.ts";
 import type { NodeResource } from "../../lib/pve-types.ts";
 import type { SensorReading, Sensors } from "../../lib/pve-types.ts";
-import { mutationBlock, qk, queryClient, useGuests, useNodeStatus, useRebootRequired, useResources, useSensors, useSession } from "../../lib/queries.ts";
+import { mutationBlock, qk, queryClient, useNodeStatus, useRebootRequired, useResources, useSensors, useSession } from "../../lib/queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { toast } from "../../lib/toast.ts";
 import { NotesSheet } from "../guest/EditSheets.tsx";
@@ -32,12 +32,12 @@ import { useBackupSkips } from "../../lib/backups.ts";
 import { isSkipped } from "../../../../server/src/backup-skips.ts";
 import { DismissSheet, type DismissGuest } from "../backup/DismissSheet.tsx";
 import { RebootBanner } from "./RebootBanner.tsx";
+import { PowerSection } from "./NodePower.tsx";
 import { GivenToGuests } from "./GivenToGuests.tsx";
 import { recallHeight, rememberHeight, useSettled } from "./layout-memory.ts";
 import { RemoteNodeNote } from "../cluster/RemoteNodeNote.tsx";
 import { nodeQuery } from "../../lib/cluster.ts";
 import { useLocalNode } from "../../lib/cluster-queries.ts";
-import { useUrlParam } from "./url.ts";
 import { SectionButton } from "../guest/shared.tsx";
 import {
   After,
@@ -641,104 +641,6 @@ function SubscriptionCard({ node }: { node: string }) {
   );
 }
 
-// ---------------------------------------------------------------------------------------
-// Power
-// ---------------------------------------------------------------------------------------
-
-type PowerCommand = "reboot" | "shutdown";
-
-function PowerSection({ node, isLocal }: { node: string; isLocal: boolean }) {
-  const me = useSession();
-  const local = useLocalNode();
-  const all = useGuests().data;
-  const guests = useMemo(() => all?.filter((g) => g.node === node), [all, node]);
-  const [cmd, setCmd] = useState<PowerCommand | undefined>();
-  const [last, setLast] = useState<PowerCommand>("reboot");
-  const block = mutationBlock(me);
-  const running = (guests ?? []).filter(isRunning);
-  const vms = running.filter((g) => g.type === "qemu").length;
-  const cts = running.length - vms;
-  const open = (c: PowerCommand) => {
-    setLast(c);
-    setCmd(c);
-  };
-  const shown = cmd ?? last;
-  const reboot = shown === "reboot";
-  // "Reboot node…" in a reboot-required banner links here with ?power=reboot.
-  const [asked, clearAsked] = useUrlParam<"" | "reboot">("power", "", ["reboot"]);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (asked !== "reboot") return;
-    clearAsked("");
-    ref.current?.scrollIntoView({ block: "center" });
-    setLast("reboot");
-    setCmd("reboot");
-  }, [asked, clearAsked]);
-
-  return (
-    <div ref={ref}>
-      <Section title="Power">
-        <Card>
-          <Button full variant="secondary" to={`/console/node${nodeQuery(node, local)}`} icon={<SquareTerminal size={18} aria-hidden />}>
-            Open node shell
-          </Button>
-          {!isLocal && me?.features.nodeShell === "ssh" && (
-            <p className="mt-2 text-13 leading-snug text-fg-3">
-              The root shell over SSH only reaches {local ?? "the node behind SSH_TARGET"}. Here the shell is PVE&apos;s terminal, which opens at a{" "}
-              <span className="font-mono">login:</span> prompt.
-            </p>
-          )}
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <Button variant="danger-soft" full disabled={!!block} icon={<RotateCw size={18} aria-hidden />} onClick={() => open("reboot")}>
-              Reboot
-            </Button>
-            <Button variant="danger-soft" full disabled={!!block} icon={<Power size={18} aria-hidden />} onClick={() => open("shutdown")}>
-              Shut down
-            </Button>
-          </div>
-          <p className={cx("mt-3 text-13 leading-snug", block ? "text-warn" : "text-fg-3")}>
-            {block ?? "Rebooting or shutting down the node stops every guest on it, including the one this app runs in."}
-          </p>
-        </Card>
-        <ConfirmSheet
-          open={cmd !== undefined}
-          onClose={() => setCmd(undefined)}
-          onConfirm={() =>
-            runTask(reboot ? `Reboot ${node}` : `Shut down ${node}`, () =>
-              pve.post(pvePath("nodes", node, "status"), { command: shown }),
-            )
-          }
-          title={reboot ? "Reboot the whole node?" : "Shut down the whole node?"}
-          subject={node}
-          subjectDetail={
-            guests
-              ? `${running.length} running ${running.length === 1 ? "guest" : "guests"} (${vms} ${vms === 1 ? "VM" : "VMs"}, ${cts} ${cts === 1 ? "CT" : "CTs"})`
-              : "Proxmox VE host"
-          }
-          message={
-            <>
-              {guests ? (
-                <>
-                  All <span className="num font-semibold text-fg">{running.length}</span> running guests are shut down first.{" "}
-                </>
-              ) : (
-                "Every running guest is shut down first. "
-              )}
-              {isLocal ? "PocketPVE itself runs in a VM on this host, so this app goes offline too. " : ""}
-              {reboot
-                ? "Guests set to start at boot come back when the node is up again; that takes a few minutes."
-                : "Nothing comes back by itself: someone has to press the power button on the machine."}
-            </>
-          }
-          confirmLabel={reboot ? `Reboot ${node}` : `Shut down ${node}`}
-          typeToConfirm={node}
-          {...(block ? { blocked: block } : {})}
-        />
-      </Section>
-    </div>
-  );
-}
-
 function NodeNotes({ node }: { node: string }) {
   const me = useSession();
   const q = useNodeConfig(node);
@@ -782,7 +684,6 @@ export function OverviewTab({ node }: { node: string }) {
   const desk = useDesk();
   const temperatures = me?.features.sensors && isLocal && <Temperatures node={node} />;
   const notes = <NodeNotes node={node} />;
-  const power = <PowerSection node={node} isLocal={isLocal} />;
   const body = desk ? (
     <div className="grid grid-cols-2 items-start gap-x-6">
       <div>
@@ -792,7 +693,6 @@ export function OverviewTab({ node }: { node: string }) {
       </div>
       <div>
         <System node={node} />
-        {power}
         {notes}
         <BackupJobs />
         <AfterJobs node={node}>
@@ -810,7 +710,7 @@ export function OverviewTab({ node }: { node: string }) {
       <BackupJobs />
       <AfterJobs node={node}>
         <SubscriptionCard node={node} />
-        {power}
+        <PowerSection node={node} isLocal={isLocal} />
       </AfterJobs>
     </>
   );

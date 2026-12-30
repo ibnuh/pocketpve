@@ -2,7 +2,7 @@ import { RotateCw } from "lucide-react";
 import type { RebootStatus } from "../../lib/pve-types.ts";
 import { Button } from "../ui/index.ts";
 
-/** Opens the node's reboot confirmation (OverviewTab's power section reads `power=reboot`). */
+/** Opens the node's reboot confirmation (`NodePower.tsx` reads `power=reboot`). */
 export const REBOOT_LINK = "/node?power=reboot";
 
 export function rebootReason(r: RebootStatus): string {
