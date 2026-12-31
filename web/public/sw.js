@@ -2,10 +2,12 @@
  *
  * - /api/ is never touched: no respondWith, so the browser goes straight to the network.
  * - Navigations are network-first, so a new deploy is picked up on the next load and nobody
- *   is stranded on an old index.html. The cached shell answers when the network fails, or has
- *   not delivered the whole page within NAV_TIMEOUT_MS (a server that stalls behind a live
- *   link). A late page still replaces the cached shell, once its entry assets are cached.
- * - /assets/* are content-hashed by Vite: cache-first, capped (oldest entries dropped).
+ *   is stranded on an old index.html. The cached shell answers when the network fails, when a
+ *   gateway answers for a server that is down, or when the whole page is not here within
+ *   NAV_TIMEOUT_MS (a server that stalls behind a live link). A page replaces the cached shell
+ *   only once its entry assets are cached: a shell without them starts to a blank screen.
+ * - /assets/* are content-hashed by Vite: cache-first, capped (oldest entries dropped, except
+ *   those the cached shell starts with).
  * - Everything else same-origin (icons, manifest, theme.js): stale-while-revalidate.
  * - Web Push: `push` shows the alert ({ title, body, url }); tapping it focuses an open
  *   window and sends it to the url, or opens a new window there.
@@ -15,7 +17,7 @@
  *
  * Bump VERSION only when this file's logic changes; app updates do not need it.
  */
-const VERSION = "v5";
+const VERSION = "v6";
 const SHELL = `pp-shell-${VERSION}`;
 const ASSETS = `pp-assets-${VERSION}`;
 const MAX_ASSETS = 120;
@@ -33,21 +35,61 @@ async function precache() {
   await cacheEntryAssets(await res.text());
 }
 
-/** Caches the assets an index.html loads at startup. Resolves false when the server refused
- *  one, rejects when one could not be fetched: either way that page cannot start offline. */
-async function cacheEntryAssets(html) {
+/** Paths of the assets an index.html loads at startup. */
+function entryAssets(html) {
   // Root-relative in the app ("/assets/…"), relative in the demo ("./assets/…").
-  const urls = [...html.matchAll(/(?:src|href)="(?:\.\/|\/)?(assets\/[^"]+)"/g)].map((m) => BASE + m[1]);
+  return [...html.matchAll(/(?:src|href)="(?:\.\/|\/)?(assets\/[^"]+)"/g)].map((m) => BASE + m[1]);
+}
+
+/** Caches the assets an index.html loads at startup. Resolves true once all are there, false
+ *  when one is not or the page names none (a proxy's own page): that page cannot start offline. */
+async function cacheEntryAssets(html) {
+  const urls = entryAssets(html);
   const assets = await caches.open(ASSETS);
   const cached = await Promise.all(
     urls.map(async (u) => {
-      if (await assets.match(u, { ignoreVary: true })) return true;
-      const r = await fetch(u);
-      if (r.ok) await assets.put(u, r);
-      return r.ok;
+      if (!(await assets.match(u, { ignoreVary: true }))) await download(u).catch(() => {});
+      return !!(await assets.match(u, { ignoreVary: true }));
     }),
   );
-  return cached.every(Boolean);
+  return urls.length > 0 && cached.every(Boolean);
+}
+
+/** Makes this page the one that answers without a network, when it can start there. */
+async function keepShell(res) {
+  if (await cacheEntryAssets(await res.clone().text())) await (await caches.open(SHELL)).put(BASE, res);
+}
+
+const downloads = new Map();
+
+/** Fetches an asset into the cache. A page and `keepShell` want the same ones at the same time:
+ *  they share one download. */
+function download(request) {
+  const url = new URL(typeof request === "string" ? request : request.url, self.location.href).href;
+  let running = downloads.get(url);
+  if (!running) {
+    running = (async () => {
+      const res = await fetch(request);
+      // A full cache must not lose an answer that arrived.
+      if (res.ok) await store(request, res.clone()).catch(() => {});
+      return res;
+    })().finally(() => downloads.delete(url));
+    downloads.set(url, running);
+  }
+  return running.then((res) => res.clone());
+}
+
+async function store(request, res) {
+  const assets = await caches.open(ASSETS);
+  await assets.put(request, res);
+  const keys = await assets.keys();
+  const extra = keys.length - MAX_ASSETS;
+  if (extra <= 0) return;
+  // The libraries' file outlives many deploys: old, but the shell needs it to start.
+  const shell = await (await caches.open(SHELL)).match(BASE, { ignoreVary: true });
+  const needed = new Set(shell ? entryAssets(await shell.text()) : []);
+  const old = keys.filter((k) => !needed.has(new URL(k.url).pathname)).slice(0, extra);
+  for (const k of old) await assets.delete(k);
 }
 
 self.addEventListener("install", (event) => {
@@ -102,19 +144,13 @@ async function navigation(request, event) {
     clearTimeout(timer);
   }
   if (first !== "late") {
-    if (fromShell) event.waitUntil(shell.put(BASE, first.clone()).catch(() => {}));
+    // A gateway's "502 Bad Gateway", with no way to reload in an installed app. The shell says
+    // that the server does not answer, and tries again.
+    if (first.status >= 500 && cached) return cached;
+    if (fromShell) event.waitUntil(keepShell(first.clone()).catch(() => {}));
     return first;
   }
-  // Refresh in the background. Nothing loads this page's assets now, so cache them before it
-  // replaces the shell; if one fails, the old shell stays.
-  event.waitUntil(
-    network
-      .then(async (res) => {
-        if (!fromShell) return;
-        if (await cacheEntryAssets(await res.clone().text())) await shell.put(BASE, res);
-      })
-      .catch(() => {}),
-  );
+  event.waitUntil(network.then((res) => (fromShell ? keepShell(res) : undefined)).catch(() => {}));
   return cached;
 }
 
@@ -122,15 +158,7 @@ async function hashedAsset(request) {
   const cache = await caches.open(ASSETS);
   const hit = await cache.match(request, { ignoreVary: true });
   if (hit) return hit;
-  const res = await fetch(request);
-  if (res.ok) {
-    // A full cache must not lose an answer that arrived.
-    await cache.put(request, res.clone()).catch(() => {});
-    // Hashed files from old deploys are never requested again: cap the cache, oldest first.
-    const keys = await cache.keys();
-    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_ASSETS))) await cache.delete(old);
-  }
-  return res;
+  return download(request);
 }
 
 async function staleWhileRevalidate(request, event) {
