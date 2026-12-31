@@ -87,7 +87,7 @@ Install
   --listen ADDR          Address to listen on (default 0.0.0.0 = reachable from
                          your network; 127.0.0.1 = only through a reverse proxy
                          or `tailscale serve` on this machine)                   [POCKETPVE_LISTEN]
-  --dir PATH             Install directory (default /opt/pocketpve)              [POCKETPVE_DIR]
+  --dir PATH             Install directory, new or empty (default /opt/pocketpve) [POCKETPVE_DIR]
   --docker               Run the container image with Docker Compose instead of
                          installing Node.js and a systemd service
   --image IMAGE          Container image for --docker                            [POCKETPVE_IMAGE]
