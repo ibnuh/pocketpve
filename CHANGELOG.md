@@ -6,6 +6,89 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
+whole app, and makes slow networks, clusters and long consoles faster.
+
+### Before you upgrade
+
+- An on/off setting that holds anything but `1`/`0`, `true`/`false`, `yes`/`no` or `on`/`off` now
+  stops the server and the installer, and is named. Before, `READ_ONLY="1"` with the quotes kept
+  (`docker run --env-file` does that) or a typo was silently read as off.
+- `install.sh --dir` takes only a new or empty folder, or an existing PocketPVE. Run without the
+  `--dir` of the first time, it names the existing folder instead of installing a second copy.
+- Shift+F6 in a console now moves to the buttons above it, and no longer reaches the program in it
+  (Midnight Commander renames a file with it).
+
+### Security
+
+- After "Sign out other devices", a copied cookie can no longer change anything. It could for 30
+  seconds more, and create an agent token in that time.
+- A request that sends its body slowly is judged by the session as it is once the body has arrived.
+- The network guard knows the alternative names Proxmox VE 9 gives network cards, so the card of the
+  management bridge stays locked.
+- Sign-in attempts are limited per address again behind a proxy that writes `ip:port` in
+  `X-Forwarded-For`.
+- Passkey requests belong to the session that asked, and a used two-factor code stays used when the
+  server stops right after.
+- A disk of a protected guest that is attached to another guest is safe when that guest is rolled
+  back or made into a template: both are refused.
+- Agent tokens: a change that could not be saved is undone, and starting a guest with extra
+  parameters needs `admin`. Agents are told to treat guest names, notes and logs as data.
+
+### Added
+
+- Shift+F6 moves between a console and the buttons above it. "Screen reader support" is a new switch
+  in the terminal settings, off by default.
+- An app left open checks once an hour whether PocketPVE was updated, and offers "Reload".
+- The browser tab and its history show the name of the screen or the guest.
+- Restore warns before it replaces a guest with another name, and names the disks a backup does not
+  hold.
+- `PUT /api/alerts/settings` takes `unmute`.
+
+### Changed
+
+- A first visit downloads 9% less and shows Home about 10% sooner on a slow connection.
+- A cluster node that is off no longer slows the pages of the others (3.1 s before, under 0.1 s now),
+  and "All hosts" answers sooner.
+- Pasting a long text into a console no longer freezes the page (200 KB: 1.35 s before, 0.08 s now).
+- The activity log asks only for what is new, and following a long task log takes less work.
+- AI agents get `list_hosts` and `list_backups` two to three times sooner, and smaller answers.
+- Alerts: a shared storage alerts once, not once per node, and muting it mutes it for all nodes.
+  Channels wait as long as they are asked to, and messages arrive in order.
+- "Run now" of a backup job names the excluded paths that this run cannot leave out.
+- Stopping `pveproxy`, `pvedaemon` or `pve-cluster` says that PocketPVE cannot start it again.
+
+### Fixed
+
+- A double tap on a confirm button, or in a guest's menu, did the action twice.
+- Guests: saving CPU and memory, notes or tags no longer undoes what someone else changed meanwhile.
+  Mount points that backups leave out are marked.
+- Guest list and search: "ct 112" and two words find something, actions name their host with several
+  hosts, "Stopped" leaves out templates, and warnings have a sign besides the colour.
+- Settings: a typed time is saved as typed, and quick taps on summary channels are all kept. Alerts
+  no longer say "All clear" before the first check.
+- Sign-in: the password is not offered where `AUTH_REQUIRE_2FA` refuses it, a screen without any way
+  in names the address to open, and more OpenID Connect providers work.
+- Backups: "Test this backup" works on the storage screens, deleted backups leave the screen, and a
+  job with no compression set no longer shows ZSTD. One node's good run no longer hides another
+  node's failures.
+- Tasks: the first line of a new task's log is not lost, and copying a log that is only partly loaded
+  says so.
+- Cluster: working nodes no longer show a high availability warning, and what cannot be read is an
+  error with Retry instead of "0 of 0 online".
+- Node: a degraded ZFS pool, nearly full thin pool metadata and defects of SAS disks are marked, and
+  a change below the management interface is warned about.
+- Alerts: disks without a serial number no longer repeat "SMART errors rising", late failures in a
+  cluster still alert, and the temporary guest of a backup test does not.
+- Consoles: a new shell after a drop starts on a clean screen, a host that vanishes is noticed, a
+  pasted line starting with `~.` no longer hangs up, and Ctrl, Alt and AltGr work on the graphical
+  console.
+- An update cut off by a lost connection, or a proxy's error page, no longer breaks the installed app.
+- The page behind an open sheet or menu no longer scrolls, a message stays while you reach for its
+  button, and screen readers hear badges, countdowns and finished tasks once.
+- Installers: an uninstall never deletes a folder, user or role that is not PocketPVE's, a Docker
+  upgrade keeps a custom `--image`, and a password you gave is not replaced by a new one.
+
 ## [0.2.1] - 2026-12-31
 
 A small release: one fix for a page that could freeze, and newer dependencies.

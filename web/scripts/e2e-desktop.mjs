@@ -469,6 +469,16 @@ async function consoleWithMouse() {
     await page.screenshot({ path: join(OUT, "console.png") });
   });
 
+  await step(page, "console: Shift+F6 leaves the shell for the buttons above it, and goes back", async () => {
+    const inShell = () => page.evaluate(() => !!document.activeElement?.closest(".xterm"));
+    await expect("focus in the shell", inShell, true);
+    await page.keyboard.press("Shift+F6");
+    await expect("focus in the shell after Shift+F6", inShell, false);
+    await expect("focus still in the console's frame", () => page.evaluate(() => !!document.activeElement?.closest('[data-testid="console-frame"]')), true);
+    await page.keyboard.press("Shift+F6");
+    await expect("focus in the shell after a second Shift+F6", inShell, true);
+  });
+
   await step(page, "console: the frame covers the scrollbar strip", async () => {
     await expect(
       "right edge short of the window by",

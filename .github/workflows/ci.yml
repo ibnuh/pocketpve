@@ -92,6 +92,7 @@ jobs:
           - { part: first load, run: "pnpm e2e:demo --only=start" }
           - { part: phone, run: "pnpm e2e:demo --skip=start" }
           - { part: desktop, run: "pnpm e2e:desktop" }
+          - { part: host switched off, run: "pnpm build && pnpm e2e:trouble" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
