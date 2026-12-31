@@ -153,3 +153,24 @@ describe("a running task's log after a failed load", () => {
     expect(log().lines).toEqual(upTo(120));
   });
 });
+
+describe("a task that has written nothing yet", () => {
+  const get = vi.mocked(pve.get);
+  const parsed = { node: "pve" } as Parameters<typeof useTaskLog>[1];
+  const log = () => render(() => useTaskLog("UPID:pve:2", parsed, true, true));
+
+  it("keeps its first line, whatever stood in for the empty file", async () => {
+    let written: string[] = [];
+    // PVE answers an empty log file with one row "no content", as line 1.
+    get.mockReset().mockImplementation(async (_path, params) => {
+      const { start } = params as unknown as Page;
+      return (written.length ? written.slice(start).map((t, i) => ({ n: start + i + 1, t })) : [{ n: 1, t: "no content" }]) as never;
+    });
+    log();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log().lines).toEqual([]);
+    written = ["starting", "done"];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(log().lines).toEqual(["starting", "done"]);
+  });
+});
