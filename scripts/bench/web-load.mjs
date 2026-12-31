@@ -91,8 +91,9 @@ const SCENARIOS = [
   { name: "home-back", route: "", ready: homeReady, hosts: "many" },
   // The first visit of all: nobody signed in.
   { name: "login-cold", route: "", ready: () => !!document.querySelector("input[type=password]"), signedOut: true, real: true },
-  // A guest opened from a link or a notification.
-  { name: "guest-cold", route: "guests/lxc/201", ready: () => /Memory/.test(document.querySelector("main")?.innerText ?? document.body.innerText), hosts: "many", real: true },
+  // A guest opened from a link or a notification: its screen is drawn (its numbers are in the list
+  // of guests) and its own status, configuration and history are here.
+  { name: "guest-cold", route: "guests/lxc/201", ready: () => /Memory/.test(document.querySelector("main")?.innerText ?? document.body.innerText) && ["status/current", "config", "rrddata"].every((p) => performance.getEntriesByType("resource").some((e) => e.name.includes(`/lxc/201/${p}`) && e.responseEnd > 0)), hosts: "many", real: true },
   { name: "chart-cold", route: REAL ? "node?tab=metrics" : "#/node?tab=metrics", ready: chartReady },
 ].filter((s) => s.name.includes(ONLY) && (REAL || !s.real));
 
