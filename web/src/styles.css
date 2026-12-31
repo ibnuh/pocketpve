@@ -259,8 +259,9 @@
     z-index: 2147483647;
     background: var(--bg) url("/icons/icon.svg") center / 72px no-repeat;
   }
-  /* A sheet is open: freeze the page behind it. */
-  html[data-sheet-open] body {
+  /* A sheet is open: freeze the page behind it. On <html>: with its own overflow-x above, the
+     body's overflow is not the window's and would freeze nothing. */
+  html[data-sheet-open] {
     overflow: hidden;
   }
   button, a, [role="button"], label, summary {
