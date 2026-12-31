@@ -189,6 +189,11 @@ export interface DiskInfo {
   counters: SmartCounters;
 }
 
+/** What tells one disk from another: its serial, else its path (PVE says "unknown" when udev has none). */
+export const diskId = (d: { serial: string; devpath: string }) => (d.serial && d.serial.toLowerCase() !== "unknown" ? d.serial : d.devpath);
+/** " (serial X)" for a disk that has one. */
+export const serialPart = (id: string) => (id.startsWith("/dev/") ? "" : ` (serial ${id})`);
+
 export interface TempReading {
   chip: string;
   label: string;

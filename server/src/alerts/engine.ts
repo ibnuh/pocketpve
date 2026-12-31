@@ -19,7 +19,7 @@
  * silently. A muted rule still updates its baselines (guests, task cursor, SMART counters),
  * so unmuting does not replay history.
  */
-import { RULES } from "./types.ts";
+import { diskId, RULES, serialPart } from "./types.ts";
 import type {
   Alert,
   AlertSettings,
@@ -120,7 +120,7 @@ export function muteLabel(a: Alert): string {
       return storage ? `${storage} on ${node}` : subject;
     }
     case "smart":
-      return (/^Disk (\S+):/.exec(a.title)?.[1] ?? "disk") + ` (serial ${subject})`;
+      return (/^Disk (\S+):/.exec(a.title)?.[1] ?? "disk") + serialPart(subject);
     case "temperature": {
       const i = subject.lastIndexOf("/");
       return i > 0 ? `${subject.slice(i + 1)} (${subject.slice(0, i)})` : subject;
@@ -130,7 +130,7 @@ export function muteLabel(a: Alert): string {
     case "backupAge":
       return /^(.*?) (?:not backed up|has no backup)/.exec(a.title)?.[1] || subject;
     case "backupDegraded":
-      return (/ disk (\S+)$/.exec(a.title)?.[1] ?? "disk") + ` (serial ${subject})`;
+      return (/ disk (\S+)$/.exec(a.title)?.[1] ?? "disk") + serialPart(subject);
     default:
       return subject;
   }
@@ -592,7 +592,7 @@ const COUNTER_NAMES: Record<string, string> = {
 
 function checkSmart(run: Run, s: EngineState, disks: DiskInfo[], enabled: boolean, now: number) {
   for (const d of disks) {
-    const id = d.serial || d.devpath;
+    const id = diskId(d);
     const name = d.devpath.replace(/^\/dev\//, "");
     const health = d.health.trim().toUpperCase();
     const key = `smart:${id}`;
@@ -601,7 +601,7 @@ function checkSmart(run: Run, s: EngineState, disks: DiskInfo[], enabled: boolea
       else if (!HEALTHY.has(health))
         run.raise("smart", key, "critical", {
           title: `Disk ${name}: SMART ${clip(health, 24)}`,
-          body: `${d.model ?? "Disk"} ${name} (serial ${id}) reports SMART health ${clip(health, 40)}. Back up its data and plan a replacement.`,
+          body: `${d.model ?? "Disk"} ${name}${serialPart(id)} reports SMART health ${clip(health, 40)}. Back up its data and plan a replacement.`,
           url: "/node?tab=disks",
         });
     }
@@ -699,7 +699,7 @@ function checkBackupDisks(run: Run, disks: NonNullable<BackupsInfo["degradedDisk
     const who = d.guests === 1 ? "1 guest" : `${d.guests} guests`;
     run.raise("backupDegraded", `backupdisk:${d.id}`, d.failing ? "critical" : "warning", {
       title: `Only backups of ${who} are on failing disk ${name}`,
-      body: `${d.storages.join(", ")} ${d.storages.length === 1 ? "is" : "are"} on ${d.model ?? "disk"} ${name} (serial ${d.id}): ${clip(d.problems.join(", "), 140)}. Keep a second copy on another disk.`,
+      body: `${d.storages.join(", ")} ${d.storages.length === 1 ? "is" : "are"} on ${d.model ?? "disk"} ${name}${serialPart(d.id)}: ${clip(d.problems.join(", "), 140)}. Keep a second copy on another disk.`,
       url: "/backups",
     });
   }

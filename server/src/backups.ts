@@ -5,6 +5,7 @@
  * backup-service.ts; the alert engine and `GET /api/backups` both use the result.
  */
 
+import { diskId } from "./alerts/types.ts";
 import { countGuests } from "./backup-skips.ts";
 
 export interface CovGuest {
@@ -646,7 +647,7 @@ export function backupsAlertInfo(c: Coverage): {
       const st = c.storages.find((s) => s.storage === name && (s.shared || s.node === g.last?.node || s.node === g.node));
       for (const d of st?.device?.disks ?? []) {
         if (!d.problems.length) continue;
-        const id = d.serial || d.devpath;
+        const id = diskId(d);
         const entry = disks.get(id) ?? {
           id,
           devpath: d.devpath,
