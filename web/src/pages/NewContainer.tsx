@@ -345,6 +345,9 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
             hint="At least 5 characters. Optional with an SSH key."
             trailing={
               <IconButton label={showPw ? "Hide password" : "Show password"} icon={showPw ? <EyeOff size={18} /> : <Eye size={18} />} onClick={() => setShowPw((v) => !v)} />
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
             }
           />
           {password !== "" && (
@@ -358,6 +361,9 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
             />
           )}
         </Pair>
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
         <Textarea
           label="SSH public keys (optional)"
           value={sshKeys}
