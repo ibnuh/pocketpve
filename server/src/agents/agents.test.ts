@@ -304,8 +304,14 @@ describe("policy", () => {
       "nodes/pve/storage/pbs/file-restore/download",
       "access/users",
       "ACCESS/ticket",
+      "nodes/pve/query-url-metadata",
+      "nodes/pve/Query-Url-Metadata",
+      "nodes/pve/query-oci-repo-tags",
+      "nodes/pve/scan/nfs",
+      "cluster/acme/meta",
     ])
       expect(pveForbidden(p.split("/")), p).not.toBeNull();
+    expect(pveForbidden("nodes/pve/scan/lvm".split("/"))).toBeNull();
     expect(pveForbidden("nodes/pve/qemu/100/status/start".split("/"))).toBeNull();
   });
 
@@ -496,6 +502,7 @@ describe("Bearer authentication", () => {
       ["POST", "/api/backup-tests"],
       ["POST", "/api/backup-tests/0123456789ab/cancel"],
       ["GET", "/api/something-new"],
+      ["GET", "/api/pve/nodes/pve/query-url-metadata?url=http%3A%2F%2F192.0.2.9%2F"],
       ["POST", "/api/pve/nodes/pve/termproxy"],
       ["POST", "/api/pve/nodes/pve/qemu/100/vncproxy"],
       ["POST", "/api/pve/nodes/pve/qemu/100/agent/exec"],

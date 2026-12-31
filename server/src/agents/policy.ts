@@ -7,7 +7,7 @@
  * a path that is not on the read list needs admin, and a write whose target guests cannot be
  * proven to be inside a token's guest limit is refused.
  */
-import { idList, paramGuests, pathVolid, truthy, volumeOwners } from "../pvepath.ts";
+import { idList, isOutboundRead, paramGuests, pathVolid, truthy, volumeOwners } from "../pvepath.ts";
 import type { GuestLimit } from "./tokens.ts";
 
 export const SCOPES = ["read", "operate", "admin"] as const;
@@ -272,6 +272,8 @@ export function pveForbidden(segments: readonly string[]): string | null {
   if (s[0] === "access") return "Proxmox users, tokens and permissions are not available to agent tokens";
   const names = nameSlots(s);
   if (s.some((x, i) => NEVER.has(x) && !names.has(i))) return NO_SHELL;
+  // A read never waits for approval, so these would let a token probe the owner's network unasked.
+  if (isOutboundRead(s)) return "Reads that make the Proxmox node contact another address are not available to agent tokens";
   return null;
 }
 
