@@ -8,8 +8,7 @@ import {
   reloadFavourites,
   toggle,
   toggleFavourite,
-  type Favourite,
-} from "./favourites.ts";
+  type Favourite, isGone } from "./favourites.ts";
 
 const web: Favourite = { host: "home", type: "qemu", vmid: 100 };
 const db: Favourite = { host: "home", type: "lxc", vmid: 100 };
@@ -104,5 +103,15 @@ describe("stored favourites", () => {
     expect(getFavourites()).toEqual([]);
     toggle(web);
     expect(getFavourites()).toEqual([web]);
+  });
+});
+
+describe("isGone", () => {
+  const fav = { host: "default", type: "lxc" as const, vmid: 110 };
+  it("is true only for a guest its host's list lacks", () => {
+    expect(isGone(fav, [{ type: "lxc", vmid: 110 }])).toBe(false);
+    expect(isGone(fav, [{ type: "qemu", vmid: 110 }])).toBe(true);
+    expect(isGone(fav, [])).toBe(true);
+    expect(isGone(fav, undefined)).toBe(false);
   });
 });

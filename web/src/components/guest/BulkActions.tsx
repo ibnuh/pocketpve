@@ -142,7 +142,7 @@ export default function BulkActions({ guests, selected, visible, me, showNode, o
                   </Button>
                 );
               })}
-              <IconButton label="Clear selection" icon={<X size={18} />} className="size-9" onClick={onClear} />
+              <IconButton label="Clear selection" icon={<X size={18} />} className="tap-area size-9" onClick={onClear} />
             </div>
           </div>
         </>

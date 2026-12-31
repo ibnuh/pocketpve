@@ -1,8 +1,8 @@
-import { SquareTerminal } from "lucide-react";
+import { SquareTerminal, Star } from "lucide-react";
 import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
-import { favouriteKey, useFavourites, type Favourite } from "../../lib/favourites.ts";
+import { favouriteKey, isGone, toggle, useFavourites, type Favourite } from "../../lib/favourites.ts";
 import { DASH, formatBytes, formatPercent } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
 import { onHost, useCurrentHostId, useOverview } from "../../lib/overview.ts";
@@ -16,6 +16,8 @@ interface Row {
   live?: { name?: string; status?: string; cpu?: number; mem?: number; template?: number };
   /** The data is still on its way. */
   pending: boolean;
+  /** Its host answered without it: there is no screen left to unstar it on. */
+  gone?: boolean;
 }
 
 function FavouriteRow({
@@ -31,7 +33,7 @@ function FavouriteRow({
   consoleTo?: string;
   onConsole?: () => void;
 }) {
-  const { fav, live, hostName, pending } = row;
+  const { fav, live, hostName, pending, gone } = row;
   const name = guestName({ type: fav.type, vmid: fav.vmid, name: live?.name });
   const running = !!live?.status && isRunning({ status: live.status });
   const kind = `${GUEST_KIND[fav.type].short} ${fav.vmid}`;
@@ -43,7 +45,7 @@ function FavouriteRow({
     <ListRow
       leading={live?.status ? <StatusDot status={live.status} /> : <StatusDot tone="off" status="unknown" />}
       title={name}
-      subtitle={<span className="num"><Meta items={[hostName, kind, !live && !pending && "no data"]} /></span>}
+      subtitle={<span className="num"><Meta items={[hostName, kind, !live && !pending && (gone ? "no longer there" : "no data")]} /></span>}
       trailing={
         // A width of its own, so the numbers arriving move nothing left of them.
         <span className="num flex min-w-14 flex-col items-end text-13 leading-tight">
@@ -51,11 +53,13 @@ function FavouriteRow({
           <span className="text-xs text-fg-2">{running ? formatBytes(live?.mem) : (live?.status ?? DASH)}</span>
         </span>
       }
-      chevron={!showConsole && !holdConsole}
+      chevron={!showConsole && !holdConsole && !gone}
       to={to}
       onClick={onOpen}
       action={
-        showConsole ? (
+        gone ? (
+          <IconButton label={`Remove ${name} from favourites`} icon={<Star size={19} className="fill-current text-accent" aria-hidden />} onClick={() => toggle(fav)} />
+        ) : showConsole ? (
           <IconButton
             label={`Console of ${name}`}
             icon={<SquareTerminal size={19} aria-hidden />}
@@ -89,7 +93,9 @@ function HostFavouritesLive({ mine }: { mine: Favourite[] }) {
         {mine.map((fav) => {
           const g = guests?.find((x) => x.type === fav.type && x.vmid === fav.vmid);
           const pending = !guests && !q.isError;
-          const row: Row = g ? { fav, pending, live: { name: g.name, status: g.status, cpu: g.cpu, mem: g.mem, template: g.template } } : { fav, pending };
+          const row: Row = g
+            ? { fav, pending, live: { name: g.name, status: g.status, cpu: g.cpu, mem: g.mem, template: g.template } }
+            : { fav, pending, gone: isGone(fav, guests) };
           const consoleBlocked = !!mutationBlock(me, fav.vmid, "console");
           const consolePath = `/console/${fav.type}/${fav.vmid}`;
           return (
@@ -128,7 +134,7 @@ function AllFavouritesLive({ favourites }: { favourites: Favourite[] }) {
         {shown.map((fav) => {
           const h = hosts.get(fav.host);
           const g = h?.ok ? h.guestList.find((x) => x.type === fav.type && x.vmid === fav.vmid) : undefined;
-          const row: Row = { fav, pending: !overview && !q.isError, hostName: h?.name ?? fav.host, ...(g ? { live: g } : {}) };
+          const row: Row = { fav, pending: !overview && !q.isError, hostName: h?.name ?? fav.host, ...(g ? { live: g } : { gone: isGone(fav, h?.ok ? h.guestList : undefined) }) };
           const consoleBlocked = !!mutationBlock(me, fav.vmid, "console");
           const consolePath = `/console/${fav.type}/${fav.vmid}`;
           return (
