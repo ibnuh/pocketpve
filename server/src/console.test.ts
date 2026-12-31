@@ -864,7 +864,8 @@ describe("resource limits", () => {
   });
 });
 
-describe("a Proxmox host that vanishes", () => {
+// Side by side: they mostly wait for heartbeats, each on a stand-in of its own.
+describe.concurrent("a Proxmox host that vanishes", () => {
   /** A console on its own Proxmox stand-in, whose answers to pings the test switches off. */
   async function consoleOn(pongs: () => boolean) {
     const pve = new WebSocketServer({ port: 0, host: "127.0.0.1", autoPong: false });
