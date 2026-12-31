@@ -138,6 +138,8 @@ export function GuestActionSheet({ guest, onClose, hideDetails }: GuestActionShe
         : [SHEET_ACTIONS.shutdown, SHEET_ACTIONS.reboot, SHEET_ACTIONS.stop];
 
   const pick = (def: SheetPowerDef) => {
+    // The sheet still takes taps while it slides away: a double tap would send the action twice.
+    if (!guest) return;
     onClose();
     if (def.confirm) setConfirm({ guest: g, def });
     else void runPowerAction(g, def.action);
