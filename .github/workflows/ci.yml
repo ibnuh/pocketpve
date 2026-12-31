@@ -69,13 +69,13 @@ jobs:
         with:
           node: ${{ matrix.node }}
       - run: pnpm test --shard=${{ matrix.part }}/2
-      # Also after a failure above, to see all results in one run.
+      # In part 1, whose tests take half as long. Also after a failure above, to see all results in one run.
       - run: pnpm typecheck
         if: ${{ !cancelled() && matrix.part == 1 }}
       - run: pnpm build
-        if: ${{ !cancelled() && matrix.part == 2 }}
+        if: ${{ !cancelled() && matrix.part == 1 }}
       - name: Shell scripts
-        if: ${{ !cancelled() && matrix.part == 2 && matrix.node == 24 }}
+        if: ${{ !cancelled() && matrix.part == 1 && matrix.node == 24 }}
         run: shellcheck install.sh scripts/pve-setup.sh scripts/pve-install.sh
 
   browser-part:
