@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluate } from "../engine.ts";
 import { DEFAULT_SETTINGS, emptyState, type Alert, type Snapshot } from "../types.ts";
 import { applyChannelPatch, applyGlobalPatch, defaultChannel, normalizeChannelsData, publicChannels, defaultChannelsData, type ChannelKind, type StoredChannel } from "./config.ts";
-import { batchFor, CHANNELS_FILE, Notifier, wants } from "./notifier.ts";
+import { batchFor, CHANNELS_FILE, MAX_QUEUED, Notifier, wants } from "./notifier.ts";
 import {
   buildEmail,
   buildGotify,
@@ -18,6 +18,7 @@ import {
   linkFor,
   createNodemailerSend,
   mailError,
+  MAX_RETRY_AFTER_MS,
   sendHttp,
   withRetry,
   type Fetch,
@@ -322,6 +323,27 @@ describe("sending and retries", () => {
     await expect(withRetry(async () => void JSON.parse("{"), { sleep })).rejects.toMatchObject({ message: "internal error" });
   });
 
+  it("waits as long as the server asks, up to a minute", async () => {
+    const asked = (res: Response) => sendHttp(req, async () => res).then(() => null, (e: DeliveryError) => e.retryAfterMs);
+    expect(await asked(new Response(null, { status: 429, headers: { "retry-after": "30" } }))).toBe(30_000);
+    expect(await asked(new Response(null, { status: 503, headers: { "retry-after": new Date(Date.now() + 20_000).toUTCString() } }))).toBeGreaterThan(15_000);
+    // Telegram says it in the body.
+    expect(await asked(new Response(JSON.stringify({ ok: false, parameters: { retry_after: 41 } }), { status: 429 }))).toBe(41_000);
+    expect(await asked(new Response("slow down", { status: 429 }))).toBeUndefined();
+
+    for (const [wanted, waited] of [[30_000, 30_000], [3_600_000, MAX_RETRY_AFTER_MS]] as const) {
+      const waits: number[] = [];
+      let calls = 0;
+      await withRetry(
+        async () => {
+          if (!calls++) throw new DeliveryError("HTTP 429", true, wanted);
+        },
+        { sleep: async (ms) => void waits.push(ms) },
+      );
+      expect(waits).toEqual([waited]);
+    }
+  });
+
   it("SMTP failures keep only the reply code", () => {
     expect(mailError({ responseCode: 535, response: "535 5.7.8 password SECRET wrong" })).toMatchObject({ message: "SMTP 535", retry: false });
     expect(mailError({ responseCode: 451 })).toMatchObject({ message: "SMTP 451", retry: true });
@@ -490,6 +512,27 @@ describe("notifier", () => {
     release();
     await n.idle();
     expect(n.data.channels.gotify.last).toMatchObject({ ok: true });
+  });
+
+  it("keeps each channel's messages in order, and only so many of them", async () => {
+    let release!: () => void;
+    const hang = new Promise<void>((r) => (release = r));
+    const titles: string[] = [];
+    const { n, warnings } = await open(async (_url, init) => {
+      const { title } = JSON.parse(String(init.body)) as { title: string };
+      if (title === "m0") await hang;
+      titles.push(title);
+      return new Response(null);
+    });
+    await n.update("ntfy", { topic: "t", enabled: true });
+    for (let i = 0; i <= MAX_QUEUED + 2; i++) n.dispatch([msg({ title: `m${i}` })]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(titles).toEqual([]); // the later ones wait for the first
+    release();
+    await n.idle();
+    // The one in flight, then the newest.
+    expect(titles).toEqual(["m0", ...Array.from({ length: MAX_QUEUED }, (_, i) => `m${i + 3}`)]);
+    expect(warnings.join()).toContain("too many messages waiting");
   });
 
   it("notes no result on a channel removed while its delivery was out", async () => {

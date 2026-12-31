@@ -791,8 +791,9 @@ each connection, so a name that later resolves elsewhere is checked again:
   with `blocked address`, without retries.
 
 Redirects are never followed (a 3xx fails as `HTTP 301 (redirect not followed)`). Connecting
-times out after 5 s and the whole request after 10 s. Not a byte of a response body is read:
-only its status is used. The SMTP connection is checked
+times out after 5 s and the whole request after 10 s. A response body is not read: only the
+status and `Retry-After` are used, and of a `429` without that header the first 2 KB, for
+Telegram's `retry_after` number. The SMTP connection is checked
 the same way, so a mail relay on this very machine has to be named by its LAN address.
 
 | Route | Notes |
@@ -813,8 +814,10 @@ acknowledged or snoozed alerts never send a resolve. More than 3 messages for on
 from one check become one ("5 alert updates"). Each message is tried up to 4 times (3
 retries, after about 2, 6 and 15 s) for network errors, timeouts, `408`, `429`, `5xx` and
 SMTP `4xx`; any other answer fails at once. Each attempt times out after 10 s
-(email: 10 s per step, and 60 s for the whole session). Channels run
-independently and the checker never waits for them.
+(email: 10 s per step, and 60 s for the whole session). When a `429` or `503` asks for a longer
+wait, the retry waits that long, at most 60 s. Channels run independently and the checker never
+waits for them; one channel sends one message at a time, in order, and at most 20 wait (the
+oldest are dropped past that).
 
 - **ntfy**: `POST <server>/` with JSON `{ topic, title, message, priority, tags, click }`
   (JSON, so titles need no header encoding). Priority 5 for critical, 4 for warnings, 2 for
