@@ -59,22 +59,25 @@ const DemoStrip = import.meta.env.VITE_DEMO ? lazy(() => import("../demo/ui.tsx"
 
 /** The strip's place, always at the top of the window. It counts as part of the top safe area, so
  *  headers, side navigation and whatever else sticks to the top start below it. Coloured before
- *  the strip has loaded. */
+ *  the strip has loaded, as one box without a border: on a phone the colour of a box inside it was
+ *  seen to reach past the border, over the header. */
 const DemoTop =
   DemoStrip &&
   function DemoTop() {
     useLayoutEffect(() => {
       const root = document.documentElement.style;
-      root.setProperty("--sat", "calc(env(safe-area-inset-top, 0px) + 14px + 18px * var(--text-scale))");
-      return () => void root.removeProperty("--sat");
+      root.setProperty("--demo-h", "calc(14px + 18px * var(--text-scale))");
+      root.setProperty("--sat", "calc(env(safe-area-inset-top, 0px) + var(--demo-h))");
+      return () => {
+        root.removeProperty("--sat");
+        root.removeProperty("--demo-h");
+      };
     }, []);
     return (
-      <div className="fixed inset-x-page top-0 z-[45] h-sat border-b border-line bg-surface">
-        <div className="flex h-full flex-col justify-end bg-accent-soft pt-[env(safe-area-inset-top,0px)]">
-          <Suspense>
-            <DemoStrip />
-          </Suspense>
-        </div>
+      <div className="fixed inset-x-page top-0 z-[45] h-sat overflow-hidden bg-accent-soft">
+        <Suspense>
+          <DemoStrip />
+        </Suspense>
       </div>
     );
   };
