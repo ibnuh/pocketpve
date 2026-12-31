@@ -557,6 +557,21 @@ describe("scopes and guards", () => {
     expect(t.writes()).toEqual(["POST nodes/pve/lxc/112/status/start"]);
   });
 
+  it("a start that also says how to start is a change of the guest", async () => {
+    const t = setup();
+    const start = "/api/pve/nodes/pve/qemu/113/status/start";
+    const operate = await t.token({ scope: "operate" });
+    for (const body of [{ machine: "pc" }, { "force-cpu": "qemu64" }, { timeout: 60, skiplock: 1 }]) {
+      const res = await operate.call("POST", start, body);
+      expect(res.status, JSON.stringify(body)).toBe(403);
+      expect(((await res.json()) as { message: string }).message).toMatch(/any parameter but timeout.*admin/);
+    }
+    const admin = await t.token({ name: "admin", scope: "admin" });
+    expect((await admin.call("POST", start, { machine: "pc" })).status).toBe(202);
+    expect(t.writes()).toEqual([]);
+    expect((await operate.call("POST", start, { timeout: 60 })).status).toBe(200);
+  });
+
   it("an operate token cannot kill a guest through a shutdown or a reboot; an admin one asks for a stop", async () => {
     const t = setup();
     const operate = await t.token({ scope: "operate", approval: { ...DEFAULT_APPROVAL, shutdown: false, reboot: false } });
@@ -1000,6 +1015,17 @@ describe("approvals", () => {
     expect(res.status).toBe(200);
     await new Promise((r) => setTimeout(r, 10));
     expect(t.events.filter((e) => e.action === "guest.start" && e.agent)).toHaveLength(1);
+  });
+
+  it("runs an approved request whose address a URL spells differently", async () => {
+    const t = setup();
+    const { call } = await t.token({ scope: "admin" });
+    // `from` hands over the raw request line, as the Node server does.
+    const res = await call("PUT", "/api/pve/nodes/pve/lxc/112/config?description=it's");
+    expect(res.status).toBe(202);
+    const { approvalId } = (await res.json()) as { approvalId: string };
+    expect(await (await t.owner("POST", `/api/approvals/${approvalId}/approve`)).json()).toMatchObject({ status: "executed" });
+    expect(t.writes()).toEqual(["PUT nodes/pve/lxc/112/config?description=it%27s"]);
   });
 
   it("a replay of an approved request is refused", async () => {

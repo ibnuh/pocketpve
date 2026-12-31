@@ -160,8 +160,8 @@ const plainParam = ([k, v]: [string, string]) => PLAIN_VZDUMP.has(k) || (PLAIN_W
 /**
  * What an action really is for a token, by its parameters. A backup that is not a plain one
  * (snapshot mode, old backups kept, nothing beyond the named guests) can stop the guest, remove
- * its older backups or reach the rest of the node. A shutdown
- * or reboot whose parameters end in a kill is the hard action (admin, and its approval). `forceStop` kills when the time is up; so
+ * its older backups or reach the rest of the node. A start that also says how to start is a
+ * change of the guest. A shutdown or reboot whose parameters end in a kill is the hard action (admin, and its approval). `forceStop` kills when the time is up; so
  * does the reboot of a container and the shutdown of an HA guest, whatever `forceStop` says, so
  * a `timeout` shorter than Proxmox's own is a kill too.
  */
@@ -170,6 +170,8 @@ export function agentAction(action: string, params: Record<string, string>): str
     const plain = params.mode === "snapshot" && params.remove !== undefined && NO.test(params.remove) && Object.entries(params).every(plainParam);
     return plain ? action : "backup.risky";
   }
+  // Proxmox lets a start replace the machine type or the CPU of the configuration, among others.
+  if (action === "guest.start") return Object.keys(params).every((k) => k === "timeout") ? action : "guest.change";
   const hard = action === "guest.shutdown" ? "guest.stop" : action === "guest.reboot" ? "guest.reset" : null;
   if (!hard) return action;
   const { timeout } = params;

@@ -161,7 +161,7 @@ deny it in the app. The bot never retries a refused or denied action on its own.
 | Scope | May |
 |---|---|
 | `read` | Status, metrics (RRD), tasks and task logs, syslog, guest configs and snapshots, storage contents, alerts, the overview and storage forecasts. Only an allowlist of read paths ([`READ_PATHS`](../server/src/agents/policy.ts)); anything else needs `admin`. |
-| `operate` | `read`, plus start, shut down, reboot and resume a guest, create a snapshot, back up now (named guests, in snapshot mode, never removing or pruning old backups: `mode=snapshot` and `remove=0` have to be sent, because Proxmox prunes by the storage's retention when `remove` is left out; `protected=1` always waits for approval), acknowledge and snooze alerts. |
+| `operate` | `read`, plus start (with no parameter but `timeout`: any other makes it a change of the guest, for `admin`), shut down, reboot and resume a guest, create a snapshot, back up now (named guests, in snapshot mode, never removing or pruning old backups: `mode=snapshot` and `remove=0` have to be sent, because Proxmox prunes by the storage's retention when `remove` is left out; `protected=1` always waits for approval), acknowledge and snooze alerts. |
 | `admin` | Also hard stop, suspend and reset a guest (a shutdown with `forceStop`, or a shutdown or reboot with a `timeout` under 60 seconds, can end in a kill and counts as a stop or reset), and everything the app can do through the API, still under every server guard (`READ_ONLY`, `PROTECTED_VMIDS`, the management-interface guard, no `access/*` writes) and never the things under [No shell](#ai-agents-and-bots). |
 
 An action PocketPVE does not know is treated as `admin`, and needs approval.
