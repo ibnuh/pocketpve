@@ -76,8 +76,9 @@ Modes
 
 Options
   --rotate            Replace an existing token with a new secret.
-  --remove            Delete the token (and, in the default mode, the ACL, user
-                      and role). Combine with --root to delete the root token.
+  --remove            Delete the token and, in the default mode, the ACL, user and
+                      role, unless other tokens or users still need them. Combine
+                      with --root to delete the root token.
   --user USER@REALM   User to create/use        (default: pocketpve@pve)
   --role NAME         Role to create/use        (default: PocketPVE)
   --token-name NAME   Token name                (default: pocketpve)
@@ -173,6 +174,27 @@ known_privs() { role_privs Administrator; }
 
 # --- remove -------------------------------------------------------------------
 
+# The user's tokens besides TOKEN_NAME.
+other_tokens() {
+  pveum user token list "$USER_ID" --output-format json | perl -MJSON::PP -e '
+    local $/; my $l = decode_json(<STDIN>);
+    print join(" ", sort grep { $_ ne $ARGV[0] } map { $_->{tokenid} } @$l)' "$TOKEN_NAME"
+}
+
+# Was the user created here (or by hand as docs/install.md shows)?
+made_user() {
+  pveum user list --output-format json | perl -MJSON::PP -e '
+    local $/; my $l = decode_json(<STDIN>);
+    exit((grep { $_->{userid} eq $ARGV[0] && ($_->{comment} // "") =~ /^PocketPVE API user/ } @$l) ? 0 : 1)' "$USER_ID"
+}
+
+# Does nobody but USER_ID have the role? Not true either when the list cannot be read.
+role_unused() {
+  pveum acl list --output-format json | perl -MJSON::PP -e '
+    local $/; my $l = decode_json(<STDIN>);
+    exit((grep { $_->{roleid} eq $ARGV[0] && $_->{ugid} ne $ARGV[1] } @$l) ? 1 : 0)' "$ROLE" "$USER_ID"
+}
+
 remove() {
   if token_exists; then
     pveum user token remove "$USER_ID" "$TOKEN_NAME" >/dev/null
@@ -184,17 +206,31 @@ remove() {
     return 0
   fi
   if user_exists "$USER_ID"; then
+    local others
+    others="$(other_tokens)"
+    if [ -n "$others" ]; then
+      info "Keeping user $USER_ID and role $ROLE: it still has the token(s) $others"
+      note "Other PocketPVE installs use them. Remove each with --remove --token-name NAME."
+      return 0
+    fi
     pveum acl delete / --users "$USER_ID" --roles "$ROLE" >/dev/null 2>&1 || true
-    pveum user delete "$USER_ID" >/dev/null
-    info "Removed user $USER_ID and its ACL entry"
+    # --user may name an account that was there before.
+    if made_user; then
+      pveum user delete "$USER_ID" >/dev/null
+      info "Removed user $USER_ID and its ACL entry"
+    else
+      info "Removed the ACL entry; keeping user $USER_ID, which this script did not make"
+    fi
   else
     info "User $USER_ID does not exist"
   fi
-  if role_exists "$ROLE"; then
+  if ! role_exists "$ROLE"; then
+    info "Role $ROLE does not exist"
+  elif role_unused; then
     pveum role delete "$ROLE" >/dev/null
     info "Removed role $ROLE"
   else
-    info "Role $ROLE does not exist"
+    info "Keeping role $ROLE: others may still have it"
   fi
 }
 
@@ -302,9 +338,10 @@ print_result() {
     custom=1
   fi
   if command -v openssl >/dev/null 2>&1 && [ -s "$cert" ]; then
-    fp="$(openssl x509 -in "$cert" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
+    # The secret below is shown only once: nothing about the certificate may end the script.
+    fp="$(openssl x509 -in "$cert" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
     names="$(openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null \
-      | tr ',' '\n' | sed -n 's/^ *DNS://p; s/^ *IP Address://p' | tr '\n' ' ')"
+      | tr ',' '\n' | sed -n 's/^ *DNS://p; s/^ *IP Address://p' | tr '\n' ' ' || true)"
   fi
   host="$(hostname -f 2>/dev/null || hostname)"
 
