@@ -212,7 +212,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
       // Discoverable, so sign-in needs no user name; verified, so a passkey alone is two factors.
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
     });
-    challenges.add(options.challenge, "register", rp.rpId, rp.origin);
+    challenges.add(options.challenge, "register", rp.rpId, rp.origin, Date.now(), c.var.session.sid);
     return c.json(options);
   });
 
@@ -222,7 +222,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     if (typeof rp === "string") return fail(c, 400, rp);
     const response = body.response as RegistrationResponseJSON | undefined;
     const challenge = clientChallenge(response);
-    const entry = challenge ? challenges.take(challenge, "register", rp.rpId) : null;
+    const entry = challenge ? challenges.take(challenge, "register", rp.rpId, c.var.session.sid) : null;
     if (!challenge || !entry || entry.origin !== rp.origin) return fail(c, 400, "The passkey request expired. Try again.");
     let verified;
     try {
