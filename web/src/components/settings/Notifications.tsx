@@ -21,6 +21,7 @@ import {
   type PushDevice,
   type RuleId,
   type SettingsPatch,
+  withCurrent,
 } from "../../lib/alerts.ts";
 import { useChannels } from "../../lib/channels.ts";
 import { useInstallState } from "../../lib/install.ts";
@@ -205,12 +206,12 @@ function ThisDevice() {
   );
 }
 
-const pct = (values: number[], below?: number, above?: number) =>
-  values.map((v) => ({ value: String(v), label: `${v}%`, disabled: (below !== undefined && v >= below) || (above !== undefined && v <= above) }));
+const pct = (current: number, values: number[], below?: number, above?: number) =>
+  withCurrent(values, current).map((v) => ({ value: String(v), label: `${v}%`, disabled: v !== current && ((below !== undefined && v >= below) || (above !== undefined && v <= above)) }));
 
 /** Day options; `above` disables values at or below it, `below` values at or above it. */
-const days = (values: number[], above?: number, below?: number) =>
-  values.map((v) => ({ value: String(v), label: `${v} ${v === 1 ? "day" : "days"}`, disabled: (above !== undefined && v <= above) || (below !== undefined && v >= below) }));
+const days = (current: number, values: number[], above?: number, below?: number) =>
+  withCurrent(values, current).map((v) => ({ value: String(v), label: `${v} ${v === 1 ? "day" : "days"}`, disabled: v !== current && ((above !== undefined && v <= above) || (below !== undefined && v >= below)) }));
 
 function Rules() {
   const q = useAlertSettings();
@@ -275,13 +276,13 @@ function Rules() {
             <Select
               label="Warning"
               value={String(s.storage.warnPct)}
-              options={pct([70, 75, 80, 85, 90, 95], s.storage.critPct)}
+              options={pct(s.storage.warnPct, [70, 75, 80, 85, 90, 95], s.storage.critPct)}
               onChange={(v) => change({ storage: { warnPct: Number(v) } })}
             />
             <Select
               label="Critical"
               value={String(s.storage.critPct)}
-              options={pct([80, 85, 90, 95, 98], undefined, s.storage.warnPct)}
+              options={pct(s.storage.critPct, [80, 85, 90, 95, 98], undefined, s.storage.warnPct)}
               onChange={(v) => change({ storage: { critPct: Number(v) } })}
             />
           </div>
@@ -299,13 +300,13 @@ function Rules() {
             <Select
               label="Warning within"
               value={String(s.storageForecast.warnDays)}
-              options={days([7, 14, 21, 30, 60], s.storageForecast.critDays)}
+              options={days(s.storageForecast.warnDays, [7, 14, 21, 30, 60], s.storageForecast.critDays)}
               onChange={(v) => change({ storageForecast: { warnDays: Number(v) } })}
             />
             <Select
               label="Critical within"
               value={String(s.storageForecast.critDays)}
-              options={days([1, 2, 3, 5, 7, 14], undefined, s.storageForecast.warnDays)}
+              options={days(s.storageForecast.critDays, [1, 2, 3, 5, 7, 14], undefined, s.storageForecast.warnDays)}
               onChange={(v) => change({ storageForecast: { critDays: Number(v) } })}
             />
           </div>
@@ -323,7 +324,7 @@ function Rules() {
             <Select
               label="Alert after"
               value={String(s.backupAge.days)}
-              options={[1, 2, 3, 7, 14, 30].map((n) => ({ value: String(n), label: `${n} ${n === 1 ? "day" : "days"} without a backup` }))}
+              options={withCurrent([1, 2, 3, 7, 14, 30], s.backupAge.days).map((n) => ({ value: String(n), label: `${n} ${n === 1 ? "day" : "days"} without a backup` }))}
               onChange={(v) => change({ backupAge: { days: Number(v) } })}
             />
           </div>
@@ -386,7 +387,7 @@ function Rules() {
             <Select
               label="Alert after"
               value={String(s.unreachable.checks)}
-              options={[1, 2, 3, 5, 10, 15].map((n) => ({ value: String(n), label: `more than ${n} failed check${n === 1 ? "" : "s"}` }))}
+              options={withCurrent([1, 2, 3, 5, 10, 15], s.unreachable.checks).map((n) => ({ value: String(n), label: `more than ${n} failed check${n === 1 ? "" : "s"}` }))}
               onChange={(v) => change({ unreachable: { checks: Number(v) } })}
             />
           </div>

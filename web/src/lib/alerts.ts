@@ -69,6 +69,10 @@ export function notAllClear(data: Pick<AlertList, "hosts">, hostId: string): { t
   return null;
 }
 
+/** The values a rule offers plus the one it has: the API takes others, and a list without it
+ *  would show its first entry instead. */
+export const withCurrent = (values: number[], current: number): number[] => (values.includes(current) ? values : [...values, current].sort((a, b) => a - b));
+
 export type SettingsPatch = {
   [K in keyof AlertSettings]?: AlertSettings[K] extends unknown[] ? AlertSettings[K] : AlertSettings[K] extends object ? Partial<AlertSettings[K]> : AlertSettings[K];
 } & { /** Takes one mute out, leaving those added since the list was read. */ unmute?: Pick<Mute, "host" | "rule" | "subject"> };
