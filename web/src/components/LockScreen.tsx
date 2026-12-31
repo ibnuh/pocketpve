@@ -11,7 +11,7 @@ import { ApiError, errorMessage } from "../lib/api.ts";
 import { canUsePasskey, unlockWithPasskey, unlockWithPassword } from "../lib/applock.ts";
 import { loadWebAuthn, logout, onPageRestored, passkeyError, startOidc, takeOidcError, unlockError } from "../lib/auth.ts";
 import type { LockedMe } from "../lib/pve-types.ts";
-import { clearSession } from "../lib/queries.ts";
+import { clearSession, useMe } from "../lib/queries.ts";
 import { Button, TextField } from "./ui/index.ts";
 
 export function LockScreen({ me }: { me: LockedMe }) {
@@ -23,6 +23,13 @@ export function LockScreen({ me }: { me: LockedMe }) {
   const [outError, setOutError] = useState<string>();
   const passkey = canUsePasskey(me);
   const { password: canPassword, oidc } = me.unlock;
+  // "Lock now" without an answer from the server: how to unlock is not known yet.
+  const { isError: unreachable, refetch } = useMe();
+  useEffect(() => {
+    if (!unreachable) return;
+    const timer = setInterval(() => document.visibilityState === "visible" && void refetch({ cancelRefetch: false }), 3000);
+    return () => clearInterval(timer);
+  }, [unreachable, refetch]);
 
   // Fetch the passkey library now, so tapping "Unlock with passkey" does not wait for it.
   useEffect(() => {
@@ -90,6 +97,12 @@ export function LockScreen({ me }: { me: LockedMe }) {
           {me.lock.minutes ? `Locked after ${me.lock.minutes} min away or idle. ` : ""}Verify it is you to go on.
         </p>
       </div>
+
+      {unreachable && (
+        <p role="status" className="mb-4 rounded-control bg-warn-soft px-3 py-2.5 text-center text-sm leading-relaxed">
+          Cannot reach the PocketPVE server. Trying again…
+        </p>
+      )}
 
       <div className="space-y-3">
         {passkey && (
