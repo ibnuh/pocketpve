@@ -438,9 +438,8 @@ function Muted() {
   const hostName = (h: string) => hosts?.find((x) => x.id === h)?.name ?? h;
   const unmute = (m: Mute) => {
     setBusy(id(m));
-    // The whole list, without this entry (the server replaces `muted` as a whole).
     update.mutate(
-      { muted: muted.filter((x) => id(x) !== id(m)) },
+      { unmute: { host: m.host, rule: m.rule, subject: m.subject } },
       {
         onSuccess: () => toast(`Unmuted ${m.label}`, { tone: "ok", detail: "It alerts again from the next check." }),
         onError: (e) => toast("Could not unmute", { tone: "error", detail: errorMessage(e) }),

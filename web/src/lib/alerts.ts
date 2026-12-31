@@ -71,7 +71,7 @@ export function notAllClear(data: Pick<AlertList, "hosts">, hostId: string): { t
 
 export type SettingsPatch = {
   [K in keyof AlertSettings]?: AlertSettings[K] extends unknown[] ? AlertSettings[K] : AlertSettings[K] extends object ? Partial<AlertSettings[K]> : AlertSettings[K];
-};
+} & { /** Takes one mute out, leaving those added since the list was read. */ unmute?: Pick<Mute, "host" | "rule" | "subject"> };
 
 /** Outside ["pve"]: invalidating PVE data must not refetch these. */
 export const alertKeys = {

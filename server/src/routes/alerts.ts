@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { SNOOZE_DURATIONS, type AlertAction, type SnoozeDuration } from "../alerts/engine.ts";
 import { CHANNEL_KINDS, type ChannelKind } from "../alerts/channels/config.ts";
 import type { Alerts } from "../alerts/service.ts";
+import type { Mute } from "../alerts/types.ts";
 import { addAudit } from "../activity/middleware.ts";
 import { uaFamily } from "../activity/device.ts";
 import { fail, jsonBody, type AppEnv, type Ctx } from "../http.ts";
@@ -14,6 +15,19 @@ const endpointOf = (b: unknown) =>
 
 const idOf = (b: unknown) =>
   typeof b === "object" && b !== null && typeof (b as { id?: unknown }).id === "string" && (b as { id: string }).id.length <= 2000 ? (b as { id: string }).id : null;
+
+/**
+ * A settings patch with `unmute: { host, rule, subject }` as the whole `muted` list without that
+ * one entry, so that a client need not send back a list it may have read a while ago. Any other
+ * body as it is; null when `unmute` is not of that shape.
+ */
+export function withoutMute(current: { muted: Mute[] }, body: unknown): unknown {
+  if (typeof body !== "object" || body === null || !("unmute" in body)) return body;
+  const { unmute, ...rest } = body;
+  const m = (typeof unmute === "object" && unmute !== null ? unmute : {}) as Partial<Mute>;
+  if (typeof m.host !== "string" || typeof m.rule !== "string" || typeof m.subject !== "string") return null;
+  return { ...rest, muted: current.muted.filter((x) => x.host !== m.host || x.rule !== m.rule || x.subject !== m.subject) };
+}
 
 /** `/api/alerts/*`; behind the session and CSRF guards like every other API route. */
 export function alertRoutes(dep: AlertsDep) {
@@ -28,7 +42,10 @@ export function alertRoutes(dep: AlertsDep) {
 
   app.get("/settings", (c) => c.json(alerts.settings()));
   app.put("/settings", async (c) => {
-    const result = await alerts.updateSettings(await jsonBody(c));
+    const patch = withoutMute(alerts.settings(), await jsonBody(c));
+    if (patch === null) return fail(c, 400, "Invalid settings", { unmute: "must be { host, rule, subject }" });
+    // No await since the list was read, so a mute added meanwhile is not lost.
+    const result = await alerts.updateSettings(patch);
     if ("errors" in result) return fail(c, 400, "Invalid settings", result.errors);
     return c.json(result.settings);
   });
