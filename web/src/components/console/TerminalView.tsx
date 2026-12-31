@@ -9,9 +9,12 @@ import { qk, queryClient } from "../../lib/queries.ts";
 import { cleanPaste, guardPaste } from "../../lib/paste.ts";
 import { TermSocket, termSocketPath, wsUrl } from "../../lib/term-socket.ts";
 import type { SocketLike, TermState, TermTarget } from "../../lib/term-socket.ts";
-import { BottomSheet, Button, IconButton, Meta, SheetAction, Textarea } from "../ui/index.ts";
+import { BottomSheet, Button, IconButton, Meta, SheetAction } from "../ui/index.ts";
 import { copyText, readClipboard } from "./clipboard.ts";
-import { ConsoleFrame, ConsoleOverlay, LEAVE_HINT } from "./ConsoleFrame.tsx";
+import { ConsoleFrame, LEAVE_HINT } from "./ConsoleFrame.tsx";
+import { CommandEnded, Disconnected } from "./TerminalClosed.tsx";
+import type { OneShot } from "./TerminalClosed.tsx";
+import { CopySheet, PasteSheet } from "./ClipboardSheets.tsx";
 import { attachEchoGuess } from "./echo-guess.ts";
 import { drawWithGpu, loadGpu } from "./gpu.ts";
 import { KeyBar } from "./KeyBar.tsx";
@@ -19,6 +22,9 @@ import { lastSize, rememberSize, sizeKey } from "./last-size.ts";
 import { NO_MODS, anyMod, applyMods, keySequence } from "./keys.ts";
 import type { Mods, SpecialKey } from "./keys.ts";
 import { RECONNECTING } from "./reconnect.ts";
+import { screenText } from "./screen-text.ts";
+import { useReconnect } from "./useReconnect.ts";
+import { useSchemeColors } from "./useSchemeColors.ts";
 import { useWakeLock } from "./useWakeLock.ts";
 import { resolveKey } from "./keybar-config.ts";
 import type { KeyDef } from "./keybar-config.ts";
@@ -26,7 +32,8 @@ import { fontStack, isFontLoaded, loadFont } from "./term-fonts.ts";
 import { LIMITS, setTermPrefs, snippetPayload, useTermPrefs } from "./term-prefs.ts";
 import type { Snippet, TermPrefs } from "./term-prefs.ts";
 import type { TermColors } from "./term-schemes.ts";
-import { SnippetPicker, TerminalSettingsSheet, useSchemeColors } from "./TerminalSettingsSheet.tsx";
+import { SnippetPicker } from "./Snippets.tsx";
+import { TerminalSettingsSheet } from "./TerminalSettingsSheet.tsx";
 import type { TermSettingsTab } from "./TerminalSettingsSheet.tsx";
 import { attachTouch } from "./touch.ts";
 
@@ -41,15 +48,11 @@ export interface TerminalViewProps {
   currentKey?: string | undefined;
   /** Link to the graphical console (VMs). */
   vncPath?: string | undefined;
-  /** A command that runs once (the upgrade), not a shell: when it ends there is no Reconnect,
-   *  which would run it again, but a way back. `onEnd` runs once when the session closes. */
-  oneShot?: { endedTitle: string; doneLabel: string; doneTo: string; onEnd?: () => void } | undefined;
+  oneShot?: OneShot | undefined;
 }
 
 const FONT_MIN = LIMITS.fontSize.min;
 const FONT_MAX = LIMITS.fontSize.max;
-/** Bounded backoff (seconds) for automatic reconnects after an unexpected drop. */
-const RECONNECT_DELAYS = [1, 3, 6, 12] as const;
 /** Scrolled up by more than this many rows, the way back to the end is offered. */
 const AWAY_ROWS = 2;
 
@@ -105,7 +108,6 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
   const [focused, setFocused] = useState(false);
   const [menu, setMenu] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState("");
   const [textSheet, setTextSheet] = useState<string | undefined>(undefined);
   const [flash, setFlash] = useState<string | undefined>(undefined);
   const [hasSelection, setHasSelection] = useState(false);
@@ -114,12 +116,12 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
   // pressed, which looks like a dead black screen. Offer an Enter after a quiet moment.
   const gotOutput = useRef(false);
   const [quiet, setQuiet] = useState(false);
-  // Bounded auto-reconnect after an unexpected drop (never for oneShot or user disconnect).
-  const userDisconnectedRef = useRef(false);
-  const hadConnectedRef = useRef(false);
-  const autoAttemptsRef = useRef(0);
-  const [retry, setRetry] = useState<{ seconds: number; attempt: number } | undefined>(undefined);
-  const [autoExhausted, setAutoExhausted] = useState(false);
+  // After a drop, never for oneShot: it would run again.
+  const connectAgain = useCallback(() => {
+    term.current?.write(RECONNECTING);
+    sock.current?.connect();
+  }, []);
+  const { retry, exhausted, stop: stopRetrying, start: startRetries, reset: resetRetries, leave } = useReconnect(state, !oneShot, connectAgain);
 
   const setMods = useCallback((next: Mods) => {
     modsRef.current = next;
@@ -156,11 +158,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
   useEffect(() => {
     let disposed = false;
     let cleanup: (() => void) | undefined;
-    userDisconnectedRef.current = false;
-    hadConnectedRef.current = false;
-    autoAttemptsRef.current = 0;
-    setRetry(undefined);
-    setAutoExhausted(false);
+    startRetries();
     setState({ status: "connecting" });
 
     // Deferred by a tick so that React StrictMode's mount/unmount/mount in development
@@ -384,7 +382,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
       clearTimeout(starter);
       cleanup?.();
     };
-  }, [path, round, setMods, transmit, refit]);
+  }, [path, round, setMods, transmit, refit, startRetries]);
 
   // Preferences: applied in place, never reconnect. A font change refits, and the new
   // cols x rows reach the server through onResize.
@@ -479,7 +477,6 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     const text = await readClipboard();
     if (text === undefined) {
       // No clipboard API (plain http) or permission denied: let the user paste into a field.
-      setPasteText("");
       setPasteOpen(true);
       return;
     }
@@ -494,25 +491,6 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     else t.focus();
   }, []);
 
-  const screenText = (all: boolean): string => {
-    const t = term.current;
-    if (!t) return "";
-    const buf = t.buffer.active;
-    const from = all ? 0 : buf.viewportY;
-    const to = all ? buf.length : Math.min(buf.length, buf.viewportY + t.rows);
-    const out: string[] = [];
-    for (let y = from; y < to; y++) {
-      const line = buf.getLine(y);
-      if (!line) continue;
-      const text = line.translateToString(true);
-      // Re-join lines that only wrapped because the screen is narrow.
-      if (line.isWrapped && out.length) out[out.length - 1] += text;
-      else out.push(text);
-    }
-    while (out.length && out[out.length - 1] === "") out.pop();
-    return out.join("\n");
-  };
-
   const copy = async (text: string, what: string) => {
     setMenu(false);
     if (!text) return say("Nothing to copy");
@@ -522,14 +500,10 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
 
   const reconnect = useCallback(() => {
     setMenu(false);
-    setRetry(undefined);
-    setAutoExhausted(false);
-    userDisconnectedRef.current = false;
-    autoAttemptsRef.current = 0;
+    resetRetries();
     if (!sock.current) return setRound((n) => n + 1);
-    term.current?.write(RECONNECTING);
-    sock.current.connect();
-  }, []);
+    connectAgain();
+  }, [connectAgain, resetRetries]);
 
   const closed = state.status === "closed" ? state : undefined;
   const [hideEnded, setHideEnded] = useState(false);
@@ -539,62 +513,6 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     if (closed) onEnd.current?.();
   }, [closed]);
 
-  // Reset attempt counter on successful connection; schedule bounded backoff on unexpected drop.
-  useEffect(() => {
-    if (state.status === "connected") {
-      hadConnectedRef.current = true;
-      autoAttemptsRef.current = 0;
-      setRetry(undefined);
-      setAutoExhausted(false);
-      return;
-    }
-    if (state.status !== "closed") return;
-    if (oneShot || !sock.current || userDisconnectedRef.current) return;
-    // Clean shell exit (e.g. user ran `exit`) should stay closed.
-    if (state.wasConnected && state.reason === "Session ended") return;
-    // Only auto-reconnect after an established session dropped unexpectedly.
-    if (!hadConnectedRef.current) return;
-    const idx = autoAttemptsRef.current;
-    if (idx < RECONNECT_DELAYS.length) {
-      setRetry({ seconds: RECONNECT_DELAYS[idx]!, attempt: idx + 1 });
-    } else {
-      setRetry(undefined);
-      setAutoExhausted(true);
-    }
-  }, [state, oneShot]);
-
-  // 1-second countdown driver for scheduled auto-reconnect.
-  useEffect(() => {
-    if (!retry) return;
-    if (retry.seconds <= 0) {
-      setRetry(undefined);
-      autoAttemptsRef.current = retry.attempt;
-      term.current?.write(RECONNECTING);
-      sock.current?.connect();
-      return;
-    }
-    const id = window.setTimeout(() => {
-      setRetry((cur) => (cur ? { ...cur, seconds: cur.seconds - 1 } : undefined));
-    }, 1000);
-    return () => window.clearTimeout(id);
-  }, [retry]);
-  // A phone drops the connection of an app in the background, and tries made meanwhile are
-  // wasted: when the user is back, or the network is, connect at once and count from the start.
-  const wantsBack = retry !== undefined || autoExhausted;
-  useEffect(() => {
-    if (!wantsBack) return;
-    const back = () => {
-      if (document.visibilityState !== "visible") return;
-      setAutoExhausted(false);
-      setRetry({ seconds: 0, attempt: 1 });
-    };
-    document.addEventListener("visibilitychange", back);
-    window.addEventListener("online", back);
-    return () => {
-      document.removeEventListener("visibilitychange", back);
-      window.removeEventListener("online", back);
-    };
-  }, [wantsBack]);
   const afterSheet = () => {
     // Give the keyboard back to the terminal on desktop; on phones the user taps.
     if (window.matchMedia(FINE_POINTER_QUERY).matches) term.current?.focus();
@@ -713,60 +631,8 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
                 </div>
               </div>
             )}
-            {closed && oneShot && !hideEnded && (
-              // No scrim: the last lines of the output are what the user wants to read now.
-              <div className="absolute inset-x-0 top-2 z-10 flex justify-center px-3">
-                <div role="status" className="w-full max-w-sm animate-pop-in rounded-card border border-line-strong bg-surface p-3 shadow-pop">
-                  <h2 className="text-15 font-semibold">{closed.wasConnected ? oneShot.endedTitle : "Could not start"}</h2>
-                  <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => setHideEnded(true)}>
-                      Read output
-                    </Button>
-                    <Button size="sm" variant="primary" to={oneShot.doneTo}>
-                      {oneShot.doneLabel}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-            {closed && !oneShot && (
-              <ConsoleOverlay>
-                <div className="flex items-start gap-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-control bg-off-soft text-fg-2">
-                    <Unplug size={18} aria-hidden />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-15 font-semibold">{closed.wasConnected ? "Disconnected" : "Could not connect"}</h2>
-                    <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
-                    {retry && (
-                      <p role="status" className="num mt-1.5 text-13 font-medium text-fg">
-                        Reconnecting in {retry.seconds} s (attempt {retry.attempt} of {RECONNECT_DELAYS.length})
-                      </p>
-                    )}
-                    {!retry && autoExhausted && (
-                      <p className="num mt-1.5 text-13 text-fg-3">
-                        Automatic reconnect stopped after {RECONNECT_DELAYS.length} attempts.
-                      </p>
-                    )}
-                  </div>
-                </div>
-                {retry ? (
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Button variant="secondary" full onClick={() => setRetry(undefined)}>
-                      Stop retrying
-                    </Button>
-                    <Button variant="primary" full icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>
-                      Reconnect now
-                    </Button>
-                  </div>
-                ) : (
-                  <Button variant="primary" full className="mt-3" icon={<RotateCw size={18} aria-hidden />} onClick={reconnect}>
-                    Reconnect
-                  </Button>
-                )}
-              </ConsoleOverlay>
-            )}
+            {closed && oneShot && !hideEnded && <CommandEnded closed={closed} oneShot={oneShot} onHide={() => setHideEnded(true)} />}
+            {closed && !oneShot && <Disconnected closed={closed} retry={retry} exhausted={exhausted} onStop={stopRetrying} onReconnect={reconnect} />}
           </>
         )}
       </ConsoleFrame>
@@ -810,13 +676,13 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           icon={<TextSelect size={18} />}
           label="Copy screen"
           description="The text that is visible right now"
-          onClick={() => void copy(screenText(false), "Screen")}
+          onClick={() => void copy(term.current ? screenText(term.current, false) : "", "Screen")}
         />
         <SheetAction
           icon={<ScrollText size={18} />}
           label="Copy everything"
           description="Screen and scrollback"
-          onClick={() => void copy(screenText(true), "Scrollback")}
+          onClick={() => void copy(term.current ? screenText(term.current, true) : "", "Scrollback")}
         />
         {mouse && (
           <SheetAction
@@ -847,8 +713,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
             label="Disconnect"
             description={target.kind === "node" ? "Closes this shell session" : "Closes this console session; the guest keeps running"}
             onClick={() => {
-              userDisconnectedRef.current = true;
-              setRetry(undefined);
+              leave();
               setMenu(false);
               sock.current?.disconnect("You disconnected");
             }}
@@ -876,63 +741,8 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
         onManage={() => openSettings("snippets")}
       />
 
-      <BottomSheet
-        open={pasteOpen}
-        onClose={() => setPasteOpen(false)}
-        title="Paste into terminal"
-        subtitle="This browser does not let the page read the clipboard. Paste here instead."
-        footer={
-          <div className="flex gap-3">
-            <Button full onClick={() => setPasteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              full
-              disabled={!pasteText}
-              onClick={() => {
-                term.current?.paste(cleanPaste(pasteText));
-                setPasteOpen(false);
-                setPasteText("");
-              }}
-            >
-              Send
-            </Button>
-          </div>
-        }
-      >
-        <div>
-          <Textarea
-            label="Text to send"
-            value={pasteText}
-            onChange={setPasteText}
-            rows={4}
-            mono
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            data-autofocus
-          />
-        </div>
-      </BottomSheet>
-
-      <BottomSheet
-        open={textSheet !== undefined}
-        onClose={() => setTextSheet(undefined)}
-        title="Copy text"
-        subtitle="Clipboard access is blocked here. Select the text and copy it."
-      >
-        <div className="pb-2">
-          <textarea
-            readOnly
-            aria-label="Terminal text"
-            value={textSheet ?? ""}
-            rows={10}
-            onFocus={(e) => e.currentTarget.select()}
-            className="w-full rounded-control border border-line bg-surface-2 p-2 font-mono leading-snug text-fg pointer-fine:text-xs"
-          />
-        </div>
-      </BottomSheet>
+      <PasteSheet open={pasteOpen} onClose={() => setPasteOpen(false)} onSend={(text) => term.current?.paste(cleanPaste(text))} />
+      <CopySheet text={textSheet} onClose={() => setTextSheet(undefined)} />
     </>
   );
 }
