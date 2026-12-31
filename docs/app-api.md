@@ -1014,7 +1014,7 @@ map through their `vgname`. SMART comes from `disks/smart`. Read every 30 minute
 on other cluster nodes, or for ZFS and network storages the device is `null` (unknown, never
 "healthy") and `deviceNote` says why when nothing could be mapped.
 
-`{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
+`{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, failRun, summary, guests, orphans, storages, runs }`:
 
 - `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, unread, unknown, noJob, jobUnknown, singleCopy, onDegradedOnly, ageDays, skipped }`.
   `skipped`: marked "no backup needed" (below); its backups are listed, but none of `stale`,
@@ -1042,7 +1042,8 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   `vmid` is null for a job run, `guests` the number of guests its log mentions (null when not read).
 - `unreadPools`: pools of enabled jobs that could not be read (a pool that no longer exists
   has no members and is not listed).
-- `failStreak`: job runs in a row, newest first, that ended with an error.
+- `failStreak`: job runs of one node in a row, newest first, that ended with an error; the node
+  with the most. `failRun`: `{ node, upid }` of its newest run, null when `failStreak` is 0.
 - `complete`: false when a backup storage on an online node could not be read (then ages and copies may be understated).
 
 `GET /api/backups/skipped` answers the guests of the selected host that need no backup:
