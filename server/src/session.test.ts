@@ -67,6 +67,21 @@ describe("helpers", () => {
 });
 
 describe("LoginLimiter", () => {
+  it("gives a client its own entry again as soon as one in a full table runs out", () => {
+    const limiter = new LoginLimiter(2, 1000, 2);
+    limiter.fail("192.0.2.1", 0);
+    const at = limiter.fail("192.0.2.2", 500);
+    const shared = (now: number) => limiter.retryAfter("192.0.2.9", now) > 0;
+    limiter.fail("192.0.2.3", 600);
+    limiter.fail("192.0.2.4", 700);
+    expect(shared(999)).toBe(true);
+    // The first entry is gone: 192.0.2.5 gets it, and one failure does not block it.
+    limiter.fail("192.0.2.5", 1700);
+    expect(limiter.retryAfter("192.0.2.5", 1700)).toBe(0);
+    limiter.forgive("192.0.2.2", at);
+    expect(limiter.size).toBeLessThanOrEqual(3);
+  });
+
   it("blocks after 5 failures within 5 minutes, per client", () => {
     const limiter = new LoginLimiter();
     const t = 1_000_000;
