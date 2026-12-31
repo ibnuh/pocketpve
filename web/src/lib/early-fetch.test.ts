@@ -63,11 +63,14 @@ describe("theme.js asks ahead", () => {
   });
 
   it.each([
-    ["never signed in", run({})],
     ["a lock the server has not heard of", run({ "pocketpve.hosts": "one", "pocketpve.lockPending": "1" })],
     ["a host in the address", run({ "pocketpve.hosts": "many" }, { search: "?host=b" })],
     ["the demo", run({ "pocketpve.hosts": "one" }, { early: false })],
   ])("sends nothing: %s", (_, { sent }) => expect(sent).toEqual([]));
+
+  it("asks only for the session without a sign-in", () => {
+    expect(run({}).sent.map((s) => s.url)).toEqual(["/api/auth/me"]);
+  });
 
   it("leaves a console's data alone", () => {
     expect(run({ "pocketpve.hosts": "one" }, { pathname: "/console/node" }).sent.map((s) => s.url)).toEqual(["/api/auth/me"]);
