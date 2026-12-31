@@ -664,3 +664,42 @@ esac
     expect(remove([made], ["pocketpve"], [acl("pocketpve@pve"), acl("bob@pve")])).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve"]);
   });
 });
+
+describe("install.sh on/off switches", () => {
+  // .env of an earlier install that check_existing_env accepts, plus `line`.
+  function upgrade(line: string, mode = "native") {
+    mkdirSync(join(dir, "app"), { recursive: true });
+    writeFileSync(join(dir, "app/.env"), `APP_PASSWORD=long-enough-password\nSESSION_SECRET=0123456789abcdef0123456789abcdef\n${line}\n`);
+    return bash("install.sh", `DIR="$T/app" MODE=${mode}; check_existing_env`);
+  }
+
+  // Both readers of the .env it writes strip quotes and comments: Node (service) and Compose (--docker).
+  it("accepts on, off and nothing, however Node or Compose reads them", () => {
+    for (const line of ["READ_ONLY=1", 'READ_ONLY="1"', "export OIDC_ONLY = 'Yes' # why", "ACTIVITY_LOG=off", "PVE_INSECURE=", "#READ_ONLY=maybe", "READ_ONLY=maybe\nREAD_ONLY=true"]) {
+      for (const mode of ["native", "docker"]) {
+        const r = upgrade(line, mode);
+        expect(r.code, `${line}: ${r.err}`).toBe(0);
+      }
+    }
+  });
+
+  it("stops an upgrade on any other value, naming the setting", () => {
+    for (const name of ["READ_ONLY", "ALLOW_ACCESS_WRITES", "AUTH_REQUIRE_2FA", "OIDC_ONLY", "PVE_INSECURE", "ACTIVITY_LOG"]) {
+      for (const line of [`${name}=enabled`, `${name}='"1"'`, `${name}=1\n${name}=2`]) {
+        const r = upgrade(line);
+        expect(r.code, line).toBe(1);
+        expect(r.err).toContain(name);
+        expect(r.err).toContain("Nothing was changed");
+      }
+    }
+    // Compose takes a "#" for a comment only after a space; Node always does.
+    expect(upgrade("READ_ONLY=1#x").code).toBe(0);
+    expect(upgrade("READ_ONLY=1#x", "docker").code).toBe(1);
+  });
+
+  it("does not write one on a first install", () => {
+    const r = bash("install.sh", "check_optional_env", { READ_ONLY: "maybe" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("READ_ONLY");
+  });
+});

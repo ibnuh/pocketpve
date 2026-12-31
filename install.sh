@@ -179,6 +179,32 @@ env_get() {
   sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 
+# The server refuses to start when one of these holds anything else.
+SWITCHES="READ_ONLY ALLOW_ACCESS_WRITES AUTH_REQUIRE_2FA OIDC_ONLY PVE_INSECURE ACTIVITY_LOG"
+
+is_switch() {
+  case "${1,,}" in ""|1|true|yes|on|0|false|no|off) return 0 ;; *) return 1 ;; esac
+}
+
+# The value of KEY in an env file as the service will get it: the last one, without the quotes
+# or comment that Node (native) and Compose (--docker) take off.
+env_read() {
+  local value
+  value="$(sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2[[:space:]]*=[[:space:]]*//p" "$1" | tail -n 1)"
+  case "$value" in
+    \"*\"*) value="${value#\"}"; value="${value%%\"*}" ;;
+    \'*\'*) value="${value#\'}"; value="${value%%\'*}" ;;
+    *)
+      if [ "$MODE" = "docker" ]; then
+        value="${value%%[[:space:]]#*}"
+      else
+        value="${value%%#*}"
+      fi ;;
+  esac
+  value="${value#"${value%%[![:space:]]*}"}"
+  printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+
 # What a command run as the service user gets from this shell's environment. Everything else
 # is dropped: it can hold the GitHub token, the Proxmox token secret and the login password,
 # and dependency install and build scripts run this way.
@@ -524,6 +550,9 @@ check_optional_env() {
     value="${value%,}"
     printf -v "$name" '%s' "$value"
     [ -z "$value" ] || env_safe "$value" || die "$name contains quotes, '#', '\$' or a backslash. Correct it, then run the installer again."
+    case " $SWITCHES " in
+      *" $name "*) is_switch "$value" || die "$name must be 1 or 0 (or true/false, yes/no, on/off). Correct it, then run the installer again." ;;
+    esac
   done
 }
 
@@ -578,8 +607,13 @@ collect_config() {
 # Upgrades keep .env, but PocketPVE now refuses to start with a weak APP_PASSWORD or
 # SESSION_SECRET. Stop before anything is replaced rather than leave a crash-looping service.
 check_existing_env() {
-  local env="$DIR/.env" password secret
+  local env="$DIR/.env" password secret name
   [ -r "$env" ] || return 0
+  for name in $SWITCHES; do
+    is_switch "$(env_read "$env" "$name")" \
+      || die "$env: $name must be 1 or 0 (or true/false, yes/no, on/off). This version refuses to
+       start with anything else. Edit it first, then re-run. Nothing was changed."
+  done
   password="$(env_get "$env" APP_PASSWORD)"
   secret="$(env_get "$env" SESSION_SECRET)"
   local distinct
