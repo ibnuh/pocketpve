@@ -142,6 +142,19 @@ describe("SMART", () => {
       "Airflow Temperature Cel was below its threshold in the past",
     ]);
   });
+  it("reads a SAS disk's temperature, power-on hours and grown defects", () => {
+    const text = [
+      "",
+      "Current Drive Temperature:     34 C",
+      "Drive Trip Temperature:        60 C",
+      "Accumulated power on time, hours:minutes 31842:17",
+      "Elements in grown defect list: 12",
+    ].join("\n");
+    const s = smartSummary({ health: "OK", type: "text", text });
+    expect(s).toMatchObject({ temperature: 34, powerOnHours: 31842, reallocated: 12 });
+    expect(s.warnings).toEqual(["12 grown defects (bad sectors)"]);
+    expect(smartSummary({ type: "text", text: "Elements in grown defect list: 0\n" }).warnings).toEqual([]);
+  });
   it("tolerates a disk without SMART data", () => {
     expect(smartSummary({ health: "UNKNOWN" })).toEqual({ warnings: [] });
     expect(smartSummary(undefined)).toEqual({ warnings: [] });

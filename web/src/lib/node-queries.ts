@@ -517,6 +517,12 @@ export function smartSummary(smart: Smart | undefined): SmartSummary {
     set("spareThreshold", leadingInt(find(/^Available Spare Threshold$/i)));
     set("mediaErrors", leadingInt(find(/^Media and Data Integrity Errors$/i)));
     set("unsafeShutdowns", leadingInt(find(/^Unsafe Shutdowns$/i)));
+    // SAS and SCSI disks word theirs differently.
+    set("temperature", leadingInt(find(/^Current Drive Temperature$/i)));
+    set("powerOnHours", leadingInt(/^Accumulated power on time, hours:minutes\s+(\d+)/m.exec(smart.text)?.[1]));
+    const defects = leadingInt(find(/^Elements in grown defect list$/i));
+    set("reallocated", defects);
+    if (defects) s.warnings.push(`${defects} grown defects (bad sectors)`);
     const written = /\[([^\]]+)\]/.exec(find(/^Data Units Written$/i) ?? "")?.[1];
     set("written", written);
     const crit = find(/^Critical Warning$/i);
