@@ -258,6 +258,8 @@ export class LoginLimiter {
   private max: number;
   private windowMs: number;
   private maxKeys: number;
+  /** While the table is full: the earliest any entry can run out. Looking before that finds nothing. */
+  private fullUntil = 0;
 
   constructor(max = 5, windowMs = 5 * 60_000, maxKeys = 10_000) {
     this.max = max;
@@ -272,8 +274,12 @@ export class LoginLimiter {
   private key(raw: string, now: number): string {
     const key = limiterKey(raw);
     if (this.failures.has(key) || this.failures.size < this.maxKeys) return key;
-    for (const k of this.failures.keys()) this.recent(k, now);
-    return this.failures.size < this.maxKeys ? key : OVERFLOW;
+    if (now < this.fullUntil) return OVERFLOW;
+    let oldest = Infinity;
+    for (const k of this.failures.keys()) oldest = Math.min(oldest, this.recent(k, now).at(-1) ?? Infinity);
+    if (this.failures.size < this.maxKeys) return key;
+    this.fullUntil = oldest + this.windowMs;
+    return OVERFLOW;
   }
 
   private recent(key: string, now: number): number[] {
@@ -314,6 +320,7 @@ export class LoginLimiter {
    * cannot all pass `retryAfter`, and forgives it when the check succeeds.
    */
   forgive(ip: string, at: number): void {
+    this.fullUntil = 0;
     for (const list of [this.failures.get(limiterKey(ip)), this.failures.get(OVERFLOW)]) {
       const i = list?.indexOf(at) ?? -1;
       if (list && i >= 0) return void list.splice(i, 1);

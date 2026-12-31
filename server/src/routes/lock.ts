@@ -63,7 +63,7 @@ export function lockRoutes(kit: AuthKit) {
     if (typeof rp === "string") return fail(c, 400, rp);
     const counted = limiter.fail(ip);
     const challenge = clientChallenge(response);
-    const entry = challenge ? challenges.take(challenge, "unlock", rp.rpId) : null;
+    const entry = challenge ? challenges.take(challenge, "unlock", rp.rpId, c.var.session.sid) : null;
     if (!challenge || !entry || entry.origin !== rp.origin) return fail(c, 403, "The passkey request expired. Try again.");
     const passkey = typeof response?.id === "string" ? store.passkey(response.id) : undefined;
     if (!passkey || passkey.rpId !== rp.rpId) return fail(c, 403, "This passkey is not registered for this address");

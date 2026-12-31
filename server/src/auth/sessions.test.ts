@@ -33,6 +33,13 @@ describe("Sessions", () => {
     expect(again.verify(kept, NOW + 5)).not.toBeNull();
   });
 
+  it("waits at shutdown for a save that nobody awaited", async () => {
+    const first = await Sessions.open(dir, SECRET);
+    first.noteLock("phone", true, NOW);
+    await first.flush();
+    expect((await Sessions.open(dir, SECRET)).lockInUse(NOW)).toBe(true);
+  });
+
   it("refuses a damaged file instead of letting signed-out cookies back in", async () => {
     for (const text of ["{ nope", "null", '{"version":2,"othersBefore":0,"revoked":[]}', '{"version":1,"othersBefore":0,"revoked":[["a"]],"locks":[]}', '{"version":1,"othersBefore":0,"revoked":[]}']) {
       await writeFile(join(dir, SESSIONS_FILE), text);

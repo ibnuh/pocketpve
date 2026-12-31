@@ -17,8 +17,8 @@ export interface Challenge {
   rpId: string;
   origin: string;
   expires: number;
-  /** The session that asked, for unlock challenges. */
-  owner?: string | undefined;
+  /** The session (sid) that asked: only it can use the challenge. */
+  owner: string;
 }
 
 export const CHALLENGE_TTL_MS = 2 * 60_000;
@@ -83,22 +83,20 @@ export class ChallengeStore {
    * Remembers a challenge. Past `CHALLENGES_PER_OWNER` of one owner, that owner's oldest goes;
    * past `max` of its kind the oldest of all go (a Map keeps insertion order).
    */
-  add(challenge: string, kind: ChallengeKind, rpId: string, origin: string, now = Date.now(), owner?: string): void {
+  add(challenge: string, kind: ChallengeKind, rpId: string, origin: string, now: number, owner: string): void {
     const entries = this.buckets[kind];
     for (const [key, entry] of entries) if (entry.expires <= now) entries.delete(key);
-    if (owner !== undefined) {
-      const own = [...entries].filter(([, e]) => e.owner === owner).map(([key]) => key);
-      for (const key of own.slice(0, Math.max(0, own.length - CHALLENGES_PER_OWNER + 1))) entries.delete(key);
-    }
+    const own = [...entries].filter(([, e]) => e.owner === owner).map(([key]) => key);
+    for (const key of own.slice(0, Math.max(0, own.length - CHALLENGES_PER_OWNER + 1))) entries.delete(key);
     while (entries.size >= this.max) entries.delete(entries.keys().next().value!);
     entries.set(challenge, { kind, rpId, origin, expires: now + this.ttlMs, owner });
   }
 
   /**
    * Removes and returns the challenge when it exists, has not expired and was made for this
-   * kind and relying party. It is removed in every case, so a wrong use burns it too.
+   * kind, relying party and session. It is removed in every case, so a wrong use burns it too.
    */
-  take(challenge: string, kind: ChallengeKind, rpId: string, now = Date.now()): Challenge | null {
+  take(challenge: string, kind: ChallengeKind, rpId: string, owner: string, now = Date.now()): Challenge | null {
     let entry: Challenge | undefined;
     for (const entries of Object.values(this.buckets)) {
       const found = entries.get(challenge);
@@ -106,7 +104,7 @@ export class ChallengeStore {
       entries.delete(challenge);
       entry ??= found;
     }
-    if (!entry || entry.expires <= now || entry.kind !== kind || entry.rpId !== rpId) return null;
+    if (!entry || entry.expires <= now || entry.kind !== kind || entry.rpId !== rpId || entry.owner !== owner) return null;
     return entry;
   }
 

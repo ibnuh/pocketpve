@@ -9,7 +9,8 @@
  *   and fetches it again for an unknown `kid` once the copy is a minute old (key rotation).
  * - iss, aud, azp, exp, iat (30 s of clock skew), nonce, state and the PKCE verifier are
  *   checked by openid-client; `auth_time` too when a fresh login is asked for (unlock).
- * - The userinfo endpoint is asked when the ID token lacks the e-mail or the groups claim.
+ * - The userinfo endpoint is asked when the ID token lacks the e-mail, whether it is verified (when
+ *   a rule names addresses) or the groups claim. Its "verified" counts only for its own address.
  *
  * State, nonce and PKCE verifier travel in a short-lived signed cookie (`pp_oidc`), never in
  * server memory: a restart in the middle of a sign-in just means trying again.
@@ -263,13 +264,15 @@ export class OidcClient {
     if (!claims) throw new OidcError("failed", "The provider sent no ID token");
     let merged: Record<string, unknown> = { ...claims };
     const { groupsClaim } = this.cfg;
-    if ((merged.email === undefined || merged[groupsClaim] === undefined) && config.serverMetadata().userinfo_endpoint) {
+    const unsure = merged.email === undefined || (this.cfg.allowedEmails.length > 0 && merged.email_verified === undefined);
+    if ((unsure || merged[groupsClaim] === undefined) && config.serverMetadata().userinfo_endpoint) {
       try {
         // The subject must match the ID token's (fetchUserInfo checks it).
         const info = await client.fetchUserInfo(config, tokens.access_token, claims.sub);
-        merged = { ...info, ...claims };
+        const about = claims.email === undefined || (claims.email_verified === undefined && claims.email === info.email) ? info : claims;
+        merged = { ...info, ...claims, email: about.email, email_verified: about.email_verified };
       } catch (e) {
-        console.warn(`OIDC userinfo failed: ${(e as Error).message}`);
+        console.warn(`OIDC userinfo failed: ${logSafe((e as Error).message)}`);
       }
     }
     const email = str(merged.email);

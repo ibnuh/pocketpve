@@ -5,7 +5,9 @@ service and Compose's `env_file` all read them from `.env`; [.env.example](../.e
 is a commented template. The server checks the whole configuration at start, refuses to
 start when anything is wrong, and lists every problem at once.
 
-For the switches, `1`, `true`, `yes` and `on` count as on, in any case.
+For the switches, `1`, `true`, `yes` and `on` count as on, `0`, `false`, `no` and `off` (or nothing)
+as off, in any case. Any other value stops the start, quotes that `docker run --env-file` kept
+included: a guard you turned on is never quietly off.
 
 - [Settings most people change](#settings-most-people-change)
 - [Proxmox connection](#proxmox-connection) · [Certificate trust](#certificate-trust)

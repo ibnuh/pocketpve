@@ -209,7 +209,7 @@ function shutdown(signal: string): void {
   app.agents.stop();
   // The stores are written now, not only once every connection has closed: the force-exit
   // timer below must never skip them.
-  const flushStores = () => Promise.allSettled([activity?.flush(), agentStore.flush(), temps.flush()]);
+  const flushStores = () => Promise.allSettled([activity?.flush(), agentStore.flush(), temps.flush(), auth.flush(), sessions.flush()]);
   const firstFlush = flushStores();
   // Deliveries already started get the grace period too (retries can take longer: not awaited by the timer).
   const channelsIdle = alerts?.channels?.idle() ?? Promise.resolve();
