@@ -10,5 +10,6 @@ export default defineConfig({
     maxWorkers: Math.max(8, availableParallelism() - 1),
     // A busy machine is not a failure. A test that hangs still ends here.
     testTimeout: 20_000,
+    hookTimeout: 20_000,
   },
 });
