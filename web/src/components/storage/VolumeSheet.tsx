@@ -241,6 +241,8 @@ export function VolumeSheet({ volume, node, storage, guests, onClose, mode = "sh
         />
       )}
 
+      <TestBackupSheet target={test} onClose={() => setTest(null)} />
+
       {c && (
         <ConfirmSheet
           open={!!confirm}
