@@ -91,6 +91,15 @@ function readSwitch(env: Record<string, string | undefined>, name: string, unset
   return v ? false : unset;
 }
 
+/**
+ * A proxy address spelled the way Node names the peer of a connection: an IPv6 address in its
+ * short form, an IPv4-mapped one as IPv4. One with a zone (fe80::1%eth0) stays as it is.
+ */
+function peerSpelling(ip: string): string {
+  const plain = ip.replace(/^::ffff:(?=\d+\.)/, "");
+  return isIP(plain) === 6 && !plain.includes("%") ? new URL(`http://[${plain}]/`).hostname.slice(1, -1) : plain;
+}
+
 /** Normalises `AA:BB:..`, `aabb..` or `sha256:...` to 64 upper-case hex chars. */
 export function normalizeFingerprint(raw: string): string | null {
   const hex = raw.trim().replace(/^sha-?256[:=\s]/i, "").replace(/[:\s]/g, "").toUpperCase();
@@ -453,7 +462,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 
   const trustedProxies: string[] = [];
   for (const part of (get("TRUSTED_PROXIES") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)) {
-    if (isIP(part)) trustedProxies.push(part);
+    if (isIP(part)) trustedProxies.push(peerSpelling(part));
     else problems.push(`TRUSTED_PROXIES contains "${part}", which is not an IP address`);
   }
 
