@@ -430,6 +430,45 @@ describe("pve-install.sh", () => {
     expect(note("--yes")).toBe("");
   });
 
+  it("keeps the given password when the plan is edited and Enter is pressed", () => {
+    const r = bash("pve-install.sh", 'ask() { printf -v "$1" %s "${3:-}"; }; ask_secret() { printf -v "$1" %s ""; }; PASSWORD=given-password-1 STORAGE=s; edit_plan; echo "$PASSWORD"');
+    expect(r.out, r.err).toBe("given-password-1\n");
+  });
+
+  // pve-install.sh with the host's and container's /root moved into the test folder.
+  function movedRoot() {
+    mkdirSync(join(dir, "root/.ssh"), { recursive: true });
+    const script = readFileSync(join(dir, "pve-install.sh"), "utf8").replaceAll("/root/", `${dir}/root/`);
+    writeFileSync(join(dir, "pve-install.sh"), script);
+    return join(dir, "root/.ssh/authorized_keys");
+  }
+
+  it("leaves authorized_keys alone when it cannot filter it", () => {
+    const keys = movedRoot();
+    writeFileSync(keys, "ssh-ed25519 AAAA admin\nssh-ed25519 BBBB pocketpve-105 (PocketPVE in CT 105)\n");
+    const before = readFileSync(keys, "utf8");
+    const r = host('grep() { case "$1" in -v) return 2 ;; *) command grep "$@" ;; esac; }; WORK="$T" UPGRADE=1 ASSUME_YES=1; uninstall', line(id), line(id));
+    expect(r.code).not.toBe(0);
+    expect(readFileSync(keys, "utf8")).toBe(before);
+  });
+
+  it("adds SSH_TARGET on a line of its own", () => {
+    movedRoot();
+    mkdirSync(join(dir, "app/data/.ssh"), { recursive: true });
+    writeFileSync(join(dir, "app/.env"), "PORT=8600");
+    writeFileSync(join(dir, "app/data/.ssh/id_ed25519.pub"), "ssh-ed25519 AAAA pocketpve\n");
+    const r = bash(
+      "pve-install.sh",
+      `CTID=105 WORK="$T" APP_DIR="$T/app" PVE_IP=192.0.2.10
+       ct() { case "$1" in systemctl|runuser) ;; *) "$@" ;; esac; }
+       pct() { [ "$1" != push ] || cp "$3" "$4"; }
+       runuser() { shift 3; "$@"; }; export -f runuser
+       setup_ssh`,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(dir, "app/.env"), "utf8")).toBe("PORT=8600\nSSH_TARGET=root@192.0.2.10\n");
+  });
+
   it("takes --adopt only with --ctid", () => {
     expect(bash("pve-install.sh", "parse_args --adopt").err).toContain("--adopt needs --ctid");
     expect(bash("pve-install.sh", "parse_args --adopt --ctid 105").code).toBe(0);
