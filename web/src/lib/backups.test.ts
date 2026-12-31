@@ -188,6 +188,13 @@ describe("run now", () => {
     expect(r.plans[0]!.body).not.toHaveProperty("all");
   });
 
+  it("names the excluded paths this run cannot leave out", () => {
+    const r = runPlan({ ...WEEKLY, "exclude-path": ["/tmp/?*", "/var/cache/?*"] } as JobConfig, guests, []);
+    expect(r.notExcluded).toEqual(["/tmp/?*", "/var/cache/?*"]);
+    expect(r.plans[0]!.body).not.toHaveProperty("exclude-path");
+    expect(runPlan(WEEKLY, guests, [])).not.toHaveProperty("notExcluded");
+  });
+
   it("keeps the retention for other guests and refuses a stop-mode run of a protected one", () => {
     const r = runPlan({ ...WEEKLY, all: 0, vmid: "100", mode: "stop" }, guests, PROT);
     expect(r.plans).toEqual([

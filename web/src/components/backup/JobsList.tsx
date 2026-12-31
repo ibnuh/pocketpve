@@ -45,7 +45,7 @@ function RunNowSheet({ job, onClose }: { job: JobConfig | null; onClose: () => v
         plan?.blocked || count === 0 ? undefined : (
           <>
             Backs up <span className="num">{count}</span> {count === 1 ? "guest" : "guests"} on {nodes.join(", ") || "no node"} now, with the job's
-            settings{plan?.protectedIncluded ? ". It includes a protected guest, so this run prunes nothing (remove=0)" : ""}. Running guests
+            settings{plan?.notExcluded ? `, but with the paths it leaves out on schedule: ${plan.notExcluded.join(", ")}` : ""}{plan?.protectedIncluded ? ". It includes a protected guest, so this run prunes nothing (remove=0)" : ""}. Running guests
             keep running in snapshot mode.
           </>
         )
