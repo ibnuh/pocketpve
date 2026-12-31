@@ -37,6 +37,12 @@ export function copyableText(lines: readonly string[]): string {
   return lines.join("\n").replace(/(?![\n\t])\p{Cc}/gu, "");
 }
 
+/** What the toast says after a copy or a download. A capped log is only its start, and the
+ *  part that says why a task failed is at the end. */
+export function takenText(verb: "Copied" | "Downloaded", count: number, capped: boolean): string {
+  return `${verb} ${capped ? "the first " : ""}${count.toLocaleString("en-US")} ${count === 1 ? "line" : "lines"}${capped ? ", not the whole log" : ""}`;
+}
+
 function renderHighlighted(text: string, needle: string): ReactNode {
   if (!text) return " ";
   if (!needle) return text;
@@ -371,14 +377,14 @@ export function LogViewer({ log, running }: LogViewerProps) {
 
   const copyAll = async () => {
     const ok = await copyText(copyableText(lines));
-    if (ok) toast(`Copied ${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`, { tone: "ok" });
+    if (ok) toast(takenText("Copied", count, log.capped), { tone: "ok" });
     else toast("Copy is not available", { tone: "error", detail: "This browser blocks clipboard access on this page. Select the text instead." });
   };
 
   const downloadLog = () => {
     const text = lines.slice(0, count).join("\n") + "\n";
     saveBlob(new Blob([text], { type: "text/plain;charset=utf-8" }), "task-log.txt");
-    toast(`Downloaded ${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`, { tone: "ok" });
+    toast(takenText("Downloaded", count, log.capped), { tone: "ok" });
   };
 
   const chunks = Math.ceil(visibleCount / CHUNK);
@@ -472,8 +478,8 @@ export function LogViewer({ log, running }: LogViewerProps) {
           </button>
           <button
             type="button"
-            aria-label="Copy the whole log"
-            title="Copy the whole log"
+            aria-label={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
+            title={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
             disabled={count === 0}
             onClick={() => void copyAll()}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"
@@ -482,8 +488,8 @@ export function LogViewer({ log, running }: LogViewerProps) {
           </button>
           <button
             type="button"
-            aria-label="Download log"
-            title="Download log"
+            aria-label={log.capped ? "Download the loaded lines" : "Download log"}
+            title={log.capped ? "Download the loaded lines" : "Download log"}
             disabled={count === 0}
             onClick={downloadLog}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"
