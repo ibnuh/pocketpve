@@ -34,6 +34,8 @@ whole app, and makes slow networks, clusters and long consoles faster.
   back or made into a template: both are refused.
 - Agent tokens: a change that could not be saved is undone, and starting a guest with extra
   parameters needs `admin`. Agents are told to treat guest names, notes and logs as data.
+- Agent tokens can no longer make the node look up a web address, a registry or a network storage
+  they name. Those reads never waited for approval. Downloads still do.
 
 ### Added
 

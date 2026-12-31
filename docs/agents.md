@@ -20,6 +20,12 @@ console, a node shell, the upgrade terminal, a VNC or SPICE session, the QEMU mo
 `nodes/<node>/execute`, backup file-restore, or Proxmox users, API tokens and ACLs (`access/*`).
 This holds for every scope, admin included, and cannot be switched on.
 
+**No probing of your network.** A read never waits for approval, so a token of any scope is refused
+the reads that make the Proxmox node contact an address named in the request:
+`nodes/<node>/query-url-metadata`, `nodes/<node>/query-oci-repo-tags`,
+`nodes/<node>/scan/(nfs|cifs|pbs|iscsi|glusterfs)` and `cluster/acme/(meta|tos)`. A download onto a
+storage is a write: it needs `admin` and waits for approval like any other change.
+
 ## Setup
 
 1. In PocketPVE open **Settings > Agents > New token**.
