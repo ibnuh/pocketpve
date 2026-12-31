@@ -166,7 +166,7 @@ export function GuestMenu({ g, onClose, onOpen, onTest }: { g: GuestCoverage | n
 
 type Orphan = Coverage["orphans"][number];
 
-export function OrphanTable({ rows, block, onOpen, onDelete }: { rows: Orphan[]; block: string | undefined; onOpen: (o: Orphan) => void; onDelete: (v: BackupVolume[]) => void }) {
+export function OrphanTable({ rows, blockOf, onOpen, onDelete }: { rows: Orphan[]; blockOf: (vmid: number) => string | undefined; onOpen: (o: Orphan) => void; onDelete: (v: BackupVolume[]) => void }) {
   const prot = (o: Orphan) => o.volumes.filter((v) => v.protected).length;
   const where = (o: Orphan) => [...new Set(o.volumes.map((v) => v.storage))].join(", ");
   return (
@@ -186,6 +186,7 @@ export function OrphanTable({ rows, block, onOpen, onDelete }: { rows: Orphan[];
       actionsClass="w-16"
       actions={(o) => {
         const removable = o.volumes.filter((v) => !v.protected);
+        const block = blockOf(o.vmid);
         return (
           <IconButton
             label={`Delete the unprotected backups of guest ${o.vmid}`}

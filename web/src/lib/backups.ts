@@ -7,6 +7,8 @@ import type { Params } from "./api.ts";
 import type { BackupJob } from "./node-queries.ts";
 import { sameSession } from "./host-memory.ts";
 import { useSession } from "./queries.ts";
+import { waitForTask } from "./task-wait.ts";
+import { isUpid } from "./tasks.ts";
 import type { Coverage, GuestCoverage } from "../../../server/src/backups.ts";
 import type { BackupSkip } from "../../../server/src/backup-skips.ts";
 
@@ -56,6 +58,15 @@ export async function rereadCoverage(client: QueryClient): Promise<void> {
   } catch {
     await client.invalidateQueries(all);
   }
+}
+
+/**
+ * `rereadCoverage` once the tasks among `results` (what `runTask` resolved with) have ended:
+ * PVE answers a delete before the file is gone, and a read made at once still lists it.
+ */
+export async function rereadCoverageAfter(client: QueryClient, results: readonly unknown[]): Promise<void> {
+  await Promise.all(results.filter(isUpid).map((upid) => waitForTask(upid)));
+  await rereadCoverage(client);
 }
 
 /** Guests marked "no backup needed" on the selected host. */

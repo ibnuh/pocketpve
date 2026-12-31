@@ -21,6 +21,7 @@ import {
   type GuestCoverage,
   type JobConfig,
   rereadCoverage,
+  rereadCoverageAfter,
 } from "./backups.ts";
 
 const WEEKLY: JobConfig = {
@@ -281,6 +282,30 @@ describe("keep fields that are not shown", () => {
     expect(validateJob({ ...f, retention: "never" })).toEqual({});
     expect(validateJob({ ...f, retention: "storage" })).toEqual({});
     expect(validateJob(effectiveForm(f, [100]))).toEqual({});
+  });
+});
+
+describe("rereadCoverageAfter", () => {
+  it("reads only once the deleting task has ended", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    let done = false;
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      const body = url.includes("/tasks/") ? { status: done ? "stopped" : "running", exitstatus: "OK" } : { checkedAt: 2 };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    });
+    const client = new QueryClient();
+    const after = rereadCoverageAfter(client, ["UPID:pve:0001:0002:6A000000:imgdel:x@local:root@pam:", null]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(urls.filter((u) => u.includes("backups"))).toEqual([]);
+    done = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await after;
+    expect(urls.at(-1)).toBe("/api/backups?days=2&fresh=1");
+    client.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });
 

@@ -20,7 +20,7 @@ import {
   coverageQuery,
   excludedReason,
   filterGuests,
-  rereadCoverage,
+  rereadCoverageAfter,
   setSkipped,
   useCoverage,
   type BackupVolume,
@@ -401,13 +401,14 @@ function Orphans({ c }: { c: Coverage }) {
   const [del, setDel] = useState<BackupVolume[] | null>(null);
   const desk = useDesk();
   if (!c.orphans.length) return null;
-  const block = mutationBlock(me);
+  // A protected guest's backups are guarded like the guest, gone or not.
+  const blockOf = (vmid: number | undefined) => mutationBlock(me, vmid);
+  const block = blockOf(open?.vmid);
   const removable = (open?.volumes ?? []).filter((v) => !v.protected);
-  const done = () => void rereadCoverage(client);
   return (
     <Section title="Orphaned backups">
       {desk ? (
-        <OrphanTable rows={c.orphans} block={block} onOpen={setOpen} onDelete={setDel} />
+        <OrphanTable rows={c.orphans} blockOf={blockOf} onOpen={setOpen} onDelete={setDel} />
       ) : (
       <Card pad="none">
         {c.orphans.map((o) => {
@@ -495,10 +496,11 @@ function Orphans({ c }: { c: Coverage }) {
         message="The guest no longer exists, so this may be the last copy of it. This cannot be undone."
         confirmLabel={del && del.length > 1 ? `Delete ${del.length} backups` : "Delete backup"}
         typeToConfirm={del ? String(del[0]?.vmid) : undefined}
-        blocked={block}
+        blocked={blockOf(del?.[0]?.vmid ?? undefined)}
         onConfirm={async () => {
-          for (const v of del ?? []) await runTask(`Delete backup of guest ${v.vmid}`, () => pve.del(volumePath(v.node, v.storage, v.volid)));
-          done();
+          const results: unknown[] = [];
+          for (const v of del ?? []) results.push(await runTask(`Delete backup of guest ${v.vmid}`, () => pve.del(volumePath(v.node, v.storage, v.volid))));
+          void rereadCoverageAfter(client, results);
         }}
       />
     </Section>
