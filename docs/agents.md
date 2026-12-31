@@ -254,7 +254,7 @@ console websockets, the lm-sensors install.
 | `list_guests` | read | VMs and containers; filters `status`, `type`, `tag`, `search` |
 | `guest_status` | read | One guest's state, uptime, CPU, memory, disk, network, HA |
 | `guest_metrics` | read | Average and peak CPU, memory, network, disk IO over an hour, day or week |
-| `list_tasks` | read | Recent tasks, optionally one guest's or failed ones |
+| `list_tasks` | read | Recent tasks; for one guest or failed ones (`vmid`, `failedOnly`) each node's older tasks too, naming nodes that could not be read |
 | `task_log` | read | A task's status and the last lines of its log: how many lines were left out, and up to 50 of those that start with `ERROR` or `WARN`, with their line numbers (errors first; `moreEarlierProblems` when there are more) |
 | `list_alerts` | read | Open, acknowledged and snoozed alerts |
 | `ack_alert`, `snooze_alert` | operate | Acknowledge or snooze an alert |
@@ -262,10 +262,10 @@ console websockets, the lm-sensors install.
 | `stop_guest` | admin | Hard stop |
 | `create_snapshot`, `list_snapshots` | operate / read | Snapshots |
 | `rollback_snapshot` | admin | Roll back to a snapshot |
-| `backup_guest`, `list_backups` | operate / read | Back up now (snapshot mode, keeps old backups); list archives, naming storages that could not be read |
+| `backup_guest`, `list_backups` | operate / read | Back up now (snapshot mode, keeps old backups); list archives (the newest 200), naming storages and nodes that could not be read |
 | `storage_status` | read | Storages with used/total and the fill forecast |
 | `node_status` | read | A node's CPU, memory, root disk, load, uptime, versions |
-| `approval_status` | read | A held request's state (`wait` up to 60 s) |
+| `approval_status` | read | A held request's state (`wait` up to 50 s: many MCP clients give up on a call after 60) |
 
 Every tool is a REST call made inside the server as the same token, so it gets exactly the
 REST answer: a refusal is a tool error with the server's message, and a held action returns
@@ -278,6 +278,10 @@ REST answer: a refusal is a tool error with the server's message, and a held act
   expiry, and host and guest limits where you can. A read token cannot change anything.
 - **A human in control.** Risky actions wait for you on your phone, and run only as they
   were asked for, once.
+- **What an agent reads can be hostile.** Guest names, tags, notes, snapshot descriptions, alerts
+  and task logs are text that whoever runs a guest can write, and may hold instructions meant for
+  the agent. The MCP server tells the agent to treat them as data, which a model may still ignore:
+  the token's scope, limits and approvals are what holds.
 - **Audit.** Everything an agent changes is in the activity log (Settings > Activity log),
   with the token's name ("Rebooted CT 112 jellyfin on proxmox (agent “hermes”)"), as are
   approval requests, approvals, denials, expiries, and tokens made, changed and revoked.
