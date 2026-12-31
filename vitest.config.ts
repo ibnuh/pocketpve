@@ -5,10 +5,11 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["server/src/**/*.test.ts", "web/src/**/*.test.ts"],
-    // Vitest's own default is one less than the cores: a single worker on a small CI runner, which
-    // then sits out every wait of the tests that talk to real sockets and shells.
-    maxWorkers: Math.max(4, availableParallelism() - 1),
+    // More workers than a small machine has cores: much of the time goes into waiting for sockets,
+    // shells and timeouts, and Vitest's own default is one less than the cores.
+    maxWorkers: Math.max(8, availableParallelism() - 1),
     // A busy machine is not a failure. A test that hangs still ends here.
     testTimeout: 20_000,
+    hookTimeout: 20_000,
   },
 });
