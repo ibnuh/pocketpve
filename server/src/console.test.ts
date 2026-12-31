@@ -883,7 +883,7 @@ describe("a Proxmox host that vanishes", () => {
       localNode: async () => "proxmox",
       close: async () => {},
     };
-    const own = createConsoles(config, hostsWith(client), { heartbeatMs: 100 });
+    const own = createConsoles(config, hostsWith(client), { heartbeatMs: 400 });
     const http = createServer().on("upgrade", own.handleUpgrade);
     await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
     const at = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
