@@ -175,6 +175,20 @@ describe("OIDC sign-in", () => {
     expect(await flow(s)).toMatchObject({ location: "/?oidc_error=denied", sessionData: null });
   });
 
+  it("finds its transaction behind one that was planted in front", async () => {
+    const s = setup(oidcEnv());
+    const start = async () => {
+      const res = await s.get("/api/auth/oidc/start");
+      return { tx: `${TX_COOKIE}=${cookieOf(res, TX_COOKIE)}`, authorize: res.headers.get("location")! };
+    };
+    const planted = await start();
+    for (const front of [`${TX_COOKIE}=junk`, planted.tx]) {
+      const mine = await start();
+      const back = new URL((await fetch(mine.authorize, { redirect: "manual" })).headers.get("location")!);
+      expect((await s.get(`${back.pathname}${back.search}`, `${front}; ${mine.tx}`)).headers.get("location")).toBe("/");
+    }
+  });
+
   it("works as a public client with PKCE only", async () => {
     provider.clientSecret = null;
     const s = setup(oidcEnv({ OIDC_CLIENT_SECRET: "" }));
