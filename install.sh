@@ -1115,10 +1115,32 @@ install_native() {
 
 # --- docker install -----------------------------------------------------------
 
+# Sets IMAGE_PICKED: the one asked for, a local build, or the published one for --ref. A
+# plain re-run keeps an image from elsewhere that the last install was told to use.
+pick_image() {
+  local tag was
+  was="$(sed -n 's/^    image: //p' "$DIR/docker-compose.yml" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$IMAGE" ]; then
+    IMAGE_PICKED="$IMAGE"
+  elif [ -n "$LOCAL_SRC" ]; then
+    IMAGE_PICKED="pocketpve:local"
+  elif [ -z "$REF" ] && [ -n "$was" ] && [[ "$was" != "$DEFAULT_IMAGE:"* && "$was" != pocketpve:local ]]; then
+    IMAGE_PICKED="$was"
+  else
+    case "${REF:-main}" in
+      main) tag="edge" ;;
+      v[0-9]*) tag="${REF#v}" ;;
+      *) tag="$REF" ;;
+    esac
+    IMAGE_PICKED="$DEFAULT_IMAGE:$tag"
+  fi
+}
+
 write_compose() {
   local image="$1"
   cat >"$DIR/docker-compose.yml" <<COMPOSE
 # Written by the PocketPVE installer (same service as docker-compose.yml in the repository).
+# Re-running install.sh replaces this file: local changes belong in docker-compose.override.yml.
 # Settings are in .env next to this file; POCKETPVE_BIND and POCKETPVE_PORT there decide
 # where the port is published.
 services:
@@ -1150,7 +1172,7 @@ COMPOSE
 }
 
 install_docker() {
-  local image tag base listen port health_ok=1
+  local image base listen port health_ok=1
 
   step "Preparing"
   check_os
@@ -1160,18 +1182,8 @@ install_docker() {
   have curl || die "curl is needed."
   ok "$(docker --version)"
 
-  if [ -n "$IMAGE" ]; then
-    image="$IMAGE"
-  elif [ -n "$LOCAL_SRC" ]; then
-    image="pocketpve:local"
-  else
-    case "${REF:-main}" in
-      main) tag="edge" ;;
-      v[0-9]*) tag="${REF#v}" ;;
-      *) tag="$REF" ;;
-    esac
-    image="$DEFAULT_IMAGE:$tag"
-  fi
+  pick_image
+  image="$IMAGE_PICKED"
 
   check_dir_free
   configure
@@ -1251,11 +1263,14 @@ hint_host() {
     url="${url#https://}"
     url="${url%%/*}"
     case "$url" in
-      \[*) url="${url%%]*}"; url="${url#[}" ;;
+      \[*) url="${url%%]*}]" ;;
       *) url="${url%%:*}" ;;
     esac
     PVE_HOST="$url"
   fi
+  # ssh and ssh-keyscan take an IPv6 address bare.
+  PVE_HOST="${PVE_HOST#[}"
+  PVE_HOST="${PVE_HOST%]}"
   PVE_HOST="${PVE_HOST:-pve.example.lan}"
 }
 

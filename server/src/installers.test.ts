@@ -265,6 +265,20 @@ describe("install.sh", () => {
     expect(check("default").err).toContain(`--dir ${dir}/custom`);
   });
 
+  it("names the SSH target of an IPv6 host without brackets", () => {
+    const out = bash("install.sh", `PVE_HOST='[2001:db8::1]'; hint_host; echo "$PVE_HOST"`).out;
+    expect(out).toBe("2001:db8::1\n");
+  });
+
+  it("keeps an image of the owner's own choosing on an upgrade", () => {
+    const image = (was: string, set = "") =>
+      bash("install.sh", `DIR="$T"; write_compose ${was}; ${set} pick_image; echo "$IMAGE_PICKED"`).out.trim();
+    expect(image("registry.example.lan/pocketpve:1.0")).toBe("registry.example.lan/pocketpve:1.0");
+    expect(image("ghcr.io/ibnuh/pocketpve:0.2.1")).toBe("ghcr.io/ibnuh/pocketpve:edge");
+    expect(image("registry.example.lan/pocketpve:1.0", "REF=v1.2.3;")).toBe("ghcr.io/ibnuh/pocketpve:1.2.3");
+    expect(image("registry.example.lan/pocketpve:1.0", "IMAGE=other:2;")).toBe("other:2");
+  });
+
   it("adds port 8006 to a bare address, IPv6 in brackets included", () => {
     const given = ["pve.example.lan", "[2001:db8::1]", "[2001:db8::1]:443", "192.0.2.7:443"];
     const r = bash("install.sh", given.map((url) => `normalize_url '${url}'; echo`).join("\n"));
