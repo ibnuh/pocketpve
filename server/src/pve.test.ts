@@ -341,6 +341,24 @@ describe.concurrent("the turns of reads", () => {
   });
 });
 
+describe.concurrent("the name of the node", () => {
+  it("is asked for once by everyone who needs it at the start", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pve-name-"));
+    t.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
+    const host = await fakeHost(dir);
+    t.onTestFinished(host.close);
+    const pve = createPve(host.config, { connectTimeoutMs: CONNECT_MS });
+    host.state.on = true;
+    // No name in the first answer: asked for again.
+    expect(await Promise.all([pve.localNode(), pve.localNode()])).toEqual([null, null]);
+    host.state.data = [{ type: "node", name: "pve", local: 1 }];
+    expect(await Promise.all([pve.localNode(), pve.localNode(), pve.localNode()])).toEqual(["pve", "pve", "pve"]);
+    expect(await pve.localNode()).toBe("pve");
+    expect(host.state.asked).toEqual(["cluster/status", "cluster/status"]);
+  });
+});
+
 describe.concurrent("a cluster node that is off", () => {
   let dir: string;
   beforeAll(() => {

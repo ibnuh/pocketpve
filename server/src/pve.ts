@@ -87,7 +87,7 @@ export function readLane(path: string): keyof typeof READS {
 }
 
 /** pveproxy's answer when it cannot connect to the cluster node it passes a request on to. */
-const NODE_AWAY = 595;
+export const NODE_AWAY = 595;
 /** The node a request is passed on to; null for what every node answers itself (a guest's firewall is a cluster file). */
 function targetNode(path: string): string | null {
   const [, node, rest] = /^nodes\/([^/?]+)\/([^?]+)/.exec(path) ?? [];
@@ -333,8 +333,9 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
   }
 
   let ownNode: string | null = null;
-  async function localNode(): Promise<string | null> {
-    if (ownNode) return ownNode;
+  let naming: Promise<string | null> | null = null;
+  const localNode = async (): Promise<string | null> => ownNode ?? (naming ??= readName().finally(() => (naming = null)));
+  async function readName(): Promise<string | null> {
     try {
       const { data } = await request("GET", "cluster/status");
       const entries = Array.isArray(data) ? data.filter(isRecord) : [];
