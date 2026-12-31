@@ -25,6 +25,7 @@ import {
   pruneSummary,
   datesBefore,
   serviceLevel,
+  stopIsOneWay,
   smartSummary,
   sortServices,
   splitJournal,
@@ -382,5 +383,11 @@ describe("datesBefore (the log's date dividers)", () => {
   it("follows the lines on screen, not those the filter hides", () => {
     expect(datesBefore(blocks, ["needle"])).toEqual([undefined, "Dec 24", "Dec 24"]);
     expect(datesBefore(blocks, [])).toEqual([undefined, "Dec 25", "Dec 25"]);
+  });
+});
+
+describe("stopping a service", () => {
+  it("is one way for what the API itself runs on", () => {
+    expect(["pveproxy", "pvedaemon", "pve-cluster", "pvestatd", "sshd"].filter(stopIsOneWay)).toEqual(["pveproxy", "pvedaemon", "pve-cluster"]);
   });
 });

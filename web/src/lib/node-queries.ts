@@ -619,6 +619,11 @@ export function sortServices(list: NodeService[], standalone = false): NodeServi
   );
 }
 
+/** Without these the API PocketPVE speaks to does not answer, so it cannot start them again. */
+const API_PATH = new Set(["pveproxy", "pvedaemon", "pve-cluster"]);
+
+export const stopIsOneWay = (service: string): boolean => API_PATH.has(service);
+
 /** Services whose restart cuts the branch this app sits on. */
 export function serviceRisk(service: string): string | undefined {
   switch (service) {
