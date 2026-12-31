@@ -401,6 +401,51 @@ describe("ending sessions", () => {
   });
 });
 
+describe("a session that ends while it is used", () => {
+  const origin = PASSKEY_ORIGIN;
+  const stored = { id: "k1", publicKey: "x", counter: 0, transports: [], rpId: "pocket.example.dev", origin, name: "Phone", createdAt: 1, lastUsedAt: null, backedUp: false };
+
+  it("changes nothing with a body that arrives after the session was signed out or locked", async () => {
+    for (const [end, status] of [["/api/auth/logout", 401], ["/api/lock/lock", 423]] as const) {
+      const t = setup();
+      t.store.data.passkeys.push({ ...stored });
+      const res = await t.login({ password: "correct horse" });
+      let cookie = `pp_session=${readCookie(res.headers.get("set-cookie")!.split(";")[0], "pp_session")}`;
+      const on = await t.send("/api/lock/settings", { minutes: 5 }, { cookie });
+      cookie = `pp_session=${readCookie(on.headers.getSetCookie()[0]!.split(";")[0], "pp_session")}`;
+      // The request is past the session check, and holds its body back.
+      let body!: ReadableStreamDefaultController<Uint8Array>;
+      const held = t.app.request(
+        new Request("http://pocket.example.dev/api/security/passkeys/k1/rename", {
+          method: "POST",
+          headers: { cookie, host: "pocket.example.dev", "x-requested-with": "pocketpve", "content-type": "application/json", "content-length": "15" },
+          body: new ReadableStream({ start: (controller) => void (body = controller) }),
+          duplex: "half",
+        } as RequestInit),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await t.send(end, {}, { cookie, origin })).status).toBe(200);
+      body.enqueue(new TextEncoder().encode('{"name":"Mine"}'));
+      body.close();
+      expect([(await held).status, t.store.data.passkeys[0]!.name]).toEqual([status, "Phone"]);
+    }
+  });
+
+  it("the old cookie of the device that signed the others out reads for a moment, but changes nothing", async () => {
+    const t = setup();
+    t.store.data.passkeys.push({ ...stored });
+    const res = await t.login({ password: "correct horse" });
+    const old = `pp_session=${readCookie(res.headers.get("set-cookie")!.split(";")[0], "pp_session")}`;
+    expect((await t.send("/api/security/sign-out-others", { password: "correct horse" }, { cookie: old, origin })).status).toBe(200);
+    expect((await t.send("/api/security", undefined, { cookie: old })).status).toBe(200);
+    // Verified a moment ago, so an agent token would need no password.
+    const token = { name: "bot", scope: "read" };
+    for (const [path, body] of [["/api/agents", token], ["/api/security/passkeys/k1/delete", {}]] as const)
+      expect([path, (await t.send(path, body, { cookie: old, origin })).status]).toEqual([path, 409]);
+    expect(t.store.data.passkeys).toHaveLength(1);
+  });
+});
+
 describe("passkey sign-in options", () => {
   it("are limited per client address, so a flood gets 429 with Retry-After", async () => {
     const t = setup();

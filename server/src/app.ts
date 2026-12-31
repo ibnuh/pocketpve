@@ -171,6 +171,9 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     // not activity; an accepted one moves the lock timer on, when it comes from the app itself:
     // a page elsewhere on the same site can send plain reads, but not this header.
     if (auth.lock.state(session).locked) return fail(c, 423, "This device is locked");
+    // The old cookie after "Sign out other devices" passes for reads already on their way. A copy
+    // of it in other hands must not use those seconds to change anything.
+    if (session.ending && c.req.method !== "GET" && c.req.method !== "HEAD") return fail(c, 409, "Other devices were just signed out: try again");
     if (c.req.header(CSRF_HEADER) === CSRF_VALUE) auth.lock.touch(session);
     c.set("session", session);
     await next();

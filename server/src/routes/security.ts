@@ -65,8 +65,13 @@ async function newRecoveryCodes(): Promise<{ codes: string[]; salt: string; hash
   return { codes, salt, hashes };
 }
 
-/** Commits a change to auth.json; null, or the answer to send when it cannot be written. */
-async function save(c: Ctx, store: AuthKit["store"], change: Parameters<typeof commit>[1]) {
+/**
+ * Commits a change to auth.json; null, or the answer to send when it was not made. The session is
+ * asked for again: it may have been signed out or locked while the body was on its way.
+ */
+async function save(c: Ctx, { store, sessions, lock }: AuthKit, change: Parameters<typeof commit>[1]) {
+  if (!sessions.current(c.var.session)) return fail(c, 401, "unauthenticated");
+  if (lock.state(c.var.session).locked) return fail(c, 423, "This device is locked");
   try {
     await commit(store, change);
     return null;
@@ -250,7 +255,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
       ...(owner ? { owner, ownerConfirmedAt: ownerAt } : {}),
     };
     const couldBefore = passwordSignsIn();
-    const failed = await save(c, store, (d) => {
+    const failed = await save(c, kit, (d) => {
       const old = d.passkeys;
       d.passkeys = [...old, passkey];
       return () => void (d.passkeys = old);
@@ -265,7 +270,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     if (!name) return fail(c, 400, "Give the passkey a name", { name: "1 to 64 characters" });
     const id = c.req.param("id");
     if (!store.passkey(id)) return fail(c, 404, "No such passkey");
-    const failed = await save(c, store, (d) => {
+    const failed = await save(c, kit, (d) => {
       const p = d.passkeys.find((x) => x.id === id);
       if (!p) return () => {};
       const old = p.name;
@@ -287,7 +292,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
       const refused = await refusePassword(c, body);
       if (refused) return refused;
     }
-    const failed = await save(c, store, (d) => {
+    const failed = await save(c, kit, (d) => {
       const old = d.passkeys;
       d.passkeys = old.filter((p) => p.id !== id);
       return () => void (d.passkeys = old);
@@ -332,7 +337,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     pendingTotp.clear();
     const { codes, salt, hashes } = await newRecoveryCodes();
     const couldBefore = passwordSignsIn();
-    const failed = await save(c, store, (d) => {
+    const failed = await save(c, kit, (d) => {
       const { totp, recovery } = d;
       d.totp = { secret: pending.secret, enabledAt: Date.now(), lastCounter: step };
       d.recovery = { salt, hashes, createdAt: Date.now() };
@@ -351,7 +356,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const refused = await refusePassword(c, await readBody(c));
     if (refused) return refused;
     pendingTotp.clear();
-    const failed = await save(c, store, (d) => {
+    const failed = await save(c, kit, (d) => {
       const { totp, recovery } = d;
       d.totp = null;
       d.recovery = null;
@@ -367,7 +372,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     if (refused) return refused;
     if (!store.data.totp) return fail(c, 409, "Two-factor codes are off");
     const { codes, salt, hashes } = await newRecoveryCodes();
-    const failed = await save(c, store, (d) => {
+    const failed = await save(c, kit, (d) => {
       const { recovery } = d;
       d.recovery = { salt, hashes, createdAt: Date.now() };
       return () => void (d.recovery = recovery);
