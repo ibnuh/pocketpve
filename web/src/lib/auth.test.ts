@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api.ts";
-import { loginError, logout, onPageRestored, passkeyError, signOutOthers, takeOidcError, totpOffMessage, unlockError } from "./auth.ts";
+import { loginError, logout, onPageRestored, passkeyError, signOutOthers, takeOidcError, totpOffMessage, unlockError, noPasswordHint } from "./auth.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -83,5 +83,25 @@ describe("turning the codes off", () => {
   });
   it("otherwise says that the password alone signs in again", () => {
     for (const s of [{ ...state, require2fa: false }, { ...state, passkeys: [] }]) expect(totpOffMessage(s)).toMatch(/no longer ask for a code/);
+  });
+});
+
+describe("noPasswordHint", () => {
+  const none = { password: false, passkey: false, oidc: null };
+
+  it("says where to go when nothing on this screen can let one in", () => {
+    expect(noPasswordHint("sign-in", none)).toBe("Passkeys need HTTPS and a host name. Open PocketPVE at the address your passkey was added at.");
+    expect(noPasswordHint("unlock", none)).toBe("Nothing can unlock it at this address. Open PocketPVE at the address you signed in at, or the one your passkey was added at.");
+  });
+
+  it("points away from a passkey button that may hold none, at sign-in", () => {
+    expect(noPasswordHint("sign-in", { ...none, passkey: true })).toBe("Only a passkey signs in here. If yours was added at another address, open PocketPVE there.");
+  });
+
+  it("says nothing where there is another way, or how to unlock is not known yet", () => {
+    expect(noPasswordHint("sign-in", { ...none, password: true })).toBeNull();
+    expect(noPasswordHint("sign-in", { ...none, oidc: { name: "Example" } })).toBeNull();
+    expect(noPasswordHint("unlock", { ...none, passkey: true })).toBeNull();
+    expect(noPasswordHint("unlock", { ...none, unknown: true })).toBeNull();
   });
 });

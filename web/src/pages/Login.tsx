@@ -7,6 +7,7 @@ import {
   loginError,
   loginWithPasskey,
   loginWithPassword,
+  noPasswordHint,
   onPageRestored,
   passkeyAutofillSupported,
   passkeyError,
@@ -39,6 +40,7 @@ export default function Login() {
   const [autofillRun, setAutofillRun] = useState(0);
   const mounted = useRef(true);
   const canPasskey = !import.meta.env.VITE_DEMO && passkeysSupported();
+  const hint = noPasswordHint("sign-in", { password: canPassword, passkey: canPasskey, oidc });
 
   // Back from the identity provider with an error: say why.
   useEffect(() => {
@@ -156,6 +158,7 @@ export default function Login() {
       </div>
 
       <Card elevated pad="lg">
+        {hint && <p className={`text-center text-sm leading-relaxed ${canPasskey ? "mb-4" : ""}`}>{hint}</p>}
         {import.meta.env.VITE_DEMO && (
           <p className="mb-4 rounded-control border border-accent/25 bg-accent-soft px-3 py-2 text-center text-13 text-fg-2">
             Demo: any password signs you back in. Passkeys and single sign-on are not available here.

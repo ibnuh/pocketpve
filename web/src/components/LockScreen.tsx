@@ -9,7 +9,7 @@ import type { FormEvent } from "react";
 import { forgetPush } from "../lib/alerts.ts";
 import { ApiError, errorMessage } from "../lib/api.ts";
 import { canUsePasskey, unlockWithPasskey, unlockWithPassword } from "../lib/applock.ts";
-import { loadWebAuthn, logout, onPageRestored, passkeyError, startOidc, takeOidcError, unlockError } from "../lib/auth.ts";
+import { loadWebAuthn, logout, noPasswordHint, onPageRestored, passkeyError, startOidc, takeOidcError, unlockError } from "../lib/auth.ts";
 import type { LockedMe } from "../lib/pve-types.ts";
 import { clearSession, useMe } from "../lib/queries.ts";
 import { Button, TextField } from "./ui/index.ts";
@@ -23,6 +23,7 @@ export function LockScreen({ me }: { me: LockedMe }) {
   const [outError, setOutError] = useState<string>();
   const passkey = canUsePasskey(me);
   const { password: canPassword, oidc } = me.unlock;
+  const hint = noPasswordHint("unlock", { ...me.unlock, passkey });
   // "Lock now" without an answer from the server: how to unlock is not known yet.
   const { isError: unreachable, refetch } = useMe();
   useEffect(() => {
@@ -103,6 +104,8 @@ export function LockScreen({ me }: { me: LockedMe }) {
           Cannot reach the PocketPVE server. Trying again…
         </p>
       )}
+
+      {hint && <p className="mb-4 text-center text-sm leading-relaxed">{hint}</p>}
 
       <div className="space-y-3">
         {passkey && (

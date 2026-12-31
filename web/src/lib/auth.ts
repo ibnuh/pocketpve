@@ -198,6 +198,21 @@ export function totpOffMessage(s: Pick<SecurityState, "require2fa" | "passkeys" 
   return `Signing in with the password will no longer ask for a code. ${rest}`;
 }
 
+/**
+ * What to say where the password is off and nothing else on the screen may work: the server
+ * refuses it (OIDC_ONLY, AUTH_REQUIRE_2FA) and a passkey only works at the address it was added
+ * at. `passkey`: the screen has a passkey button. `unknown`: the server has not said yet.
+ */
+export function noPasswordHint(screen: "sign-in" | "unlock", can: { password: boolean; passkey: boolean; oidc: object | null; unknown?: boolean }): string | null {
+  if (can.password || can.oidc || can.unknown) return null;
+  if (screen === "unlock")
+    return can.passkey ? null : "Nothing can unlock it at this address. Open PocketPVE at the address you signed in at, or the one your passkey was added at.";
+  // Signed out, the server does not say whether a passkey exists for this address.
+  return can.passkey
+    ? "Only a passkey signs in here. If yours was added at another address, open PocketPVE there."
+    : "Passkeys need HTTPS and a host name. Open PocketPVE at the address your passkey was added at.";
+}
+
 /** What the login screen says when a sign-in is refused. */
 export function loginError(e: unknown, step: "password" | "code"): string {
   if (e instanceof ApiError) {
