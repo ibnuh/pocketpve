@@ -35,24 +35,43 @@ function guardedDisks(method: string, segments: readonly string[], params: Reado
   return named ? [...keys(params.disk), ...keys(params.volume)] : destroyedDisks(method, segments, params);
 }
 
+/**
+ * The config of a guest whose every disk a request rewrites, whatever it names: a rollback
+ * restores the content of all disks in the snapshot, and a template renames them. Else null.
+ */
+function wholeGuest(method: string, segments: readonly string[]): string[] | null {
+  const s = segments.map((x) => x.toLowerCase());
+  if (method.toUpperCase() !== "POST" || s[0] !== "nodes" || (s[2] !== "qemu" && s[2] !== "lxc")) return null;
+  const guest = segments.slice(0, 4).map(encodeURIComponent).join("/");
+  if (s.length === 5 && s[4] === "template") return [`${guest}/config`, `${guest}/config?current=1`];
+  if (s.length === 7 && s[4] === "snapshot" && s[6] === "rollback") return [`${guest}/snapshot/${encodeURIComponent(segments[5]!)}/config`];
+  return null;
+}
+
+/** The template a linked clone's volume starts with (`base-103-disk-0/vm-105-disk-0`). */
+const CLONED_FROM = /^((?:file=|volume=)?[^:/]+:)(?:\d+\/)?base(?:vol)?-\d+-[^/]+\/(?=.)/;
+
 /** Whose those volumes are, as [config key, guest id]; null when it cannot be looked up. */
 async function diskOwners(pve: Pve, method: string, segments: readonly string[], params: Readonly<Record<string, string>>): Promise<[string, number][] | null> {
+  const whole = wholeGuest(method, segments);
   const touched = guardedDisks(method, segments, params);
-  if (!touched.length) return [];
+  if (!touched.length && !whole) return [];
   const config = `${segments.slice(0, 4).map(encodeURIComponent).join("/")}/config`;
   // With and without pending changes: either may be what Proxmox acts on.
   let configs: unknown[];
   try {
-    configs = (await Promise.all([config, `${config}?current=1`].map((p) => pve.request("GET", p)))).map((r) => r.data);
+    configs = (await Promise.all((whole ?? [config, `${config}?current=1`]).map((p) => pve.request("GET", p)))).map((r) => r.data);
   } catch {
     return null;
   }
   const owners: [string, number][] = [];
   for (const cfg of configs)
-    for (const key of touched) {
+    for (const key of whole ? Object.keys(cfg ?? {}).filter((k) => DISK_KEY.test(k) && !k.startsWith("unused")) : touched) {
       const value = cfg && typeof cfg === "object" ? (cfg as Record<string, unknown>)[key] : undefined;
       if (value === undefined) continue;
-      for (const f of String(value).split(",")) for (const id of volumeOwners(f.replace(/^(file|volume)=/, ""))) owners.push([key, id]);
+      // Rolling back a clone, or making it a template, leaves the template it came from as it is.
+      const volume = whole ? String(value).replace(CLONED_FROM, "$1") : String(value);
+      for (const f of volume.split(",")) for (const id of volumeOwners(f.replace(/^(file|volume)=/, ""))) owners.push([key, id]);
     }
   return owners;
 }

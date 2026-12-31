@@ -266,6 +266,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
   on timeout (15 s default, 60 s for non-GET). One exception: a `401` from PVE means
   the server's API token was rejected, and is reported as `502` so the browser never
   mistakes it for an expired PocketPVE session.
+- A cluster node that is off: pveproxy answers `595` after some seconds of trying to connect to it.
+  Every other read under `nodes/<node>/` gets that same answer at once for the next 5 s, then one
+  asks again. Writes are always sent, and so are reads of a guest's firewall, which need no node.
 - `GET cluster/resources` is cached for 1.5 s and concurrent identical GETs are
   de-duplicated, so many components can poll it cheaply. The cache is the host's shared read
   cache, also used by the alert checker, the overview and the storage-forecast route (at
@@ -334,7 +337,8 @@ on the request's host (its `url` in `HOSTS_FILE`).
       `unusedN`, `mpN`, `rootfs`) names a volume of a protected guest.
     - a protected guest's disk attached to another guest: that guest's `move_disk` /
       `move_volume` of it (copy, move or reassign) and the writes that would delete it
-      (`unlink`, `config` with `delete`) are refused. The server reads the guest's config to
+      (`unlink`, `config` with `delete`), rewrite it (rollback to a snapshot that holds it) or
+      rename it (`template`) are refused. The server reads the guest's config to
       see whose volume a key names, and refuses when it cannot.
     - bulk actions `nodes/<node>/(stopall|suspendall|migrateall)` and
       `cluster/bulk-action/guest/(shutdown|suspend|migrate)` need a `vms` list that names at
