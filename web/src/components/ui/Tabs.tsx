@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
+import { scrollMotion } from "../../lib/media.ts";
 import { onTapStart } from "../../lib/press.ts";
 import { rovingMove, rovingStop } from "../../lib/roving.ts";
 
@@ -88,12 +89,11 @@ export function Tabs<T extends string>({ items, value, onChange, onPress, label,
     // count arrives that shifts it; a strip the user scrolled is otherwise left alone.
     const shown = `${value}|${itemsKey}`;
     if (shownRef.current !== shown) {
-      // The stylesheet's reduced-motion rule does not reach a scroll asked for by script.
       const first = shownRef.current === undefined;
       shownRef.current = shown;
       const btn = el.querySelectorAll<HTMLButtonElement>(":scope > button")[activeIndex];
       if (btn && el.scrollWidth > el.clientWidth) {
-        el.scrollTo?.({ left: btn.offsetLeft - (el.clientWidth - btn.offsetWidth) / 2, behavior: first || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+        el.scrollTo?.({ left: btn.offsetLeft - (el.clientWidth - btn.offsetWidth) / 2, behavior: first ? "instant" : scrollMotion() });
       }
     }
 

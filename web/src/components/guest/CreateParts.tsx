@@ -7,7 +7,7 @@ import { errorMessage } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { formatBytes, formatPercent } from "../../lib/format.ts";
 import { useNextVmid } from "../../lib/guest-queries.ts";
-import { useDesk } from "../../lib/media.ts";
+import { scrollMotion, useDesk } from "../../lib/media.ts";
 import { mutationBlock, useGuests, useNodeStatus, useSession } from "../../lib/queries.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { toNum } from "../../lib/storage-queries.ts";
@@ -353,7 +353,7 @@ export function FormJumpStrip({ sections }: { sections: readonly JumpSection[] }
 
   const jumpTo = (id: string) => {
     setActiveId(id);
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById(id)?.scrollIntoView({ behavior: scrollMotion(), block: "start" });
   };
 
   return (
@@ -677,5 +677,5 @@ export function CreateBar({ summary, invalid, disabled, onReview }: { summary: R
 
 /** Scroll to the first field error after a failed review. */
 export function scrollToFirstError() {
-  requestAnimationFrame(() => document.querySelector('main [role="alert"], main [aria-invalid="true"]')?.scrollIntoView({ block: "center", behavior: "smooth" }));
+  requestAnimationFrame(() => document.querySelector('main [role="alert"], main [aria-invalid="true"]')?.scrollIntoView({ block: "center", behavior: scrollMotion() }));
 }
