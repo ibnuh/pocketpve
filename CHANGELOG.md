@@ -6,11 +6,20 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
+A small release: one fix for a page that could freeze, and newer dependencies.
+
 ### Fixed
 
 - Typing a long image name with a wrong character no longer freezes the page (pulling a Docker
   image as a container template).
 - Demo: the "Simulated data" strip stays at the top instead of moving with the page as you scroll.
+
+### Changed
+
+- Updated dependencies, among them the ones that send email (nodemailer 11) and serve AI agents
+  (MCP SDK 1.32.3).
 
 ## [0.2.0] - 2026-12-30
 
