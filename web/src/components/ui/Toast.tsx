@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
-import { dismissToast, useToasts } from "../../lib/toast.ts";
+import { dismissToast, holdToast, releaseToast, useToasts } from "../../lib/toast.ts";
 import type { ToastItem, ToastTone } from "../../lib/toast.ts";
 
 const ICON: Record<ToastTone, ReactNode> = {
@@ -66,6 +66,11 @@ function ToastCard({ item }: { item: ToastItem }) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
+      // Read or reached for: it does not leave from under the pointer or the focus.
+      onPointerEnter={() => holdToast(item.id)}
+      onPointerLeave={(e) => !e.currentTarget.contains(document.activeElement) && releaseToast(item.id)}
+      onFocus={() => holdToast(item.id)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover") && releaseToast(item.id)}
       className={cx(
         "flex w-full max-w-[420px] touch-pan-y items-start gap-2.5 rounded-card border bg-surface-2 py-2.5 pl-3 pr-1 shadow-pop",
         item.closing ? "pointer-events-none" : "pointer-events-auto",

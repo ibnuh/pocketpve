@@ -59,7 +59,7 @@ export function ConfirmSheet({
   const unlocked = !blocked && (!typeToConfirm || typed.trim() === typeToConfirm);
 
   const confirm = async () => {
-    if (!unlocked || busy) return;
+    if (!open || !unlocked || busy) return;
     setBusy(true);
     try {
       await onConfirm();

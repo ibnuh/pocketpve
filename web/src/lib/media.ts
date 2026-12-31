@@ -25,3 +25,6 @@ export function useMedia(query: string): boolean {
 export const useDesk = (): boolean => useMedia(DESK_QUERY);
 export const useDense = (): boolean => useMedia(DENSE_QUERY);
 export const useFinePointer = (): boolean => useMedia(FINE_POINTER_QUERY);
+
+/** For a scroll asked for by script: the stylesheet's reduced-motion rule does not reach it. */
+export const scrollMotion = (): ScrollBehavior => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth");

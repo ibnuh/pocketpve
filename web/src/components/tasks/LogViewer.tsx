@@ -3,7 +3,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx.ts";
 import { errorMessage } from "../../lib/api.ts";
-import { DESK_QUERY } from "../../lib/media.ts";
+import { DESK_QUERY, scrollMotion } from "../../lib/media.ts";
 import type { TaskLog } from "../../lib/task-queries.ts";
 import { saveBlob } from "../../lib/save-blob.ts";
 import { toast } from "../../lib/toast.ts";
@@ -307,7 +307,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
   }, []);
 
   const toEnd = useCallback((smooth: boolean) => {
-    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: smooth ? "smooth" : "instant" });
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: smooth ? scrollMotion() : "instant" });
   }, []);
 
   useLayoutEffect(() => {
@@ -322,7 +322,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
     if (!el) return;
     const stickyBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 110;
     const top = window.scrollY + el.getBoundingClientRect().top - stickyBottom - 16;
-    window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    window.scrollTo({ top: Math.max(0, top), behavior: scrollMotion() });
   }, [jumpToken, highlightLine]);
 
   const toggleWrap = () => {

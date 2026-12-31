@@ -32,7 +32,7 @@ import {
 import { formatBytes, formatDateTime, formatDuration } from "../lib/format.ts";
 import { rememberCount, rememberedCount } from "../lib/remembered.ts";
 import type { PageReads } from "../lib/ahead.ts";
-import { useDesk } from "../lib/media.ts";
+import { scrollMotion, useDesk } from "../lib/media.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
 import { toast } from "../lib/toast.ts";
 import { volumePath } from "../lib/storage-queries.ts";
@@ -728,7 +728,7 @@ export default function Backups() {
             c={c}
             onFilter={(f) => {
               setFilter(f);
-              requestAnimationFrame(() => document.getElementById("backup-guests")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+              requestAnimationFrame(() => document.getElementById("backup-guests")?.scrollIntoView({ behavior: scrollMotion(), block: "start" }));
             }}
           />
           <div id="backup-guests" className="scroll-mt-28">

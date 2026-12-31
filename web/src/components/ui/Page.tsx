@@ -1,4 +1,5 @@
 import { ChevronLeft, Search } from "lucide-react";
+import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
@@ -68,6 +69,16 @@ export function Page({ title, subtitle, back, parent, inSidebar, leadingActions,
   const crumb = isDesk ? parent : undefined;
   const showBack = back && !crumb;
 
+  // The document is titled after the screen: what a screen reader says on arrival, and what
+  // tells the entries of the browser's history apart. Read off the heading, which may hold more
+  // than a string and fills in as data arrives.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const name = heading.current?.textContent?.trim();
+    if (name) document.title = `${name} · PocketPVE`;
+  });
+  useEffect(() => () => void (document.title = "PocketPVE"), []);
+
   const goBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
     if (idx > 0) void navigate(-1);
@@ -89,7 +100,7 @@ export function Page({ title, subtitle, back, parent, inSidebar, leadingActions,
                   <span aria-hidden>/</span>
                 </nav>
               )}
-              <h1 className="min-w-0 truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
+              <h1 ref={heading} className="min-w-0 truncate has-[button]:overflow-visible text-17 font-semibold leading-tight tracking-[-0.01em] desk:text-xl">{title}</h1>
             </div>
             {(section || subtitle || subtitle === "") && (
               <div className={cx("mt-0.5 flex min-w-0 items-center text-xs leading-tight text-fg-2", section === pathname ? "gap-1.5" : "gap-1", "[&:has(>div:only-child:empty)]:hidden")}>

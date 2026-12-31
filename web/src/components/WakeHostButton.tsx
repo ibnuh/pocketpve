@@ -5,22 +5,23 @@ import { toast } from "../lib/toast.ts";
 import { WAKE_TIMEOUT_MS, useWake, wakeHost, type WakeState } from "../lib/wake.ts";
 import { Button, type ButtonProps } from "./ui/index.ts";
 
-/** What the wake is doing, as one short line ("Waiting for the host… 0:42"). */
-export function wakeLabel(state: WakeState | undefined, now: number): string | undefined {
+/** What the wake is doing, as one short line ("Waiting for the host… 0:42"): `say` changes with
+ *  the phase only and is what a screen reader hears, `left` counts down every second beside it. */
+export function wakeLine(state: WakeState | undefined, now: number): { say: string; left?: string } | undefined {
   switch (state?.phase) {
     case "sending":
-      return "Sending wake packet…";
+      return { say: "Sending wake packet…" };
     case "waiting": {
       // `now` can lag behind the start by up to one tick.
       const left = Math.ceil(Math.min(WAKE_TIMEOUT_MS, Math.max(0, WAKE_TIMEOUT_MS - (now - state.startedAt))) / 1000);
-      return `Packet sent. Waiting for the host… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      return { say: "Packet sent. Waiting for the host…", left: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` };
     }
     case "online":
-      return "Host is online";
+      return { say: "Host is online" };
     case "timeout":
-      return "No answer after 3 minutes. Check the host's BIOS and NIC Wake-on-LAN settings.";
+      return { say: "No answer after 3 minutes. Check the host's BIOS and NIC Wake-on-LAN settings." };
     case "error":
-      return state.error ?? "Sending the wake packet failed";
+      return { say: state.error ?? "Sending the wake packet failed" };
     default:
       return undefined;
   }
@@ -46,7 +47,7 @@ export function WakeHostButton({ hostId, label = "Wake host", variant = "primary
   const blocked = me?.readOnly ? "PocketPVE is in read-only mode" : undefined;
   // A second packet stays the grey "Send again" while it is out, not the blue "Wake host".
   const waiting = state?.phase === "waiting" || (state?.phase === "sending" && !!state.resend);
-  const line = wakeLabel(state, now);
+  const line = wakeLine(state, now);
 
   const press = () => {
     wakeHost(hostId).catch((e: Error) => toast(`Could not wake ${host.name}`, { tone: "error", detail: e.message }));
@@ -79,7 +80,10 @@ export function WakeHostButton({ hostId, label = "Wake host", variant = "primary
           className={`mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed ${state?.phase === "error" || state?.phase === "timeout" ? "text-err" : state?.phase === "online" ? "text-ok" : "text-fg-2"}`}
         >
           {waiting && <LoaderCircle size={14} className="mt-px shrink-0 animate-spin" aria-hidden />}
-          <span tabIndex={-1} className="num select-text">{line ?? blocked}</span>
+          <span tabIndex={-1} className="num select-text">
+            {line?.say ?? blocked}
+            {line?.left && <span aria-hidden> {line.left}</span>}
+          </span>
         </p>
       )}
     </div>
