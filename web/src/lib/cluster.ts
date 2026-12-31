@@ -109,6 +109,20 @@ export function clusterStorages<T extends Pick<StorageResource, "storage" | "nod
   return out;
 }
 
+export interface ClusterMember {
+  id?: string | undefined;
+  name?: string | undefined;
+  ip?: string | undefined;
+  online?: unknown;
+}
+
+/** The members of the cluster: cluster/status's node rows, or, until it answers (and when it
+ *  cannot), those of the resources poll, which has all but the address. */
+export function clusterMembers(status: readonly (ClusterMember & { type?: string })[] | undefined, nodes: readonly NodeResource[]): ClusterMember[] {
+  if (!status) return nodes.map((n) => ({ id: `node/${n.node}`, name: n.node, online: isOnline(n) }));
+  return status.filter((x) => x.type === "node").sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+
 // ---------------------------------------------------------------------------------------
 // Migration
 // ---------------------------------------------------------------------------------------

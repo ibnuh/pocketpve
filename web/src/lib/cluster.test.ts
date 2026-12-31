@@ -15,7 +15,7 @@ import {
   parseHaGroups,
   parseHaResources,
   parseHaRules,
-  lrmTone,
+  clusterMembers, lrmTone,
   parseHaStatus,
   parseMigratePrecheck,
   pickNode,
@@ -270,6 +270,20 @@ describe("migration request body", () => {
     ];
     expect(targetStorages(list, "pve2", "qemu").map((s) => s.storage)).toEqual(["local-lvm"]);
     expect(targetStorages(list, "pve2", "lxc").map((s) => s.storage)).toEqual(["ct-only", "local-lvm"]);
+  });
+});
+
+describe("cluster members", () => {
+  const nodes = [{ node: "pve1", status: "online" }, { node: "pve2", status: "offline" }] as NodeResource[];
+  it("come from the resources poll while cluster/status has no answer", () => {
+    expect(clusterMembers(undefined, nodes)).toEqual([
+      { id: "node/pve1", name: "pve1", online: true },
+      { id: "node/pve2", name: "pve2", online: false },
+    ]);
+  });
+  it("are cluster/status's node rows once it has", () => {
+    const status = [{ type: "cluster", name: "lab" }, { type: "node", name: "pve2", ip: "192.0.2.2" }, { type: "node", name: "pve1", ip: "192.0.2.1" }];
+    expect(clusterMembers(status, nodes).map((m) => m.ip)).toEqual(["192.0.2.1", "192.0.2.2"]);
   });
 });
 
