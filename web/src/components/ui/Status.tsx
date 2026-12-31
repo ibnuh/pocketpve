@@ -25,11 +25,13 @@ export interface StatusDotProps {
   tone?: Tone;
   size?: number;
   className?: string;
+  /** Beside a word that says the same: not read out. */
+  decorative?: boolean;
 }
 
 /** Status glyph whose SHAPE changes with the state, so it never relies on colour alone:
  *  running = filled disc, stopped = hollow ring, paused = two bars, problem = triangle. */
-export function StatusDot({ status, tone, size = 12, className }: StatusDotProps) {
+export function StatusDot({ status, tone, size = 12, className, decorative }: StatusDotProps) {
   const t = tone ?? statusTone(status);
   return (
     <svg
@@ -37,8 +39,7 @@ export function StatusDot({ status, tone, size = 12, className }: StatusDotProps
       height={size}
       viewBox="0 0 12 12"
       className={cx("shrink-0", TONE_TEXT[t], className)}
-      role="img"
-      aria-label={status ?? t}
+      {...(decorative ? { "aria-hidden": true } : { role: "img", "aria-label": status ?? t })}
     >
       {t === "ok" || t === "accent" ? (
         <circle cx="6" cy="6" r="4.5" fill="currentColor" />
@@ -72,7 +73,7 @@ export function StatusBadge({ status, tone, label, className }: StatusBadgeProps
         className,
       )}
     >
-      <StatusDot tone={t} size={9} status={status ?? label ?? t} />
+      <StatusDot tone={t} size={9} decorative />
       {label ?? status ?? "unknown"}
     </span>
   );
