@@ -21,6 +21,7 @@ import {
 import { formatRelative } from "../../lib/format.ts";
 import { useNow } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.ts";
+import { TimeField } from "./TimeField.tsx";
 import { BottomSheet, Button, Card, Chip, ConfirmSheet, ErrorState, ListRow, Select, Skeleton, StatusDot, Switch, TextField } from "../ui/index.ts";
 
 const ICONS: Record<ChannelKind, React.ReactNode> = {
@@ -424,6 +425,8 @@ function ChannelSheet({ channel, open, onClose }: { channel: Channel; open: bool
 
 function General({ appUrl, summary, channels }: { appUrl: string; summary: { enabled: boolean; time: string; channels: ChannelKind[]; last: LastResult | null }; channels: Channel[] }) {
   const update = useUpdateNotifySettings();
+  // Apart from the rest, so that each knows whether its own save is still on its way.
+  const timeWrite = useUpdateNotifySettings();
   const testSummary = useTestSummary();
   const now = useNow(10_000);
   const [url, setUrl] = useState(appUrl);
@@ -431,8 +434,8 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
   useEffect(() => setUrl(appUrl), [appUrl]);
   const here = typeof window === "undefined" ? "" : window.location.origin;
 
-  const patch = (p: Parameters<typeof update.mutate>[0], ok?: string) =>
-    update.mutate(p, {
+  const patch = (p: Parameters<typeof update.mutate>[0], ok?: string, write = update) =>
+    write.mutate(p, {
       onSuccess: () => {
         setUrlError(undefined);
         if (ok) toast(ok, { tone: "ok" });
@@ -498,11 +501,11 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
           />
           {summary.enabled && (
             <div className="space-y-3 pb-1 pt-1">
-              <TextField
+              <TimeField
                 label="Time"
-                type="time"
                 value={summary.time}
-                onChange={(v) => /^\d{2}:\d{2}$/.test(v) && patch({ summary: { time: v } })}
+                saving={timeWrite.isPending}
+                onSave={(time) => patch({ summary: { time } }, undefined, timeWrite)}
                 hint="In the server's time zone."
                 className="max-w-40"
               />
