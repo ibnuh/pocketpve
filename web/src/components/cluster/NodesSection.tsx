@@ -4,8 +4,7 @@ import { nodeSummaries } from "../../lib/cluster.ts";
 import type { NodeSummary } from "../../lib/cluster.ts";
 import { useLocalNode } from "../../lib/cluster-queries.ts";
 import { formatBytesPair, formatPercent, formatUptime, ratio } from "../../lib/format.ts";
-import { useClusterStatus } from "../../lib/node-queries.ts";
-import { useResources } from "../../lib/queries.ts";
+import { useClusterStatus, useResources } from "../../lib/queries.ts";
 import { Card, Gap, Meter, Section, StatusBadge, StatusDot } from "../ui/index.ts";
 
 /**

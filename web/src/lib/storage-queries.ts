@@ -5,20 +5,12 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
-import { isGuest, isStorage } from "./pve-types.ts";
+import { isGuest, isStorage, toNum } from "./pve-types.ts";
 import type { ClusterResource, GuestResource } from "./pve-types.ts";
 import { SLOW_POLL_MS, qk, queryClient } from "./queries.ts";
 import type { RrdTimeframe } from "./queries.ts";
 
-/** PVE sends some numbers as strings ("1793501047", "5425") or as "N/A". */
-export function toNum(v: unknown): number | undefined {
-  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
-  if (typeof v === "string" && v.trim() !== "") {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : undefined;
-  }
-  return undefined;
-}
+export { toNum };
 
 /** One row of `nodes/{node}/storage`. */
 export interface NodeStorage {

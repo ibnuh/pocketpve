@@ -5,10 +5,11 @@ import type { QueryClient, QueryFunctionContext, QueryKey } from "@tanstack/reac
 import type { ComponentType } from "react";
 import { matchRoutes, parsePath } from "react-router";
 import type { RouteObject } from "react-router";
-import type { PageReads } from "./ahead.ts";
+import { readNow } from "./ahead.ts";
+import type { LoadPage, PageReads } from "./ahead.ts";
 import { overviewQuery } from "./overview.ts";
 import { onTapStart } from "./press.ts";
-import { hostsHint, queryClient, resourcesQuery } from "./queries.ts";
+import { currentSession, hostsHint, queryClient, resourcesQuery } from "./queries.ts";
 
 /** The app path in the address bar (the demo keeps it in the hash). */
 function appPath(url: { pathname: string; hash: string }, hashRouter: boolean): string {
@@ -24,9 +25,10 @@ function appSearch(url: { search: string; hash: string }, hashRouter: boolean): 
  * Asks for the first screen's data next to `auth/me` instead of after it. The hooks use the
  * same query, so they find it in flight or done. Only with a remembered sign-in (a login
  * screen must not cause failing calls), and quietly: what a 401 or 423 means is for the
- * `me` answer to decide, which also drops this data when it must not be shown.
+ * `me` answer to decide, which also drops this data when it must not be shown. Resolves once
+ * the answer is there or has failed.
  */
-export function startEarlyData(client: QueryClient = queryClient, path?: string): void {
+export async function startEarlyData(client: QueryClient = queryClient, path?: string): Promise<void> {
   const hint = hostsHint();
   if (!hint) return;
   const at = path ?? appPath(window.location, !!import.meta.env.VITE_DEMO);
@@ -34,10 +36,20 @@ export function startEarlyData(client: QueryClient = queryClient, path?: string)
   // Home opens on "All hosts" when there are several; most other screens read the resources.
   const query: { queryKey: QueryKey; queryFn: (context: QueryFunctionContext) => Promise<unknown> } =
     at === "/" && hint === "many" ? overviewQuery : resourcesQuery;
-  client.fetchQuery({ ...query, retry: false, meta: { early: true } }).catch((error: unknown) => {
+  await client.fetchQuery({ ...query, retry: false, meta: { early: true } }).catch((error: unknown) => {
     // Leave no error behind: the screen asks again as if nothing had been sent.
     if (!isCancelledError(error)) void client.resetQueries({ queryKey: query.queryKey, exact: true });
   });
+}
+
+/** Asks for the rest of what the first screen shows once its code is here, instead of after it has
+ *  rendered, which takes a slow phone most of a second. `ready`: the session check and
+ *  `startEarlyData`, which says for example on which node a guest is. */
+export async function startScreenData(load: LoadPage, ready: Promise<unknown>, client: QueryClient = queryClient, href?: string): Promise<void> {
+  await ready;
+  if (!currentSession(client)) return;
+  const hashRouter = !!import.meta.env.VITE_DEMO;
+  await load(href ?? appPath(window.location, hashRouter) + appSearch(window.location, hashRouter), (reads) => readNow(reads, client));
 }
 
 /** A module of pages/: the screen, and optionally what it asks for first (lib/ahead.ts). */
