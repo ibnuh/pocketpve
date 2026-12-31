@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router/dom";
 import { hostsHint, prefetchMe, queryClient } from "./lib/queries.ts";
 import "./lib/install.ts"; // captures the install prompt before anything else runs
-import { registerServiceWorker } from "./lib/sw.ts";
+import { registerServiceWorker, watchForUpdate } from "./lib/sw.ts";
 import { listenForNotificationClicks } from "./lib/alerts.ts";
 import "./lib/theme.ts";
 import { preloadPage, router } from "./router.tsx";
@@ -30,6 +30,7 @@ createRoot(root).render(
 );
 
 registerServiceWorker();
+if (import.meta.env.PROD && !import.meta.env.VITE_DEMO) watchForUpdate();
 
 // Charts (uPlot) load on demand so startup stays small. Their code comes with that of the other
 // screens, once the first one has its data: on `load` it took the connection from that data.
