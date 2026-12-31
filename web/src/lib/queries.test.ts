@@ -108,6 +108,35 @@ describe("prefetchMe", () => {
   });
 });
 
+describe("a server restarted with other hosts", () => {
+  const info = (id: string) => ({ id, name: id, pve: { url: "", tokenId: "" }, node: id, protectedVmids: [], features: {} });
+  const me = (...ids: string[]) => ({ authenticated: true, locked: false, hosts: ids.map(info) });
+  const NODES = ["pve", "nodes", "x", "status"];
+  const BACKUPS = ["host", "backups", 7];
+
+  async function restart(selected: string | null, before: string[], after: string[]) {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(me(...after))));
+    setHostId(selected);
+    const client = new QueryClient();
+    client.setQueryData(qk.me, me(...before), { updatedAt: 1 });
+    for (const key of [NODES, BACKUPS, ["overview"]]) client.setQueryData(key, "old");
+    await prefetchMe(client);
+    return [NODES, BACKUPS, ["overview"]].map((key) => client.getQueryData(key));
+  }
+
+  it.each([
+    ["the selected host is gone", "b", ["a", "b"], ["a"]],
+    ["nothing was selected and another host is first", null, ["a", "b"], ["b", "a"]],
+  ])("shows nothing of the previous host when %s", async (_, selected, before, after) => {
+    expect(await restart(selected, before, after)).toEqual([undefined, undefined, "old"]);
+    expect(getHostId()).toBeNull();
+  });
+
+  it("keeps everything while the host is the same", async () => {
+    expect(await restart("b", ["a", "b"], ["b", "c"])).toEqual(["old", "old", "old"]);
+  });
+});
+
 describe("nodeHeadline", () => {
   it("formats the header text and keeps it equal across CPU/memory-only changes", () => {
     const a = nodeHeadline({

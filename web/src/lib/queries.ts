@@ -157,9 +157,14 @@ async function fetchMe({ signal, client }: QueryFunctionContext): Promise<Me> {
   saveHostsHint((me.hosts?.length ?? 1) > 1 ? "many" : "one");
   // Before any PVE request goes out: drop a stored host id the server does not have.
   const sent = getHostId();
+  const before = selectedHostId(client);
   if (me.hosts) reconcileHost(me.hosts.map((h) => h.id));
-  // An early read named the dropped id: forget it (a mounted screen asks again at once).
-  if (getHostId() !== sent) void client.resetQueries({ queryKey: qk.resources });
+  // The server was restarted with other hosts, or an early read named the dropped id: what is
+  // cached is another host's now. Mounted screens ask again at once.
+  if (getHostId() !== sent || (before !== undefined && before !== currentHost(me, sent)?.id)) {
+    clearTrackedTasks();
+    for (const queryKey of [["pve"], ["host"]]) void client.resetQueries({ queryKey });
+  }
   return me;
 }
 
