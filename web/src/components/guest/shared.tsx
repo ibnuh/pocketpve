@@ -4,8 +4,10 @@ import { cx } from "../../lib/cx.ts";
 import { useGuestConfig, useGuestInterfaces, useGuestStatus, type GuestRef } from "../../lib/guest-queries.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
 import { isRunning } from "../../lib/guests.ts";
+import { queryClient } from "../../lib/queries.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText as copyToClipboard } from "../console/clipboard.ts";
+import { STALE_CONFIG, isStaleConfig } from "./netconfig.ts";
 import { agentEnabled } from "./parse.ts";
 
 /** What every tab of the guest screen receives. */
@@ -33,6 +35,14 @@ export function useGuestAddresses(g: GuestResource, gref: GuestRef) {
   /** The addresses may still come: neither "none" nor "enable the agent" can be said yet. */
   const pending = up && (agentUnknown || (wantIps && ifQ.isPending));
   return { paused, hasAgent, wantIps, ifQ, pending };
+}
+
+/** The sentence for a write Proxmox refused because the configuration changed since it was
+ *  read, or undefined. It is read again, so that reopening shows the current values. */
+export function staleConfig(message: string): string | undefined {
+  if (!isStaleConfig(message)) return undefined;
+  void queryClient.invalidateQueries({ queryKey: ["pve", "guest"] });
+  return STALE_CONFIG;
 }
 
 /** Inline message strip: a warning, a hint, or the reason something is disabled. */

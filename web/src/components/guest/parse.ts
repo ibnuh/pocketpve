@@ -81,6 +81,16 @@ export function isDiskKey(type: GuestType, key: string): boolean {
   return key === "rootfs" || /^mp\d+$/.test(key) || /^unused\d+$/.test(key);
 }
 
+/** Whether a vzdump backup takes the disk's data. A VM's disk and a container's root disk are
+ *  taken unless `backup=0`; a container's other mount points only with `backup=1`, and a
+ *  bind or device mount never. */
+export function inBackup(key: string, value: unknown): boolean {
+  const p = parseProps(value);
+  const { backup } = p.props;
+  if (!/^mp\d+$/.test(key)) return !falsy(backup);
+  return truthy(backup) && !(p.head ?? p.props.volume ?? "").startsWith("/");
+}
+
 const DISK_SKIP = new Set(["size", "media", "mp", "file", "volume"]);
 const DISK_FLAG_LABEL: Record<string, string> = {
   ro: "read-only",
@@ -130,6 +140,8 @@ export function parseDisk(key: string, value: unknown): ParsedDisk {
     else if (falsy(v)) continue;
     else disk.flags.push(v ? `${k}=${v}` : k);
   }
+  // The exception is often not written: a mount point without `backup=1` is left out.
+  if (disk.kind === "mountpoint" && !inBackup(key, value) && !disk.flags.includes("no backup")) disk.flags.push("no backup");
   return disk;
 }
 
@@ -535,6 +547,7 @@ export function snapshotNameError(name: string, existing: readonly string[] = []
   if (!name) return "Give the snapshot a name.";
   if (!/^[A-Za-z]/.test(name)) return "Must start with a letter.";
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return "Only letters, digits, _ and - are allowed.";
+  if (name.length < 2) return "At least 2 characters.";
   if (name.length > 40) return "At most 40 characters.";
   if (name === "current") return "\"current\" is reserved.";
   if (existing.includes(name)) return "A snapshot with this name already exists.";

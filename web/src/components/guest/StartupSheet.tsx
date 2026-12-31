@@ -7,8 +7,7 @@ import type { GuestConfig, GuestRef } from "../../lib/guest-queries.ts";
 import { useOnOpen } from "../../lib/hooks.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, TextField, SheetFooter } from "../ui/index.ts";
-import { STALE_CONFIG, isStaleConfig } from "./netconfig.ts";
-import { Notice } from "./shared.tsx";
+import { Notice, staleConfig } from "./shared.tsx";
 import { startupErrors, startupForm, startupValue } from "./startup.ts";
 import type { StartupForm } from "./startup.ts";
 
@@ -60,7 +59,7 @@ export default function StartupSheet({
       onClose();
     } catch (e) {
       const text = errorMessage(e);
-      setMessage(isStaleConfig(text) ? STALE_CONFIG : text);
+      setMessage(staleConfig(text) ?? text);
     } finally {
       setBusy(false);
     }

@@ -465,15 +465,21 @@ export function DraftNote({ onStartOver }: { onStartOver: () => void }) {
 /** The node's CPU count and RAM in MiB, for the stepper limits. */
 export function useNodeLimits(node: string | undefined) {
   const status = useNodeStatus(node).data;
+  const cpus = status?.cpuinfo?.cpus;
+  const memMiB = status?.memory?.total ? Math.floor(status.memory.total / 1024 ** 2) : undefined;
   return {
-    cpus: status?.cpuinfo?.cpus ?? 64,
-    memMiB: status?.memory?.total ? Math.floor(status.memory.total / 1024 ** 2) : 1024 * 1024,
+    /** Room for the steppers while the host has not said. */
+    cpus: cpus ?? 64,
+    memMiB: memMiB ?? 1024 * 1024,
+    // A non-breaking space until then: the line keeps its place and states no made-up size.
+    cpuHint: cpus ? `The host has ${cpus} CPUs.` : "\u00a0",
+    memHint: memMiB ? `The host has ${formatMiB(memMiB)} of RAM.` : "\u00a0",
   };
 }
 
 const MEM_MIN = 64;
 
-export function CoresStepper({ value, onChange, max }: { value: number; onChange: (v: number) => void; max: number }) {
+export function CoresStepper({ value, onChange, max, hint }: { value: number; onChange: (v: number) => void; max: number; hint: ReactNode }) {
   return (
     <Stepper
       label="Cores"
@@ -482,7 +488,7 @@ export function CoresStepper({ value, onChange, max }: { value: number; onChange
       min={1}
       max={max}
       quick={[1, 2, 4, 8].filter((v) => v <= max).map((v) => ({ value: v, label: String(v) }))}
-      hint={`The host has ${max} CPUs.`}
+      hint={hint}
     />
   );
 }
