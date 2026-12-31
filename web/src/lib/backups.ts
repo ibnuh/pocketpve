@@ -392,7 +392,7 @@ export interface RunPlan {
 }
 
 /** Guests the job backs up, per node (PVE's own "Run now" does the same). */
-export function runPlan(j: JobConfig, guests: GuestRef[], protectedVmids: readonly number[], poolMembers: number[] = []): { plans: RunPlan[]; protectedIncluded: boolean; blocked?: string } {
+export function runPlan(j: JobConfig, guests: GuestRef[], protectedVmids: readonly number[], poolMembers: number[] = []): { plans: RunPlan[]; protectedIncluded: boolean; blocked?: string; notExcluded?: string[] } {
   const exclude = ids(j.exclude);
   const pick = (g: GuestRef) =>
     !g.template &&
@@ -410,7 +410,7 @@ export function runPlan(j: JobConfig, guests: GuestRef[], protectedVmids: readon
     if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") base[k] = v;
     else if (typeof v === "object" && !Array.isArray(v) && k !== "prune-backups")
       base[k] = Object.entries(v as Record<string, unknown>).map(([a, b]) => `${a}=${String(b)}`).join(",");
-    // Lists (exclude-path) cannot travel as one form field here: left to the job's own runs.
+    // Lists (exclude-path) cannot travel as one form field here: `notExcluded` tells the user.
   }
   if (protectedIncluded) {
     base.remove = 0;
@@ -420,7 +420,9 @@ export function runPlan(j: JobConfig, guests: GuestRef[], protectedVmids: readon
     if (off(j.remove)) base.remove = 0;
   }
   const nodes = [...new Set(chosen.map((g) => g.node))].sort();
+  const paths = (j as { "exclude-path"?: unknown })["exclude-path"];
   return {
+    ...(Array.isArray(paths) && paths.length ? { notExcluded: paths.map(String) } : {}),
     plans: nodes.map((node) => ({ node, body: { ...base, vmid: chosen.filter((g) => g.node === node).map((g) => g.vmid).sort((a, b) => a - b).join(",") } })),
     protectedIncluded,
   };

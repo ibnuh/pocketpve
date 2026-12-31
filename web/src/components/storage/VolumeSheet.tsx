@@ -261,7 +261,9 @@ export function VolumeSheet({ volume, node, storage, guests, onClose, mode = "sh
               <span className="mt-1.5 block">
                 {c.content === "backup"
                   ? "The backup file is removed from the storage. It cannot be restored afterwards."
-                  : "The file is removed from the storage. Guests that still reference it will fail to start with it attached."}
+                  : c.content === "vztmpl"
+                    ? "The template is removed from the storage. Containers made from it keep working."
+                    : "The file is removed from the storage. Guests that still reference it will fail to start with it attached."}
               </span>
             </>
           }
