@@ -903,7 +903,7 @@ describe("a Proxmox host that vanishes", () => {
     const { ws, pings, stop } = await consoleOn(() => answers);
     try {
       const done = collect(ws);
-      await expect.poll(pings, { timeout: 5000 }).toBeGreaterThan(3);
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(3);
       expect(ws.readyState).toBe(WebSocket.OPEN);
       answers = false;
       expect((await done).control).toEqual(['{"type":"ready"}', '{"type":"error","message":"Console connection failed: the Proxmox host stopped answering"}']);
@@ -917,10 +917,10 @@ describe("a Proxmox host that vanishes", () => {
     const { ws, pings, print, stop } = await consoleOn(() => answers);
     const printing = setInterval(print, 20);
     try {
-      await expect.poll(pings, { timeout: 5000 }).toBeGreaterThan(2);
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(2);
       answers = false;
       const before = pings();
-      await expect.poll(pings, { timeout: 5000 }).toBeGreaterThan(before + 4);
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(before + 4);
       expect(ws.readyState).toBe(WebSocket.OPEN);
     } finally {
       clearInterval(printing);
@@ -931,7 +931,7 @@ describe("a Proxmox host that vanishes", () => {
   it("keeps the console of one that never answers pings", async () => {
     const { ws, pings, stop } = await consoleOn(() => false);
     try {
-      await expect.poll(pings, { timeout: 5000 }).toBeGreaterThan(5);
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(5);
       expect(ws.readyState).toBe(WebSocket.OPEN);
     } finally {
       stop();

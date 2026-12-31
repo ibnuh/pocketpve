@@ -58,7 +58,7 @@ describe("parseTermFrame, flow control", () => {
 describe("sshShellCommand", () => {
   it("is a fixed argv with the target after --", () => {
     expect(sshShellCommand("root@proxmox", null)).toEqual([
-      "ssh", "-tt", "-e", "none", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", "--", "root@proxmox",
+      "ssh", "-tt", "-o", "EscapeChar=none", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", "--", "root@proxmox",
     ]);
     expect(sshShellCommand("root@proxmox", 2222).slice(-4)).toEqual(["-p", "2222", "--", "root@proxmox"]);
   });

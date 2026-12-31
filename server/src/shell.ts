@@ -60,7 +60,7 @@ export function sshShellCommand(target: string, port: number | null, remote?: st
     "ssh",
     "-tt",
     // No escape character: a pasted line that starts with "~." would hang up, and "~^Z" stop ssh.
-    "-e", "none",
+    "-o", "EscapeChar=none",
     "-o", "BatchMode=yes",
     "-o", "ConnectTimeout=8",
     "-o", "ServerAliveInterval=30",
