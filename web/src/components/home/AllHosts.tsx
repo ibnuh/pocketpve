@@ -1,4 +1,4 @@
-import { ChevronRight, CircleCheck, CircleDashed, HardDrive, RotateCw, TrendingUp } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleDashed, HardDrive, RotateCw, TrendingUp, TriangleAlert } from "lucide-react";
 import { memo, useId } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
@@ -11,14 +11,18 @@ import { useSession } from "../../lib/queries.ts";
 import { switchHost } from "../../lib/switch-host.ts";
 import { warmHost } from "../../lib/warm-host.ts";
 import { WakeHostButton } from "../WakeHostButton.tsx";
-import { Card, DataTable, EmptyState, ErrorState, Gap, ListRow, Meta, Meter, Section, Skeleton, StatusDot } from "../ui/index.ts";
+import { Card, DataTable, EmptyState, ErrorState, Gap, ListRow, Meta, Meter, Section, Skeleton, StatusDot, usageLevel } from "../ui/index.ts";
 
 function Gauge({ label, value }: { label: string; value: number | undefined }) {
+  const level = usageLevel(value);
   return (
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-1">
         <span className="text-xs text-fg-2">{label}</span>
-        <span className="num text-13 font-semibold">{formatPercent(value, 0)}</span>
+        <span className={cx("num flex items-center gap-1 text-13 font-semibold", level === "crit" ? "text-err" : level === "warn" && "text-warn")}>
+          {level !== "normal" && <TriangleAlert size={12} aria-label={level === "crit" ? "critical" : "warning"} />}
+          {formatPercent(value, 0)}
+        </span>
       </div>
       <Meter value={value} label={label} className="mt-1" />
     </div>
@@ -137,6 +141,13 @@ const HostCard = memo(function HostCard({ h }: { h: HostCardView }) {
                 <span className="font-semibold">{h.guests.running}</span>
                 <span className="text-fg-2"> of {h.guests.total} guests running</span>
               </span>
+              {!!h.alerts?.critical && (
+                // The red of the card, in words.
+                <span className="flex items-center gap-1 text-err">
+                  <CircleAlert size={13} aria-hidden />
+                  <span className="num">{h.alerts.critical}</span> critical {h.alerts.critical === 1 ? "alert" : "alerts"}
+                </span>
+              )}
               {h.rebootRequired && !h.alerts?.items.some((a) => a.rule === "rebootRequired") && (
                 <span className="flex items-center gap-1 text-warn">
                   <RotateCw size={13} aria-hidden />

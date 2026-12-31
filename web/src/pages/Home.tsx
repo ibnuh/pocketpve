@@ -1,6 +1,6 @@
 import { AlertsButton } from "../components/AlertsButton.tsx";
 import { ApprovalsButton } from "../components/ApprovalsButton.tsx";
-import { Activity, ChevronRight, CircleAlert, Clock, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer } from "lucide-react";
+import { Activity, ChevronRight, CircleAlert, Clock, Cpu, LoaderCircle, MemoryStick, Settings as SettingsIcon, Thermometer, TriangleAlert, type LucideIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -78,6 +78,12 @@ function cpuTemp(readings: SensorReading[] | undefined): SensorReading | undefin
 
 const ICON = 14;
 
+/** A tile's icon; in a warning band a triangle, so that the level is not its colour alone. */
+function statIcon(Icon: LucideIcon, level: UsageLevel) {
+  if (level === "normal") return <Icon size={ICON} aria-hidden />;
+  return <TriangleAlert size={ICON} className={level === "crit" ? "text-err" : "text-warn"} aria-label={level === "crit" ? "critical" : "warning"} />;
+}
+
 const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined }) {
   const status = useNodeStatus(node);
   const rrd = useNodeRrd(node, "hour");
@@ -128,7 +134,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
     <div className="grid grid-cols-2 gap-2.5 sm:max-wide:grid-cols-4 desk:grid-cols-4">
       <Stat
         label="CPU"
-        icon={<Cpu size={ICON} aria-hidden />}
+        icon={statIcon(Cpu, cpuLevel)}
         value={s.cpu === undefined ? DASH : (Math.max(0, s.cpu) * 100).toFixed(s.cpu < 0.1 ? 1 : 0)}
         unit="%"
         level={cpuLevel}
@@ -139,7 +145,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
       </Stat>
       <Stat
         label="Memory"
-        icon={<MemoryStick size={ICON} aria-hidden />}
+        icon={statIcon(MemoryStick, memLevel)}
         value={mem === undefined ? DASH : (mem * 100).toFixed(0)}
         unit="%"
         level={memLevel}
@@ -150,7 +156,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
       </Stat>
       <Stat
         label="Load"
-        icon={<Activity size={ICON} aria-hidden />}
+        icon={statIcon(Activity, loadLevel)}
         value={load1 !== undefined && Number.isFinite(load1) ? load1.toFixed(2) : DASH}
         level={loadLevel}
         sub={<Meta items={[`5m ${s.loadavg?.[1] ?? DASH}`, `15m ${s.loadavg?.[2] ?? DASH}`]} />}
@@ -161,7 +167,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
       {temp ? (
         <Stat
           label="CPU temp"
-          icon={<Thermometer size={ICON} aria-hidden />}
+          icon={statIcon(Thermometer, tempLevel(temp))}
           value={Math.round(temp.temp)}
           unit={"°C"}
           level={tempLevel(temp)}
@@ -181,7 +187,7 @@ const NodeHealth = memo(function NodeHealth({ node }: { node: string | undefined
       ) : (
         <Stat
           label="Swap"
-          icon={<Clock size={ICON} aria-hidden />}
+          icon={statIcon(Clock, usageLevel(swap, 0.5, 0.9))}
           value={swap === undefined ? DASH : (swap * 100).toFixed(0)}
           unit={swap === undefined ? undefined : "%"}
           level={usageLevel(swap, 0.5, 0.9)}
