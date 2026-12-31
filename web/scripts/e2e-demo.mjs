@@ -160,6 +160,30 @@ async function changes() {
     await shot("2-stopped");
   });
 
+  await step("2b a double tap on a confirm button acts once", async () => {
+    await go("/guests/lxc/113");
+    await page.getByRole("group", { name: "Power" }).getByRole("button", { name: /^Stop/ }).click();
+    await dialog().getByRole("button", { name: "Stop CT 113" }).waitFor();
+    await page.waitForTimeout(400); // it has slid in
+    // Taps whatever is under the finger in every frame until the sheet is gone.
+    const taken = await page.evaluate(() => new Promise((resolve) => {
+      const button = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Stop CT 113");
+      let n = 0;
+      const tap = () => {
+        if (!button.isConnected) return resolve(n);
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        if (!button.disabled && button.contains(hit)) {
+          n++;
+          hit.click();
+        }
+        requestAnimationFrame(tap);
+      };
+      tap();
+    }));
+    if (taken !== 1) throw new Error(`it took ${taken} taps`);
+  });
+
   await step("3 takes a snapshot", async () => {
     await go("/guests/lxc/112?tab=snapshots");
     await page.getByRole("button", { name: "Take snapshot" }).first().click();
