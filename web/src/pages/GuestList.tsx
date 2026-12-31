@@ -9,6 +9,7 @@ import { headerState, selectable, toggleSelection, visibleSelection } from "../l
 import { cx } from "../lib/cx.ts";
 import { DASH, formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { keepGuestCounts, readGuestCounts } from "../lib/guest-counts.ts";
+import { matchesFilter, searchGuest, searchWords, withoutFilters, type GuestFilter } from "../lib/guest-search.ts";
 import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, guestName, guestPath, ipTags, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
 import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../lib/guest-row.ts";
@@ -53,8 +54,7 @@ const LIST_CARD = "rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:ro
 /** A row with its divider, at the default text size. */
 const ROW_HEIGHT = 65;
 
-type Filter = "all" | "running" | "stopped" | "qemu" | "lxc";
-const FILTERS: { value: Filter; label: string }[] = [
+const FILTERS: { value: GuestFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "running", label: "Running" },
   { value: "stopped", label: "Stopped" },
@@ -67,22 +67,8 @@ const SORTS: { value: GuestSort; label: string }[] = [
   { value: "cpu", label: "CPU" },
   { value: "mem", label: "Memory" },
 ];
-const isFilter = (v: string | null): v is Filter => FILTERS.some((f) => f.value === v);
+const isFilter = (v: string | null): v is GuestFilter => FILTERS.some((f) => f.value === v);
 const isSort = (v: string | null): v is GuestSort => SORTS.some((s) => s.value === v);
-
-function matches(g: Pick<GuestResource, "type" | "status">, f: Filter): boolean {
-  switch (f) {
-    case "running":
-      return isRunning(g);
-    case "stopped":
-      return !isRunning(g);
-    case "qemu":
-    case "lxc":
-      return g.type === f;
-    default:
-      return true;
-  }
-}
 
 function MiniMetric({ label, value, warnAt, critAt }: { label: string; value: number | undefined; warnAt: number; critAt: number }) {
   return (
@@ -272,7 +258,7 @@ export default function GuestList() {
   // Typed text is local; `?q=` follows after a pause or on blur (one router update, not one per key).
   const [q, setQ, flushQ] = useDebouncedUrlParam("q");
   const fParam = params.get("f");
-  const f: Filter = isFilter(fParam) ? fParam : "all";
+  const f: GuestFilter = isFilter(fParam) ? fParam : "all";
   const sParam = params.get("sort");
   const sort: GuestSort = isSort(sParam) ? sParam : "name";
   const dirParam = params.get("dir");
@@ -329,8 +315,8 @@ export default function GuestList() {
   const showIp = useMemo(() => !!all?.some((g) => ipTags(g.tags).length), [all]);
 
   const counts = useMemo(() => {
-    const c: Record<Filter, number> = { all: 0, running: 0, stopped: 0, qemu: 0, lxc: 0 };
-    for (const g of all ?? []) for (const x of FILTERS) if (matches(g, x.value)) c[x.value]++;
+    const c: Record<GuestFilter, number> = { all: 0, running: 0, stopped: 0, qemu: 0, lxc: 0 };
+    for (const g of all ?? []) for (const x of FILTERS) if (matchesFilter(g, x.value)) c[x.value]++;
     return c;
   }, [all]);
   const [seenCounts] = useState(() => readGuestCounts(getHostId()));
@@ -343,26 +329,22 @@ export default function GuestList() {
   const host = me ? currentHost(me, hostId)?.id : undefined;
   const { shown, addresses } = useMemo(() => {
     const needle = dq.trim().toLowerCase();
+    const words = searchWords(dq);
     const known = new Map(found.guests.filter((g) => g.host === host).map((g) => [`${g.type}/${g.vmid}`, g.addresses]));
     const addresses = new Map<string, string>();
     const named: GuestResource[] = [];
     // Below the others, so that addresses arriving later move nothing.
     const byAddress: GuestResource[] = [];
     for (const g of all ?? []) {
-      if (!matches(g, f)) continue;
+      if (!matchesFilter(g, f)) continue;
       const tags = parseTags(g.tags);
       if (tag && !tags.includes(tag)) continue;
-      const address = matchingAddress(known.get(`${g.type}/${g.vmid}`), needle);
+      const addressList = known.get(`${g.type}/${g.vmid}`);
+      const address = matchingAddress(addressList, needle);
       if (address) addresses.set(g.id, address);
-      if (
-        !needle ||
-        guestName(g).toLowerCase().includes(needle) ||
-        String(g.vmid).includes(needle) ||
-        (cluster && g.node.toLowerCase().includes(needle)) ||
-        tags.some((t) => t.toLowerCase().includes(needle))
-      )
-        named.push(g);
-      else if (address) byAddress.push(g);
+      const hit = searchGuest(g, words, addressList, cluster ? g.node : undefined);
+      if (hit === "named") named.push(g);
+      else if (hit) byAddress.push(g);
     }
     return { shown: [...sortGuests(named, sort, dir), ...sortGuests(byAddress, sort, dir)], addresses };
   }, [all, dq, f, tag, sort, dir, cluster, found.guests, host]);
@@ -377,12 +359,11 @@ export default function GuestList() {
     return found.guests
       .flatMap((g) => {
         const hostName = names.get(g.host);
-        if (g.host === host || hostName === undefined || !matches(g, f)) return [];
+        if (g.host === host || hostName === undefined || !matchesFilter(g, f)) return [];
         const tags = parseTags(g.tags);
         if (tag && !tags.includes(tag)) return [];
         const address = matchingAddress(g.addresses, needle);
-        const hit = address || guestName(g).toLowerCase().includes(needle) || String(g.vmid).includes(needle) || tags.some((t) => t.toLowerCase().includes(needle));
-        return hit ? [{ g, hostName, address }] : [];
+        return searchGuest(g, searchWords(dq), g.addresses) ? [{ g, hostName, address }] : [];
       })
       .sort((a, b) => guestName(a.g).localeCompare(guestName(b.g), undefined, { numeric: true }));
   }, [found.guests, host, hosts, dq, f, tag]);
@@ -432,7 +413,7 @@ export default function GuestList() {
 
   const clear = () => {
     setQ("");
-    setParams({}, { replace: true, preventScrollReset: true });
+    setParams(() => withoutFilters(latestParams()), { replace: true, preventScrollReset: true });
   };
 
   return (
