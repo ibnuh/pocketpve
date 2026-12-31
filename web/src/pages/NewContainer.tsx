@@ -384,8 +384,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
 
       <FormSection id="ct-resources" title="Resources">
         <Pair>
-          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
-          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
+          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} hint={limits.cpuHint} />
+          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={limits.memHint} />
           <MemoryStepper label="Swap" value={swap} onChange={setSwap} min={0} max={Math.min(limits.memMiB, 65536)} />
         </Pair>
       </FormSection>
