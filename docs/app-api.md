@@ -469,7 +469,9 @@ Terminal (xterm.js), for the node shell, containers and VMs with a serial port:
   message first and then closes.
 - Limits: a browser frame may be at most 1 MiB; input queued before `ready` is capped at
   64 KiB (the rest is dropped); the server pings every 30 s and drops a socket that did not
-  answer the previous ping; at most 16 console websockets are open at a time (the upgrade
+  answer the previous ping. It pings Proxmox too: a host that answered pings before and then leaves
+  two in a row unanswered, while printing nothing, is gone, and its consoles close with an `error`.
+  At most 16 console websockets are open at a time (the upgrade
   for a 17th answers `503`). The limits count consoles of all hosts together; the 4 SSH
   shells below are per host.
 - The upgrade itself is refused with a plain HTTP status when the request target is
@@ -491,7 +493,8 @@ Node shell (`kind=node`), two modes, reported as `features.nodeShell`:
   - If ssh ends before any output (unknown host key, rejected key, host down), the server
     sends `{ "type": "error", "message": "Node shell failed: <last line ssh printed>" }`
     and closes.
-  - The socket closes when the shell exits; closing the socket ends the SSH session.
+  - The socket closes when the shell exits; closing the socket ends the SSH session. When the
+    connection to the host broke instead, an `error` (`"Connection to the host lost: …"`) comes first.
   - At most 4 such shells are open at a time; a fifth gets
     `{ "type": "error", "message": "Too many shells are open (limit 4). …" }` and is closed.
   - `node` must be a valid node name. In a cluster only the node that `PVE_URL` points at

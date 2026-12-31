@@ -43,6 +43,9 @@ export interface TermPrefs {
   wakeLock: boolean;
   /** Show typed characters before the host has echoed them, on a slow link (echo-guess.ts). */
   instantEcho: boolean;
+  /** Keep the screen's text in the page for VoiceOver, TalkBack and the like, which also read new
+   *  output aloud. Off by default: it costs work on every line printed. */
+  screenReader: boolean;
   /** Draw with WebGL when there is a GPU for it (gpu.ts). */
   gpu: boolean;
   /** Arrangement of the key bar. Added without a version bump: a stored entry without it
@@ -82,6 +85,7 @@ export const DEFAULT_PREFS: Readonly<TermPrefs> = Object.freeze({
   altIsMeta: true,
   wakeLock: true,
   instantEcho: true,
+  screenReader: false,
   gpu: true,
   keyLayout: DEFAULT_KEY_LAYOUT,
   keyBarWithMouse: false,
@@ -195,6 +199,7 @@ export function parsePrefs(raw: string | null): TermPrefs {
     altIsMeta: bool(obj.altIsMeta, d.altIsMeta),
     wakeLock: bool(obj.wakeLock, d.wakeLock),
     instantEcho: bool(obj.instantEcho, d.instantEcho),
+    screenReader: bool(obj.screenReader, d.screenReader),
     gpu: bool(obj.gpu, d.gpu),
     keyLayout: oneOf(obj.keyLayout, KEY_LAYOUTS, d.keyLayout),
     keyBarWithMouse: bool(obj.keyBarWithMouse, d.keyBarWithMouse),
@@ -243,7 +248,7 @@ export function resetTermPrefs(part: "look" | "behaviour" | "keys"): void {
   if (part === "look")
     setTermPrefs({ scheme: d.scheme, font: d.font, fontSize: d.fontSize, lineHeight: d.lineHeight, letterSpacing: d.letterSpacing, cursorStyle: d.cursorStyle, cursorBlink: d.cursorBlink });
   else if (part === "behaviour")
-    setTermPrefs({ scrollback: d.scrollback, bell: d.bell, copyOnSelect: d.copyOnSelect, altIsMeta: d.altIsMeta, wakeLock: d.wakeLock, instantEcho: d.instantEcho, gpu: d.gpu });
+    setTermPrefs({ scrollback: d.scrollback, bell: d.bell, copyOnSelect: d.copyOnSelect, altIsMeta: d.altIsMeta, wakeLock: d.wakeLock, instantEcho: d.instantEcho, screenReader: d.screenReader, gpu: d.gpu });
   else setTermPrefs({ keys: [...DEFAULT_KEYS], keyLayout: d.keyLayout });
 }
 

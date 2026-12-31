@@ -19,6 +19,13 @@ export function utf8Length(data: string): number {
   return encoder.encode(data).length;
 }
 
+/** The same for one character. By its number: encoding every character of a long paste on its own
+ *  froze the page for seconds on a phone. Half a surrogate pair is sent as U+FFFD, 3 bytes too. */
+function charBytes(ch: string): number {
+  const cp = ch.codePointAt(0)!;
+  return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+}
+
 /** Keep input frames small. PVE's termproxy is believed to read into a fixed buffer of a
  *  few KiB (not verified here); 1 KiB frames are safe either way and cost nothing. */
 export const MAX_INPUT_BYTES = 1024;
@@ -32,7 +39,7 @@ export function encodeInput(data: string, maxBytes: number = MAX_INPUT_BYTES): s
   let bytes = 0;
   // for..of iterates code points, so a surrogate pair is never cut in half.
   for (const ch of data) {
-    const n = utf8Length(ch);
+    const n = charBytes(ch);
     if (bytes > 0 && bytes + n > maxBytes) {
       frames.push(`0:${bytes}:${chunk}`);
       chunk = "";

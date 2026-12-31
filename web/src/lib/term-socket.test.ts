@@ -22,6 +22,9 @@ describe("encodeInput", () => {
   it("sends nothing for empty input", () => {
     expect(encodeInput("")).toEqual([]);
   });
+  it("counts half a surrogate pair as what is sent for it", () => {
+    expect(encodeInput("\ud83d")).toEqual([`0:${utf8Length("\ud83d")}:\ud83d`]);
+  });
   it("splits long input on code-point boundaries", () => {
     const frames = encodeInput("ab😀cd", 5);
     // "ab" (2) + emoji (4) would be 6 > 5: the emoji starts a new frame, never cut in half.
