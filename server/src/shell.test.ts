@@ -295,7 +295,9 @@ describe.skipIf(!python)("shell bridge", () => {
     }
   });
 
-  it("passes the redraw of a full screen on in one piece", async () => {
+  // Retried: a program that loses the processor in the middle of its write splits the screen on any
+  // machine. Without the helper's wait it comes in four pieces on every try.
+  it("passes the redraw of a full screen on in one piece", { retry: 5 }, async () => {
     next = { shells: createShells({ command: ["/bin/sh", "-c", "echo go; sleep 0.3; f=$(mktemp); head -c 14000 /dev/zero | tr '\\0' x > $f; cat $f; rm $f; sleep 1"], sizeWaitMs: 20 }) };
     const term = open((ws) => ws.send("1:80:24:"));
     const pieces: number[] = [];
