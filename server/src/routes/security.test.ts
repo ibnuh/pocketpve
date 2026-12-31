@@ -444,6 +444,18 @@ describe("a session that ends while it is used", () => {
       expect([path, (await t.send(path, body, { cookie: old, origin })).status]).toEqual([path, 409]);
     expect(t.store.data.passkeys).toHaveLength(1);
   });
+
+  it("TOTP turned on by one device is not replaced by another that was finishing its own setup", async () => {
+    const t = setup();
+    const b = `pp_session=${signSession(t.config.sessionKey)}`;
+    const begin = async (cookie?: string) => ((await (await t.send("/api/security/totp/setup", { password: "correct horse" }, cookie ? { cookie } : {})).json()) as { secret: string }).secret;
+    const first = await begin();
+    const enabling = t.send("/api/security/totp/enable", { code: totpCode(first) });
+    const second = await begin(b);
+    const late = await t.send("/api/security/totp/enable", { code: totpCode(second) }, { cookie: b });
+    expect([(await enabling).status, late.status]).toEqual([200, 409]);
+    expect(t.store.data.totp?.secret).toBe(first);
+  });
 });
 
 describe("passkey sign-in options", () => {

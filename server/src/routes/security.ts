@@ -337,8 +337,14 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     pendingTotp.clear();
     const { codes, salt, hashes } = await newRecoveryCodes();
     const couldBefore = passwordSignsIn();
+    let late = false;
     const failed = await save(c, kit, (d) => {
       const { totp, recovery } = d;
+      // Another device may have finished its own setup while the codes were made.
+      if (totp) {
+        late = true;
+        return () => {};
+      }
       d.totp = { secret: pending.secret, enabledAt: Date.now(), lastCounter: step };
       d.recovery = { salt, hashes, createdAt: Date.now() };
       return () => void Object.assign(d, { totp, recovery });
@@ -348,6 +354,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
       if (!pendingTotp.has(pendingKey(c))) pendingTotp.set(pendingKey(c), pending);
       return failed;
     }
+    if (late) return fail(c, 409, "Two-factor codes are already on");
     tightened(c, couldBefore);
     return c.json({ recoveryCodes: codes });
   });
