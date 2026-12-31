@@ -279,7 +279,11 @@ parse_args() {
     /*) ;;
     *) die "--dir must be an absolute path" ;;
   esac
+  # It goes unquoted into the systemd unit and, on an uninstall, into rm -rf.
+  [[ "$DIR" =~ ^[A-Za-z0-9._/+-]+$ ]] || die "--dir may hold only letters, digits and . _ - + /"
+  while [[ "$DIR" == *//* ]]; do DIR="${DIR//\/\///}"; done
   DIR="${DIR%/}"
+  case "$DIR/" in */./*|*/../*) die "--dir must not contain . or .. parts" ;; esac
   case "$DIR" in
     ""|/|/opt|/usr|/usr/local|/etc|/var|/home|/root|/srv|/tmp|/bin|/sbin|/lib|/boot|/dev|/proc|/sys|/run)
       die "--dir $DIR is not a directory PocketPVE can own; use something like /opt/pocketpve" ;;
@@ -336,6 +340,32 @@ check_os() {
       fi
       ;;
   esac
+}
+
+# An uninstall removes DIR as a whole, so it must never have held anything else.
+check_dir_free() {
+  [ -d "$DIR" ] && [ ! -f "$DIR/.pocketpve-install" ] || return 0
+  [ -z "$(find "$DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found | head -n 1)" ] \
+    || die "$DIR is not empty and holds no install made by this script (uninstalling removes the
+       whole directory). Pick an empty or new one with --dir."
+}
+
+# The folder the installed service runs from, or nothing.
+service_dir() {
+  local dir
+  dir="$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/$SERVICE.service" 2>/dev/null | tail -n 1 || true)"
+  dir="${dir%/}"
+  printf '%s' "${dir%/app}"
+}
+
+# One service per machine: installing elsewhere (say, without the --dir of the first time)
+# would point it at a new folder with new settings and leave the old one behind.
+check_unit_dir() {
+  local unit_dir
+  unit_dir="$(service_dir)"
+  [ -z "$unit_dir" ] || [ "$unit_dir" = "$DIR" ] || [ "$unit_dir" -ef "$DIR" ] \
+    || die "PocketPVE is already installed in $unit_dir. To upgrade it, run the installer with
+       --dir $unit_dir. To move it, uninstall it first. Nothing was changed."
 }
 
 # What is already installed in DIR decides the mode and whether this is an upgrade.
@@ -1005,6 +1035,8 @@ install_native() {
     warn "service is created: the command to start PocketPVE is printed at the end."
   fi
 
+  check_unit_dir
+  check_dir_free
   configure
 
   mkdir -p "$DIR"
@@ -1141,10 +1173,12 @@ install_docker() {
     image="$DEFAULT_IMAGE:$tag"
   fi
 
+  check_dir_free
   configure
 
-  mkdir -p "$DIR/data/ssh" 2>/dev/null || die "Cannot create $DIR. Run as root or choose a --dir you can write to."
-  printf 'mode=docker\n' >"$DIR/.pocketpve-install"
+  # The marker first: a run cut short must leave a folder the next one accepts.
+  { mkdir -p "$DIR" && printf 'mode=docker\n' >"$DIR/.pocketpve-install" && mkdir -p "$DIR/data/ssh"; } 2>/dev/null \
+    || die "Cannot create $DIR. Run as root or choose a --dir you can write to."
   # The container runs as uid 1000 and keeps its state (alerts.json, auth.json, ...) and
   # the SSH key in data/, so all of it must belong to 1000:1000.
   if [ "$(id -u)" -eq 0 ]; then
@@ -1365,9 +1399,7 @@ uninstall() {
   # The service and its user belong to the folder the unit runs from: removing them for
   # another one would leave that folder, with its secrets, behind.
   if [ "$mode" != "docker" ]; then
-    unit_dir="$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/$SERVICE.service" 2>/dev/null | tail -n 1)"
-    unit_dir="${unit_dir%/}"
-    unit_dir="${unit_dir%/app}"
+    unit_dir="$(service_dir)"
     if [ -n "$unit_dir" ] && [ "$unit_dir" != "$DIR" ] && ! [ "$unit_dir" -ef "$DIR" ]; then
       die "The $SERVICE service runs from $unit_dir, not $DIR. Nothing was removed. To uninstall it: install.sh --uninstall --dir $unit_dir"
     fi

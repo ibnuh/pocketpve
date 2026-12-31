@@ -210,6 +210,14 @@ describe("install.sh", () => {
     expect(existsSync(join(dir, "units/pocketpve.service"))).toBe(false);
   });
 
+  it("uninstalls an install that has no service (no systemd there)", () => {
+    mkdirSync(join(dir, "plain"));
+    writeFileSync(join(dir, "plain/.pocketpve-install"), "mode=native\n");
+    const r = uninstall("plain");
+    expect(r.code, r.err).toBe(0);
+    expect(existsSync(join(dir, "plain"))).toBe(false);
+  });
+
   it("names a custom --dir in the upgrade and remove hints", () => {
     const hints = (summary: string, at: string) => bash("install.sh", `DIR=${at} PVE_HOST=pve.example.com FRESH=0 SYSTEMD=1; as_svc() { :; }; ${summary} 0.0.0.0 8600 1`).out;
     for (const summary of ["summary_native", "summary_docker"]) {
@@ -229,6 +237,32 @@ describe("install.sh", () => {
     expect(failed.err).toContain("nothing was removed");
     expect(failed.out).not.toContain("Container removed");
     expect(existsSync(join(dir, "app/docker-compose.yml"))).toBe(true);
+  });
+
+  it("takes --dir only as a plain path, and tidies its slashes", () => {
+    const dirOf = (given: string) => bash("install.sh", `parse_args --dir '${given}'; echo "$DIR"`);
+    expect(dirOf("/srv//pp///").out).toBe("/srv/pp\n");
+    for (const given of ["/opt//", "//", "/opt/x/..", "/opt/./x", "/opt/pocket pve", "/opt/$(id)"]) expect(dirOf(given).code, given).toBe(1);
+  });
+
+  it("installs only into a folder that is empty or already its own", () => {
+    mkdirSync(join(dir, "used/sub"), { recursive: true });
+    mkdirSync(join(dir, "disk/lost+found"), { recursive: true });
+    mkdirSync(join(dir, "own/data"), { recursive: true });
+    writeFileSync(join(dir, "own/.pocketpve-install"), "mode=native\n");
+    const at = (name: string) => bash("install.sh", `DIR="$T/${name}"; check_dir_free`);
+    for (const name of ["missing", "disk", "own"]) expect(at(name).code, name).toBe(0);
+    expect(at("used").err).toContain("is not empty");
+  });
+
+  it("does not install a second time beside a service that runs from another folder", () => {
+    mkdirSync(join(dir, "units"));
+    writeFileSync(join(dir, "units/pocketpve.service"), `[Service]\nWorkingDirectory=${dir}/custom/app\n`);
+    const script = readFileSync(join(dir, "install.sh"), "utf8").replaceAll("/etc/systemd/system/", `${dir}/units/`);
+    writeFileSync(join(dir, "install.sh"), script);
+    const check = (at: string) => bash("install.sh", `DIR="$T/${at}"; check_unit_dir`);
+    expect(check("custom").code).toBe(0);
+    expect(check("default").err).toContain(`--dir ${dir}/custom`);
   });
 
   it("adds port 8006 to a bare address, IPv6 in brackets included", () => {
