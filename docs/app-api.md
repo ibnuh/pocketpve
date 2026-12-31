@@ -89,7 +89,8 @@ and similar), set up with `OIDC_*` ([install guide](install.md#openid-connect-si
   unknown `kid` fetches it again once the copy is a minute old, so key rotation just
   works), `iss`, `aud` (and `azp`), `exp` and `iat` with 30 s of clock skew, `nonce`.
   `openid-client` does these checks.
-- Missing e-mail or groups claim: the userinfo endpoint is asked (same `sub` required).
+- Missing e-mail or groups claim, or (with `OIDC_ALLOWED_EMAILS`) no `email_verified`: the userinfo
+  endpoint is asked (same `sub` required). Its `email_verified` counts only for its own address.
 - Access: the user must match `OIDC_ALLOWED_SUBJECTS`, `OIDC_ALLOWED_EMAILS` (only when the
   provider says `email_verified: true`) or `OIDC_ALLOWED_GROUPS` (claim `OIDC_GROUPS_CLAIM`,
   a list or a string). Any one rule suffices; the server refuses to start with none.

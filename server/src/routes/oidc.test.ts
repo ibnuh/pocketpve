@@ -166,6 +166,15 @@ describe("OIDC sign-in", () => {
     expect(provider.log.filter((l) => l.endsWith("/userinfo")).length).toBe(before + 1);
   });
 
+  it("takes \"verified\" from userinfo only for the address it is about", async () => {
+    // The ID token names an address and does not say whether it is verified.
+    provider.tamper = { omit: ["email_verified"] };
+    const s = setup(oidcEnv());
+    expect((await flow(s)).sessionData).toMatchObject({ email: "alice@example.test" });
+    provider.tamper = { omit: ["email_verified", "groups"], userinfo: { email: "mallory@example.test" } };
+    expect(await flow(s)).toMatchObject({ location: "/?oidc_error=denied", sessionData: null });
+  });
+
   it("works as a public client with PKCE only", async () => {
     provider.clientSecret = null;
     const s = setup(oidcEnv({ OIDC_CLIENT_SECRET: "" }));
