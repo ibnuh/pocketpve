@@ -11,7 +11,7 @@ import { TermSocket, termSocketPath, wsUrl } from "../../lib/term-socket.ts";
 import type { SocketLike, TermState, TermTarget } from "../../lib/term-socket.ts";
 import { BottomSheet, Button, IconButton, Meta, SheetAction, Textarea } from "../ui/index.ts";
 import { copyText, readClipboard } from "./clipboard.ts";
-import { ConsoleFrame, ConsoleOverlay } from "./ConsoleFrame.tsx";
+import { ConsoleFrame, ConsoleOverlay, LEAVE_HINT } from "./ConsoleFrame.tsx";
 import { attachEchoGuess } from "./echo-guess.ts";
 import { drawWithGpu, loadGpu } from "./gpu.ts";
 import { KeyBar } from "./KeyBar.tsx";
@@ -66,6 +66,7 @@ function prefOptions(p: TermPrefs, colors: TermColors) {
     scrollback: p.scrollback,
     // Option/Alt on a hardware keyboard behaves like the sticky Alt key.
     macOptionIsMeta: p.altIsMeta,
+    screenReaderMode: p.screenReader,
   };
 }
 
@@ -335,6 +336,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
           ta.setAttribute("autocomplete", "off");
           ta.setAttribute("spellcheck", "false");
           ta.setAttribute("enterkeyhint", "send");
+          ta.setAttribute("aria-description", LEAVE_HINT);
         }
 
         let pinchFrom = p0.fontSize;
@@ -690,14 +692,10 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
                 className="pointer-events-none absolute inset-0 z-10 border-4 border-warn opacity-0"
               />
             )}
-            {flash && (
-              <div
-                role="status"
-                className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 animate-pop-in rounded-full border border-line-strong bg-surface-2 px-3 py-1 text-xs font-medium shadow-pop"
-              >
-                {flash}
-              </div>
-            )}
+            {/* Always there: a screen reader announces what changes in a status, not a new one. */}
+            <div role="status" className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
+              {flash && <div className="animate-pop-in rounded-full border border-line-strong bg-surface-2 px-3 py-1 text-xs font-medium shadow-pop">{flash}</div>}
+            </div>
             {quiet && connected && (
               <div className="absolute inset-x-0 top-10 z-10 flex justify-center px-4">
                 <div role="status" className="flex animate-pop-in items-center gap-3 rounded-card border border-line-strong bg-surface-2 py-2 pl-3 pr-2 text-sm shadow-pop">

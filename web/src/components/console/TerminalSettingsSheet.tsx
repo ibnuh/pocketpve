@@ -406,6 +406,12 @@ function BehaviourTab({ prefs }: { prefs: TermPrefs }) {
             onChange={(wakeLock) => setTermPrefs({ wakeLock })}
           />
           <Switch
+            label="Screen reader support"
+            description="Lets VoiceOver, TalkBack and others read the screen and new output. A little slower"
+            checked={prefs.screenReader}
+            onChange={(screenReader) => setTermPrefs({ screenReader })}
+          />
+          <Switch
             label="Draw with the GPU"
             description="Faster. Turn it off if characters look wrong on this device"
             checked={prefs.gpu}

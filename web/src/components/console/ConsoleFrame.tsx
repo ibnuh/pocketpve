@@ -1,6 +1,6 @@
 import { Check, ChevronDown, ChevronLeft, LoaderCircle, SquareTerminal, Star } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { cx } from "../../lib/cx.ts";
 import { isFavourite, useFavourites } from "../../lib/favourites.ts";
@@ -15,6 +15,9 @@ import type { VisibleArea } from "./useVisualViewport.ts";
 export type ConnState = "connecting" | "connected" | "closed";
 
 const STATE_WORD: Record<ConnState, string> = { connecting: "connecting…", connected: "connected", closed: "disconnected" };
+
+/** For the field that takes the keys: everything typed there goes to the other side, Tab too. */
+export const LEAVE_HINT = "Shift+F6 moves between the console and the buttons above it";
 
 export interface ConsoleFrameProps {
   title: ReactNode;
@@ -143,6 +146,20 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
     };
   }, []);
 
+  const header = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  /** Before the terminal or the display sees the key, which would send it on. */
+  const onKeyDownCapture = (e: KeyboardEvent) => {
+    if (e.key === "F6" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      const inHeader = header.current?.contains(document.activeElement);
+      (inHeader ? content.current?.querySelector<HTMLElement>("textarea") : header.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
+    } else if (e.key === "Tab" && state !== "connected") {
+      e.stopPropagation(); // nobody there to send it to: the browser goes to the next button
+    }
+  };
+
   const goBack = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
     if (idx > 0) void navigate(-1);
@@ -180,8 +197,9 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
         style={{ top: area.top, left: area.left, width: area.width, height: area.height }}
         data-keyboard={area.keyboardOpen ? "open" : "closed"}
         data-testid="console-frame"
+        onKeyDownCapture={onKeyDownCapture}
       >
-        <header className="flex h-11 shrink-0 items-center border-b border-line bg-bg pl-[var(--sal)] pr-[var(--sar)] pt-sat [box-sizing:content-box]">
+        <header ref={header} className="flex h-11 shrink-0 items-center border-b border-line bg-bg pl-[var(--sal)] pr-[var(--sar)] pt-sat [box-sizing:content-box]">
           <button
             type="button"
             aria-label="Back"
@@ -215,7 +233,7 @@ export function ConsoleFrame({ title, detail, state, backTo, allowSwitch, curren
           )}
           <div className="flex shrink-0 items-center">{actions}</div>
         </header>
-        <div className="relative min-h-0 flex-1">{children(area)}</div>
+        <div ref={content} className="relative min-h-0 flex-1">{children(area)}</div>
         {bar && (
           <div ref={barRef} className="shrink-0">
             {bar(area)}

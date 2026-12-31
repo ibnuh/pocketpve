@@ -25,7 +25,7 @@ import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { useHasSerial } from "../../lib/task-queries.ts";
 import { wsUrl } from "../../lib/term-socket.ts";
 import { Button, ConfirmSheet, IconButton } from "../ui/index.ts";
-import { ConsoleFrame, ConsoleOverlay } from "./ConsoleFrame.tsx";
+import { ConsoleFrame, ConsoleOverlay, LEAVE_HINT } from "./ConsoleFrame.tsx";
 import type { ConnState } from "./ConsoleFrame.tsx";
 import { KEYSYM, charKeysym, diffInput, keyPress } from "./keysym.ts";
 import { HARBOR } from "./term-schemes.ts";
@@ -417,6 +417,7 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath,
               ref={input}
               data-testid="vnc-input"
               aria-label="Keyboard input for the display"
+              aria-description={LEAVE_HINT}
               autoCapitalize="none"
               autoCorrect="off"
               autoComplete="off"
