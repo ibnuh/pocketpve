@@ -115,6 +115,28 @@ describe("Open vSwitch", () => {
   });
 });
 
+describe("other names of a device (altnames)", () => {
+  const nics: NetIfaceConfig[] = [
+    { iface: "nic0", type: "eth", altnames: ["enp1s0", "enx02aa00000001"] },
+    { iface: "nic1", type: "eth", altnames: ["enp2s0"] },
+  ];
+  const write = (l: ReturnType<typeof computeLocks>, method: string, path: string, params: Record<string, string> = {}) =>
+    netWriteDecision({ method, segments: path.split("/"), params, locks: l });
+
+  it("lock the device whichever name its bridge uses", () => {
+    for (const bridge_ports of ["nic0", "enp1s0"]) {
+      const l = computeLocks([{ ...VMBR0, bridge_ports }, ...nics], ["10.20.0.179"]);
+      expect([...l.locked].sort()).toEqual(["enp1s0", "enx02aa00000001", "nic0", "vmbr0"]);
+      expect(write(l, "DELETE", "nodes/proxmox/network/nic0")).toMatch(/part of the management interface/);
+      for (const port of ["nic0", "enp1s0", "enx02aa00000001"]) {
+        expect(write(l, "POST", "nodes/proxmox/network", { iface: "vmbr2", type: "bridge", bridge_ports: port })).toMatch(/cannot be added/);
+        expect(write(l, "POST", "nodes/proxmox/network", { iface: port, type: "eth" })).toMatch(/part of the management interface/);
+      }
+      expect(write(l, "POST", "nodes/proxmox/network", { iface: "vmbr2", type: "bridge", bridge_ports: "enp2s0" })).toBeNull();
+    }
+  });
+});
+
 describe("netWriteDecision", () => {
   it("refuses deleting the management interface or its port", () => {
     expect(decide("DELETE", "nodes/proxmox/network/vmbr0")).toMatch(/vmbr0 carries the management IP/);

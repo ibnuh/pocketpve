@@ -99,13 +99,16 @@ function lowerDevices(i: NetIfaceConfig): string[] {
 export function computeLocks(ifaces: NetIfaceConfig[], ips: string[]): NetLocks {
   const wanted = new Set(ips.map(canonicalIp).filter((x): x is string => !!x));
   const mgmt = ifaces.filter((i) => configured(i).some((a) => wanted.has(a.ip))).map((i) => i.iface);
-  const byName = new Map(ifaces.map((i) => [i.iface, i]));
+  // PVE 9 lists the other names of a device (altnames), and its files may use any of them.
+  const namesOf = (i: NetIfaceConfig): string[] => [i.iface, ...(Array.isArray(i.altnames) ? i.altnames.filter((n) => typeof n === "string") : [])];
+  const byName = new Map(ifaces.flatMap((i) => namesOf(i).map((n) => [n, i] as const)));
+  for (const i of ifaces) byName.set(i.iface, i);
   const locked = new Set<string>();
   const visit = (name: string) => {
     if (locked.has(name)) return;
     locked.add(name);
     const i = byName.get(name);
-    if (i) for (const d of lowerDevices(i)) visit(d);
+    if (i) for (const d of [...namesOf(i), ...lowerDevices(i)]) visit(d);
     // An Open vSwitch port or bond names its bridge, whether or not the bridge lists it back.
     for (const port of ifaces) if (list(port.ovs_bridge).includes(name)) visit(port.iface);
   };
@@ -168,6 +171,8 @@ export function netWriteDecision({ method, segments, params, locks, current }: N
 
   // Handing a locked device to another bridge or bond, or reusing the management IP, cuts the host off too.
   if (!isLocked && (m === "POST" || m === "PUT")) {
+    // Under another of its names PVE would take a locked device for a new one.
+    if (m === "POST" && params.iface && locks.locked.has(params.iface)) return `Refused: ${lockedName(params.iface)}`;
     for (const key of PORT_KEYS)
       for (const d of list(params[key]))
         if (locks.locked.has(d)) return `Refused: ${lockedName(d)}; it cannot be added to another interface`;
