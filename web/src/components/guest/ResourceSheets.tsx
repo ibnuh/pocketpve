@@ -21,10 +21,10 @@ import {
   growParam,
   memoryPresets,
   memoryUnit,
+  newErrors,
   parseGrowGiB,
   resizableDisks,
   resourceChanges,
-  resourceErrors,
   stepMemory,
   totalCpus,
   usageAfterGrow,
@@ -95,8 +95,9 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
   const hotCpu = type === "qemu" && (start.vcpus !== undefined || applyTiming(type, true, start, "vcpus") === "now");
   const changes = useMemo(() => resourceChanges(type, start, form), [type, start, form]);
   const changedKeys = [...Object.keys(changes).filter((k) => k !== "delete"), ...String(changes.delete ?? "").split(",").filter(Boolean)];
-  const errors = { ...resourceErrors(type, form, limits), ...serverErrors };
-  const invalid = Object.keys(resourceErrors(type, form, limits)).length > 0;
+  const own = newErrors(type, start, form, limits);
+  const errors = { ...own, ...serverErrors };
+  const invalid = Object.keys(own).length > 0;
   const later = running ? changedKeys.filter((k) => applyTiming(type, true, start, k) === "reboot") : [];
   const badge = (key: string) => (running ? (applyTiming(type, true, start, key) === "now" ? "applies now" : "after a reboot") : undefined);
   const set = (patch: Partial<ResourceForm>) => {
