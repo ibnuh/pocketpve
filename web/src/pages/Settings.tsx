@@ -256,7 +256,7 @@ export default function Settings() {
                   <KeyValue
                     items={[
                       { label: "Version", value: __APP_VERSION__, mono: true },
-                      { label: "Libraries and fonts", value: <a href={`${import.meta.env.BASE_URL}licenses.txt`} target="_blank" rel="noopener" className="text-accent underline">Licences</a> },
+                      { label: "Libraries and fonts", wrap: true, value: <a href={`${import.meta.env.BASE_URL}licenses.txt`} target="_blank" rel="noopener" className="tap-area text-accent underline">Licences</a> },
                     ]}
                   />
                   <div className="p-3">

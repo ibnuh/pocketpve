@@ -599,6 +599,18 @@ async function motion() {
     if (spill > 0) throw new Error(`${spill}px outside the header`);
   });
 
+  await step("the Licences link is 44px to touch", async () => {
+    await go("/settings");
+    const link = page.getByRole("link", { name: "Licences" });
+    await link.scrollIntoViewIfNeeded();
+    const missed = await link.evaluate((a) => {
+      a.scrollIntoView({ block: "center" });
+      const r = a.getBoundingClientRect();
+      const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+      return [-21, 21].filter((dy) => document.elementFromPoint(x, y + dy) !== a);
+    });
+    if (missed.length) throw new Error(`no hit at ${missed.join(", ")}px from its middle`);
+  });
   await context.close();
 }
 
