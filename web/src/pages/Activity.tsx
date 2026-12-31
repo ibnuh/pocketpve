@@ -11,8 +11,9 @@ import {
   Archive,
   Wrench,
 } from "lucide-react";
-import { useCallback, useDeferredValue, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { useDebouncedUrlParam, useUrlParam } from "../components/node/url.ts";
 import {
   BottomSheet,
   Button,
@@ -46,7 +47,7 @@ import {
 import { apiFetch, errorMessage } from "../lib/api.ts";
 import { openAlertUrl } from "../lib/alerts.ts";
 import { cx } from "../lib/cx.ts";
-import { useNow, useSetParam } from "../lib/hooks.ts";
+import { useNow } from "../lib/hooks.ts";
 import { useHostId } from "../lib/host.ts";
 import { useDesk } from "../lib/media.ts";
 import { saveBlob } from "../lib/save-blob.ts";
@@ -166,7 +167,7 @@ function ActivityTable({ events, showHost, nowMs, onOpen }: { events: ActivityEv
         {
           key: "result",
           label: "Result",
-          className: "w-20",
+          className: "w-24",
           sort: (e) => (e.ok ? 1 : 0),
           render: (e) => (e.ok ? <span className="text-fg-3">OK</span> : <span className="font-medium text-err" title={e.error}>Failed</span>),
         },
@@ -250,8 +251,11 @@ export default function Activity() {
   const hosts = me?.hosts ?? [];
   const hostParam = params.get("host") ?? "";
   const host = hosts.some((h) => h.id === hostParam) ? hostParam : "";
-  const [search, setSearch] = useState("");
-  const q = useDeferredValue(search.trim());
+  // In the URL, so that Back from a task finds it again; it gets there once typing pauses.
+  const [search, setSearch, flushSearch] = useDebouncedUrlParam("q");
+  const q = (params.get("q") ?? "").trim();
+  const [, setKind] = useUrlParam<string>("kind", "");
+  const [, setHost] = useUrlParam<string>("host", "");
   // The event stays set while the sheet animates closed.
   const [shown, setShown] = useState<ActivityEvent | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -260,8 +264,6 @@ export default function Activity() {
     setSheetOpen(true);
   }, []);
   const nowMs = useNow(60_000);
-
-  const setParam = useSetParam();
 
   const query = useActivity({ host: host || undefined, kind, q: q || undefined });
   const pages = query.data?.pages;
@@ -296,14 +298,14 @@ export default function Activity() {
         <div className="desk:@container">
           <div className="space-y-2 pb-2 pt-0.5 desk:flex desk:items-center desk:gap-3 desk:space-y-0 desk:px-gutter">
             <div className="flex items-center gap-2 px-gutter desk:px-0">
-              <SearchInput value={search} onChange={setSearch} placeholder="Search" className="min-w-0 flex-1 desk:w-56 desk:flex-none" />
+              <SearchInput value={search} onChange={setSearch} onBlur={flushSearch} placeholder="Search" className="min-w-0 flex-1 desk:w-56 desk:flex-none" />
               {hosts.length > 1 && (
                 <Select
                   compact
                   label="Host"
                   className="w-32 shrink-0"
                   value={host}
-                  onChange={(v) => setParam("host", v || undefined)}
+                  onChange={(v) => setHost(v)}
                   options={[{ value: "", label: "All hosts" }, ...hosts.map((h) => ({ value: h.id, label: h.name }))]}
                 />
               )}
@@ -312,16 +314,16 @@ export default function Activity() {
                 label="Kind"
                 className="hidden w-36 shrink-0 desk:@max-[66rem]:block"
                 value={kind ?? ""}
-                onChange={(v) => setParam("kind", v || undefined)}
+                onChange={(v) => setKind(v)}
                 options={[{ value: "", label: "All kinds" }, ...ACTIVITY_KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))]}
               />
             </div>
             <div className="no-scrollbar -my-1 flex items-center gap-2 overflow-x-auto px-gutter py-1 desk:min-w-0 desk:px-0 desk:@max-[66rem]:hidden">
-              <Chip selected={!kind} onClick={() => setParam("kind", undefined)}>
+              <Chip selected={!kind} onClick={() => setKind("")}>
                 All
               </Chip>
               {ACTIVITY_KINDS.map((k) => (
-                <Chip key={k} selected={kind === k} onClick={() => setParam("kind", kind === k ? undefined : k)}>
+                <Chip key={k} selected={kind === k} onClick={() => setKind(kind === k ? "" : k)}>
                   {KIND_LABEL[k]}
                 </Chip>
               ))}
