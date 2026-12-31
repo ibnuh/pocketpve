@@ -18,6 +18,7 @@ import { KeyBar } from "./KeyBar.tsx";
 import { lastSize, rememberSize, sizeKey } from "./last-size.ts";
 import { NO_MODS, anyMod, applyMods, keySequence } from "./keys.ts";
 import type { Mods, SpecialKey } from "./keys.ts";
+import { RECONNECTING } from "./reconnect.ts";
 import { useWakeLock } from "./useWakeLock.ts";
 import { resolveKey } from "./keybar-config.ts";
 import type { KeyDef } from "./keybar-config.ts";
@@ -524,7 +525,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     userDisconnectedRef.current = false;
     autoAttemptsRef.current = 0;
     if (!sock.current) return setRound((n) => n + 1);
-    term.current?.write("\r\n\x1b[2m--- reconnecting ---\x1b[0m\r\n");
+    term.current?.write(RECONNECTING);
     sock.current.connect();
   }, []);
 
@@ -566,7 +567,7 @@ export default function TerminalView({ target, title, detail, backTo, allowSwitc
     if (retry.seconds <= 0) {
       setRetry(undefined);
       autoAttemptsRef.current = retry.attempt;
-      term.current?.write("\r\n\x1b[2m--- reconnecting ---\x1b[0m\r\n");
+      term.current?.write(RECONNECTING);
       sock.current?.connect();
       return;
     }
