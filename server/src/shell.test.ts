@@ -93,11 +93,12 @@ describe.skipIf(!python)("pty helper", () => {
 
   it.each(["close stdin", "SIGTERM", "SIGKILL"])("leaves no process behind on %s", async (how) => {
     // The session ignores SIGHUP in a background job to make it hard.
-    const child = run(["--", "/bin/sh", "-c", "echo $$; (trap '' HUP; sleep 300) & echo $!; sleep 300"]);
+    // The job says when its trap is set: killed before that, the hangup would take it along.
+    const child = run(["--", "/bin/sh", "-c", "echo $$; (trap '' HUP; echo ready; sleep 300) & echo $!; sleep 300"]);
     let out = "";
     child.stdout!.on("data", (d: Buffer) => (out += d.toString()));
-    while (out.trim().split(/\s+/).length < 2) await sleep(20);
-    const [shell, job] = out.trim().split(/\s+/).map(Number) as [number, number];
+    while (!/ready/.test(out) || out.trim().split(/\s+/).length < 3) await sleep(20);
+    const [shell, job] = out.trim().split(/\s+/).filter((word) => word !== "ready").map(Number) as [number, number];
     expect([alive(shell), alive(job)]).toEqual([true, true]);
 
     if (how === "close stdin") child.stdin!.end();
