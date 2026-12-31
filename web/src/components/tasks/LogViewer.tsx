@@ -31,6 +31,13 @@ export function lineLevel(text: string): LineLevel {
   return undefined;
 }
 
+const newStats = (lines: readonly string[]) => ({
+  lines,
+  levels: [] as LineLevel[],
+  errorIndices: [] as number[],
+  problemIndices: [] as number[],
+});
+
 /** The log as copied text. Without control characters (but newline and tab): a guest or a
  *  script can put them in a line, and pasted into a terminal they act as keys. */
 export function copyableText(lines: readonly string[]): string {
@@ -233,22 +240,19 @@ export function LogViewer({ log, running }: LogViewerProps) {
     follow.current = true;
   }
 
-  // Classify lines once per log update so counts, filtering and LogChunk share the result.
+  // Classify each line once, when it arrives. The arrays only grow and stay the same objects, so
+  // a poll of a running task redraws the last chunk, not every chunk near the screen.
+  const classified = useRef<ReturnType<typeof newStats>>(undefined);
   const stats = useMemo(() => {
-    const levels = new Array<LineLevel>(count);
-    const errorIndices: number[] = [];
-    const problemIndices: number[] = [];
-    for (let i = 0; i < count; i++) {
+    let s = classified.current;
+    if (!s || s.lines !== lines || s.levels.length > count) s = classified.current = newStats(lines);
+    for (let i = s.levels.length; i < count; i++) {
       const lvl = lineLevel(lines[i] ?? "");
-      levels[i] = lvl;
-      if (lvl === "error") {
-        errorIndices.push(i);
-        problemIndices.push(i);
-      } else if (lvl === "warn") {
-        problemIndices.push(i);
-      }
+      s.levels.push(lvl);
+      if (lvl === "error") s.errorIndices.push(i);
+      if (lvl) s.problemIndices.push(i);
     }
-    return { levels, errorIndices, problemIndices };
+    return s;
   }, [lines, count]);
 
   const errorCount = stats.errorIndices.length;
@@ -279,7 +283,8 @@ export function LogViewer({ log, running }: LogViewerProps) {
   // Error positions within the currently visible list (for cycling Jump to error).
   const jumpableErrors = useMemo(
     () => (visibleIndices ? visibleIndices.filter((i) => stats.levels[i] === "error") : stats.errorIndices),
-    [visibleIndices, stats.errorIndices, stats.levels],
+    // `count`: these arrays grow in place.
+    [visibleIndices, stats.errorIndices, stats.levels, count],
   );
 
   // Reset cycle cursor whenever the visible error list changes length.
