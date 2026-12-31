@@ -577,3 +577,51 @@ esac
     expect(setup([], DEFAULT).err).not.toContain("Keeping privileges");
   });
 });
+
+describe("pve-setup.sh --remove", () => {
+  const made = { userid: "pocketpve@pve", comment: "PocketPVE API user (no password, token only)" };
+  const acl = (ugid: string) => ({ path: "/", ugid, roleid: "PocketPVE" });
+
+  // A host with these users, tokens of the user and ACL entries; returns what was deleted.
+  function remove(users: object[], tokens: string[], entries: object[], args: string[] = []) {
+    const script = readFileSync(join(root, "scripts/pve-setup.sh"), "utf8").replace(/^(\[ "\$\(id -u\)"|command -v pveum|\[ -d \/etc\/pve).*$/gm, "");
+    writeFileSync(join(dir, "pve-setup.sh"), script);
+    writeFileSync(join(dir, "users"), JSON.stringify(users));
+    writeFileSync(join(dir, "tokens"), JSON.stringify(tokens.map((tokenid) => ({ tokenid }))));
+    writeFileSync(join(dir, "acl"), JSON.stringify(entries));
+    writeFileSync(join(dir, "calls"), "");
+    writeFileSync(
+      join(dir, "pveum"),
+      `#!/bin/sh
+case "$1 $2 $3" in
+  "role list "*) echo '[{"roleid":"PocketPVE","privs":"Sys.Audit"}]' ;;
+  "user list "*) cat "$T/users" ;;
+  "user token list") cat "$T/tokens" ;;
+  "acl list "*) cat "$T/acl" ;;
+  *) echo "$*" >>"$T/calls" ;;
+esac
+`,
+    );
+    chmodSync(join(dir, "pveum"), 0o755);
+    const r = spawnSync("bash", [join(dir, "pve-setup.sh"), "--remove", ...args], { env: { PATH: `${dir}:${process.env.PATH}`, T: dir }, encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    return readFileSync(join(dir, "calls"), "utf8").trim().split("\n").filter(Boolean).map((c) => c.split(" ").slice(0, 3).join(" "));
+  }
+
+  it("removes the token, user and role it made", () => {
+    expect(remove([made], ["pocketpve"], [acl("pocketpve@pve")])).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve", "role delete PocketPVE"]);
+  });
+
+  it("keeps the user and role while other installs have tokens", () => {
+    expect(remove([made], ["pocketpve", "pocketpve-105"], [acl("pocketpve@pve")])).toEqual(["user token remove"]);
+  });
+
+  it("never deletes a user it did not make", () => {
+    const calls = remove([{ userid: "alice@pve" }], ["pocketpve"], [acl("alice@pve")], ["--user", "alice@pve"]);
+    expect(calls).toEqual(["user token remove", "acl delete /", "role delete PocketPVE"]);
+  });
+
+  it("keeps a role that another user still has", () => {
+    expect(remove([made], ["pocketpve"], [acl("pocketpve@pve"), acl("bob@pve")])).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve"]);
+  });
+});
