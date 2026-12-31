@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyableText, takenText } from "./LogViewer.tsx";
+import { copyableText, takenText } from "./log-text.ts";
 
 describe("copyableText", () => {
   it("leaves out control characters but newline and tab", () => {
