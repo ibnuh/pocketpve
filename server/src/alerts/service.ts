@@ -257,7 +257,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       fc = mapped.storages.map((s): ForecastInfo => {
         const f = known.get(`${s.node}/${s.storage}`);
         return f
-          ? { node: s.node, storage: s.storage, trend: f.trend, daysTo100: f.daysTo100, bytesPerDay: f.bytesPerDay, used: f.used, total: f.total }
+          ? { node: s.node, storage: s.storage, trend: f.trend, daysTo100: f.daysTo100, bytesPerDay: f.bytesPerDay, checkedAt: f.checkedAt, used: f.used, total: f.total }
           : { node: s.node, storage: s.storage, trend: "unknown", daysTo100: null, bytesPerDay: null, used: null, total: null };
       });
     }

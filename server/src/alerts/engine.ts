@@ -211,6 +211,8 @@ class Run {
   changed = false;
   /** Keys that were raised or held this check; open condition alerts not in here count as clear. */
   private touched = new Set<string>();
+  /** For alerts whose source is read less often than checks run: key -> when it was read. */
+  readonly readings = new Map<string, number>();
   private readonly s: EngineState;
   private readonly now: number;
   private readonly settings: AlertSettings;
@@ -322,6 +324,7 @@ class Run {
     a.resolvedAt = this.now;
     this.openByKey.delete(a.key);
     delete a.clearStreak;
+    delete a.clearReading;
     this.changed = true;
     // Acknowledged and snoozed alerts stay silent to the end (also one whose snooze ran out
     // while it was clearing: it never woke).
@@ -334,6 +337,12 @@ class Run {
   sweep(rule: RuleId) {
     for (const a of this.s.alerts) {
       if (a.rule !== rule || a.resolvedAt !== null || a.expiresAt !== undefined || this.touched.has(a.key)) continue;
+      const reading = this.readings.get(a.key);
+      if (reading !== undefined) {
+        // The same reading again is not a second clear check (a streak of 0 was since interrupted).
+        if (a.clearStreak && a.clearReading === reading) continue;
+        a.clearReading = reading;
+      }
       a.clearStreak = (a.clearStreak ?? 0) + 1;
       this.changed = true;
       if (a.clearStreak >= CLEAR_CHECKS) this.resolve(a, this.settings.notifyResolved, true);
@@ -583,6 +592,7 @@ function checkForecasts(run: Run, forecasts: ForecastInfo[], storages: StorageIn
   for (const f of onePerShared(run, "storageForecast", forecasts, sharedNames(storages), (f) => f.trend !== "unknown")) {
     const key = `storagefc:${f.node}/${f.storage}`;
     const open = run.open(key);
+    if (f.checkedAt !== undefined) run.readings.set(key, f.checkedAt);
     if (f.trend === "unknown") {
       run.hold(key); // not enough data or not read: not a reason to open or clear
       continue;

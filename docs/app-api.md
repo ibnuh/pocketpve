@@ -646,7 +646,8 @@ latest rise.
 A storage that all nodes share raises one `storage` and one `storageForecast` alert, not one
 per node, and a mute of it under any node holds. A failed task counts even when it reaches the
 cluster's task list up to 10 minutes late. The temporary guest of a [backup test](#backup-tests),
-and that guest's tasks, raise nothing.
+and that guest's tasks, raise nothing. A `storageForecast` alert clears after 2 clear readings of
+the storage's history (read hourly), not 2 checks of the same one.
 
 **What counts.** An alert *counts* (nav badge, app icon, `open`, `hosts[].open`) when it is
 unresolved, not acknowledged and not snoozed (`needsAttention` in `server/src/alerts/engine.ts`;

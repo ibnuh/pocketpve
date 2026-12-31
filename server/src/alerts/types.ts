@@ -31,6 +31,8 @@ export interface Alert {
   resolvedAt: number | null;
   /** Internal: consecutive checks the condition was clear (anti-flap). */
   clearStreak?: number;
+  /** Internal, storage forecasts: when the last reading counted as clear was taken. */
+  clearReading?: number;
   /** Internal: event alerts (failed task, SMART counter rise) close by themselves at this time. */
   expiresAt?: number;
   /** Internal, failed tasks: `type/id/endtime` so a later success of the same job resolves it. */
@@ -262,6 +264,8 @@ export interface ForecastInfo {
   /** Days until 100 % at the current rate; null unless growing. */
   daysTo100: number | null;
   bytesPerDay: number | null;
+  /** When the history behind it was read (epoch ms): the same reading counts once towards clearing. */
+  checkedAt?: number;
   used: number | null;
   total: number | null;
 }
