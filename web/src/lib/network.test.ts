@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { HOST_HEADER, setHostId } from "./host.ts";
 import type { NetIface } from "./node-queries.ts";
-import { applyNetwork, changedIfaces, dismissApply, computeLocks, followIface, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
+import { APPLY_LATE_MS, applyNetwork, applyPhase, changedIfaces, managementTouched, dismissApply, computeLocks, followIface, freePorts, ifacePutBody, lockReason, lockedEdit, nextBridgeName, nodeIps } from "./network.ts";
 
 const VMBR0: NetIface = {
   iface: "vmbr0",
@@ -108,6 +108,55 @@ describe("helpers", () => {
     ].join("\n");
     expect([...changedIfaces(diff)].sort()).toEqual(["vmbr0", "vmbr99"]);
     expect([...changedIfaces("@@ -1 +1 @@\n+\tbridge-vlan-aware yes\n")]).toEqual(["?"]);
+  });
+});
+
+describe("what of the management path a diff touches", () => {
+  const locks = computeLocks(IFACES, ["10.20.0.179"]);
+  it("includes the ports under the management bridge", () => {
+    expect(managementTouched("@@ -3,3 +3,4 @@\n iface nic0 inet manual\n+\tmtu 9000\n", locks)).toEqual(["nic0"]);
+    expect(managementTouched("@@ -1 +1,2 @@\n+auto nic1\n+iface nic1 inet manual\n", locks)).toEqual([]);
+  });
+});
+
+describe("applying a change the host answers late to", () => {
+  it("says it is lost after a minute and keeps asking, so a late answer still counts", async () => {
+    vi.useFakeTimers();
+    let answers = false;
+    const reads: number[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") return new Response(JSON.stringify({ data: null }));
+      reads.push(Date.now());
+      if (!answers) throw new TypeError("unreachable");
+      return new Response(JSON.stringify([]));
+    });
+    let done = false;
+    void applyNetwork("proxmox", "+iface vmbr1").then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(applyPhase()).toBe("lost");
+    expect(done).toBe(false);
+    answers = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(applyPhase()).toBe("back");
+    expect(done).toBe(true);
+    dismissApply();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("gives up after some minutes", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") return new Response(JSON.stringify({ data: null }));
+      throw new TypeError("unreachable");
+    });
+    let done = false;
+    void applyNetwork("proxmox", "+iface vmbr1").then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(APPLY_LATE_MS + 20_000);
+    expect([applyPhase(), done]).toEqual(["lost", true]);
+    dismissApply();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });
 
