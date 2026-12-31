@@ -10,6 +10,7 @@ import { isRecord, type Pve } from "../pve.ts";
 import type { StorageForecasts } from "../forecast-service.ts";
 import { backupHost, type BackupCoverage } from "../backup-service.ts";
 import { backupsAlertInfo } from "../backups.ts";
+import { isCopy, type TestCopy } from "../restore-test.ts";
 import { uaFamily } from "../activity/device.ts";
 import type { RebootStatus } from "../reboot.ts";
 import type { SensorsResult } from "../sensors.ts";
@@ -56,6 +57,7 @@ export function mapResources(data: unknown): { guests: GuestInfo[]; storages: St
     } else if (r.type === "storage" && typeof r.storage === "string") {
       const s: StorageInfo = { node: str(r.node), storage: r.storage };
       if (typeof r.status === "string") s.status = r.status;
+      if (Number(r.shared) === 1) s.shared = true;
       const disk = num(r.disk);
       const maxdisk = num(r.maxdisk);
       if (disk !== undefined) s.disk = disk;
@@ -154,7 +156,17 @@ export interface AlertsDeps {
   notifier?: Notifier;
   /** Backup coverage; without it the backup rules never run. */
   backups?: BackupCoverage;
+  /** The temporary guests of backup tests on a host. */
+  copies?: (hostId: string) => readonly TestCopy[];
 }
+
+/** Slack for the clock of the node that ran a task. */
+const CLOCK_SLACK_MS = 120_000;
+
+/** The temporary guest of a backup test is not the owner's: neither it nor its tasks alert. */
+const isCopyTask = (copies: readonly TestCopy[], t: TaskInfo) =>
+  /^(qm|vz)/.test(t.type) &&
+  copies.some((c) => t.id === String(c.vmid) && t.starttime * 1000 >= c.from - CLOCK_SLACK_MS && (c.to === null || t.starttime * 1000 <= c.to + CLOCK_SLACK_MS));
 
 /** `url` with `host=<id>` added, so a tap opens the alert on the right host. */
 export function withHostParam(url: string, hostId: string): string {
@@ -171,7 +183,7 @@ interface Tagged {
   quiet?: boolean;
 }
 
-export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now, forecasts, sharedMaxAgeMs = SHARED_MAX_AGE_MS, notifier, backups }: AlertsDeps) {
+export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now, forecasts, sharedMaxAgeMs = SHARED_MAX_AGE_MS, notifier, backups, copies }: AlertsDeps) {
   const pusher = createPusher(store, vapidSubject, send);
   // When each host's next SMART and backup read is due (absent: now).
   const nextSmart = new Map<string, number>();
@@ -179,6 +191,8 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
   const readProblems = new Map<string, string>();
   const jobRuns = new Map<string, JobRunInfo[]>();
   const checkedAt = new Map<string, number>();
+  /** Per host, the storages all its nodes share (as of the last check). */
+  const sharedStorages = new Map<string, Set<string>>();
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<void> | null = null;
   let stopped = false;
@@ -231,6 +245,10 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
         reboot = { required: r.required, runningKernel: r.runningKernel, newestKernel: r.newestKernel, kernelPending: r.kernelPending, packages: r.packages };
     }
     const mapped = mapResources(resources);
+    // Asked after the reads: a test that started meanwhile is known by now.
+    const temporary = copies?.(host.id) ?? [];
+    mapped.guests = mapped.guests.filter((g) => !isCopy(temporary, g));
+    sharedStorages.set(host.id, new Set(mapped.storages.filter((s) => s.shared).map((s) => s.storage)));
     let fc: ForecastInfo[] | null = null;
     if (forecasts && settings.storageForecast.enabled) {
       // The RRD is read at most hourly per storage (the cache's TTL), not on every check.
@@ -239,7 +257,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       fc = mapped.storages.map((s): ForecastInfo => {
         const f = known.get(`${s.node}/${s.storage}`);
         return f
-          ? { node: s.node, storage: s.storage, trend: f.trend, daysTo100: f.daysTo100, bytesPerDay: f.bytesPerDay, used: f.used, total: f.total }
+          ? { node: s.node, storage: s.storage, trend: f.trend, daysTo100: f.daysTo100, bytesPerDay: f.bytesPerDay, checkedAt: f.checkedAt, used: f.used, total: f.total }
           : { node: s.node, storage: s.storage, trend: "unknown", daysTo100: null, bytesPerDay: null, used: null, total: null };
       });
     }
@@ -248,7 +266,8 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       try {
         const bh = backupHost({ id: host.id, pve, config: { sshTarget: host.config?.sshTarget ?? null, sshPort: host.config?.sshPort ?? null } });
         const coverage = await backups.get(bh, { staleDays: settings.backupAge.days, maxAgeMs: BACKUPS_MS / 2 });
-        backupInfo = backupsAlertInfo(coverage);
+        const info = backupsAlertInfo(coverage);
+        backupInfo = { ...info, guests: info.guests.filter((g) => !isCopy(temporary, g)) };
         jobRuns.set(
           host.id,
           coverage.runs.filter((r) => r.vmid === null && r.ok !== null).map((r) => ({ node: r.node, starttime: r.starttime, failed: r.ok === false })),
@@ -260,7 +279,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
         logRead(`${host.id}: backup coverage`, (e as Error).message);
       }
     }
-    return { now: at, pve: { ok: true, ...mapped, tasks, disks }, temps, reboot, forecasts: fc, backups: backupInfo, jobRuns: jobRuns.get(host.id) ?? null };
+    return { now: at, pve: { ok: true, ...mapped, tasks: tasks?.filter((t) => !isCopyTask(temporary, t)) ?? null, disks }, temps, reboot, forecasts: fc, backups: backupInfo, jobRuns: jobRuns.get(host.id) ?? null };
   }
 
   /** The channels' copy of a notification: the same text as the push, plus what the alert is. */
@@ -414,7 +433,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
           reachable: engine(h.id).pveFailures === 0,
           alerts: engine(h.id).alerts,
           counting: (a) => needsAttention(a, now()),
-          forecasts: forecasts?.cached(h.id) ?? [],
+          forecasts: (forecasts?.cached(h.id) ?? []).map((f) => ({ ...f, shared: !!sharedStorages.get(h.id)?.has(f.storage) })),
         },
         now(),
       ),

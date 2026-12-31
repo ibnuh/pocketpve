@@ -644,6 +644,12 @@ resolves when the same job later succeeds (a guest's task on any node, since gue
 other on the same node), or after 24 h. A "SMART errors rising" alert stays 24 h after the
 latest rise.
 
+A storage that all nodes share raises one `storage` and one `storageForecast` alert, not one
+per node, and a mute of it under any node holds. A failed task counts even when it reaches the
+cluster's task list up to 10 minutes late. The temporary guest of a [backup test](#backup-tests),
+and that guest's tasks, raise nothing. A `storageForecast` alert clears after 2 clear readings of
+the storage's history (read hourly), not 2 checks of the same one.
+
 **What counts.** An alert *counts* (nav badge, app icon, `open`, `hosts[].open`) when it is
 unresolved, not acknowledged and not snoozed (`needsAttention` in `server/src/alerts/engine.ts`;
 a snooze stops hiding it the moment `snoozedUntil` passes). Anything that shows an alert
@@ -661,7 +667,7 @@ count uses `open` or `hosts[].open`, never `open + acknowledged + snoozed`.
 - **Mute this subject**: a per-host exception in `settings.muted`; that rule never raises
   for that subject on that host, and its open alerts close at once (`closedBy: "muted"`).
   Subjects: a guest (`qemu/106`) for `guestStopped`; a guest id (`106`) for `taskFailed`,
-  all task types; `node/storage` (`storage` and `storageForecast`, muted separately); a disk serial (both SMART alerts, and `backupDegraded`, muted separately); a guest (`qemu/106`) for `backupAge`; `chip/label`; `reboot`
+  all task types; `node/storage` (`storage` and `storageForecast`, muted separately); a disk serial, or its path when it has none (both SMART alerts, and `backupDegraded`, muted separately); a guest (`qemu/106`) for `backupAge`; `chip/label`; `reboot`
   (the host's reboot-required). `unreachable` and bulk tasks without a guest cannot be muted.
 
 When `DATA_DIR` is not usable every route below answers `503 { message }`.
@@ -758,7 +764,9 @@ server's reply text, a URL or a token. Bodies are never logged.
 A channel is
 `{ kind, name, enabled, minSeverity: "warning" | "critical", sendResolved, secrets: { <name>: boolean }, missing: string[], last: { at, ok, detail?, test? } | null, ...fields }`
 (`missing`: what it still needs to send, such as `topic` or `secrets.botToken`; `enabled`
-cannot be set while something is missing). Fields and secrets per kind:
+cannot be set while something is missing). A secret that is sent in a header (`token`,
+`appToken`, `headerValue`) is refused when it holds a character above Latin-1. Fields and secrets
+per kind:
 
 | `kind` | Fields | Secrets |
 |---|---|---|
@@ -787,8 +795,9 @@ each connection, so a name that later resolves elsewhere is checked again:
   with `blocked address`, without retries.
 
 Redirects are never followed (a 3xx fails as `HTTP 301 (redirect not followed)`). Connecting
-times out after 5 s and the whole request after 10 s. Not a byte of a response body is read:
-only its status is used. The SMTP connection is checked
+times out after 5 s and the whole request after 10 s. A response body is not read: only the
+status and `Retry-After` are used, and of a `429` without that header the first 2 KB, for
+Telegram's `retry_after` number. The SMTP connection is checked
 the same way, so a mail relay on this very machine has to be named by its LAN address.
 
 | Route | Notes |
@@ -809,8 +818,10 @@ acknowledged or snoozed alerts never send a resolve. More than 3 messages for on
 from one check become one ("5 alert updates"). Each message is tried up to 4 times (3
 retries, after about 2, 6 and 15 s) for network errors, timeouts, `408`, `429`, `5xx` and
 SMTP `4xx`; any other answer fails at once. Each attempt times out after 10 s
-(email: 10 s per step, and 60 s for the whole session). Channels run
-independently and the checker never waits for them.
+(email: 10 s per step, and 60 s for the whole session). When a `429` or `503` asks for a longer
+wait, the retry waits that long, at most 60 s. Channels run independently and the checker never
+waits for them; one channel sends one message at a time, in order, and at most 20 wait (the
+oldest are dropped past that).
 
 - **ntfy**: `POST <server>/` with JSON `{ topic, title, message, priority, tags, click }`
   (JSON, so titles need no header encoding). Priority 5 for critical, 4 for warnings, 2 for
@@ -1010,7 +1021,7 @@ map through their `vgname`. SMART comes from `disks/smart`. Read every 30 minute
 on other cluster nodes, or for ZFS and network storages the device is `null` (unknown, never
 "healthy") and `deviceNote` says why when nothing could be mapped.
 
-`{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, summary, guests, orphans, storages, runs }`:
+`{ checkedAt, staleDays, complete, unreadPools, deviceNote, failStreak, failRun, summary, guests, orphans, storages, runs }`:
 
 - `guests[]`: `{ vmid, type, name, node, template, last: { at, size, storage, node, volid } | null, lastAttempt: { at, ok, error?, upid } | null, count, bytes, storages, copies, jobs, excludedBy, excludedVolumes: { id, name, reason }[], stale, unread, unknown, noJob, jobUnknown, singleCopy, onDegradedOnly, ageDays, skipped }`.
   `skipped`: marked "no backup needed" (below); its backups are listed, but none of `stale`,
@@ -1028,7 +1039,7 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   storages counts once too). `jobs` are the enabled jobs that select it; `excludedBy` the
   all-guests or pool jobs whose `exclude` names it; `excludedVolumes` what a job leaves out
   (`disabled`: a disk or mount point with `backup=0`; `not a volume`: a bind mount). Templates
-  are listed but never flagged.
+  are listed but never flagged. The temporary guest of a [backup test](#backup-tests) is left out.
 - `orphans[]`: `{ vmid, volumes, bytes, last }`, backups of guests that no longer exist
   (each volume carries `protected`).
 - `storages[]`: one per storage and node: `{ storage, node, type, path?, content, allowsBackup, shared, disabled, backups, bytes, device: { source, disks: { devpath, serial, model?, health, reallocated?, pending?, uncorrectable?, mediaErrors?, problems: string[] }[] } | null, degraded, sameDeviceAs, readable }`.
@@ -1038,7 +1049,8 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   `vmid` is null for a job run, `guests` the number of guests its log mentions (null when not read).
 - `unreadPools`: pools of enabled jobs that could not be read (a pool that no longer exists
   has no members and is not listed).
-- `failStreak`: job runs in a row, newest first, that ended with an error.
+- `failStreak`: job runs of one node in a row, newest first, that ended with an error; the node
+  with the most. `failRun`: `{ node, upid }` of its newest run, null when `failStreak` is 0.
 - `complete`: false when a backup storage on an online node could not be read (then ages and copies may be understated).
 
 `GET /api/backups/skipped` answers the guests of the selected host that need no backup:

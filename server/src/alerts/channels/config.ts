@@ -160,6 +160,10 @@ export function defaultChannelsData(): ChannelsData {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const hasCtl = (s: string) => /[\x00-\x1f\x7f]/.test(s);
+/** The secrets that go into a header as they are (the others are encoded, or never sent). */
+const HEADER_SECRETS = new Set(["token", "appToken", "headerValue"]);
+/** A header carries Latin-1 and nothing above it. */
+const notForHeader = (s: string) => /[^\x00-\xff]/.test(s);
 
 /* ------------------------------------------------------------------ field checks */
 
@@ -361,6 +365,8 @@ export function applyChannelPatch<K extends ChannelKind>(
         } else if (typeof v !== "string") errors[path] = "must be a string or null";
         else if (v.length > 1000) errors[path] = "must be at most 1000 characters";
         else if (hasCtl(v)) errors[path] = "must not contain control characters";
+        else if (HEADER_SECRETS.has(name) && notForHeader(v))
+          errors[path] = "has a character that cannot be sent in an HTTP header (look for a curly quote or “…” picked up when copying)";
         else {
           if (secrets[name] !== v) changed.add(name);
           secrets[name] = v;

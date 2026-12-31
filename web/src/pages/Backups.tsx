@@ -101,7 +101,8 @@ function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => 
         e.storages.add(st.storage);
         failingDisks.set(d.devpath, e);
       }
-  const lastJob = c.runs.find((r) => r.vmid === null && r.ok !== null);
+  const lastJob = c.runs.find((r) => r.upid === c.failRun?.upid);
+  const onNode = c.runs.some((r) => r.node !== lastJob?.node) ? ` on ${lastJob?.node}` : "";
   const items: ReactNode[] = [];
   if (s.onDegradedOnly)
     for (const d of failingDisks.values()) {
@@ -111,13 +112,13 @@ function Findings({ c, onFilter }: { c: Coverage; onFilter: (f: GuestFilter) => 
         </Finding>,
       );
     }
-  if (c.failStreak > 0 && lastJob) {
+  if (lastJob) {
     items.push(
       <Finding
         key="streak"
         tone="err"
         icon={<TriangleAlert size={18} aria-hidden />}
-        title={c.failStreak === 1 ? "The last backup job run failed" : <>The last <span className="num">{c.failStreak}</span> backup job runs failed</>}
+        title={c.failStreak === 1 ? `The last backup job run${onNode} failed` : <>The last <span className="num">{c.failStreak}</span> backup job runs{onNode} failed</>}
         action={
           <Button size="sm" variant="secondary" to={`/tasks/${encodeURIComponent(lastJob.upid)}`}>
             Open the log

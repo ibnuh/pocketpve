@@ -26,6 +26,8 @@ export const TIMEOUT_MS = 10_000;
 /** Retries after the first attempt, so at most 1 + 3 sends. */
 export const MAX_RETRIES = 3;
 export const BACKOFF_MS = [2_000, 6_000, 15_000];
+/** A server that asks for a longer wait ("Retry-After") is asked again after this long. */
+export const MAX_RETRY_AFTER_MS = 60_000;
 export const USER_AGENT = "PocketPVE";
 
 export function linkFor(appUrl: string, path: string): string | null {
@@ -186,9 +188,12 @@ export function buildEmail(cfg: StoredChannel<"email"> & EmailFields, m: Message
 /** A failed attempt: `retry` when another attempt might pass. `detail` is fixed-form, never a server's text. */
 export class DeliveryError extends Error {
   readonly retry: boolean;
-  constructor(detail: string, retry: boolean) {
+  /** How long the server asked to be left alone. */
+  readonly retryAfterMs: number | undefined;
+  constructor(detail: string, retry: boolean, retryAfterMs?: number) {
     super(detail);
     this.retry = retry;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -206,6 +211,38 @@ function networkDetail(e: unknown): string {
   return CODE.test(code) ? `network error (${code})` : "network error";
 }
 
+/** The first `max` bytes of an answer, as text. */
+async function head(res: Response, max: number): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  while (size < max) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    size += value.length;
+  }
+  await reader.cancel();
+  return Buffer.concat(parts).toString("utf8", 0, max);
+}
+
+/**
+ * The wait a 429 or 503 asks for: the `Retry-After` header (seconds or a date), else Telegram's
+ * `parameters.retry_after`. Only the number is taken from the answer.
+ */
+async function retryAfter(res: Response): Promise<number | undefined> {
+  if (res.status !== 429 && res.status !== 503) return undefined;
+  const header = res.headers.get("retry-after")?.trim();
+  if (header) {
+    const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+    if (Number.isFinite(ms)) return Math.max(0, ms);
+  }
+  if (res.status !== 429) return undefined;
+  const seconds = /"retry_after"\s*:\s*(\d{1,9})/.exec(await head(res, 2048).catch(() => ""))?.[1];
+  return seconds === undefined ? undefined : Number(seconds) * 1000;
+}
+
 export async function sendHttp(req: HttpRequest, fetchFn: Fetch, timeoutMs = TIMEOUT_MS): Promise<void> {
   let res: Response;
   try {
@@ -219,11 +256,13 @@ export async function sendHttp(req: HttpRequest, fetchFn: Fetch, timeoutMs = TIM
     const detail = networkDetail(e);
     throw new DeliveryError(detail, detail !== "blocked address");
   }
-  // Not a byte of the body is read (so no size to cap): a webhook may echo what it got.
+  // The body is left unread, since a webhook may echo what it got; `retryAfter` alone looks at
+  // the start of a 429's.
+  const wait = await retryAfter(res);
   await res.body?.cancel().catch(() => {});
   if (res.ok) return;
   if (res.status >= 300 && res.status < 400) throw new DeliveryError(`HTTP ${res.status} (redirect not followed)`, false);
-  throw new DeliveryError(`HTTP ${res.status}`, res.status === 429 || res.status >= 500 || res.status === 408);
+  throw new DeliveryError(`HTTP ${res.status}`, res.status === 429 || res.status >= 500 || res.status === 408, wait);
 }
 
 /** Wraps a nodemailer-style failure into a fixed-form detail (`SMTP 535`, `EAUTH`, `timeout`). */
@@ -353,7 +392,8 @@ export async function withRetry(
       const err = e instanceof DeliveryError ? e : new DeliveryError("internal error", false);
       if (!err.retry || i >= retries) throw err;
       const base = backoff[Math.min(i, backoff.length - 1)] ?? 1000;
-      await sleep(Math.round(base * (0.8 + Math.random() * 0.4)));
+      const jittered = Math.round(base * (0.8 + Math.random() * 0.4));
+      await sleep(Math.max(jittered, Math.min(err.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS)));
     }
   }
 }

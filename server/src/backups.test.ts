@@ -148,6 +148,15 @@ describe("backup coverage", () => {
     expect(computeCoverage(input({ tasks: [{ upid: "r", node: "proxmox", id: "", starttime: S(0) }, t("u3", 1, "job errors")] })).failStreak).toBe(1);
   });
 
+  it("counts failed runs per node, and names the run of the node that fails", () => {
+    const t = (upid: string, node: string, day: number, status: string) => ({ upid, node, id: "", status, starttime: S(day), endtime: S(day) + 600 });
+    // pve2 fails every night; pve1's run of the same job ends a little later and is fine.
+    const c = computeCoverage(input({ tasks: [t("a1", "pve1", 1.9, "OK"), t("b1", "pve2", 2, "job errors"), t("a2", "pve1", 0.9, "OK"), t("b2", "pve2", 1, "job errors")] }));
+    expect(c.failStreak).toBe(2);
+    expect(c.failRun).toEqual({ node: "pve2", upid: "b2" });
+    expect(computeCoverage(input({ tasks: [t("a1", "pve1", 1, "OK")] }))).toMatchObject({ failStreak: 0, failRun: null });
+  });
+
   it("believes no failed guest in a run that ended well", () => {
     const upid = "u1";
     const c = computeCoverage(
