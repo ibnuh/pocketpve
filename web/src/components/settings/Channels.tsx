@@ -427,6 +427,7 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
   const update = useUpdateNotifySettings();
   // Apart from the rest, so that each knows whether its own save is still on its way.
   const timeWrite = useUpdateNotifySettings();
+  const channelsWrite = useUpdateNotifySettings();
   const testSummary = useTestSummary();
   const now = useNow(10_000);
   const [url, setUrl] = useState(appUrl);
@@ -451,8 +452,10 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
   };
 
   const ready = channels.filter((c) => !c.missing.length);
+  // As tapped, ahead of the answer: a second tap must add to the first, not replace it.
+  const picked = (channelsWrite.isPending && channelsWrite.variables.summary?.channels) || summary.channels;
   const toggleChannel = (k: ChannelKind) =>
-    patch({ summary: { channels: summary.channels.includes(k) ? summary.channels.filter((x) => x !== k) : [...summary.channels, k] } });
+    patch({ summary: { channels: picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k] } }, undefined, channelsWrite);
   const sendNow = () =>
     testSummary.mutate(undefined, {
       onSuccess: (r) =>
@@ -514,7 +517,7 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
                 {ready.length ? (
                   <div className="flex flex-wrap gap-2">
                     {ready.map((c) => (
-                      <Chip key={c.kind} selected={summary.channels.includes(c.kind)} onClick={() => toggleChannel(c.kind)} icon={ICONS[c.kind]}>
+                      <Chip key={c.kind} selected={picked.includes(c.kind)} onClick={() => toggleChannel(c.kind)} icon={ICONS[c.kind]}>
                         {c.name}
                       </Chip>
                     ))}
@@ -522,12 +525,12 @@ function General({ appUrl, summary, channels }: { appUrl: string; summary: { ena
                 ) : (
                   <p className="text-13 text-fg-2">Set up a channel below first.</p>
                 )}
-                {summary.channels.some((k) => !channels.find((c) => c.kind === k)?.enabled) && (
+                {picked.some((k) => !channels.find((c) => c.kind === k)?.enabled) && (
                   <p className="mt-1.5 text-13 text-fg-3">A channel that is off gets no summary.</p>
                 )}
               </div>
               <div className="flex items-center gap-3">
-                <Button size="sm" variant="secondary" loading={testSummary.isPending} disabled={!summary.channels.length} onClick={sendNow}>
+                <Button size="sm" variant="secondary" loading={testSummary.isPending} disabled={!picked.length} onClick={sendNow}>
                   Send one now
                 </Button>
                 {summaryLine && <span tabIndex={-1} className="min-w-0 flex-1 select-text text-13 text-fg-2">{summaryLine}</span>}
