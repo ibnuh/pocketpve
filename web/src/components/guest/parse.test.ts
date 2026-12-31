@@ -461,3 +461,10 @@ describe("what a backup takes", () => {
     expect(parseDisk("rootfs", "local-lvm:vm-104-disk-0,size=8G").flags).toEqual([]);
   });
 });
+
+describe("snapshot names PVE would refuse", () => {
+  it("needs two characters", () => {
+    expect(snapshotNameError("a")).toBe("At least 2 characters.");
+    expect(snapshotNameError("ab")).toBeUndefined();
+  });
+});

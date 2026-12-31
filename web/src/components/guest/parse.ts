@@ -547,6 +547,7 @@ export function snapshotNameError(name: string, existing: readonly string[] = []
   if (!name) return "Give the snapshot a name.";
   if (!/^[A-Za-z]/.test(name)) return "Must start with a letter.";
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return "Only letters, digits, _ and - are allowed.";
+  if (name.length < 2) return "At least 2 characters.";
   if (name.length > 40) return "At most 40 characters.";
   if (name === "current") return "\"current\" is reserved.";
   if (existing.includes(name)) return "A snapshot with this name already exists.";
