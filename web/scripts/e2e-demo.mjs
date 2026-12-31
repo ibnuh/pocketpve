@@ -564,6 +564,29 @@ async function hostDown() {
 }
 
 /** Watching a screen. */
+async function motion() {
+  const { context, page, go, step } = await phone();
+  await step("with reduced motion a tab strip jumps to the chosen tab", async () => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await go("/guests/lxc/112");
+    await page.getByRole("tab", { name: "Summary" }).waitFor();
+    // Pressed from the page: Playwright would scroll the tab into view itself first.
+    const [early, late] = await page.evaluate(async () => {
+      const list = document.querySelector('[role="tablist"]');
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      [...list.querySelectorAll('[role="tab"]')].at(-1).click();
+      // The first place the strip is seen to move to.
+      for (let i = 0; i < 300 && list.scrollLeft === 0; i++) await frame();
+      const early = list.scrollLeft;
+      await new Promise((r) => setTimeout(r, 800));
+      return [early, list.scrollLeft];
+    });
+    // A glide starts a few pixels in. A jump is (nearly) there at once; a count may then widen a tab.
+    if (late === 0 || early < late * 0.6) throw new Error(`first moved to ${early}, ${late} in the end`);
+  });
+  await context.close();
+}
+
 async function idle() {
   const { context, page, go, step } = await phone();
   // Watching a screen: a poll moves the usage bars without animating them. A width transition
@@ -587,7 +610,7 @@ async function idle() {
 
 // Alone: it watches every frame, and a slow machine turns its tap into a long press.
 await start();
-await Promise.all([changes(), typing(), sheets(true), sheets(false), forms(), reasons(), search(), hostDown(), idle()]);
+await Promise.all([changes(), typing(), sheets(true), sheets(false), forms(), reasons(), search(), hostDown(), motion(), idle()]);
 check("no request left the origin", foreign.length === 0, foreign.slice(0, 5).join(", "));
 check("no request to /api (the backend is in the page)", apiCalls.length === 0, apiCalls.slice(0, 5).join(", "));
 check("no websocket", sockets.length === 0, sockets.join(", "));
