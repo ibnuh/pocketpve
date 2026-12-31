@@ -117,6 +117,8 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
 
   app.post("/agents/:id/revoke", async (c) => {
     const id = c.req.param("id");
+    // Also when the file cannot be written: the token is refused from here on either way.
+    approvals.cancelToken(id);
     let t;
     try {
       t = await store.revoke(id);
@@ -124,7 +126,6 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
       return saveFailed(c, e);
     }
     if (!t) return fail(c, 404, "No such token");
-    approvals.cancelToken(id);
     agents.record({ kind: "agent", action: "agent.revoke", ok: true, ...who(c), fields: { name: t.name } });
     agents.notifyOwner({ title: "Agent token revoked", body: `Agent token '${t.name}' (${t.scope}) revoked from ${who(c).device}`, url: "/settings#agents" });
     return c.json(store.public(t));
@@ -134,14 +135,15 @@ export function ownerAgentRoutes({ config, hosts }: Deps, agents: Agents, lock: 
     const id = c.req.param("id");
     const t = store.get(id);
     if (!t) return fail(c, 404, "No such token");
+    const wasRevoked = t.revokedAt !== null;
+    approvals.cancelToken(id);
     try {
       await store.remove(id);
     } catch (e) {
       return saveFailed(c, e);
     }
-    approvals.cancelToken(id);
     agents.record({ kind: "agent", action: "agent.delete", ok: true, ...who(c), fields: { name: t.name } });
-    if (t.revokedAt === null)
+    if (!wasRevoked)
       agents.notifyOwner({ title: "Agent token revoked", body: `Agent token '${t.name}' (${t.scope}) deleted from ${who(c).device}`, url: "/settings#agents" });
     return c.json({ removed: true });
   });

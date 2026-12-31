@@ -138,7 +138,8 @@ export function useDecideApproval() {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: "approve" | "deny" }) => app.post<Approval>(`approvals/${encodeURIComponent(id)}/${decision}`),
-    onSuccess: invalidate,
+    // Also when it failed: the request may have timed out, or been decided on another device.
+    onSettled: invalidate,
   });
 }
 
@@ -185,6 +186,10 @@ export function cardSettler(now: () => number = () => performance.now()) {
   let shown: readonly string[] = [];
   let movedAt = -Infinity;
   return {
+    /** The page scrolled by itself: every card moved. */
+    moved(): void {
+      movedAt = now();
+    },
     show(keys: readonly string[]): void {
       if (shown.some((key, i) => keys[i] !== key)) movedAt = now();
       shown = keys;

@@ -325,13 +325,19 @@ export class AgentStore {
     return { ...rest, status: this.status(t, now) };
   }
 
+  private drop(id: string): void {
+    this.data.tokens = this.data.tokens.filter((t) => t.id !== id);
+    this.index();
+  }
+
   /** Makes a token; the secret is in the answer and nowhere else. */
   async create(settings: TokenSettings, now = Date.now(), owner?: OidcIdentity): Promise<{ token: AgentToken; secret: string } | { error: string }> {
     if (this.data.tokens.length >= MAX_TOKENS) return { error: `At most ${MAX_TOKENS} tokens; delete a revoked one first` };
     const secret = `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+    const id = randomBytes(9).toString("base64url");
     const token: AgentToken = {
       ...(owner ? { owner } : {}),
-      id: randomBytes(9).toString("base64url"),
+      id,
       hash: this.hashOf(secret),
       prefix: secret.slice(0, 8),
       ...settings,
@@ -342,15 +348,30 @@ export class AgentStore {
     };
     this.data.tokens.push(token);
     this.index();
-    await this.save();
+    try {
+      await this.save();
+    } catch (e) {
+      // Nobody ever got its secret.
+      this.drop(id);
+      throw e;
+    }
     return { token, secret };
   }
 
+  /** When it cannot be saved, a token that got more goes back to what it was; a narrowed one stays narrow. */
   async update(id: string, settings: TokenSettings): Promise<AgentToken | null> {
     const t = this.get(id);
     if (!t) return null;
+    const before: AgentToken = { ...t };
     Object.assign(t, settings);
-    await this.save();
+    try {
+      await this.save();
+    } catch (e) {
+      // Only what is still as set here: another change may have come in meanwhile.
+      if (widens(before, settings).length)
+        for (const k of Object.keys(settings) as (keyof TokenSettings)[]) if (t[k] === settings[k]) Object.assign(t, { [k]: before[k] });
+      throw e;
+    }
     return t;
   }
 
@@ -362,12 +383,19 @@ export class AgentStore {
     return t;
   }
 
-  async remove(id: string): Promise<boolean> {
-    const before = this.data.tokens.length;
-    this.data.tokens = this.data.tokens.filter((t) => t.id !== id);
-    if (this.data.tokens.length === before) return false;
-    this.index();
-    await this.save();
+  /** When it cannot be saved the token stays in the list, revoked, so that deleting it can be tried again. */
+  async remove(id: string, now = Date.now()): Promise<boolean> {
+    const t = this.get(id);
+    if (!t) return false;
+    this.drop(id);
+    try {
+      await this.save();
+    } catch (e) {
+      t.revokedAt ??= now;
+      this.data.tokens.push(t);
+      this.index();
+      throw e;
+    }
     return true;
   }
 
