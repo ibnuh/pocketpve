@@ -2,7 +2,7 @@ import { Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError, errorMessage, pve } from "../../lib/api.ts";
-import { guestApi } from "../../lib/guest-queries.ts";
+import { guestApi, useGuestConfig } from "../../lib/guest-queries.ts";
 import type { GuestRef } from "../../lib/guest-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, IconButton, Meta, Textarea, TextField, SheetFooter } from "../ui/index.ts";
@@ -11,7 +11,7 @@ import { tagError } from "./parse.ts";
 import { isIpTag } from "../../lib/guests.ts";
 import { tagColor, useTagStyle } from "../../lib/tag-colors.ts";
 import { cx } from "../../lib/cx.ts";
-import { Notice } from "./shared.tsx";
+import { Notice, staleConfig } from "./shared.tsx";
 
 interface EditProps {
   open: boolean;
@@ -25,12 +25,25 @@ interface EditProps {
 }
 
 /** The three safe quick edits all go through here: one config key, set or deleted. */
-export function putConfig(gref: GuestRef, label: string, key: string, value: string | number | undefined, rethrow = false) {
+export function putConfig(gref: GuestRef, label: string, key: string, value: string | number | undefined, rethrow = false, digest?: unknown) {
   return runTask(
     label,
-    () => pve.put(guestApi(gref, "config"), value === undefined || value === "" ? { delete: key } : { [key]: value }),
+    () =>
+      pve.put(guestApi(gref, "config"), {
+        ...(value === undefined || value === "" ? { delete: key } : { [key]: value }),
+        ...(typeof digest === "string" ? { digest } : {}),
+      }),
     { rethrow },
   );
+}
+
+/** The digest of the configuration as it was when the sheet opened, so that saving does not
+ *  overwrite what was changed elsewhere meanwhile. */
+function useOpenDigest(open: boolean, gref: GuestRef): unknown {
+  const current = useGuestConfig(gref).data?.digest;
+  const [digest, setDigest] = useState(current);
+  useOnOpen(open, () => setDigest(current));
+  return digest;
 }
 
 /** The busy and error state of a sheet that saves, cleared each time it opens. */
@@ -57,7 +70,7 @@ export function useSave(open: boolean) {
     } catch (e) {
       const refused = e instanceof ApiError ? e.errors?.[field]?.trim() : undefined;
       if (refused) setError(refused);
-      else setFailed(errorMessage(e));
+      else setFailed(staleConfig(errorMessage(e)) ?? errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -131,6 +144,7 @@ export function NotesSheet({
 }
 
 export function EditNotesSheet({ open, onClose, gref, name, idLabel, block, value }: EditProps & { value: string }) {
+  const digest = useOpenDigest(open, gref);
   return (
     <NotesSheet
       open={open}
@@ -138,7 +152,7 @@ export function EditNotesSheet({ open, onClose, gref, name, idLabel, block, valu
       subtitle={<Meta items={[name, idLabel]} />}
       block={block}
       value={value}
-      onSave={(text) => putConfig(gref, `Notes of ${name} saved`, "description", text, true)}
+      onSave={(text) => putConfig(gref, `Notes of ${name} saved`, "description", text, true, digest)}
     />
   );
 }
@@ -146,6 +160,7 @@ export function EditNotesSheet({ open, onClose, gref, name, idLabel, block, valu
 export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value }: EditProps & { value: string[] }) {
   const [tags, setTags] = useState<string[]>(value);
   const tagStyle = useTagStyle();
+  const digest = useOpenDigest(open, gref);
   const [draft, setDraft] = useState("");
   const { busy, error, failed, save, setError } = useSave(open);
   const key = value.join(";");
@@ -177,7 +192,7 @@ export function EditTagsSheet({ open, onClose, gref, name, idLabel, block, value
   const submit = () => {
     const next = withDraft();
     if (!next) return;
-    void save(() => putConfig(gref, `Tags of ${name} saved`, "tags", next.join(";"), true), "tags", onClose);
+    void save(() => putConfig(gref, `Tags of ${name} saved`, "tags", next.join(";"), true, digest), "tags", onClose);
   };
   const dirty = tags.join(";") !== key || draft.trim() !== "";
 
