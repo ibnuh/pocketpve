@@ -509,6 +509,8 @@ function System({ node }: { node: string }) {
   const status = useNodeStatus(node);
   const s = status.data;
   const boot = s?.["boot-info"];
+  // Live, above, already says why and offers to retry: no skeleton that never fills.
+  if (!s && status.isError) return null;
   return (
     <Section title="System">
       <Card pad="none">
