@@ -170,10 +170,11 @@ export class Notifier {
 
   /* -------------------------------------------------------------- delivery */
 
-  private record(kind: ChannelKind | "summary", last: LastResult) {
+  /** Notes how a send went. Never rejects; whoever sends waits for the save, so `idle` does too. */
+  private record(kind: ChannelKind | "summary", last: LastResult): Promise<void> {
     if (kind === "summary") this.data.summaryLast = last;
     else this.data.channels[kind].last = last;
-    this.saveQuietly();
+    return this.saveQuietly();
   }
 
   /** One message on one channel, with retries (none for tests). Never throws. */
@@ -289,7 +290,7 @@ export class Notifier {
           for (const m of list) {
             const r = await this.deliver(kind, ch, m);
             // Removed or turned off while this was out: nothing to note on it.
-            if (this.data.channels[kind].enabled) this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
+            if (this.data.channels[kind].enabled) await this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
             if (!r.ok) this.warn(`alerts: ${kind} delivery failed: ${r.detail}`);
           }
         })().catch((e: unknown) => this.warn(`alerts: ${kind}: ${(e as Error)?.name ?? "error"}`));
@@ -322,7 +323,7 @@ export class Notifier {
       path: "/settings#notifications",
     };
     const r = await this.deliver(kind, ch, m, 0);
-    this.record(kind, { at: this.deps.now(), ok: r.ok, test: true, ...(r.detail ? { detail: r.detail } : {}) });
+    await this.record(kind, { at: this.deps.now(), ok: r.ok, test: true, ...(r.detail ? { detail: r.detail } : {}) });
     return r;
   }
 
@@ -345,7 +346,7 @@ export class Notifier {
       }),
     );
     const at = this.deps.now();
-    this.record("summary", { at, ok: !failed.length && sent.length > 0, ...(failed.length ? { detail: failed.map((f) => `${f.kind}: ${f.detail}`).join(", ") } : !sent.length ? { detail: "no channel" } : {}), ...(test ? { test: true } : {}) });
+    await this.record("summary", { at, ok: !failed.length && sent.length > 0, ...(failed.length ? { detail: failed.map((f) => `${f.kind}: ${f.detail}`).join(", ") } : !sent.length ? { detail: "no channel" } : {}), ...(test ? { test: true } : {}) });
     return { sent, failed, skipped };
   }
 
