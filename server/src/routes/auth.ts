@@ -4,7 +4,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkAssertion, checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
 import { passkeyOwnerRefusal } from "../auth/oidc.ts";
-import { passkeyAddressRefusal, relyingParty, requestRpId } from "../auth/policy.ts";
+import { passkeyAddressRefusal, passwordLoginPolicy, relyingParty, requestRpId } from "../auth/policy.ts";
 import type { Host } from "../hosts.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
 import { fail, isHttps, requestHost } from "../http.ts";
@@ -151,6 +151,8 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
   const { limiter, optionsLimiter, store, challenges } = kit;
   const signIn = (c: Ctx, method: AuthMethod, extra: Pick<Session, "owner" | "ownerAt"> = {}) => startSession(c, kit, method, extra);
   const nodeOf = nodeNames();
+  /** Whether the password (with a code, when TOTP is on) signs in and unlocks at all. */
+  const passwordWorks = () => !config.oidcOnly && passwordLoginPolicy(store.data, config.require2fa) !== "refused";
 
   app.post("/login", async (c) => {
     const ip = requestIp(c, config);
@@ -234,7 +236,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     const session = currentSession(c, kit);
     if (!session) {
       // What the login screen offers.
-      const login = { password: !config.oidcOnly, oidc: config.oidc ? { name: config.oidc.name } : null };
+      const login = { password: passwordWorks(), oidc: config.oidc ? { name: config.oidc.name } : null };
       return c.json({ authenticated: false, login });
     }
     // `state` does not count as activity: /me is polled, and is the first call after a resume.
@@ -248,7 +250,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
         lock,
         unlock: {
           passkey: store.data.passkeys.some((p) => p.rpId === rpId),
-          password: !config.oidcOnly,
+          password: passwordWorks(),
           oidc: kit.oidc && oidcHere(c, config) ? { name: config.oidc!.name } : null,
         },
       });

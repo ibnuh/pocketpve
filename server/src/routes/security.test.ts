@@ -312,6 +312,24 @@ describe("security settings", () => {
     expect((await t.send("/api/security/totp/disable", body)).status).toBe(429);
   });
 
+  it("with AUTH_REQUIRE_2FA, /me offers the password only while it signs in or unlocks", async () => {
+    const t = setup({ AUTH_REQUIRE_2FA: "1" });
+    const res = await t.send("/api/lock/settings", { minutes: 5 });
+    const cookie = `pp_session=${readCookie(res.headers.getSetCookie()[0]!.split(";")[0], "pp_session")}`;
+    await t.send("/api/lock/lock", {}, { cookie });
+    const offered = async () => {
+      const out = (await (await t.send("/api/auth/me", undefined, { cookie: "" })).json()) as { login: { password: boolean } };
+      const locked = (await (await t.send("/api/auth/me", undefined, { cookie })).json()) as { unlock: { password: boolean } };
+      return [out.login.password, locked.unlock.password];
+    };
+    expect(await offered()).toEqual([true, true]);
+    softwarePasskey(t.store);
+    expect(await offered()).toEqual([false, false]);
+    // With TOTP on, the password and a code sign in.
+    t.store.data.totp = { secret: "JBSWY3DPEHPK3PXP", enabledAt: 1, lastCounter: null };
+    expect(await offered()).toEqual([true, true]);
+  });
+
   it("with AUTH_REQUIRE_2FA and a passkey, the password alone adds and removes nothing", async () => {
     const t = setup({ AUTH_REQUIRE_2FA: "1" });
     t.store.data.passkeys.push(passkey("a"));
