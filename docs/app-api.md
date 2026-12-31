@@ -1032,7 +1032,7 @@ on other cluster nodes, or for ZFS and network storages the device is `null` (un
   storages counts once too). `jobs` are the enabled jobs that select it; `excludedBy` the
   all-guests or pool jobs whose `exclude` names it; `excludedVolumes` what a job leaves out
   (`disabled`: a disk or mount point with `backup=0`; `not a volume`: a bind mount). Templates
-  are listed but never flagged.
+  are listed but never flagged. The temporary guest of a [backup test](#backup-tests) is left out.
 - `orphans[]`: `{ vmid, volumes, bytes, last }`, backups of guests that no longer exist
   (each volume carries `protected`).
 - `storages[]`: one per storage and node: `{ storage, node, type, path?, content, allowsBackup, shared, disabled, backups, bytes, device: { source, disks: { devpath, serial, model?, health, reallocated?, pending?, uncorrectable?, mediaErrors?, problems: string[] }[] } | null, degraded, sameDeviceAs, readable }`.

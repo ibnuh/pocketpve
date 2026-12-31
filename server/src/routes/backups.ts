@@ -6,7 +6,9 @@ import type { AlertsDep } from "./alerts.ts";
 import { fail, failFrom } from "../http.ts";
 import type { AppEnv } from "../http.ts";
 import { backupHost, DEFAULT_STALE_DAYS, mapGuests, type BackupCoverage } from "../backup-service.ts";
-import type { BackupSkip } from "../backup-skips.ts";
+import { countGuests, type BackupSkip } from "../backup-skips.ts";
+import type { Coverage } from "../backups.ts";
+import { isCopy, type TestCopy } from "../restore-test.ts";
 import { isRecord } from "../pve.ts";
 
 const MAX_GUESTS = 1000;
@@ -22,16 +24,23 @@ function guestRefs(v: unknown): Pick<BackupSkip, "type" | "vmid">[] | null {
   return [...out.values()];
 }
 
+/** Coverage without the temporary guests of backup tests. */
+function withoutCopies(c: Coverage, copies: readonly TestCopy[]): Coverage {
+  const guests = c.guests.filter((g) => !isCopy(copies, g));
+  return guests.length === c.guests.length ? c : { ...c, guests, summary: { ...c.summary, ...countGuests(guests) } };
+}
+
 /** `/api/backups`: backup coverage of the selected host, and its guests that need no backup
  *  (docs/app-api.md#backup-coverage). */
-export function backupRoutes(coverage: BackupCoverage, alerts?: AlertsDep) {
+export function backupRoutes(coverage: BackupCoverage, alerts?: AlertsDep, copies?: (hostId: string) => readonly TestCopy[]) {
   const app = new Hono<AppEnv>();
   app.get("/", async (c) => {
     const raw = c.req.query("days");
     const days = raw === undefined ? DEFAULT_STALE_DAYS : Number(raw);
     if (!Number.isInteger(days) || days < 1 || days > 90) return c.json({ message: "days must be a whole number from 1 to 90" }, 400);
     try {
-      return c.json(await coverage.get(backupHost(c.var.host), { staleDays: days, fresh: c.req.query("fresh") === "1" }));
+      const read = await coverage.get(backupHost(c.var.host), { staleDays: days, fresh: c.req.query("fresh") === "1" });
+      return c.json(withoutCopies(read, copies?.(c.var.host.id) ?? []));
     } catch (e) {
       return failFrom(c, e);
     }

@@ -10,7 +10,7 @@ import { isRecord, type Pve } from "../pve.ts";
 import type { StorageForecasts } from "../forecast-service.ts";
 import { backupHost, type BackupCoverage } from "../backup-service.ts";
 import { backupsAlertInfo } from "../backups.ts";
-import type { TestCopy } from "../restore-test.ts";
+import { isCopy, type TestCopy } from "../restore-test.ts";
 import { uaFamily } from "../activity/device.ts";
 import type { RebootStatus } from "../reboot.ts";
 import type { SensorsResult } from "../sensors.ts";
@@ -164,7 +164,6 @@ export interface AlertsDeps {
 const CLOCK_SLACK_MS = 120_000;
 
 /** The temporary guest of a backup test is not the owner's: neither it nor its tasks alert. */
-const isCopy = (copies: readonly TestCopy[], g: { vmid: number; name?: string }) => copies.some((c) => c.vmid === g.vmid && (c.name === null || c.name === g.name));
 const isCopyTask = (copies: readonly TestCopy[], t: TaskInfo) =>
   /^(qm|vz)/.test(t.type) &&
   copies.some((c) => t.id === String(c.vmid) && t.starttime * 1000 >= c.from - CLOCK_SLACK_MS && (c.to === null || t.starttime * 1000 <= c.to + CLOCK_SLACK_MS));

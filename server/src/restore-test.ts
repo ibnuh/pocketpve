@@ -46,6 +46,8 @@ export interface TestCopy {
   to: number | null;
 }
 
+export const isCopy = (copies: readonly TestCopy[], g: { vmid: number; name?: string }) => copies.some((c) => c.vmid === g.vmid && (c.name === null || c.name === g.name));
+
 export interface TestRun {
   id: string;
   host: string;
