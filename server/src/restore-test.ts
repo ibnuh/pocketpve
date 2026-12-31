@@ -37,6 +37,15 @@ export interface TestEnd {
 
 export type TestPhase = "restore" | "secure" | "start" | "watch" | "stop" | "delete" | "leftover";
 
+/** A temporary guest a test has made, and when (epoch ms; `to` null while the job runs). */
+export interface TestCopy {
+  vmid: number;
+  /** Once the job is over, only a guest of this name is the copy: the id may be another's by now. */
+  name: string | null;
+  from: number;
+  to: number | null;
+}
+
 export interface TestRun {
   id: string;
   host: string;

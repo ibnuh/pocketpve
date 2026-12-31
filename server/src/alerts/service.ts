@@ -10,6 +10,7 @@ import { isRecord, type Pve } from "../pve.ts";
 import type { StorageForecasts } from "../forecast-service.ts";
 import { backupHost, type BackupCoverage } from "../backup-service.ts";
 import { backupsAlertInfo } from "../backups.ts";
+import type { TestCopy } from "../restore-test.ts";
 import { uaFamily } from "../activity/device.ts";
 import type { RebootStatus } from "../reboot.ts";
 import type { SensorsResult } from "../sensors.ts";
@@ -155,7 +156,18 @@ export interface AlertsDeps {
   notifier?: Notifier;
   /** Backup coverage; without it the backup rules never run. */
   backups?: BackupCoverage;
+  /** The temporary guests of backup tests on a host. */
+  copies?: (hostId: string) => readonly TestCopy[];
 }
+
+/** Slack for the clock of the node that ran a task. */
+const CLOCK_SLACK_MS = 120_000;
+
+/** The temporary guest of a backup test is not the owner's: neither it nor its tasks alert. */
+const isCopy = (copies: readonly TestCopy[], g: { vmid: number; name?: string }) => copies.some((c) => c.vmid === g.vmid && (c.name === null || c.name === g.name));
+const isCopyTask = (copies: readonly TestCopy[], t: TaskInfo) =>
+  /^(qm|vz)/.test(t.type) &&
+  copies.some((c) => t.id === String(c.vmid) && t.starttime * 1000 >= c.from - CLOCK_SLACK_MS && (c.to === null || t.starttime * 1000 <= c.to + CLOCK_SLACK_MS));
 
 /** `url` with `host=<id>` added, so a tap opens the alert on the right host. */
 export function withHostParam(url: string, hostId: string): string {
@@ -172,7 +184,7 @@ interface Tagged {
   quiet?: boolean;
 }
 
-export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now, forecasts, sharedMaxAgeMs = SHARED_MAX_AGE_MS, notifier, backups }: AlertsDeps) {
+export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now, forecasts, sharedMaxAgeMs = SHARED_MAX_AGE_MS, notifier, backups, copies }: AlertsDeps) {
   const pusher = createPusher(store, vapidSubject, send);
   // When each host's next SMART and backup read is due (absent: now).
   const nextSmart = new Map<string, number>();
@@ -232,6 +244,9 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
         reboot = { required: r.required, runningKernel: r.runningKernel, newestKernel: r.newestKernel, kernelPending: r.kernelPending, packages: r.packages };
     }
     const mapped = mapResources(resources);
+    // Asked after the reads: a test that started meanwhile is known by now.
+    const temporary = copies?.(host.id) ?? [];
+    mapped.guests = mapped.guests.filter((g) => !isCopy(temporary, g));
     let fc: ForecastInfo[] | null = null;
     if (forecasts && settings.storageForecast.enabled) {
       // The RRD is read at most hourly per storage (the cache's TTL), not on every check.
@@ -249,7 +264,8 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
       try {
         const bh = backupHost({ id: host.id, pve, config: { sshTarget: host.config?.sshTarget ?? null, sshPort: host.config?.sshPort ?? null } });
         const coverage = await backups.get(bh, { staleDays: settings.backupAge.days, maxAgeMs: BACKUPS_MS / 2 });
-        backupInfo = backupsAlertInfo(coverage);
+        const info = backupsAlertInfo(coverage);
+        backupInfo = { ...info, guests: info.guests.filter((g) => !isCopy(temporary, g)) };
         jobRuns.set(
           host.id,
           coverage.runs.filter((r) => r.vmid === null && r.ok !== null).map((r) => ({ node: r.node, starttime: r.starttime, failed: r.ok === false })),
@@ -261,7 +277,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
         logRead(`${host.id}: backup coverage`, (e as Error).message);
       }
     }
-    return { now: at, pve: { ok: true, ...mapped, tasks, disks }, temps, reboot, forecasts: fc, backups: backupInfo, jobRuns: jobRuns.get(host.id) ?? null };
+    return { now: at, pve: { ok: true, ...mapped, tasks: tasks?.filter((t) => !isCopyTask(temporary, t)) ?? null, disks }, temps, reboot, forecasts: fc, backups: backupInfo, jobRuns: jobRuns.get(host.id) ?? null };
   }
 
   /** The channels' copy of a notification: the same text as the push, plus what the alert is. */
