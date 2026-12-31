@@ -48,6 +48,9 @@ function wholeGuest(method: string, segments: readonly string[]): string[] | nul
   return null;
 }
 
+/** The template a linked clone's volume starts with (`base-103-disk-0/vm-105-disk-0`). */
+const CLONED_FROM = /^((?:file=|volume=)?[^:/]+:)(?:\d+\/)?base(?:vol)?-\d+-[^/]+\/(?=.)/;
+
 /** Whose those volumes are, as [config key, guest id]; null when it cannot be looked up. */
 async function diskOwners(pve: Pve, method: string, segments: readonly string[], params: Readonly<Record<string, string>>): Promise<[string, number][] | null> {
   const whole = wholeGuest(method, segments);
@@ -66,7 +69,9 @@ async function diskOwners(pve: Pve, method: string, segments: readonly string[],
     for (const key of whole ? Object.keys(cfg ?? {}).filter((k) => DISK_KEY.test(k) && !k.startsWith("unused")) : touched) {
       const value = cfg && typeof cfg === "object" ? (cfg as Record<string, unknown>)[key] : undefined;
       if (value === undefined) continue;
-      for (const f of String(value).split(",")) for (const id of volumeOwners(f.replace(/^(file|volume)=/, ""))) owners.push([key, id]);
+      // Rolling back a clone, or making it a template, leaves the template it came from as it is.
+      const volume = whole ? String(value).replace(CLONED_FROM, "$1") : String(value);
+      for (const f of volume.split(",")) for (const id of volumeOwners(f.replace(/^(file|volume)=/, ""))) owners.push([key, id]);
     }
   return owners;
 }
