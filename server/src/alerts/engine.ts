@@ -230,6 +230,10 @@ class Run {
     return this.openByKey.get(key);
   }
 
+  muted(rule: RuleId, key: string): boolean {
+    return isMuted(this.mutes, { rule, key });
+  }
+
   push(a: Alert, kind: Notification["kind"], to: Notification[] = this.notifications) {
     const resolved = kind === "resolve";
     to.push({
@@ -250,7 +254,7 @@ class Run {
     extra: Pick<Alert, "expiresAt"> = {},
   ): Alert | undefined {
     this.touched.add(key);
-    if (isMuted(this.mutes, { rule, key })) return undefined;
+    if (this.muted(rule, key)) return undefined;
     const existing = this.open(key);
     if (existing) {
       if (existing.clearStreak) {
@@ -464,11 +468,37 @@ function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestIn
   }
 }
 
+/**
+ * Every node lists a shared storage, so one full NAS would alert once per node: one entry is
+ * left of each. It is named after the node it is muted under, else the one with the open alert,
+ * else the first; what it says comes from a node that can read it.
+ */
+function onePerShared<T extends { node: string; storage: string }>(
+  run: Run,
+  rule: "storage" | "storageForecast",
+  items: T[],
+  shared: ReadonlySet<string>,
+  readable: (item: T) => boolean,
+): T[] {
+  const out = items.filter((i) => !shared.has(i.storage));
+  for (const name of shared) {
+    const group = items.filter((i) => i.storage === name).sort((a, b) => a.node.localeCompare(b.node));
+    if (!group.length) continue;
+    const key = (i: T) => `${rule === "storage" ? "storage" : "storagefc"}:${i.node}/${i.storage}`;
+    const named = group.find((i) => run.muted(rule, key(i))) ?? group.find((i) => run.open(key(i))) ?? group[0]!;
+    out.push({ ...(group.find(readable) ?? named), node: named.node });
+  }
+  return out;
+}
+
+const available = (st: StorageInfo) => st.status === undefined || st.status === "available";
+const sharedNames = (storages: StorageInfo[]) => new Set(storages.filter((s) => s.shared).map((s) => s.storage));
+
 function checkStorage(run: Run, storages: StorageInfo[], settings: AlertSettings) {
   const { warnPct, critPct } = settings.storage;
-  for (const st of storages) {
+  for (const st of onePerShared(run, "storage", storages, sharedNames(storages), available)) {
     const key = `storage:${st.node}/${st.storage}`;
-    if (st.status !== undefined && st.status !== "available") {
+    if (!available(st)) {
       run.hold(key); // inactive or unknown: not a reason to open or clear
       continue;
     }
@@ -525,9 +555,9 @@ export function fillIn(days: number): string {
   return `in about ${d} ${d === 1 ? "day" : "days"}`;
 }
 
-function checkForecasts(run: Run, forecasts: ForecastInfo[], settings: AlertSettings) {
+function checkForecasts(run: Run, forecasts: ForecastInfo[], storages: StorageInfo[], settings: AlertSettings) {
   const { warnDays, critDays } = settings.storageForecast;
-  for (const f of forecasts) {
+  for (const f of onePerShared(run, "storageForecast", forecasts, sharedNames(storages), (f) => f.trend !== "unknown")) {
     const key = `storagefc:${f.node}/${f.storage}`;
     const open = run.open(key);
     if (f.trend === "unknown") {
@@ -798,7 +828,7 @@ export function evaluate(prev: EngineState, snap: Snapshot, settings: AlertSetti
   if (disks) checkSmart(run, s, disks, settings.smart.enabled, now);
   if (snap.temps && settings.temperature.enabled) checkTemps(run, snap.temps, settings);
   if (snap.reboot && settings.rebootRequired.enabled) checkReboot(run, snap.reboot);
-  if (snap.forecasts && settings.storageForecast.enabled) checkForecasts(run, snap.forecasts, settings);
+  if (snap.forecasts && settings.storageForecast.enabled) checkForecasts(run, snap.forecasts, storages, settings);
   // Backups are read every few checks: without them this time, their alerts stay as they are.
   if (snap.backups && settings.backupAge.enabled) checkBackupAge(run, snap.backups, settings.backupAge.days, now);
   if (snap.backups?.degradedDisks && settings.backupDegraded.enabled) checkBackupDisks(run, snap.backups.degradedDisks);

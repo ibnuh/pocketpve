@@ -30,6 +30,35 @@ function harness(settings = DEFAULT_SETTINGS) {
   };
 }
 
+const shared = (node: string, pct: number, status = "available"): StorageInfo => ({ node, storage: "nas", status, shared: true, disk: pct, maxdisk: 100 });
+
+describe("a shared storage", () => {
+  it("is one alert, not one per node", () => {
+    const h = harness();
+    expect(h.check({ storages: [shared("pve1", 92), shared("pve2", 92), shared("pve3", 92)] })).toHaveLength(1);
+    expect(h.open().map((a) => a.key)).toEqual(["storage:pve1/nas"]);
+  });
+
+  it("keeps one alert when the node it is named after stops answering", () => {
+    const h = harness();
+    h.check({ storages: [shared("pve1", 92), shared("pve2", 92)] });
+    for (let i = 0; i < 4; i++) h.check({ storages: [shared("pve1", 92, "unknown"), shared("pve2", 92)] });
+    expect(h.open()).toHaveLength(1);
+  });
+
+  it("stays quiet once it is muted under any node", () => {
+    const mute: Mute = { host: "home", rule: "storage", subject: "pve2/nas", label: "nas", createdAt: 0 };
+    const h = harness({ ...DEFAULT_SETTINGS, muted: [mute] });
+    expect(h.check({ storages: [shared("pve1", 92), shared("pve2", 92)] })).toEqual([]);
+  });
+
+  it("leaves storages of the same name that are not shared apart", () => {
+    const h = harness();
+    const local = (node: string): StorageInfo => ({ node, storage: "local", status: "available", disk: 92, maxdisk: 100 });
+    expect(h.check({ storages: [local("pve1"), local("pve2")] })).toHaveLength(2);
+  });
+});
+
 describe("disks without a serial number", () => {
   it("keeps each one's SMART counters apart", () => {
     const h = harness();

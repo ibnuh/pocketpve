@@ -165,6 +165,8 @@ export interface GuestInfo {
 export interface StorageInfo {
   node: string;
   storage: string;
+  /** One storage every node sees (NFS, PBS, Ceph). */
+  shared?: boolean;
   status?: string;
   disk?: number;
   maxdisk?: number;

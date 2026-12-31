@@ -56,6 +56,7 @@ export function mapResources(data: unknown): { guests: GuestInfo[]; storages: St
     } else if (r.type === "storage" && typeof r.storage === "string") {
       const s: StorageInfo = { node: str(r.node), storage: r.storage };
       if (typeof r.status === "string") s.status = r.status;
+      if (Number(r.shared) === 1) s.shared = true;
       const disk = num(r.disk);
       const maxdisk = num(r.maxdisk);
       if (disk !== undefined) s.disk = disk;
