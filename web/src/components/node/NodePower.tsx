@@ -48,7 +48,7 @@ function PowerConfirm({ node, isLocal, cmd, onClose }: { node: string; isLocal: 
           ) : (
             "Every running guest is shut down first. "
           )}
-          {isLocal ? "PocketPVE itself runs in a VM on this host, so this app goes offline too. " : ""}
+          {isLocal ? "If PocketPVE runs on this host, this app goes offline too. " : ""}
           {reboot
             ? "Guests set to start at boot come back when the node is up again; that takes a few minutes."
             : "Nothing comes back by itself: someone has to press the power button on the machine."}
@@ -105,7 +105,7 @@ export function PowerSection({ node, isLocal }: { node: string; isLocal: boolean
             </Button>
           </div>
           <p className={cx("mt-3 text-13 leading-snug", block ? "text-warn" : "text-fg-3")}>
-            {block ?? "Rebooting or shutting down the node stops every guest on it, including the one this app runs in."}
+            {block ?? "Rebooting or shutting down the node stops every guest on it, including PocketPVE's own if it runs here."}
           </p>
         </Card>
         <PowerConfirm node={node} isLocal={isLocal} cmd={cmd} onClose={() => setCmd(undefined)} />
