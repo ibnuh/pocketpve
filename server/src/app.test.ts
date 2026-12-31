@@ -574,6 +574,14 @@ describe("request helpers", () => {
     expect(clientIp("10.20.0.147", "100.64.0.7", ["10.20.0.146"])).toBe("10.20.0.147");
   });
 
+  it("leaves out a port the proxy adds, so that each connection is not another client", () => {
+    expect(clientIp("127.0.0.1", "192.0.2.7:51234")).toBe("192.0.2.7");
+    expect(clientIp("127.0.0.1", "[2001:db8::7]:51234")).toBe("2001:db8::7");
+    expect(clientIp("127.0.0.1", "[2001:db8::7]")).toBe("2001:db8::7");
+    expect(clientIp("127.0.0.1", "2001:db8::7")).toBe("2001:db8::7");
+    expect(clientIp("127.0.0.1", "::ffff:192.0.2.7")).toBe("::ffff:192.0.2.7");
+  });
+
   it("matches allowed hosts by name, with or without a port", () => {
     const allowed = ["pve.tail.ts.net", "127.0.0.1:8600"];
     expect(hostAllowed([], "anything")).toBe(true);
