@@ -584,6 +584,21 @@ async function motion() {
     // A glide starts a few pixels in. A jump is (nearly) there at once; a count may then widen a tab.
     if (late === 0 || early < late * 0.6) throw new Error(`first moved to ${early}, ${late} in the end`);
   });
+
+  await step("text twice as large fits in the header", async () => {
+    await go("/guests");
+    await page.getByRole("heading", { level: 1, name: "Guests" }).waitFor();
+    await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "2"));
+    const spill = await page.evaluate(() => {
+      const h1 = document.querySelector("h1");
+      const row = h1.closest("header").firstElementChild.getBoundingClientRect();
+      const text = h1.parentElement.parentElement.getBoundingClientRect();
+      return Math.round(Math.max(row.top - text.top, text.bottom - row.bottom));
+    });
+    await page.evaluate(() => document.documentElement.style.removeProperty("--text-scale"));
+    if (spill > 0) throw new Error(`${spill}px outside the header`);
+  });
+
   await context.close();
 }
 

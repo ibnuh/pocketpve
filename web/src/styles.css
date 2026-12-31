@@ -22,7 +22,8 @@
 
   /* Width of the side navigation: none, icon rail (wide:), labelled sidebar (desk:). */
   --rail: 0px;
-  --header-h: 52px;
+  /* Grows with text so large that the title and the line under it no longer fit. */
+  --header-h: max(52px, calc(36px * var(--text-scale) + 10px));
 
   /* Heights of controls and corners; smaller on a desktop with a mouse (below). */
   --touch: 44px;
@@ -38,12 +39,12 @@
 @media (min-width: 1200px) {
   :root {
     --rail: 14.5rem;
-    --header-h: 64px;
+    --header-h: max(64px, calc(40px * var(--text-scale) + 10px));
   }
 }
 @media (min-width: 1200px) and (hover: hover) and (pointer: fine) {
   :root {
-    --header-h: 56px;
+    --header-h: max(56px, calc(40px * var(--text-scale) + 10px));
     --touch: 36px;
     --field: 36px;
     --field-lg: 40px;
