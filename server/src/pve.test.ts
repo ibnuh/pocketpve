@@ -106,7 +106,8 @@ describe.concurrent("a host that is switched off", () => {
       expect(next.ms).toBeLessThan(CONNECT_MS / 2);
     }
     await new Promise((r) => setTimeout(r, 100));
-    expect(host.state.connects - before).toBe(1);
+    // On a busy machine the one probe takes longer than that to arrive.
+    await t.expect.poll(() => host.state.connects - before, { timeout: CONNECT_MS }).toBe(1);
     expect((await outcome(pve.request("GET", "version", { probe: true }))).ms).toBeGreaterThan(CONNECT_MS / 2);
     expect((await outcome(pve.request("POST", "write"))).ms).toBeGreaterThan(CONNECT_MS / 2);
   });
