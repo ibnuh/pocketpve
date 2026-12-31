@@ -89,8 +89,12 @@ const SCENARIOS = [
   { name: "home-warm", route: "", ready: homeReady, warm: true },
   // Cold cache on a device that was signed in before (after an update): the app asks early.
   { name: "home-back", route: "", ready: homeReady, hosts: "many" },
+  // The first visit of all: nobody signed in.
+  { name: "login-cold", route: "", ready: () => !!document.querySelector("input[type=password]"), signedOut: true, real: true },
+  // A guest opened from a link or a notification.
+  { name: "guest-cold", route: "guests/lxc/201", ready: () => /Memory/.test(document.querySelector("main")?.innerText ?? document.body.innerText), hosts: "many", real: true },
   { name: "chart-cold", route: REAL ? "node?tab=metrics" : "#/node?tab=metrics", ready: chartReady },
-].filter((s) => s.name.includes(ONLY));
+].filter((s) => s.name.includes(ONLY) && (REAL || !s.real));
 
 const PROFILES = {
   none: { cpu: 1, net: null },
@@ -123,6 +127,7 @@ async function measure(scenario, profile, withIdle = false) {
     await page.goto("about:blank");
   }
   backend?.reset();
+  if (backend) backend.signedOut = !!scenario.signedOut;
   if (scenario.hosts) await page.addInitScript(`localStorage.setItem("pocketpve.hosts", "${scenario.hosts}")`);
   await page.addInitScript(`(() => {
     const ready = ${scenario.ready.toString()};

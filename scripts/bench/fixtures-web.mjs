@@ -28,6 +28,8 @@ export function createBackend({ delayMs = 20 } = {}) {
   const requests = [];
   return {
     requests,
+    /** The session check says that nobody is signed in. */
+    signedOut: false,
     reset() {
       requests.length = 0;
     },
@@ -36,7 +38,7 @@ export function createBackend({ delayMs = 20 } = {}) {
       const url = new URL(req.url, "http://x");
       const path = url.pathname.replace(/^\/api\//, "");
       requests.push({ at: Date.now(), path: `${req.method} ${path}${url.search}` });
-      const body = req.method === "GET" ? answer(path) : null;
+      const body = req.method !== "GET" ? null : path === "auth/me" && this.signedOut ? { authenticated: false } : answer(path);
       setTimeout(() => {
         if (body === null || body === undefined) return void res.writeHead(404, { "Content-Type": "application/json" }).end('{"message":"no mock"}');
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(body));
