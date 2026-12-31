@@ -66,3 +66,16 @@ describe("useFirewallLog after a failed load", () => {
     expect(lines()).toEqual(tail(total));
   });
 });
+
+describe("useFirewallLog while it follows", () => {
+  const failing = () => (hooks.state as { failing?: boolean }).failing;
+  it("says when new lines cannot be read, until one read works again", async () => {
+    get.mockImplementation(serve(3));
+    const log = await mount();
+    get.mockRejectedValueOnce(new Error("offline"));
+    await log.tick();
+    expect([failing(), lines()]).toEqual([true, [1, 2, 3]]);
+    await log.tick();
+    expect(failing()).toBe(false);
+  });
+});

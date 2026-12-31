@@ -239,8 +239,8 @@ export function FirewallLog({
           {log.status === "ready" ? `${filtered.length} of ${log.lines.length} lines${log.truncated ? " (older lines skipped)" : ""}` : ""}
         </span>
         <span className="flex items-center gap-2">
-          {log.updatedAt > 0 && <Freshness className="text-xs" updatedAt={log.updatedAt} />}
-          <button type="button" aria-label="Reload log" onClick={log.reload} className="pressable -m-2 rounded-chip p-2 text-fg-2">
+          {log.updatedAt > 0 && <Freshness className="text-xs" updatedAt={log.updatedAt} stale={log.failing} />}
+          <button type="button" aria-label="Reload log" onClick={log.reload} className="pressable tap-area -m-2 rounded-chip p-2 text-fg-2">
             <RotateCw size={16} className={cx(log.busy && "animate-spin")} aria-hidden />
           </button>
         </span>
