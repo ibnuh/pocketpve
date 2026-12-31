@@ -2,7 +2,7 @@
 //
 //   pnpm build:demo && node web/scripts/layout-shift.mjs
 //
-// Options: --only=<text in the scenario's name>  --seeds=2  --jobs=<3 per core, at most 32>  --json=<file>
+// Options: --only=<text in the scenario's name>  --seeds=2  --jobs=<3 for every 2 cores, at most 32>  --json=<file>
 //          --shard=<i>/<n> (only every n-th scenario, to split a run over machines)
 //          --site=<dir containing demo/> (another build, to compare)  --verbose (what moved)
 //          --max=<score> (exit 1 when a scenario is above it, for CI)
@@ -26,9 +26,10 @@ import { arg, chromePath, serveDemoSite } from "./lib.mjs";
 
 const ONLY = String(arg("only", ""));
 const SEEDS = Number(arg("seeds", 2));
-// A page spends most of its time waiting for the slow answers. With more than three per core
-// they slow each other down: on a 2-core CI runner the text came twice as late at four.
-const JOBS = Number(arg("jobs", Math.min(32, 3 * availableParallelism())));
+// A page spends most of its time waiting for the slow answers. But with too many of them the text
+// comes later than WINDOW_MS and its shift is not seen: on 4 cores a screen that moves by 0.0095 with
+// 6 pages gave 0.0002 with 12. To be done sooner, split the run with --shard instead.
+const JOBS = Number(arg("jobs", Math.min(32, Math.ceil(1.5 * availableParallelism()))));
 const [SHARD, SHARDS] = String(arg("shard", "1/1")).split("/").map(Number);
 if (!(SHARD >= 1 && SHARD <= SHARDS)) throw new Error("--shard=<i>/<n>, with i from 1 to n");
 const VERBOSE = !!arg("verbose", false);
