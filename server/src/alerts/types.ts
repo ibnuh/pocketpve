@@ -139,6 +139,8 @@ export interface EngineState {
   lastOkCheck: number | null;
   /** Highest task endtime already looked at (epoch seconds). Null: baseline on the next check. */
   taskCursor: number | null;
+  /** Tasks already looked at that ended within LATE_TASK_S of the cursor, `upid` -> endtime. */
+  taskSeen?: Record<string, number>;
   /** SMART counters per disk serial. */
   smart: Record<string, SmartCounters>;
   pveFailures: number;

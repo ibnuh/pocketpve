@@ -30,6 +30,55 @@ function harness(settings = DEFAULT_SETTINGS) {
   };
 }
 
+const failed = (node: string, id: string, endtime: number): TaskInfo => ({
+  upid: `UPID:${node}:qmstart:${id}:${endtime}:`,
+  type: "qmstart",
+  id,
+  node,
+  starttime: endtime - 5,
+  endtime,
+  status: "command failed",
+});
+
+describe("tasks of a cluster", () => {
+  it("alerts on a failure that shows up after a later task of another node", () => {
+    const h = harness();
+    h.check({});
+    const a = failed("pve1", "101", S0 + 100);
+    expect(h.check({ tasks: [a] })).toHaveLength(1);
+    // pve2's clock is behind, or its task list reached the cluster later.
+    const b = failed("pve2", "102", S0 + 90);
+    expect(h.check({ tasks: [a, b] }).map((n) => n.title)).toEqual(["Task failed: qmstart 102"]);
+    expect(h.check({ tasks: [a, b] })).toEqual([]);
+  });
+
+  it("alerts on a second failure that ends in the same second", () => {
+    const h = harness();
+    h.check({});
+    const a = failed("pve1", "101", S0 + 100);
+    h.check({ tasks: [a] });
+    expect(h.check({ tasks: [a, failed("pve1", "102", S0 + 100)] })).toHaveLength(1);
+  });
+
+  it("does not replay what the first check saw, or what a state from before this version had passed", () => {
+    const old = [failed("pve1", "101", S0 - 100), failed("pve1", "102", S0 - 50)];
+    const h = harness();
+    expect(h.check({ tasks: old })).toEqual([]);
+    expect(h.check({ tasks: old })).toEqual([]);
+    h.state = { ...h.state, taskCursor: S0 - 50 };
+    delete h.state.taskSeen;
+    expect(h.check({ tasks: old })).toEqual([]);
+    expect(h.check({ tasks: old })).toEqual([]);
+  });
+
+  it("forgets the tasks that are too old to matter", () => {
+    const h = harness();
+    h.check({ tasks: [failed("pve1", "101", S0)] });
+    h.check({ tasks: [failed("pve1", "102", S0 + 3600)] });
+    expect(Object.values(h.state.taskSeen ?? {})).toEqual([S0 + 3600]);
+  });
+});
+
 const shared = (node: string, pct: number, status = "available"): StorageInfo => ({ node, storage: "nas", status, shared: true, disk: pct, maxdisk: 100 });
 
 describe("a shared storage", () => {

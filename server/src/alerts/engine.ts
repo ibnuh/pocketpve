@@ -44,6 +44,8 @@ export const CLEAR_CHECKS = 2;
 export const EVENT_TTL_MS = 24 * 3600_000;
 export const HISTORY_MS = 7 * 24 * 3600_000;
 export const MAX_RESOLVED = 200;
+/** A task can reach cluster/tasks after a later one has: its node's clock is behind, or its list arrived late. */
+export const LATE_TASK_S = 600;
 /** Storage and temperature must drop this far below the threshold before the alert clears. */
 export const STORAGE_HYSTERESIS_PCT = 2;
 export const TEMP_HYSTERESIS_C = 3;
@@ -416,21 +418,39 @@ function taskTitle(t: TaskInfo, guests: GuestInfo[], tasks: TaskInfo[], history:
   return `Task failed: ${t.type}${subject ? ` ${subject}` : ""}`;
 }
 
+/** The same type and guest, or type, id and node: a guest may have moved to another node. */
+const sameJob = (a: { type: string; id: string; node?: string }, b: TaskInfo) =>
+  a.type === b.type && a.id === b.id && (isGuestId(b.id) || !a.node || a.node === b.node);
+
+/** The looked-at tasks that could still show up as new, `upid` -> endtime. */
+function seenTasks(seen: Record<string, number>, ended: TaskInfo[], cursor: number): Record<string, number> {
+  const all = { ...seen };
+  for (const t of ended) all[t.upid] = t.endtime ?? 0;
+  return Object.fromEntries(Object.entries(all).filter(([, end]) => end > cursor - LATE_TASK_S));
+}
+
 function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestInfo[], settings: AlertSettings, now: number, history: JobRunInfo[]) {
   const ended = tasks.filter((t) => typeof t.endtime === "number" && !CONSOLE_TASKS.has(t.type));
   const maxEnd = ended.reduce((m, t) => Math.max(m, t.endtime ?? 0), 0);
   if (s.taskCursor === null) {
     // Baseline: what failed before we started watching is history, not news.
     s.taskCursor = maxEnd || Math.floor(now / 1000);
+    s.taskSeen = seenTasks({}, ended, s.taskCursor);
     run.changed = true;
     return;
   }
   const cursor = s.taskCursor;
   const rule = settings.taskFailed;
-  for (const t of ended.filter((t) => (t.endtime ?? 0) > cursor).sort((a, b) => (a.endtime ?? 0) - (b.endtime ?? 0))) {
+  // A state from an older version knows only its cursor: nothing before it is looked at again.
+  const floor = s.taskSeen ? cursor - LATE_TASK_S : cursor;
+  const seen = s.taskSeen ?? {};
+  const fresh = ended.filter((t) => (t.endtime ?? 0) > floor && seen[t.upid] !== t.endtime);
+  for (const t of fresh.sort((a, b) => (a.endtime ?? 0) - (b.endtime ?? 0))) {
     const endtime = t.endtime ?? 0;
     if (isFailedTask(t)) {
       if (!rule.enabled || (rule.backupsOnly && t.type !== "vzdump")) continue;
+      // A late one that a success already seen has settled.
+      if (ended.some((x) => Object.hasOwn(seen, x.upid) && !isFailedTask(x) && sameJob(t, x) && (x.endtime ?? 0) > endtime)) continue;
       // One alert per job (type + guest): a script retrying a failing start every few minutes
       // gives one alert with a count, not one notification per attempt. Bulk tasks (no id)
       // stay one alert per task.
@@ -457,13 +477,16 @@ function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestIn
     } else {
       // A later success of the same job (type and guest, or type, id and node) settles the earlier failure.
       for (const a of s.alerts) {
-        if (a.rule === "taskFailed" && a.resolvedAt === null && a.task && a.task.type === t.type && a.task.id === t.id && a.task.endtime < endtime && (isGuestId(t.id) || !a.task.node || a.task.node === t.node))
+        if (a.rule === "taskFailed" && a.resolvedAt === null && a.task && a.task.endtime < endtime && sameJob(a.task, t))
           run.resolve(a, settings.notifyResolved, true);
       }
     }
   }
-  if (maxEnd > cursor) {
-    s.taskCursor = maxEnd;
+  const next = Math.max(cursor, maxEnd);
+  const keep = seenTasks(seen, ended, next);
+  if (next !== cursor || JSON.stringify(keep) !== JSON.stringify(seen)) {
+    s.taskCursor = next;
+    s.taskSeen = keep;
     run.changed = true;
   }
 }
