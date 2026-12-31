@@ -589,6 +589,12 @@ describe("daily summary", () => {
     expect(buildSummary([h], false)).toMatchObject({ kind: "summary", title: "PocketPVE daily: all good" });
   });
 
+  it("lists a shared storage once, without a node", () => {
+    const filling = (node: string, days: number) => ({ node, storage: "nas", trend: "growing", daysTo100: days, shared: true });
+    const h = summarizeHost({ name: "proxmox", reachable: true, alerts: [], counting: () => true, forecasts: [filling("pve1", 5), filling("pve2", 4)] }, now);
+    expect(buildSummary([h], false).body).toBe("Storage full within 14 days:\n• nas: about 4 days");
+  });
+
   it("lists open alerts, backups failed in 24 h, storages full within 14 days and SMART warnings per host", () => {
     const alerts = [
       alert({ title: "Storage local at 92%" }),

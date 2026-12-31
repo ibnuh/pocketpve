@@ -16,6 +16,8 @@ export interface SummaryForecast {
   storage: string;
   daysTo100: number | null;
   trend: string;
+  /** Every node lists it: it is named once, without one. */
+  shared?: boolean;
 }
 
 export interface SummaryHostInput {
@@ -33,7 +35,7 @@ export interface SummaryHost {
   reachable: boolean;
   open: { title: string; severity: Severity }[];
   failedBackups: { title: string; at: number }[];
-  filling: { storage: string; node: string; days: number }[];
+  filling: { storage: string; node: string | null; days: number }[];
   smart: { title: string; severity: Severity }[];
 }
 
@@ -65,8 +67,10 @@ export function summarizeHost(h: SummaryHostInput, now: number): SummaryHost {
   }
   const filling = h.forecasts
     .filter((f) => f.trend === "growing" && f.daysTo100 !== null && f.daysTo100 < SUMMARY_FORECAST_DAYS)
-    .map((f) => ({ storage: f.storage, node: f.node, days: f.daysTo100! }))
-    .sort((a, b) => a.days - b.days);
+    .map((f) => ({ storage: f.storage, node: f.shared ? null : f.node, days: f.daysTo100! }))
+    .sort((a, b) => a.days - b.days)
+    // The soonest of a shared storage's entries.
+    .filter((f, i, all) => f.node !== null || all.findIndex((x) => x.node === null && x.storage === f.storage) === i);
   open.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "critical" ? -1 : 1));
   failedBackups.sort((a, b) => b.at - a.at);
   return { name: h.name, reachable: h.reachable, open, failedBackups, filling, smart };
@@ -101,7 +105,7 @@ export function buildSummary(hosts: readonly SummaryHost[], multi: boolean): Mes
       ...(h.reachable ? [] : ["Proxmox is not answering."]),
       ...part("Open alerts", h.open.map((o) => (o.severity === "critical" ? `${o.title} (critical)` : o.title))),
       ...part("Backups failed in the last 24 h", h.failedBackups.map((b) => b.title)),
-      ...part(`Storage full within ${SUMMARY_FORECAST_DAYS} days`, h.filling.map((f) => `${f.storage}${multi ? "" : ` on ${f.node}`}: ${daysText(f.days)}`)),
+      ...part(`Storage full within ${SUMMARY_FORECAST_DAYS} days`, h.filling.map((f) => `${f.storage}${multi || !f.node ? "" : ` on ${f.node}`}: ${daysText(f.days)}`)),
       ...part("Disk health (SMART)", h.smart.map((s) => s.title)),
     ];
     if (multi) lines.push(`${h.name}`, ...block.map((l) => `  ${l}`), "");

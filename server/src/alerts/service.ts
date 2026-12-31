@@ -191,6 +191,8 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
   const readProblems = new Map<string, string>();
   const jobRuns = new Map<string, JobRunInfo[]>();
   const checkedAt = new Map<string, number>();
+  /** Per host, the storages all its nodes share (as of the last check). */
+  const sharedStorages = new Map<string, Set<string>>();
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<void> | null = null;
   let stopped = false;
@@ -246,6 +248,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
     // Asked after the reads: a test that started meanwhile is known by now.
     const temporary = copies?.(host.id) ?? [];
     mapped.guests = mapped.guests.filter((g) => !isCopy(temporary, g));
+    sharedStorages.set(host.id, new Set(mapped.storages.filter((s) => s.shared).map((s) => s.storage)));
     let fc: ForecastInfo[] | null = null;
     if (forecasts && settings.storageForecast.enabled) {
       // The RRD is read at most hourly per storage (the cache's TTL), not on every check.
@@ -430,7 +433,7 @@ export function createAlerts({ hosts, store, vapidSubject, send, now = Date.now,
           reachable: engine(h.id).pveFailures === 0,
           alerts: engine(h.id).alerts,
           counting: (a) => needsAttention(a, now()),
-          forecasts: forecasts?.cached(h.id) ?? [],
+          forecasts: (forecasts?.cached(h.id) ?? []).map((f) => ({ ...f, shared: !!sharedStorages.get(h.id)?.has(f.storage) })),
         },
         now(),
       ),
