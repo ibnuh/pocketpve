@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api.ts";
-import { loginError, logout, passkeyError, signOutOthers, takeOidcError, unlockError } from "./auth.ts";
+import { loginError, logout, passkeyError, signOutOthers, takeOidcError, totpOffMessage, unlockError } from "./auth.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -55,5 +55,18 @@ describe("sign out other devices", () => {
     vi.stubGlobal("navigator", {});
     await signOutOthers("pw");
     expect(sent).toEqual([{ password: "pw", endpoint: "https://push.example.lan/this" }, { password: "pw" }]);
+  });
+});
+
+describe("turning the codes off", () => {
+  const key = { id: "k", name: "Phone", createdAt: 1, lastUsedAt: null, rpId: "pve.example.lan", origin: "https://pve.example.lan", backedUp: true };
+  const state = { require2fa: true, passkeys: [key], rpId: "pve.example.lan", oidc: null };
+  it("says when the password stops signing in (AUTH_REQUIRE_2FA with a passkey)", () => {
+    expect(totpOffMessage(state)).toMatch(/password stops signing in/);
+    expect(totpOffMessage(state)).not.toMatch(/add one here/);
+    expect(totpOffMessage({ ...state, rpId: "other.example.lan" })).toMatch(/add one here/);
+  });
+  it("otherwise says that the password alone signs in again", () => {
+    for (const s of [{ ...state, require2fa: false }, { ...state, passkeys: [] }]) expect(totpOffMessage(s)).toMatch(/no longer ask for a code/);
   });
 });

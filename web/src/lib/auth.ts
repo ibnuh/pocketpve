@@ -173,6 +173,19 @@ export const enableTotp = (code: string) => app.post<{ recoveryCodes: string[] }
 export const disableTotp = (password: string) => app.post("security/totp/disable", { password });
 export const newRecoveryCodes = (password: string) => app.post<{ recoveryCodes: string[] }>("security/totp/recovery-codes", { password });
 
+/** What turning the authenticator codes off means on this server, for the confirmation. */
+export function totpOffMessage(s: Pick<SecurityState, "require2fa" | "passkeys" | "rpId" | "oidc">): string {
+  const rest = "The recovery codes stop working. Signed-in sessions stay signed in.";
+  // OIDC_ONLY: the password does not sign in either way.
+  if (s.oidc?.only) return rest;
+  // AUTH_REQUIRE_2FA with a passkey left: the password alone does not come back.
+  if (s.require2fa && s.passkeys.length > 0) {
+    const elsewhere = s.passkeys.some((p) => p.rpId === s.rpId) ? "" : " None of yours works on this address: add one here first.";
+    return `AUTH_REQUIRE_2FA is on, so without codes the password stops signing in: only a passkey will.${elsewhere} ${rest}`;
+  }
+  return `Signing in with the password will no longer ask for a code. ${rest}`;
+}
+
 /** What the login screen says when a sign-in is refused. */
 export function loginError(e: unknown, step: "password" | "code"): string {
   if (e instanceof ApiError) {

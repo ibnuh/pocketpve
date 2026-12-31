@@ -25,6 +25,7 @@ import {
   securityKey,
   signOutOthers,
   startTotp,
+  totpOffMessage,
   useSecurity,
   type Passkey,
   type SecurityState,
@@ -622,7 +623,7 @@ function Totp({ state, refresh }: { state: SecurityState; refresh: () => void })
         open={sheet === "disable"}
         onClose={() => setSheet(null)}
         title="Turn off codes?"
-        message="Signing in with the password will no longer ask for a code, and the recovery codes stop working. Signed-in sessions stay signed in."
+        message={totpOffMessage(state)}
         confirmLabel="Turn off codes"
         danger
         action={async (password) => {
