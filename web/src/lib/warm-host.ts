@@ -6,13 +6,12 @@
  *  server and the screen in use comes first. */
 import { focusManager } from "@tanstack/react-query";
 import type { QueryFunctionContext, QueryKey } from "@tanstack/react-query";
-import { pve } from "./api.ts";
 import { forecastQuery } from "./forecast.ts";
 import { answerTime, forgetHost, keepAnswer, putOutdated, sameSession } from "./host-memory.ts";
 import { hostKnownDown, overviewKey } from "./overview.ts";
 import { isNode } from "./pve-types.ts";
 import type { ClusterResource, HostInfo, Me } from "./pve-types.ts";
-import { clusterTasksQuery, nodeRrdQuery, nodeStatusQuery, qk, queryClient, readAhead, resourcesQuery, selectedHostId, sensorsQuery } from "./queries.ts";
+import { clusterStatusQuery, clusterTasksQuery, nodeRrdQuery, nodeStatusQuery, qk, queryClient, readAhead, resourcesQuery, selectedHostId, sensorsQuery } from "./queries.ts";
 
 interface Read {
   queryKey: QueryKey;
@@ -76,13 +75,6 @@ export async function warmHost(id: string, { maxAge = FRESH_MS, lanes = Infinity
     warming.delete(id);
   }
 }
-
-/** The cluster's name and quorum: the same entry as `useClusterStatus` (node-queries.ts, which
- *  is too large to load at startup for this). */
-const clusterStatusQuery: Read = {
-  queryKey: ["pve", "cluster", "status"],
-  queryFn: ({ signal, meta }) => pve.get("cluster/status", undefined, signal, readAhead(meta)),
-};
 
 /** Everything on Home besides the resources. */
 function homeReads(host: HostInfo, resources: ClusterResource[]): Read[] {

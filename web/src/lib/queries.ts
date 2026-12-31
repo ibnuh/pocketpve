@@ -5,6 +5,7 @@ import { ApiError, app, dropEarlyRequests, pve, pvePath, setUnauthorizedHandler 
 import type { ReadOptions } from "./api.ts";
 import { currentHost, getHostId, reconcileHost, useHostId, withHost } from "./host.ts";
 import { forgetHosts } from "./host-memory.ts";
+import type { ClusterStatusItem } from "./node-queries.ts";
 import type {
   AuthedMe,
   ClusterResource,
@@ -232,6 +233,12 @@ export const clusterTasksQuery = {
   queryFn: ({ signal, meta }: QueryFunctionContext) => pve.get<PveTask[]>("cluster/tasks", undefined, signal, readAhead(meta)),
 };
 
+/** The cluster's name and quorum. */
+export const clusterStatusQuery = {
+  queryKey: ["pve", "cluster", "status"] as const,
+  queryFn: ({ signal, meta }: QueryFunctionContext) => pve.get<ClusterStatusItem[]>("cluster/status", undefined, signal, readAhead(meta)),
+};
+
 export const sensorsQuery = {
   queryKey: qk.sensors,
   queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Sensors>("host/sensors", signal, readAhead(meta)),
@@ -419,6 +426,10 @@ export function useClusterTasks({ interval = POLL_MS }: { interval?: number | fa
     // Stable, so the sort runs once per answer instead of on every render of every observer.
     select: sortTasks,
   });
+}
+
+export function useClusterStatus(): UseQueryResult<ClusterStatusItem[]> {
+  return useQuery({ ...clusterStatusQuery, staleTime: 60_000, refetchInterval: 60_000, placeholderData: keepPreviousData });
 }
 
 export function useSensors(): UseQueryResult<Sensors> {

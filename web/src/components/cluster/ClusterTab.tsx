@@ -14,9 +14,8 @@ import {
 } from "../../lib/cluster-queries.ts";
 import { formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from "../../lib/format.ts";
 import { GUEST_KIND } from "../../lib/guests.ts";
-import { useClusterStatus } from "../../lib/node-queries.ts";
 import { useDesk } from "../../lib/media.ts";
-import { useGuests } from "../../lib/queries.ts";
+import { useClusterStatus, useGuests } from "../../lib/queries.ts";
 import { After, Card, DataTable, Gap, KeyValue, ListRow, Meter, MeterRow, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 import { useSettled } from "../node/layout-memory.ts";
 
