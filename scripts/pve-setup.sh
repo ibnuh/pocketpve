@@ -188,11 +188,11 @@ made_user() {
     exit((grep { $_->{userid} eq $ARGV[0] && ($_->{comment} // "") =~ /^PocketPVE API user/ } @$l) ? 0 : 1)' "$USER_ID"
 }
 
-# Does anyone but USER_ID have the role?
-role_in_use() {
+# Does nobody but USER_ID have the role? Not true either when the list cannot be read.
+role_unused() {
   pveum acl list --output-format json | perl -MJSON::PP -e '
     local $/; my $l = decode_json(<STDIN>);
-    exit((grep { $_->{roleid} eq $ARGV[0] && $_->{ugid} ne $ARGV[1] } @$l) ? 0 : 1)' "$ROLE" "$USER_ID"
+    exit((grep { $_->{roleid} eq $ARGV[0] && $_->{ugid} ne $ARGV[1] } @$l) ? 1 : 0)' "$ROLE" "$USER_ID"
 }
 
 remove() {
@@ -226,11 +226,11 @@ remove() {
   fi
   if ! role_exists "$ROLE"; then
     info "Role $ROLE does not exist"
-  elif role_in_use; then
-    info "Keeping role $ROLE: others have it too"
-  else
+  elif role_unused; then
     pveum role delete "$ROLE" >/dev/null
     info "Removed role $ROLE"
+  else
+    info "Keeping role $ROLE: others may still have it"
   fi
 }
 

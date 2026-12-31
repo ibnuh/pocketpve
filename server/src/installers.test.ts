@@ -622,12 +622,12 @@ describe("pve-setup.sh --remove", () => {
   const acl = (ugid: string) => ({ path: "/", ugid, roleid: "PocketPVE" });
 
   // A host with these users, tokens of the user and ACL entries; returns what was deleted.
-  function remove(users: object[], tokens: string[], entries: object[], args: string[] = []) {
+  function remove(users: object[], tokens: string[], entries: object[] | "unreadable", args: string[] = []) {
     const script = readFileSync(join(root, "scripts/pve-setup.sh"), "utf8").replace(/^(\[ "\$\(id -u\)"|command -v pveum|\[ -d \/etc\/pve).*$/gm, "");
     writeFileSync(join(dir, "pve-setup.sh"), script);
     writeFileSync(join(dir, "users"), JSON.stringify(users));
     writeFileSync(join(dir, "tokens"), JSON.stringify(tokens.map((tokenid) => ({ tokenid }))));
-    writeFileSync(join(dir, "acl"), JSON.stringify(entries));
+    writeFileSync(join(dir, "acl"), entries === "unreadable" ? "" : JSON.stringify(entries));
     writeFileSync(join(dir, "calls"), "");
     writeFileSync(
       join(dir, "pveum"),
@@ -662,6 +662,10 @@ esac
 
   it("keeps a role that another user still has", () => {
     expect(remove([made], ["pocketpve"], [acl("pocketpve@pve"), acl("bob@pve")])).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve"]);
+  });
+
+  it("keeps the role when it cannot read who has it", () => {
+    expect(remove([made], ["pocketpve"], "unreadable")).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve"]);
   });
 });
 
