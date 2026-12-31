@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -164,6 +164,37 @@ describe("token store", () => {
     expect(store.verify(b.secret, Date.now() + 2000)).toBeNull();
     expect(store.verify("ppa_short")).toBeNull();
     expect(store.verify(a.secret.replace("ppa_", "ppb_"))).toBeNull();
+  });
+
+  it("keeps nothing it told the owner it could not save, except what makes a token weaker", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pp-agents-"));
+    const data = join(dir, "data");
+    const store = await AgentStore.open(data);
+    const t = setup({}, undefined, store);
+    const { token, secret, call } = await t.token({ scope: "read", approval: { ...DEFAULT_APPROVAL } });
+    const held = await t.token({ name: "held" });
+    expect((await held.call("POST", "/api/pve/nodes/pve/lxc/112/status/reboot")).status).toBe(202);
+    // DATA_DIR stops being writable.
+    await rm(data, { recursive: true });
+    await writeFile(data, "");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect((await t.owner("POST", "/api/agents", { name: "ghost", scope: "admin" })).status).toBe(500);
+    expect(store.list().map((x) => x.name)).toEqual(["hermes", "held"]);
+    expect((await t.owner("PUT", `/api/agents/${token.id}`, { scope: "admin", approval: { stop: false } })).status).toBe(500);
+    expect(store.verify(secret)).toMatchObject({ scope: "read", approval: { stop: true } });
+    expect((await t.owner("PUT", `/api/agents/${token.id}`, { approval: { start: true } })).status).toBe(500);
+    expect(store.verify(secret)).toMatchObject({ approval: { start: true } });
+
+    expect((await t.owner("DELETE", `/api/agents/${held.token.id}`)).status).toBe(500);
+    expect(t.app.agents.approvals.pendingCount()).toBe(0);
+    expect((await held.call("GET", "/api/agent/me")).status).toBe(401);
+    expect((await call("GET", "/api/agent/me")).status).toBe(200);
+    // Still there to be deleted again once the disk is back: the file on it may hold a live token.
+    await rm(data);
+    expect((await t.owner("DELETE", `/api/agents/${held.token.id}`)).status).toBe(200);
+    expect((await AgentStore.open(data)).list().map((x) => x.name)).toEqual(["hermes"]);
+    warn.mockRestore();
   });
 
   it("checks settings", () => {
