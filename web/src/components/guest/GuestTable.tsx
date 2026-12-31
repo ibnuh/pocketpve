@@ -38,11 +38,13 @@ function SortHeader({ value, sort, dir, onSort, className, children }: { value: 
   );
 }
 
-function Usage({ value, label, meter, text, textClass, warnAt, critAt }: { value: number | undefined; label: string; meter: string; text?: string; textClass?: string; warnAt: number; critAt: number }) {
+/** `bytes` takes the percentage's place while the column is too narrow for `text`, which has both. */
+function Usage({ value, label, meter, text, textClass, bytes, warnAt, critAt }: { value: number | undefined; label: string; meter: string; text?: string; textClass?: string; bytes?: { text: string; narrow: string; wide: string }; warnAt: number; critAt: number }) {
   return (
     <div className="flex items-center gap-2.5">
       <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className={cx("shrink-0", meter)} />
-      <span className="num w-10 shrink-0 text-right">{formatPercent(value)}</span>
+      {bytes && <span className={cx("num w-14 shrink-0 whitespace-nowrap text-right", bytes.narrow)}>{bytes.text}</span>}
+      <span className={cx("num w-10 shrink-0 text-right", bytes?.wide)}>{formatPercent(value)}</span>
       {text && <span className={cx("num hidden truncate text-fg-3", textClass)}>{text}</span>}
     </div>
   );
@@ -86,14 +88,14 @@ function SelectBox({ label, checked, mixed = false, onChange }: { label: string;
 const CPU_COL = "w-32 @5xl:w-34";
 const METER = "w-12 @5xl:w-16";
 const ROOM = {
-  host: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-64", memText: "@5xl:inline", disk: "hidden @5xl:table-cell", uptime: "", ip: "", tags: "w-36 @[84rem]:w-60" },
-  hostIp: { cpu: "w-27 @5xl:w-34", meter: "w-8 @5xl:w-16", mem: "w-27 @5xl:w-36 @6xl:w-64", memText: "@6xl:inline", disk: "hidden @7xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "w-34 @5xl:w-37", tags: "w-28 @5xl:w-36 @7xl:w-48 @[84rem]:w-60" },
-  cluster: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-36 @7xl:w-64", memText: "@7xl:inline", disk: "hidden @5xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "", tags: "w-36 @[92rem]:w-60" },
+  host: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-64", bytes: { narrow: "@5xl:hidden", wide: "hidden @5xl:inline" }, memWide: "w-36 @5xl:w-64", memText: "@5xl:inline", disk: "hidden @5xl:table-cell", uptime: "", ip: "", tags: "w-36 @[84rem]:w-60" },
+  hostIp: { cpu: "w-27 @5xl:w-34", meter: "w-8 @5xl:w-16", mem: "w-27 @5xl:w-36 @6xl:w-64", bytes: { narrow: "@6xl:hidden", wide: "hidden @6xl:inline" }, memWide: "w-36 @6xl:w-64", memText: "@6xl:inline", disk: "hidden @7xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "w-34 @5xl:w-37", tags: "w-28 @5xl:w-36 @7xl:w-48 @[84rem]:w-60" },
+  cluster: { cpu: CPU_COL, meter: METER, mem: "w-32 @5xl:w-36 @7xl:w-64", bytes: { narrow: "@7xl:hidden", wide: "hidden @7xl:inline" }, memWide: "w-36 @7xl:w-64", memText: "@7xl:inline", disk: "hidden @5xl:table-cell", uptime: "hidden @5xl:table-cell", ip: "", tags: "w-36 @[92rem]:w-60" },
   clusterIp: {
     cpu: CPU_COL,
     meter: METER,
     mem: "w-32 @5xl:w-36 @7xl:w-64",
-    memText: "@7xl:inline",
+    bytes: { narrow: "@7xl:hidden", wide: "hidden @7xl:inline" }, memWide: "w-36 @7xl:w-64", memText: "@7xl:inline",
     disk: "hidden @[88rem]:table-cell",
     uptime: "hidden @6xl:table-cell",
     ip: "hidden w-37 @5xl:table-cell",
@@ -135,11 +137,13 @@ interface RowProps {
   selected: boolean;
   onSelect: (id: string, checked: boolean, shift: boolean) => void;
   address?: string;
+  /** Sorted by memory, which goes by the bytes in use. */
+  byMemory: boolean;
 }
 
 // The whole row is one real link (the name's `after:` layer covers it), so middle click and
 // "open in new tab" work; the buttons sit above that layer.
-function GuestTableRow({ g, isProtected, showNode, showIp, tagRoom, noConsole, noStart, onMore, tagStyle, selected, onSelect, address }: RowProps) {
+function GuestTableRow({ g, isProtected, showNode, showIp, tagRoom, noConsole, noStart, onMore, tagStyle, selected, onSelect, address, byMemory }: RowProps) {
   const running = isRunning(g);
   const name = guestName(g);
   const cols = room(showNode, showIp);
@@ -178,7 +182,7 @@ function GuestTableRow({ g, isProtected, showNode, showIp, tagRoom, noConsole, n
             <Usage value={g.cpu} label={`CPU of ${name}`} meter={cols.meter} {...CPU_LEVELS} />
           </td>
           <td className={TD}>
-            <Usage value={ratio(g.mem, g.maxmem)} label={`Memory of ${name}`} meter={cols.meter} text={formatBytesPair(g.mem, g.maxmem)} textClass={cols.memText} {...MEM_LEVELS} />
+            <Usage value={ratio(g.mem, g.maxmem)} label={`Memory of ${name}`} meter={cols.meter} text={formatBytesPair(g.mem, g.maxmem)} textClass={cols.memText} bytes={byMemory ? { text: formatBytes(g.mem), ...cols.bytes } : undefined} {...MEM_LEVELS} />
           </td>
         </>
       ) : (
@@ -237,6 +241,7 @@ const Row = memo(
     a.selected === b.selected &&
     a.onSelect === b.onSelect &&
     a.address === b.address &&
+    a.byMemory === b.byMemory &&
     sameGuestRow(a.g, b.g, true),
 );
 
@@ -285,7 +290,7 @@ export function GuestTable({ guests, limit, protectedIds, showNode, showIp, noCo
             <SortHeader value="vmid" {...head} className="w-21">ID</SortHeader>
             {showNode && <th scope="col" className={cx(TH, "w-24")}>Node</th>}
             <SortHeader value="cpu" {...head} className={cols.cpu}>CPU</SortHeader>
-            <SortHeader value="mem" {...head} className={cols.mem}>Memory</SortHeader>
+            <SortHeader value="mem" {...head} className={sort === "mem" ? cols.memWide : cols.mem}>Memory</SortHeader>
             <th scope="col" className={cx(TH, "w-24", cols.disk)}>Disk size</th>
             <th scope="col" className={cx(TH, "w-20", cols.uptime)}>Uptime</th>
             {showIp && <th scope="col" className={cx(TH, cols.ip)}>IP address</th>}
@@ -295,7 +300,7 @@ export function GuestTable({ guests, limit, protectedIds, showNode, showIp, noCo
         </thead>
         <tbody>
           {guests.slice(0, limit).map((g) => (
-            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} showIp={showIp} tagRoom={tagRoom} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} address={addresses?.get(g.id)} />
+            <Row key={g.id} g={g} isProtected={protectedIds.has(g.vmid)} showNode={showNode} showIp={showIp} tagRoom={tagRoom} noConsole={noConsole} noStart={!!mutationBlock(me, g.vmid)} onMore={onMore} tagStyle={tagStyle} selected={selected.has(g.id)} onSelect={onSelect} address={addresses?.get(g.id)} byMemory={sort === "mem"} />
           ))}
         </tbody>
       </table>
