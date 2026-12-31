@@ -1,5 +1,5 @@
 import { Database, Info, ShieldCheck, TriangleAlert } from "lucide-react";
-import { cephTone, haTone, sidGuest } from "../../lib/cluster.ts";
+import { cephTone, haTone, lrmTone, sidGuest } from "../../lib/cluster.ts";
 import type { HaRule } from "../../lib/cluster.ts";
 import {
   useCephPools,
@@ -246,11 +246,10 @@ export function HaCard({ ha: { cluster, status, resources, rules, settled } }: {
       {s && s.lrms.length > 0 && (
         <Card pad="none" className="mt-3 desk:grid desk:grid-cols-2 desk:divide-y-0">
           {s.lrms.map((l) => {
-            const tone = /^active/.test(l.status) ? "ok" : /idle/.test(l.status) ? "off" : /wait|old timestamp|dead|fence/.test(l.status) ? "err" : "warn";
             return (
               <ListRow
                 key={l.node}
-                leading={<StatusDot tone={tone} status={l.status} />}
+                leading={<StatusDot tone={lrmTone(l.status)} status={l.status} />}
                 title={<span className="font-mono">{l.node}</span>}
                 subtitle={`Local resource manager: ${l.status}`}
               />

@@ -291,8 +291,19 @@ export interface HaStatus {
   fencing: string | undefined;
 }
 
-/** "active (1763600000)" -> "active": the timestamp of the last update is noise on a phone. */
-const haWord = (v: unknown): string => String(v ?? "").replace(/\s*\(\d+\)$/, "");
+/** "pve1 (active, watchdog active, Fri Jan  1 10:00:00 2027)" -> "active": PVE words the status of
+ *  the manager and of each LRM as a sentence about its node, and only the state fits a phone. */
+function haWord(node: string, status: unknown): string {
+  const s = String(status ?? "");
+  return s.startsWith(`${node} (`) ? s.slice(node.length + 2).split(/[,)]/)[0]! : s;
+}
+
+/** How an LRM's state reads: working, idle, in trouble, or something to look at. */
+export function lrmTone(status: string): "ok" | "off" | "warn" | "err" {
+  if (/^active/.test(status)) return "ok";
+  if (/idle/.test(status)) return "off";
+  return /wait|lost|old timestamp|dead|fence/.test(status) ? "err" : "warn";
+}
 
 /** `GET cluster/ha/status/current`. */
 export function parseHaStatus(data: unknown): HaStatus {
@@ -302,10 +313,10 @@ export function parseHaStatus(data: unknown): HaStatus {
   const fencing = rows.find((r) => r.type === "fencing");
   return {
     quorate: quorum ? flag(quorum.quorate) : undefined,
-    master: master ? { node: String(master.node ?? "?"), status: haWord(master.status) } : undefined,
+    master: master ? { node: String(master.node ?? "?"), status: haWord(String(master.node ?? "?"), master.status) } : undefined,
     lrms: rows
       .filter((r) => r.type === "lrm")
-      .map((r) => ({ node: String(r.node ?? "?"), status: haWord(r.status) }))
+      .map((r) => ({ node: String(r.node ?? "?"), status: haWord(String(r.node ?? "?"), r.status) }))
       .sort((a, b) => a.node.localeCompare(b.node, undefined, { numeric: true })),
     services: rows
       .filter((r) => r.type === "service")
