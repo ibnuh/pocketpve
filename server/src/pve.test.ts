@@ -15,7 +15,7 @@ const CONNECT_MS = 2000;
 /** A Proxmox that is switched off (TCP accepts, TLS never answers), or on. */
 async function fakeHost(dir: string) {
   const state = {
-    on: false, status: 200, hang: false, connects: 0, data: "ok" as unknown, total: undefined as unknown,
+    on: false, status: 200, statusText: undefined as string | undefined, hang: false, connects: 0, data: "ok" as unknown, total: undefined as unknown,
     /** Every path asked for, and the answers held back (`hold`) until `release` or `drop`. */
     asked: [] as string[],
     open: [] as { path: string; answer: () => void; drop: () => void }[],
@@ -30,6 +30,7 @@ async function fakeHost(dir: string) {
     if (state.hang) return;
     const answer = () => {
       res.statusCode = state.status;
+      if (state.statusText) res.statusMessage = state.statusText;
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ data: state.data, total: state.total }));
     };
@@ -337,5 +338,85 @@ describe.concurrent("the turns of reads", () => {
     const [found] = await Promise.all([find.read(true), find.read(true), ...[1, 2, 3].map((i) => pve.request("GET", `nodes/pve/storage/s${i}/content`))]);
     expect(found.partial).toBeUndefined();
     expect(host.state.asked.filter((p) => p.includes("/agent/")).sort()).toEqual(guests.map((g) => agent(g.vmid)).sort());
+  });
+});
+
+describe.concurrent("a cluster node that is off", () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "pve-node-"));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** pveproxy passes reads for the node "off" on, and says 595 only when it is told to. */
+  async function cluster(t: TestContext) {
+    const host = await fakeHost(dir);
+    t.onTestFinished(host.close);
+    const time = { now: 0 };
+    host.state.on = true;
+    host.state.hold = (path) => path.startsWith("nodes/off/");
+    const pve = createPve(host.config, { connectTimeoutMs: CONNECT_MS, now: () => time.now });
+    const get = (path: string, options = {}) => outcome(pve.request("GET", path, options));
+    const toOff = () => host.state.asked.filter((p) => p.startsWith("nodes/off/")).length;
+    const fail = (text = "No route to host") => {
+      Object.assign(host.state, { status: 595, statusText: text });
+      host.state.release();
+      Object.assign(host.state, { status: 200, statusText: undefined });
+    };
+    return { host, time, pve, get, toOff, fail };
+  }
+
+  it("fails the reads that wait for it with the first answer, and later ones at once", async (t) => {
+    const { host, get, toOff, fail } = await cluster(t);
+    const page = Array.from({ length: 10 }, (_, i) => get(`nodes/off/r${i}`));
+    const other = get("nodes/on/qemu/100/config");
+    await t.expect.poll(() => host.state.open.length).toBe(READS.other);
+    fail();
+    expect((await Promise.all(page)).map((o) => o.result)).toEqual(page.map(() => "595 answered"));
+    expect((await other).result).toBe("ok");
+    expect((await get("nodes/off/again")).result).toBe("595 answered");
+    expect(toOff()).toBe(READS.other);
+  });
+
+  it("asks again with one read after a while, and is back with its first answer", async (t) => {
+    const { host, time, get, toOff, fail } = await cluster(t);
+    const first = get("nodes/off/a");
+    await t.expect.poll(() => host.state.open.length).toBe(1);
+    fail();
+    await first;
+    time.now += DOWN_WINDOW_MS;
+    const second = get("nodes/off/b");
+    await t.expect.poll(() => host.state.open.length).toBe(1);
+    expect((await get("nodes/off/c")).result).toBe("595 answered");
+    expect(toOff()).toBe(2);
+    host.state.release();
+    expect((await second).result).toBe("ok");
+    host.state.hold = () => false;
+    expect((await get("nodes/off/d")).result).toBe("ok");
+  });
+
+  it("never holds back a write, a probe, another node, or what needs no answer from the node", async (t) => {
+    const { host, pve, get, fail } = await cluster(t);
+    const first = get("nodes/off/a");
+    await t.expect.poll(() => host.state.open.length).toBe(1);
+    fail();
+    await first;
+    host.state.hold = () => false;
+    // The guest firewall is read from the cluster's own files.
+    for (const path of ["nodes/on/status", "cluster/resources", "nodes/off/qemu/100/firewall/rules", "nodes/off/lxc/101/firewall/options"]) expect((await get(path)).result).toBe("ok");
+    expect((await get("nodes/off/b")).result).toBe("595 answered");
+    expect((await outcome(pve.request("POST", "nodes/off/qemu/100/status/start"))).result).toBe("ok");
+    expect((await get("nodes/off/c")).result).toBe("ok");
+  });
+
+  it("does not remember a refused connection: that is pvedaemon on the node itself, and costs no time", async (t) => {
+    const { host, get, fail } = await cluster(t);
+    const first = get("nodes/off/a");
+    await t.expect.poll(() => host.state.open.length).toBe(1);
+    fail("Connection refused");
+    expect((await first).result).toBe("595 answered");
+    host.state.hold = () => false;
+    expect((await get("nodes/off/b")).result).toBe("ok");
   });
 });

@@ -86,6 +86,14 @@ export function readLane(path: string): keyof typeof READS {
   return AGENT.test(bare) ? "agent" : SLOW.test(bare) ? "slow" : HOME.test(bare) ? "home" : "other";
 }
 
+/** pveproxy's answer when it cannot connect to the cluster node it passes a request on to. */
+const NODE_AWAY = 595;
+/** The node a request is passed on to; null for what every node answers itself (a guest's firewall is a cluster file). */
+function targetNode(path: string): string | null {
+  const [, node, rest] = /^nodes\/([^/?]+)\/([^?]+)/.exec(path) ?? [];
+  return node && !/^(qemu|lxc)\/[^/]+\/firewall(\/|$)/.test(rest!) ? node : null;
+}
+
 export interface Pve {
   /** `path` is relative to `/api2/json/`, already encoded, and may carry a query string. */
   request(method: string, path: string, options?: RequestOptions): Promise<PveResult>;
@@ -160,8 +168,13 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
   /** The last connect failed; cleared by any answer from the host. */
   let down: { error: PveError; at: number } | null = null;
   let probing = false;
-  /** Reads not yet on a connection: a failed connect is their answer too. */
-  const waiting = new Set<AbortController>();
+  /** Reads not yet on a connection, and their node: a failed connect is their answer too. */
+  const waiting = new Map<AbortController, string | null>();
+  /**
+   * Cluster nodes pveproxy could not connect to. Each try takes it seconds, with a turn held, so
+   * reads for such a node fail with the same error for DOWN_WINDOW_MS, and then one asks again.
+   */
+  const away = new Map<string, { error: PveError; at: number }>();
 
   async function probe(method: string, path: string, options: RequestOptions): Promise<PveResult> {
     probing = true;
@@ -173,7 +186,15 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
   }
 
   async function request(method: string, path: string, options: RequestOptions = {}): Promise<PveResult> {
-    if (method !== "GET" || options.probe || !down) return send(method, path, options);
+    if (method !== "GET" || options.probe) return send(method, path, options);
+    if (!down) {
+      const gone = away.get(targetNode(path) ?? "");
+      if (gone) {
+        if (now() - gone.at < DOWN_WINDOW_MS) throw gone.error;
+        gone.at = now();
+      }
+      return send(method, path, options);
+    }
     if (!probing) {
       // Old news: this read asks again itself, and the ones behind it wait for what it finds.
       if (now() - down.at >= DOWN_WINDOW_MS) return probe(method, path, options);
@@ -200,6 +221,7 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     const headers: Record<string, string> = { authorization, accept: "application/json" };
     if (options.form !== undefined) headers["content-type"] = "application/x-www-form-urlencoded";
 
+    const node = targetNode(path);
     let status = 0;
     let statusText = "";
     let text = "";
@@ -219,10 +241,19 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
       const error = new PveError(502, `Proxmox is unreachable (${detail})`, undefined, code);
       if (!sent) {
         down = { error, at: now() };
-        for (const read of waiting) read.abort(error);
+        for (const read of waiting.keys()) read.abort(error);
         waiting.clear();
       }
       return error;
+    }
+
+    /** Before the turn passes on, as with a host that is down. */
+    function noteNode(node: string): void {
+      // Refused at once: pvedaemon on this very node, or a node that is up. Nothing to spare anyone.
+      if (status !== NODE_AWAY || /refused/i.test(statusText)) return void away.delete(node);
+      const error = pveErrorFrom(status, statusText, undefined);
+      away.set(node, { error, at: now() });
+      for (const [read, of] of waiting) if (of === node) read.abort(error);
     }
 
     async function exchange(signal: AbortSignal): Promise<void> {
@@ -248,6 +279,7 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
         status = res.status;
         statusText = res.statusText;
         text = await readBody(res);
+        if (node !== null) noteNode(node);
         // The connection is free again a moment after its answer. Without this the next in line does
         // not see that, and opens a new one: two or three round trips more.
         await setImmediate();
@@ -276,7 +308,7 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
 
     const waits = isGet && !options.probe;
     const lane = waits ? readLane(path) : null;
-    if (waits) waiting.add(cancel);
+    if (waits) waiting.set(cancel, node);
     try {
       await (lane === "slow" || lane === "agent" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
     } catch (e) {
@@ -300,18 +332,18 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     return result;
   }
 
-  let node: string | null = null;
+  let ownNode: string | null = null;
   async function localNode(): Promise<string | null> {
-    if (node) return node;
+    if (ownNode) return ownNode;
     try {
       const { data } = await request("GET", "cluster/status");
       const entries = Array.isArray(data) ? data.filter(isRecord) : [];
       const local = entries.find((e) => e.type === "node" && Number(e.local) === 1);
-      if (local && typeof local.name === "string") node = local.name;
+      if (local && typeof local.name === "string") ownNode = local.name;
     } catch {
       // Stay null; the next call tries again.
     }
-    return node;
+    return ownNode;
   }
 
   return {

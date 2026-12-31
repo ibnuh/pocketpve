@@ -265,6 +265,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
   on timeout (15 s default, 60 s for non-GET). One exception: a `401` from PVE means
   the server's API token was rejected, and is reported as `502` so the browser never
   mistakes it for an expired PocketPVE session.
+- A cluster node that is off: pveproxy answers `595` after some seconds of trying to connect to it.
+  Every other read under `nodes/<node>/` gets that same answer at once for the next 5 s, then one
+  asks again. Writes are always sent, and so are reads of a guest's firewall, which need no node.
 - `GET cluster/resources` is cached for 1.5 s and concurrent identical GETs are
   de-duplicated, so many components can poll it cheaply. The cache is the host's shared read
   cache, also used by the alert checker, the overview and the storage-forecast route (at
