@@ -128,6 +128,14 @@ async function table() {
     await expect("focused", () => page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Actions for pihole");
   });
 
+  await step(page, "table: the document is titled after the screen", async () => {
+    await expect("title", () => page.title(), "Guests · PocketPVE");
+    await page.goto(`${BASE}#/guests/lxc/112`);
+    await expect("title of a guest", () => page.title(), "jellyfin · PocketPVE");
+    await page.goto(`${BASE}#/guests`);
+    await search.fill("pihole");
+  });
+
   await step(page, "table: an open menu keeps the page behind it from scrolling", async () => {
     // Every guest again, so that there is something to scroll.
     await search.fill("");
