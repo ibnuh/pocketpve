@@ -53,8 +53,12 @@ export function Disconnected({ closed, retry, exhausted, onStop, onReconnect }: 
         <div className="min-w-0 flex-1">
           <h2 className="text-15 font-semibold">{closed.wasConnected ? "Disconnected" : "Could not connect"}</h2>
           <p tabIndex={-1} className="mt-0.5 select-text break-words text-13 leading-snug text-fg-2">{closed.reason}</p>
+          {/* For a screen reader: once per try, not once a second. */}
+          <p role="status" className="sr-only">
+            {retry ? `Reconnecting, attempt ${retry.attempt} of ${RECONNECT_DELAYS.length}` : exhausted ? "Automatic reconnect stopped" : ""}
+          </p>
           {retry && (
-            <p role="status" className="num mt-1.5 text-13 font-medium text-fg">
+            <p aria-hidden className="num mt-1.5 text-13 font-medium text-fg">
               Reconnecting in {retry.seconds} s (attempt {retry.attempt} of {RECONNECT_DELAYS.length})
             </p>
           )}
