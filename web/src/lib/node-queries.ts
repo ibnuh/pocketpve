@@ -516,6 +516,12 @@ export function smartSummary(smart: Smart | undefined): SmartSummary {
     set("spareThreshold", leadingInt(find(/^Available Spare Threshold$/i)));
     set("mediaErrors", leadingInt(find(/^Media and Data Integrity Errors$/i)));
     set("unsafeShutdowns", leadingInt(find(/^Unsafe Shutdowns$/i)));
+    // SAS and SCSI disks word theirs differently.
+    set("temperature", leadingInt(find(/^Current Drive Temperature$/i)));
+    set("powerOnHours", leadingInt(/^Accumulated power on time, hours:minutes\s+(\d+)/m.exec(smart.text)?.[1]));
+    const defects = leadingInt(find(/^Elements in grown defect list$/i));
+    set("reallocated", defects);
+    if (defects) s.warnings.push(`${defects} grown defects (bad sectors)`);
     const written = /\[([^\]]+)\]/.exec(find(/^Data Units Written$/i) ?? "")?.[1];
     set("written", written);
     const crit = find(/^Critical Warning$/i);
@@ -611,6 +617,11 @@ export function sortServices(list: NodeService[], standalone = false): NodeServi
     (a, b) => SERVICE_ORDER[serviceLevel(a, standalone)] - SERVICE_ORDER[serviceLevel(b, standalone)] || serviceName(a).localeCompare(serviceName(b)),
   );
 }
+
+/** Without these the API PocketPVE speaks to does not answer, so it cannot start them again. */
+const API_PATH = new Set(["pveproxy", "pvedaemon", "pve-cluster"]);
+
+export const stopIsOneWay = (service: string): boolean => API_PATH.has(service);
 
 /** Services whose restart cuts the branch this app sits on. */
 export function serviceRisk(service: string): string | undefined {

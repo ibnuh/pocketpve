@@ -37,7 +37,7 @@ function Property({ children }: { children: string }) {
   return <span className="inline-flex h-6 items-center rounded-chip bg-surface-3 px-2 text-xs font-medium text-fg-2">{children}</span>;
 }
 
-function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() => void) | undefined }) {
+export function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() => void) | undefined }) {
   const v4 = i.cidr ?? (i.address ? `${i.address}${i.netmask ? `/${i.netmask}` : ""}` : undefined);
   const v6 = i.cidr6 ?? i.address6;
   const pending = i.pending && Object.keys(i.pending).length > 0;
@@ -45,12 +45,15 @@ function Iface({ i, mgmt, onEdit }: { i: NetIface; mgmt: boolean; onEdit?: (() =
   const Row = onEdit ? "button" : "div";
   return (
     <Row
-      {...(onEdit ? { type: "button" as const, onClick: onEdit, "aria-label": `Edit ${i.iface}` } : {})}
+      {...(onEdit ? { type: "button" as const, onClick: onEdit } : {})}
       className={onEdit ? "pressable block w-full px-gutter py-3 text-left" : "px-gutter py-3"}
     >
       <div className="flex items-center gap-2">
         <StatusDot tone={i.active ? "ok" : "off"} status={i.active ? "active" : "inactive"} />
-        <span className="min-w-0 truncate font-mono text-15 font-medium">{i.iface}</span>
+        <span className="min-w-0 truncate font-mono text-15 font-medium">
+          {onEdit && <span className="sr-only">Edit </span>}
+          {i.iface}
+        </span>
         {!i.active && <span className="ml-auto shrink-0 text-xs text-fg-2">inactive</span>}
       </div>
       {/* Their own line, so they never squeeze the name. Properties, not states: neutral. */}

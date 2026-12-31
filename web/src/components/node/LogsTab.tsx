@@ -36,8 +36,10 @@ interface Stream {
   busy: boolean;
   /** The last read of the service log stopped before its end. */
   truncated: boolean;
+  /** The last read failed: the lines here are not the newest. */
+  failing: boolean;
 }
-const EMPTY: Stream = { blocks: [], nextId: 0, status: "loading", updatedAt: 0, busy: true, truncated: false };
+const EMPTY: Stream = { blocks: [], nextId: 0, status: "loading", updatedAt: 0, busy: true, truncated: false, failing: false };
 
 /** YYYY-MM-DD of two days ago, for the syslog `since` filter. */
 function sinceDate(): string {
@@ -92,12 +94,12 @@ export function useLogStream(node: string, service: string, follow: boolean) {
         }
         setState((s) => {
           const next = appendLog(replace ? [] : s.blocks, s.nextId, add, LOG_KEPT);
-          return { blocks: next.blocks, nextId: next.nextId, status: "ready", updatedAt: Date.now(), busy: false, truncated };
+          return { blocks: next.blocks, nextId: next.nextId, status: "ready", updatedAt: Date.now(), busy: false, truncated, failing: false };
         });
       } catch (error) {
         if (gen !== p.gen) return;
         // Keep what is on screen; only a failed first load is a full error.
-        setState((s) => (s.status === "ready" ? { ...s, busy: false } : { ...s, status: "error", error, busy: false }));
+        setState((s) => (s.status === "ready" ? { ...s, busy: false, failing: true } : { ...s, status: "error", error, busy: false }));
       } finally {
         if (gen === p.gen) p.busy = false;
       }
@@ -296,7 +298,7 @@ export function LogsTab({ node, slot }: { node: string; slot: HTMLElement | null
           )}
           <div className="num mt-2 flex items-center justify-between gap-3 px-1 text-xs text-fg-3">
             <span>
-              {follow ? "Following" : <Freshness updatedAt={state.updatedAt} />}
+              {follow && !state.failing ? "Following" : <Freshness updatedAt={state.updatedAt} stale={state.failing} />}
             </span>
             <span>newest at the bottom</span>
           </div>

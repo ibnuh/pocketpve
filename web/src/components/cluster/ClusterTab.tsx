@@ -1,6 +1,6 @@
 import { Database, Info, ShieldCheck, TriangleAlert } from "lucide-react";
-import { cephTone, haTone, sidGuest } from "../../lib/cluster.ts";
-import type { HaRule } from "../../lib/cluster.ts";
+import { cephTone, clusterMembers, haTone, lrmTone, sidGuest } from "../../lib/cluster.ts";
+import type { ClusterMember, HaRule } from "../../lib/cluster.ts";
 import {
   useCephPools,
   useCephStatus,
@@ -16,7 +16,7 @@ import { formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from
 import { GUEST_KIND } from "../../lib/guests.ts";
 import { useDesk } from "../../lib/media.ts";
 import { useClusterStatus, useGuests } from "../../lib/queries.ts";
-import { After, Card, DataTable, Gap, KeyValue, ListRow, Meter, MeterRow, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
+import { After, Card, DataTable, ErrorState, Gap, KeyValue, Meta, ListRow, Meter, MeterRow, Section, SkeletonKeyValue, SkeletonRows, StatusBadge, StatusDot } from "../ui/index.ts";
 import { useSettled } from "../node/layout-memory.ts";
 
 /** HA and Ceph are changed in the PVE web UI on purpose: fencing and rebalancing surprises
@@ -38,12 +38,10 @@ const none = <span className="text-fg-3">-</span>;
 // Cluster
 // ---------------------------------------------------------------------------------------
 
-type Member = { id?: string; name?: string; ip?: string; online?: unknown };
-
 /** The nodes as a table, at `desk:`. */
-function NodeTable({ members, local, loading }: { members: Member[]; local: string | undefined; loading: boolean }) {
+function NodeTable({ members, local, loading }: { members: ClusterMember[]; local: string | undefined; loading: boolean }) {
   const nodes = new Map((useNodes() ?? []).map((n) => [n.node, n]));
-  const live = (m: Member) => (m.online && m.name ? nodes.get(m.name) : undefined);
+  const live = (m: ClusterMember) => (m.online && m.name ? nodes.get(m.name) : undefined);
   const load = (label: string, value: number | undefined) =>
     value === undefined ? (
       none
@@ -76,7 +74,7 @@ function NodeTable({ members, local, loading }: { members: Member[]; local: stri
         },
         { key: "state", label: "State", className: "w-24", sort: (m) => (m.online ? "online" : "offline"), render: (m) => (m.online ? "online" : <span className="text-err">offline</span>) },
         // The address comes from cluster/status, later than the rows.
-        { key: "ip", label: "Address", className: "w-36", sort: (m) => m.ip, render: (m) => (loading ? "\u00a0" : <span className="num font-mono">{m.ip}</span>) },
+        { key: "ip", label: "Address", className: "w-36", sort: (m) => m.ip, render: (m) => (loading ? "\u00a0" : m.ip ? <span className="num font-mono">{m.ip}</span> : none) },
         { key: "cpu", label: "CPU", sort: (m) => live(m)?.cpu, render: (m) => load(`${m.name} CPU`, live(m)?.cpu) },
         { key: "mem", label: "Memory", sort: (m) => ratio(live(m)?.mem, live(m)?.maxmem), render: (m) => load(`${m.name} memory`, ratio(live(m)?.mem, live(m)?.maxmem)) },
         {
@@ -97,14 +95,10 @@ export function ClusterCard() {
   const nodes = useNodes() ?? [];
   const local = useLocalNode();
   const desk = useDesk();
-  const items = status.data ?? [];
-  const cluster = items.find((x) => x.type === "cluster");
-  // Until cluster/status answers, the rows come from the resources poll, which has all but the
-  // address: the list is as long as it will be.
+  const cluster = status.data?.find((x) => x.type === "cluster");
+  // The list is as long as it will be before cluster/status answers.
   const loading = !status.data && !status.isError;
-  const members = loading
-    ? nodes.map((n) => ({ id: `node/${n.node}`, name: n.node, ip: undefined, online: n.status === "online" }))
-    : items.filter((x) => x.type === "node").sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const members = clusterMembers(status.data, nodes);
   if (members.length < 2 && nodes.length < 2) return null;
   const online = members.filter((n) => n.online).length;
   const uptime = new Map(nodes.map((n) => [n.node, n]));
@@ -113,6 +107,8 @@ export function ClusterCard() {
       <Card pad="none">
         {loading ? (
           <SkeletonKeyValue count={4} className={FACTS} />
+        ) : !status.data ? (
+          <ErrorState error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} title="Could not read the cluster status" />
         ) : (
         <KeyValue
           className={FACTS}
@@ -154,9 +150,13 @@ export function ClusterCard() {
                   // The address comes first in the line and last over the network: the line is empty
                   // until then, or the rest of it would slide to the right.
                   loading ? "\u00a0" : <span className="num">
-                    <span className="font-mono">{n.ip}</span>
-                    {n.online && r?.uptime ? <><Gap />up {formatUptime(r.uptime, true)}</> : n.online ? null : <><Gap />offline</>}
-                    {n.name === local && <><Gap />this node</>}
+                    <Meta
+                      items={[
+                        !!n.ip && <span className="font-mono">{n.ip}</span>,
+                        n.online ? !!r?.uptime && `up ${formatUptime(r.uptime, true)}` : "offline",
+                        n.name === local && "this node",
+                      ]}
+                    />
                   </span>
                 }
               />
@@ -197,8 +197,21 @@ export function HaCard({ ha: { cluster, status, resources, rules, settled } }: {
   if (!cluster) return null;
   const s = status.data;
   const res = resources.data ?? [];
+  if (status.isError && resources.isError && !s && !resources.data) {
+    // Without quorum this is what fails, so it must not just be missing.
+    const retry = () => {
+      void status.refetch();
+      void resources.refetch();
+    };
+    return (
+      <Section title="High availability">
+        <Card pad="none">
+          <ErrorState error={status.error} onRetry={retry} retrying={status.isFetching || resources.isFetching} />
+        </Card>
+      </Section>
+    );
+  }
   if (!settled || (!s && !resources.data)) {
-    if (status.isError && resources.isError) return null;
     return (
       <Section title="High availability">
         <Card pad="none">
@@ -226,7 +239,8 @@ export function HaCard({ ha: { cluster, status, resources, rules, settled } }: {
             },
             {
               label: "Manager",
-              value: s?.master ? (
+              // Not known without the status: not the same as no manager.
+              value: !s ? undefined : s.master ? (
                 <span className={masterOk ? undefined : "text-warn"}>
                   <span className="font-mono">{s.master.node}</span><Gap />{s.master.status}
                 </span>
@@ -238,18 +252,17 @@ export function HaCard({ ha: { cluster, status, resources, rules, settled } }: {
               wrap: true,
             },
             !!s?.fencing && { label: "Fencing", value: s.fencing },
-            { label: "Resources", value: String(res.length) },
+            { label: "Resources", value: resources.data ? String(res.length) : undefined },
           ]}
         />
       </Card>
       {s && s.lrms.length > 0 && (
         <Card pad="none" className="mt-3 desk:grid desk:grid-cols-2 desk:divide-y-0">
           {s.lrms.map((l) => {
-            const tone = /^active/.test(l.status) ? "ok" : /idle/.test(l.status) ? "off" : /wait|old timestamp|dead|fence/.test(l.status) ? "err" : "warn";
             return (
               <ListRow
                 key={l.node}
-                leading={<StatusDot tone={tone} status={l.status} />}
+                leading={<StatusDot tone={lrmTone(l.status)} status={l.status} />}
                 title={<span className="font-mono">{l.node}</span>}
                 subtitle={`Local resource manager: ${l.status}`}
               />
@@ -369,6 +382,16 @@ export function CephCard() {
   const ceph = useCephStatus(may);
   const pools = useCephPools(local, may && !!ceph.data);
   const c = ceph.data;
+  // Ceph that does not answer is a different thing from no Ceph (`null`, below).
+  if (c === undefined && ceph.isError) {
+    return (
+      <Section title="Ceph">
+        <Card pad="none">
+          <ErrorState error={ceph.error} onRetry={() => void ceph.refetch()} retrying={ceph.isFetching} />
+        </Card>
+      </Section>
+    );
+  }
   // No Ceph (the status call fails with "binary not installed"): show nothing at all.
   if (!c) return null;
   const tone = cephTone(c.health);
