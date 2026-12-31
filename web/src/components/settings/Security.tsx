@@ -275,6 +275,8 @@ function AddPasskeySheet({ open, onClose, onAdded, state }: { open: boolean; onC
           </Note>
           <TextField label="Name" id="passkey-name" value={name} onChange={setName} maxLength={64} />
           {!noPassword && <PasswordField value={password} onChange={setPassword} error={error.password} />}
+          {/* With two fields, Enter (the phone keyboard's "Go") needs a submit button. */}
+          <button type="submit" hidden />
           {error.other && <p tabIndex={-1} className="select-text rounded-control bg-err-soft px-3 py-2.5 text-sm leading-relaxed">{error.other}</p>}
         </form>
       </BottomSheet>
