@@ -2,7 +2,7 @@ import { AlarmClock, AlarmClockOff, BellOff, BellRing, Check, CheckCheck, Chevro
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { SNOOZE_OPTIONS, openAlertUrl, useAlertAction, useAlerts, type Alert, type AlertAction } from "../lib/alerts.ts";
+import { SNOOZE_OPTIONS, notAllClear, openAlertUrl, useAlertAction, useAlerts, type Alert, type AlertAction } from "../lib/alerts.ts";
 import { errorMessage } from "../lib/api.ts";
 import { cx } from "../lib/cx.ts";
 import { formatRelative, formatTimeLeft } from "../lib/format.ts";
@@ -508,6 +508,7 @@ export default function Alerts() {
   }, [allOpen, allSnoozed, allAcknowledged, allRecent, activeHost, severity]);
 
   const showHost = multiHost && activeHost === "all";
+  const unseen = data ? notAllClear(data, activeHost) : null;
   const nextWake = snoozed.reduce<number | null>((m, a) => (a.snoozedUntil !== null && (m === null || a.snoozedUntil < m) ? a.snoozedUntil : m), null);
 
   const clearFilters = () => {
@@ -650,6 +651,8 @@ export default function Alerts() {
                       </Button>
                     }
                   />
+                ) : unseen ? (
+                  <EmptyState icon={<TriangleAlert size={22} />} {...unseen} />
                 ) : (
                   <EmptyState
                     icon={<CircleCheck size={22} />}

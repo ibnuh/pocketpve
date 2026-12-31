@@ -50,6 +50,25 @@ export interface AlertList {
   hosts: { id: string; name: string; reachable: boolean; checkedAt: number | null; open: number; critical: number }[];
 }
 
+/**
+ * Why an empty list of open alerts is not an all-clear, or null when it is one: a host that does
+ * not answer (nothing new is seen there) or one that was not checked since the server started.
+ * `hostId` "all": every host.
+ */
+export function notAllClear(data: Pick<AlertList, "hosts">, hostId: string): { title: string; description: string } | null {
+  const hosts = data.hosts.filter((h) => hostId === "all" || h.id === hostId);
+  const down = hosts.filter((h) => !h.reachable);
+  const who = data.hosts.length > 1 ? down.map((h) => h.name).join(", ") : "Proxmox";
+  if (down.length)
+    return {
+      title: `${who} ${down.length > 1 ? "are" : "is"} not answering`,
+      description: "Nothing new can be seen there until it answers again.",
+    };
+  if (hosts.some((h) => h.checkedAt === null))
+    return { title: "Not checked yet", description: "PocketPVE checks every minute. The first check is still to come." };
+  return null;
+}
+
 export type SettingsPatch = {
   [K in keyof AlertSettings]?: AlertSettings[K] extends unknown[] ? AlertSettings[K] : AlertSettings[K] extends object ? Partial<AlertSettings[K]> : AlertSettings[K];
 };
