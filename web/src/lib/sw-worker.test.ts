@@ -32,12 +32,19 @@ beforeEach(() => {
     },
     keys: async () => [...stored.keys()].filter((k) => k.startsWith("/assets/")).map((k) => ({ url: `https://app.test${k}` })),
     delete: async (key: string | { url: string }) => stored.delete(at(key)),
+    addAll: async (all: { url: string }[]) => void (await Promise.all(all.map(async (r) => stored.set(at(r), await (await network(at(r))).text())))),
   };
   const self = {
     location: { href: "https://app.test/sw.js", origin: "https://app.test" },
     addEventListener: (type: string, fn: Listener) => (listeners[type] = fn),
   };
-  new Function("self", "caches", "fetch", source)(self, { open: async () => cache }, (r: string | { url: string }) => network(at(r)));
+  class Request {
+    url: string;
+    constructor(path: string) {
+      this.url = `https://app.test${path}`;
+    }
+  }
+  new Function("self", "caches", "fetch", "Request", source)(self, { open: async () => cache }, (r: string | { url: string }) => network(at(r)), Request);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -54,6 +61,29 @@ function navigate() {
   return { body: () => body, finished: () => Promise.all(waits) };
 }
 const after = <T>(ms: number, value: () => T) => new Promise<T>((r) => setTimeout(() => r(value()), ms));
+
+describe("service worker install", () => {
+  const install = () => {
+    let done!: Promise<unknown>;
+    listeners.install!({ waitUntil: (p: Promise<unknown>) => (done = p) });
+    return done;
+  };
+
+  it("takes the shell and its scripts", async () => {
+    network = (url) => Promise.resolve(answer(url === "/" ? page("new") : "js"));
+    await install();
+    expect(stored.get("/assets/new.js")).toBe("js");
+  });
+
+  // Once installed it replaces the previous worker, whose complete copy is then deleted.
+  it.each(["refused", "unreachable"])("fails when a script is %s", async (how) => {
+    network = (url) => {
+      if (!url.startsWith("/assets/")) return Promise.resolve(answer(page("new")));
+      return how === "refused" ? Promise.resolve(answer("no", "text/plain", 404)) : Promise.reject(new TypeError("offline"));
+    };
+    await expect(install()).rejects.toThrow();
+  });
+});
 
 describe("service worker navigation", () => {
   it("lets a fast network win and stores its page", async () => {

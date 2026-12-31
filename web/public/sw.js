@@ -31,8 +31,8 @@ async function precache() {
   await shell.addAll(SHELL_URLS.map((u) => new Request(u, { cache: "reload" })));
   // Precache the hashed entry assets referenced by the shell so first offline start works.
   const res = await shell.match(BASE, { ignoreVary: true });
-  if (!res) return;
-  await cacheEntryAssets(await res.text());
+  // Not installed without them: this worker would replace one whose copy of the app is complete.
+  if (!res || !(await cacheEntryAssets(await res.text()))) throw new Error("the app's scripts could not be cached");
 }
 
 /** Paths of the assets an index.html loads at startup. */
