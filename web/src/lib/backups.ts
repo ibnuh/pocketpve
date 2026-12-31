@@ -7,6 +7,8 @@ import type { Params } from "./api.ts";
 import type { BackupJob } from "./node-queries.ts";
 import { sameSession } from "./host-memory.ts";
 import { useSession } from "./queries.ts";
+import { waitForTask } from "./task-wait.ts";
+import { isUpid } from "./tasks.ts";
 import type { Coverage, GuestCoverage } from "../../../server/src/backups.ts";
 import type { BackupSkip } from "../../../server/src/backup-skips.ts";
 
@@ -56,6 +58,15 @@ export async function rereadCoverage(client: QueryClient): Promise<void> {
   } catch {
     await client.invalidateQueries(all);
   }
+}
+
+/**
+ * `rereadCoverage` once the tasks among `results` (what `runTask` resolved with) have ended:
+ * PVE answers a delete before the file is gone, and a read made at once still lists it.
+ */
+export async function rereadCoverageAfter(client: QueryClient, results: readonly unknown[]): Promise<void> {
+  await Promise.all(results.filter(isUpid).map((upid) => waitForTask(upid)));
+  await rereadCoverage(client);
 }
 
 /** Guests marked "no backup needed" on the selected host. */
@@ -128,7 +139,8 @@ export interface JobForm {
   storage: string;
   schedule: string;
   mode: "snapshot" | "suspend" | "stop";
-  compress: "zstd" | "gzip" | "lzo" | "0";
+  /** "": the job stores none, so Proxmox decides (no compression unless vzdump.conf says). */
+  compress: "" | "zstd" | "gzip" | "lzo" | "0";
   retention: Retention;
   keepLast: string;
   keepDaily: string;
@@ -205,11 +217,12 @@ export function jobToForm(j: JobConfig): JobForm {
   const selection: Selection = j.pool ? "pool" : j.all ? (ids(j.exclude).length ? "exclude" : "all") : "include";
   const retention: Retention = off(j.remove) ? "never" : Object.keys(prune).length ? "keep" : "storage";
   const mode = j.mode === "stop" || j.mode === "suspend" ? j.mode : "snapshot";
-  const compress = j.compress === "gzip" || j.compress === "lzo" || j.compress === "0" ? j.compress : "zstd";
+  const compress = j.compress === "1" ? "lzo" : (["zstd", "gzip", "lzo", "0"] as const).find((c) => c === String(j.compress)) ?? "";
   const notify = (["auto", "notification-system", "legacy-sendmail", "none"] as const).find((m) => m === j["notification-mode"]) ?? "auto";
   return {
     selection,
-    vmids: selection === "include" ? ids(j.vmid) : ids(j.exclude),
+    // Sorted as the chips leave them, or picking the same guests again would look like a change.
+    vmids: ids(selection === "include" ? j.vmid : j.exclude).sort((a, b) => a - b),
     pool: j.pool ?? "",
     storage: j.storage ?? "",
     schedule: j.schedule ?? "",
@@ -293,9 +306,9 @@ function formParams(f: JobForm): Record<string, string> {
     storage: f.storage,
     schedule: f.schedule.trim(),
     mode: f.mode,
-    compress: f.compress,
     enabled: f.enabled ? "1" : "0",
   };
+  if (f.compress) p.compress = f.compress;
   if (f.selection === "pool") p.pool = f.pool.trim();
   else if (f.selection === "include") p.vmid = f.vmids.join(",");
   else {

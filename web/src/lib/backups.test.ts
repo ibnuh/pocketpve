@@ -21,6 +21,7 @@ import {
   type GuestCoverage,
   type JobConfig,
   rereadCoverage,
+  rereadCoverageAfter,
 } from "./backups.ts";
 
 const WEEKLY: JobConfig = {
@@ -129,6 +130,25 @@ describe("backup job form", () => {
     const list = jobBody({ ...f, selection: "include", vmids: [100, 104] }, PROT, WEEKLY);
     expect(list).toMatchObject({ all: "0", vmid: "100,104", mode: "snapshot", "prune-backups": "keep-daily=7,keep-weekly=4" });
     expect(guard("PUT", "cluster/backup/weekly-usb", list)).toBeNull();
+  });
+
+  it("does not say ZSTD for a job that stores no compression, and can set it", () => {
+    const bare: JobConfig = { id: "bare", all: 1, schedule: "02:00", storage: "local" };
+    const f = jobToForm(bare);
+    expect(f.compress).toBe("");
+    expect(jobBody({ ...f, schedule: "03:00" }, [], bare)).toEqual({ schedule: "03:00" });
+    expect(jobBody({ ...f, compress: "zstd" }, [], bare)).toEqual({ compress: "zstd" });
+    // vzdump's older spelling of LZO.
+    expect(jobToForm({ ...bare, compress: "1" }).compress).toBe("lzo");
+  });
+
+  it("sees no change in guests that are picked again, whatever order they were stored in", () => {
+    const job: JobConfig = { id: "j", vmid: "104,103,100", storage: "local", schedule: "02:00", mode: "stop", "prune-backups": "keep-last=3" };
+    const f = jobToForm(job);
+    // Unticking and ticking a guest sorts the list.
+    const again = { ...f, vmids: [100, 103, 104] };
+    expect(touchesGuarded(again, job)).toBe(false);
+    expect(jobBody(again, PROT, job)).toEqual({});
   });
 
   it("validates", () => {
@@ -262,6 +282,30 @@ describe("keep fields that are not shown", () => {
     expect(validateJob({ ...f, retention: "never" })).toEqual({});
     expect(validateJob({ ...f, retention: "storage" })).toEqual({});
     expect(validateJob(effectiveForm(f, [100]))).toEqual({});
+  });
+});
+
+describe("rereadCoverageAfter", () => {
+  it("reads only once the deleting task has ended", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    let done = false;
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      const body = url.includes("/tasks/") ? { status: done ? "stopped" : "running", exitstatus: "OK" } : { checkedAt: 2 };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    });
+    const client = new QueryClient();
+    const after = rereadCoverageAfter(client, ["UPID:pve:0001:0002:6A000000:imgdel:x@local:root@pam:", null]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(urls.filter((u) => u.includes("backups"))).toEqual([]);
+    done = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await after;
+    expect(urls.at(-1)).toBe("/api/backups?days=2&fresh=1");
+    client.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });
 
