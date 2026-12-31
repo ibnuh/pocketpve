@@ -131,6 +131,25 @@ describe("backup job form", () => {
     expect(guard("PUT", "cluster/backup/weekly-usb", list)).toBeNull();
   });
 
+  it("does not say ZSTD for a job that stores no compression, and can set it", () => {
+    const bare: JobConfig = { id: "bare", all: 1, schedule: "02:00", storage: "local" };
+    const f = jobToForm(bare);
+    expect(f.compress).toBe("");
+    expect(jobBody({ ...f, schedule: "03:00" }, [], bare)).toEqual({ schedule: "03:00" });
+    expect(jobBody({ ...f, compress: "zstd" }, [], bare)).toEqual({ compress: "zstd" });
+    // vzdump's older spelling of LZO.
+    expect(jobToForm({ ...bare, compress: "1" }).compress).toBe("lzo");
+  });
+
+  it("sees no change in guests that are picked again, whatever order they were stored in", () => {
+    const job: JobConfig = { id: "j", vmid: "104,103,100", storage: "local", schedule: "02:00", mode: "stop", "prune-backups": "keep-last=3" };
+    const f = jobToForm(job);
+    // Unticking and ticking a guest sorts the list.
+    const again = { ...f, vmids: [100, 103, 104] };
+    expect(touchesGuarded(again, job)).toBe(false);
+    expect(jobBody(again, PROT, job)).toEqual({});
+  });
+
   it("validates", () => {
     expect(validateJob(newJobForm(""))).toHaveProperty("storage");
     expect(validateJob({ ...newJobForm("local"), selection: "include" })).toHaveProperty("vmids");

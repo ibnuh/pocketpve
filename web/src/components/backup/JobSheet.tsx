@@ -279,6 +279,8 @@ export function JobSheet({
               value={f.compress}
               onChange={(v) => set("compress", v)}
               options={[
+                // Only for a job that stores none: there is no way back to it once one is set.
+                ...(job && !jobToForm(job).compress ? [{ value: "" as const, label: "Default" }] : []),
                 { value: "zstd", label: "ZSTD (fast, good)" },
                 { value: "gzip", label: "GZIP" },
                 { value: "lzo", label: "LZO" },
