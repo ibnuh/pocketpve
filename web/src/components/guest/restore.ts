@@ -4,7 +4,7 @@
 import type { GuestType } from "../../lib/pve-types.ts";
 import type { NodeStorage } from "../../lib/storage-queries.ts";
 import { parseBackupName, toNum } from "../../lib/storage-queries.ts";
-import { isDiskKey, parseDisk } from "./parse.ts";
+import { inBackup, isDiskKey, parseDisk } from "./parse.ts";
 import { parseMemoryMiB, parseSizeBytes } from "./resources.ts";
 
 export type RestoreMode = "replace" | "new";
@@ -19,6 +19,8 @@ export interface BackupDisk {
   bytes?: number;
   /** lxc: where it is mounted. */
   mountpoint?: string;
+  /** The configuration names the disk, but the backup does not hold its data. */
+  excluded?: boolean;
 }
 
 export interface BackupConfigSummary {
@@ -65,6 +67,7 @@ export function parseBackupConfig(text: unknown, type: GuestType): BackupConfigS
       const bytes = parseSizeBytes(sizeRaw);
       if (bytes !== undefined) disk.bytes = bytes;
       if (type === "lxc" && d.mountpoint) disk.mountpoint = d.mountpoint;
+      if (!inBackup(key, value)) disk.excluded = true;
       out.disks.push(disk);
       continue;
     }

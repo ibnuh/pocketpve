@@ -58,7 +58,7 @@ describe("parseDisk", () => {
     const bind = parseDisk("mp0", "/mnt/usb-data/nvr,mp=/media/nvr,backup=0");
     expect(bind).toMatchObject({ kind: "mountpoint", bind: true, volume: "/mnt/usb-data/nvr", mountpoint: "/media/nvr", flags: ["no backup"] });
     expect(bind.storage).toBeUndefined();
-    expect(parseDisk("mp1", "tank:subvol-104-disk-1,mp=/data,size=32G,ro=1")).toMatchObject({ storage: "tank", mountpoint: "/data", flags: ["read-only"] });
+    expect(parseDisk("mp1", "tank:subvol-104-disk-1,mp=/data,size=32G,ro=1")).toMatchObject({ storage: "tank", mountpoint: "/data", flags: ["read-only", "no backup"] });
   });
   it("formats sizes", () => {
     expect(formatConfigSize("4M")).toBe("4 MiB");
@@ -446,5 +446,18 @@ describe("splitPath", () => {
   });
   it("leaves a single part whole", () => {
     for (const p of ["/", "/home", "C:\\", "tank"]) expect(splitPath(p)).toEqual([p, ""]);
+  });
+});
+
+describe("what a backup takes", () => {
+  it("leaves out a container mount point without backup=1", () => {
+    expect(parseDisk("mp0", "local-lvm:vm-104-disk-1,mp=/data,size=8G").flags).toContain("no backup");
+    expect(parseDisk("mp0", "local-lvm:vm-104-disk-1,mp=/data,backup=1,size=8G").flags).not.toContain("no backup");
+    expect(parseDisk("mp1", "/srv/media,mp=/media,backup=1").flags).toContain("no backup");
+    expect(parseDisk("mp0", "local-lvm:vm-104-disk-1,mp=/data,backup=0").flags).toEqual(["no backup"]);
+  });
+  it("takes a VM disk and a root disk unless told otherwise", () => {
+    expect(parseDisk("scsi0", "local-lvm:vm-100-disk-0,size=32G").flags).toEqual([]);
+    expect(parseDisk("rootfs", "local-lvm:vm-104-disk-0,size=8G").flags).toEqual([]);
   });
 });
