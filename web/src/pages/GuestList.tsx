@@ -7,7 +7,7 @@ import { StartButton } from "../components/guest/StartButton.tsx";
 import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
 import { headerState, selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
 import { cx } from "../lib/cx.ts";
-import { DASH, formatPercent, formatUptime, ratio } from "../lib/format.ts";
+import { DASH, formatBytes, formatPercent, formatUptime, ratio } from "../lib/format.ts";
 import { keepGuestCounts, readGuestCounts } from "../lib/guest-counts.ts";
 import { matchesFilter, searchGuest, searchWords, withoutFilters, type GuestFilter } from "../lib/guest-search.ts";
 import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
@@ -70,12 +70,13 @@ const SORTS: { value: GuestSort; label: string }[] = [
 const isFilter = (v: string | null): v is GuestFilter => FILTERS.some((f) => f.value === v);
 const isSort = (v: string | null): v is GuestSort => SORTS.some((s) => s.value === v);
 
-function MiniMetric({ label, value, warnAt, critAt }: { label: string; value: number | undefined; warnAt: number; critAt: number }) {
+/** `text` is shown in place of the percentage; `wide` makes room for it. */
+function MiniMetric({ label, value, text, wide, warnAt, critAt }: { label: string; value: number | undefined; text?: string; wide?: boolean; warnAt: number; critAt: number }) {
   return (
-    <div className="w-[58px] sm:w-[68px]">
+    <div className={wide ? "w-[76px]" : "w-[58px] sm:w-[68px]"}>
       <div className="flex items-baseline justify-between gap-1 leading-none">
         <span className="text-10 font-medium text-fg-3">{label}</span>
-        <span className="num text-11 font-medium text-fg">{formatPercent(value)}</span>
+        <span className="num text-11 font-medium text-fg">{text ?? formatPercent(value)}</span>
       </div>
       <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className="mt-1 w-full" />
     </div>
@@ -98,10 +99,12 @@ interface RowProps {
   onSelect: (id: string, checked: boolean, shift: boolean) => void;
   /** The address the search found it by. */
   address?: string;
+  /** Sorted by memory: the bytes it uses, which is what the order goes by. */
+  byMemory: boolean;
 }
 
 const GuestRow = memo(
-  function GuestRow({ g, isProtected, noConsole, noStart, onMore, showNode, tagStyle, selecting, selected, onSelect, address }: RowProps) {
+  function GuestRow({ g, isProtected, noConsole, noStart, onMore, showNode, tagStyle, selecting, selected, onSelect, address, byMemory }: RowProps) {
     const running = isRunning(g);
     const name = guestName(g);
     const canPick = selectable(g);
@@ -180,8 +183,8 @@ const GuestRow = memo(
         trailing={
           running ? (
             <div className="space-y-1.5">
-              <MiniMetric label="CPU" value={g.cpu} {...CPU_LEVELS} />
-              <MiniMetric label="MEM" value={ratio(g.mem, g.maxmem)} {...MEM_LEVELS} />
+              <MiniMetric label="CPU" value={g.cpu} wide={byMemory} {...CPU_LEVELS} />
+              <MiniMetric label="MEM" value={ratio(g.mem, g.maxmem)} text={byMemory ? formatBytes(g.mem) : undefined} wide={byMemory} {...MEM_LEVELS} />
             </div>
           ) : (
             <span className="text-xs text-fg-3">{g.template ? "template" : (g.status ?? "unknown")}</span>
@@ -202,6 +205,8 @@ const GuestRow = memo(
     a.selected === b.selected &&
     a.onSelect === b.onSelect &&
     a.address === b.address &&
+    a.byMemory === b.byMemory &&
+    (!a.byMemory || formatBytes(a.g.mem) === formatBytes(b.g.mem)) &&
     sameGuestRow(a.g, b.g),
 );
 
@@ -575,6 +580,7 @@ export default function GuestList() {
               selected={selected.has(g.id)}
               onSelect={onSelect}
               address={addresses.get(g.id)}
+              byMemory={sort === "mem"}
             />
           ))}
           {shown.length > limit && <div aria-hidden style={{ height: (shown.length - limit) * ROW_HEIGHT }} />}
