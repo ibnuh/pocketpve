@@ -763,7 +763,9 @@ server's reply text, a URL or a token. Bodies are never logged.
 A channel is
 `{ kind, name, enabled, minSeverity: "warning" | "critical", sendResolved, secrets: { <name>: boolean }, missing: string[], last: { at, ok, detail?, test? } | null, ...fields }`
 (`missing`: what it still needs to send, such as `topic` or `secrets.botToken`; `enabled`
-cannot be set while something is missing). Fields and secrets per kind:
+cannot be set while something is missing). A secret that is sent in a header (`token`,
+`appToken`, `headerValue`) is refused when it holds a character above Latin-1. Fields and secrets
+per kind:
 
 | `kind` | Fields | Secrets |
 |---|---|---|

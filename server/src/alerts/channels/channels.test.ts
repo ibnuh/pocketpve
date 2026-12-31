@@ -155,6 +155,17 @@ describe("validation", () => {
     expect(applyChannelPatch("telegram", defaultChannel("telegram"), { botToken: "x" })).toHaveProperty("errors.botToken", "unknown field");
   });
 
+  it("refuses a secret that cannot go in a header", () => {
+    for (const [kind, name] of [["ntfy", "token"], ["gotify", "appToken"], ["webhook", "headerValue"]] as const) {
+      const r = applyChannelPatch(kind, defaultChannel(kind), { secrets: { [name]: "abc…def" } });
+      expect(r, kind).toHaveProperty(["errors", `secrets.${name}`], expect.stringContaining("header"));
+      expect(applyChannelPatch(kind, defaultChannel(kind), { secrets: { [name]: "abc-é_~ 1" } }), kind).toHaveProperty("channel");
+    }
+    // Not sent as a header: an ntfy password is encoded first, a signing key is only used here.
+    expect(applyChannelPatch("ntfy", defaultChannel("ntfy"), { secrets: { password: "pässwörd…" } })).toHaveProperty("channel");
+    expect(applyChannelPatch("webhook", defaultChannel("webhook"), { secrets: { hmacKey: "clé…" } })).toHaveProperty("channel");
+  });
+
   it("secrets: a string replaces, null clears, missing keeps; changes are named, never shown", () => {
     const a = ch("telegram", { chatId: "42", secrets: { botToken: "tok-ONE-7f3a" } });
     const keep = applyChannelPatch("telegram", a, { chatId: "43" });
