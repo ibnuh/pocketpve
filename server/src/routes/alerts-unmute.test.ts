@@ -17,7 +17,8 @@ function app(muted: Mute[]) {
     },
   } as unknown as Alerts);
   const put = (body: unknown) => routes.request("/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { put, muted: () => settings.muted.map((m) => m.subject) };
+  const add = (subject: string) => void (settings = { ...settings, muted: [...settings.muted, mute(subject)] });
+  return { put, add, muted: () => settings.muted.map((m) => m.subject) };
 }
 
 describe("unmute", () => {
@@ -26,6 +27,14 @@ describe("unmute", () => {
     const res = await t.put({ unmute: { host: "default", rule: "storage", subject: "a" } });
     expect(res.status).toBe(200);
     expect(t.muted()).toEqual(["added-elsewhere"]);
+  });
+
+  it("keeps a mute added while the request is still being read", async () => {
+    const t = app([mute("a")]);
+    const res = t.put({ unmute: { host: "default", rule: "storage", subject: "a" } });
+    t.add("just-now");
+    expect((await res).status).toBe(200);
+    expect(t.muted()).toEqual(["just-now"]);
   });
 
   it("leaves the list alone for one that is not there, and refuses a shapeless one", async () => {

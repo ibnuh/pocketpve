@@ -42,7 +42,8 @@ export function alertRoutes(dep: AlertsDep) {
 
   app.get("/settings", (c) => c.json(alerts.settings()));
   app.put("/settings", async (c) => {
-    const patch = withoutMute(alerts.settings(), await jsonBody(c));
+    const body = await jsonBody(c);
+    const patch = withoutMute(alerts.settings(), body);
     if (patch === null) return fail(c, 400, "Invalid settings", { unmute: "must be { host, rule, subject }" });
     // No await since the list was read, so a mute added meanwhile is not lost.
     const result = await alerts.updateSettings(patch);
