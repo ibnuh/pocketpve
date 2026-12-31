@@ -11,7 +11,7 @@
  */
 import { reachableAddresses } from "./addresses.ts";
 import { createLimit } from "./limit.ts";
-import { isRecord, PveError, type Pve } from "./pve.ts";
+import { isRecord, NODE_AWAY, PveError, type Pve } from "./pve.ts";
 
 export const HOST_WAIT_MS = 1500;
 export const ADDRESS_WAIT_MS = 4000;
@@ -144,8 +144,8 @@ export function createGuestFind({ hosts, downSince = () => undefined, now = Date
       .get(source.id)!(() => source.pve.request("GET", path, { timeoutMs: READ_TIMEOUT_MS }))
       .then(({ data }) => reachableAddresses(data))
       // Also a reply that cannot be read: one guest must not fail the search for the others.
-      // A host that was not reached says nothing about the guest.
-      .catch((e: unknown) => (e instanceof PveError && e.code === "unreachable" ? null : []))
+      // A host or a cluster node that was not reached says nothing about the guest.
+      .catch((e: unknown) => (e instanceof PveError && (e.code === "unreachable" || e.status === NODE_AWAY) ? null : []))
       .then((addresses) => void (addresses && known.set(key, { at: now(), addresses })))
       .finally(() => reading.delete(key));
     reading.set(key, read);
