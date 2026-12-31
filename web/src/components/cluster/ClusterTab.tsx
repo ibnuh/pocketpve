@@ -75,7 +75,7 @@ function NodeTable({ members, local, loading }: { members: ClusterMember[]; loca
         },
         { key: "state", label: "State", className: "w-24", sort: (m) => (m.online ? "online" : "offline"), render: (m) => (m.online ? "online" : <span className="text-err">offline</span>) },
         // The address comes from cluster/status, later than the rows.
-        { key: "ip", label: "Address", className: "w-36", sort: (m) => m.ip, render: (m) => (loading ? "\u00a0" : <span className="num font-mono">{m.ip}</span>) },
+        { key: "ip", label: "Address", className: "w-36", sort: (m) => m.ip, render: (m) => (loading ? "\u00a0" : m.ip ? <span className="num font-mono">{m.ip}</span> : none) },
         { key: "cpu", label: "CPU", sort: (m) => live(m)?.cpu, render: (m) => load(`${m.name} CPU`, live(m)?.cpu) },
         { key: "mem", label: "Memory", sort: (m) => ratio(live(m)?.mem, live(m)?.maxmem), render: (m) => load(`${m.name} memory`, ratio(live(m)?.mem, live(m)?.maxmem)) },
         {
@@ -206,7 +206,9 @@ export function HaCard({ ha: { cluster, status, resources, rules, settled } }: {
     };
     return (
       <Section title="High availability">
-        <ErrorState error={status.error} onRetry={retry} retrying={status.isFetching || resources.isFetching} />
+        <Card pad="none">
+          <ErrorState error={status.error} onRetry={retry} retrying={status.isFetching || resources.isFetching} />
+        </Card>
       </Section>
     );
   }
@@ -385,7 +387,9 @@ export function CephCard() {
   if (c === undefined && ceph.isError) {
     return (
       <Section title="Ceph">
-        <ErrorState error={ceph.error} onRetry={() => void ceph.refetch()} retrying={ceph.isFetching} />
+        <Card pad="none">
+          <ErrorState error={ceph.error} onRetry={() => void ceph.refetch()} retrying={ceph.isFetching} />
+        </Card>
       </Section>
     );
   }
