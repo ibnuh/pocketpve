@@ -128,7 +128,10 @@ describe("checkViaApi", () => {
       newestKernel: "6.8.12-10-pve",
     });
   });
-  it("falls back to the first node when the local one is unknown", async () => {
+  it("does not take another node of a cluster for this host", async () => {
+    await expect(checkViaApi(fakePve({ ...apiRoutes, nodes: [{ node: "pve1" }, { node: "pve2" }] }, null))).rejects.toThrow("no node found");
+  });
+  it("takes the only node when the local one is unknown", async () => {
     const pve = fakePve({ ...apiRoutes, nodes: [{ node: "pve1" }] }, null);
     expect((await checkViaApi(pve)).required).toBe(true);
   });
