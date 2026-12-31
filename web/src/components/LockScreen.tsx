@@ -9,7 +9,7 @@ import type { FormEvent } from "react";
 import { forgetPush } from "../lib/alerts.ts";
 import { ApiError, errorMessage } from "../lib/api.ts";
 import { canUsePasskey, unlockWithPasskey, unlockWithPassword } from "../lib/applock.ts";
-import { loadWebAuthn, logout, passkeyError, startOidc, takeOidcError, unlockError } from "../lib/auth.ts";
+import { loadWebAuthn, logout, onPageRestored, passkeyError, startOidc, takeOidcError, unlockError } from "../lib/auth.ts";
 import type { LockedMe } from "../lib/pve-types.ts";
 import { clearSession } from "../lib/queries.ts";
 import { Button, TextField } from "./ui/index.ts";
@@ -33,6 +33,9 @@ export function LockScreen({ me }: { me: LockedMe }) {
     const text = takeOidcError();
     if (text) setError(text);
   }, []);
+
+  // Back from the identity provider with the browser's Back button.
+  useEffect(() => onPageRestored(() => setBusy((b) => (b === "oidc" ? null : b))), []);
 
   const withPasskey = async () => {
     setBusy("passkey");

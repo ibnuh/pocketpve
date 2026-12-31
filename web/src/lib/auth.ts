@@ -60,6 +60,18 @@ export function startOidc(purpose: "signin" | "unlock" = "signin"): void {
   window.location.assign(purpose === "unlock" ? "/api/auth/oidc/start?purpose=unlock" : "/api/auth/oidc/start");
 }
 
+/**
+ * Runs `fn` when this page is shown again from the browser's back/forward cache: it comes back
+ * as it was left, so a button that started a navigation would still be busy. Returns the undo.
+ */
+export function onPageRestored(fn: () => void, target: EventTarget = window): () => void {
+  const show = (e: Event) => {
+    if ((e as PageTransitionEvent).persisted) fn();
+  };
+  target.addEventListener("pageshow", show);
+  return () => target.removeEventListener("pageshow", show);
+}
+
 const OIDC_ERRORS: Record<string, string> = {
   denied: "This account is not allowed to use PocketPVE.",
   failed: "The sign-in with your identity provider could not be verified. Try again.",

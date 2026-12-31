@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api.ts";
-import { loginError, logout, passkeyError, signOutOthers, takeOidcError, totpOffMessage, unlockError } from "./auth.ts";
+import { loginError, logout, onPageRestored, passkeyError, signOutOthers, takeOidcError, totpOffMessage, unlockError } from "./auth.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -55,6 +55,21 @@ describe("sign out other devices", () => {
     vi.stubGlobal("navigator", {});
     await signOutOthers("pw");
     expect(sent).toEqual([{ password: "pw", endpoint: "https://push.example.lan/this" }, { password: "pw" }]);
+  });
+});
+
+describe("onPageRestored", () => {
+  it("runs for a page from the back/forward cache only, until undone", () => {
+    const target = new EventTarget();
+    const fn = vi.fn();
+    const off = onPageRestored(fn, target);
+    const show = (persisted: boolean) => target.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+    show(false);
+    expect(fn).not.toHaveBeenCalled();
+    show(true);
+    off();
+    show(true);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 });
 

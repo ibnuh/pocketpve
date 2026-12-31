@@ -7,6 +7,7 @@ import {
   loginError,
   loginWithPasskey,
   loginWithPassword,
+  onPageRestored,
   passkeyAutofillSupported,
   passkeyError,
   passkeysSupported,
@@ -51,6 +52,9 @@ export default function Login() {
       mounted.current = false;
     };
   }, []);
+
+  // Back from the identity provider with the browser's Back button.
+  useEffect(() => onPageRestored(() => setOidcBusy(false)), []);
 
   const signedIn = async () => {
     await queryClient.invalidateQueries({ queryKey: qk.me });
