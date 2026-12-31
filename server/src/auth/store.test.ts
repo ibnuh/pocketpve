@@ -27,6 +27,14 @@ const passkey = {
 };
 
 describe("AuthStore", () => {
+  it("waits at shutdown for a save that nobody awaited", async () => {
+    const store = await AuthStore.open(dir);
+    store.data.totp = { secret: "JBSWY3DPEHPK3PXP", enabledAt: 1, lastCounter: 7 };
+    void store.save();
+    await store.flush();
+    expect((await AuthStore.open(dir)).data.totp?.lastCounter).toBe(7);
+  });
+
   it("starts empty without creating a file, and writes mode 600 on the first change", async () => {
     const store = await AuthStore.open(join(dir, "sub"));
     expect(store.data.passkeys).toEqual([]);
