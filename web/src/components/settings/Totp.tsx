@@ -200,10 +200,10 @@ export function Totp({ state, refresh }: { state: SecurityState; refresh: () => 
           )}
           {totp.enabled ? (
             <div className="flex flex-wrap gap-2">
-              <Button className="min-w-40 flex-1" onClick={() => setSheet("codes")}>
+              <Button className="flex-auto" onClick={() => setSheet("codes")}>
                 New recovery codes
               </Button>
-              <Button variant="danger-soft" className="min-w-40 flex-1" onClick={() => setSheet("disable")} icon={<ShieldOff size={16} aria-hidden />}>
+              <Button variant="danger-soft" className="flex-auto" onClick={() => setSheet("disable")} icon={<ShieldOff size={16} aria-hidden />}>
                 Turn off
               </Button>
             </div>

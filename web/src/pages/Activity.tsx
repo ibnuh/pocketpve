@@ -167,7 +167,7 @@ function ActivityTable({ events, showHost, nowMs, onOpen }: { events: ActivityEv
         {
           key: "result",
           label: "Result",
-          className: "w-20",
+          className: "w-24",
           sort: (e) => (e.ok ? 1 : 0),
           render: (e) => (e.ok ? <span className="text-fg-3">OK</span> : <span className="font-medium text-err" title={e.error}>Failed</span>),
         },
