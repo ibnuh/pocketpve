@@ -210,7 +210,7 @@ const openActions = async (page, name) => {
 async function clusterSuite(view) {
   await run("home", view, "/", async (page, state) => {
     assert(await page.getByRole("heading", { name: /Cluster homelab/ }).isVisible(), "Home names the cluster");
-    for (const n of cx.NODES) assert((await page.getByRole("link", { name: new RegExp(`^${n}, online`) }).count()) === 1, `Home lists ${n}`);
+    for (const n of cx.NODES) assert((await page.getByRole("link", { name: new RegExp(`^online\\s*${n}\\b`) }).count()) === 1, `Home lists ${n}`);
     await scrollToHeading(page, "Cluster");
     await shot(page, view, "home-nodes");
     await scrollToHeading(page, "Storage");

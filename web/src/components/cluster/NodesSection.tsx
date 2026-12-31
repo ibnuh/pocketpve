@@ -19,7 +19,7 @@ export const NodesSection = memo(function NodesSection() {
   return nodes.length < 2 ? null : <Nodes nodes={nodes} />;
 });
 
-function Nodes({ nodes }: { nodes: NodeSummary[] }) {
+export function Nodes({ nodes }: { nodes: NodeSummary[] }) {
   const local = useLocalNode();
   const cluster = useClusterStatus().data?.find((x) => x.type === "cluster");
   const online = nodes.filter((n) => n.online).length;
@@ -43,7 +43,6 @@ function Nodes({ nodes }: { nodes: NodeSummary[] }) {
               key={n.node}
               to={n.node === local ? "/node" : `/node?node=${encodeURIComponent(n.node)}`}
               className="pressable block px-gutter py-3"
-              aria-label={`${n.node}, ${n.online ? "online" : "offline"}`}
             >
               <span className="flex items-center gap-2">
                 <StatusDot tone={n.online ? "ok" : "err"} status={n.online ? "online" : "offline"} />
