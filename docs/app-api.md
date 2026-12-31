@@ -336,7 +336,8 @@ on the request's host (its `url` in `HOSTS_FILE`).
       `unusedN`, `mpN`, `rootfs`) names a volume of a protected guest.
     - a protected guest's disk attached to another guest: that guest's `move_disk` /
       `move_volume` of it (copy, move or reassign) and the writes that would delete it
-      (`unlink`, `config` with `delete`) are refused. The server reads the guest's config to
+      (`unlink`, `config` with `delete`), rewrite it (rollback to a snapshot that holds it) or
+      rename it (`template`) are refused. The server reads the guest's config to
       see whose volume a key names, and refuses when it cannot.
     - bulk actions `nodes/<node>/(stopall|suspendall|migrateall)` and
       `cluster/bulk-action/guest/(shutdown|suspend|migrate)` need a `vms` list that names at
