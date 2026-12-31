@@ -167,15 +167,15 @@ function pageEntries(me: AuthedMe, cluster: boolean, alerts: { count: number; cr
 
 /** What comes from the resources poll: guests, the commands on them, and storages. On a big host
  *  this is most of the work, so `useEntries` keeps it: a new input must become a parameter. */
-function resourceEntries(
+export function resourceEntries(
   me: AuthedMe,
   data: readonly ClusterResource[],
   favourites: readonly Favourite[],
   found: readonly FoundGuest[],
   host: string | undefined,
-  /** Named on every guest, on All hosts. */
+  /** Named on every guest and command, on All hosts. */
   hostName: string | undefined,
-  onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void,
+  onConfirmPower: (guest: GuestResource, def: PowerActionDef, hostName?: string) => void,
 ): { guests: Entry[]; guestActions: Entry[]; storages: Entry[] } {
   const cluster = isCluster(data);
   const addresses = new Map(found.filter((g) => g.host === host).map((g) => [`${g.type}/${g.vmid}`, g.addresses]));
@@ -214,7 +214,8 @@ function resourceEntries(
     const kind = GUEST_KIND[g.type].short;
     const name = guestName(g);
     const running = isRunning(g);
-    const detail = [`${kind} ${g.vmid}`, cluster && g.node].filter(Boolean).join(" · ");
+    // On All hosts two hosts may have a guest of this name: a command says whose it acts on.
+    const detail = [hostName, `${kind} ${g.vmid}`, cluster && g.node].filter(Boolean).join(" · ");
     const consolePath = g.type === "qemu" ? `/console/qemu/${g.vmid}?mode=vnc` : `/console/lxc/${g.vmid}`;
 
     if (running && !mutationBlock(me, g.vmid, "console")) {
@@ -248,7 +249,7 @@ function resourceEntries(
           icon: icon(POWER_ICON[def.action]),
           run: () => {
             if (mutationBlock(me, g.vmid)) return;
-            if (def.confirm) onConfirmPower(g, def);
+            if (def.confirm) onConfirmPower(g, def, hostName);
             else void runPowerAction(g, def.action);
           },
         });
@@ -278,7 +279,7 @@ function resourceEntries(
 /** Everything that can be jumped to or run, from the latest answer of the shared resources poll. */
 function useEntries(
   query: string,
-  onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void,
+  onConfirmPower: (guest: GuestResource, def: PowerActionDef, hostName?: string) => void,
 ): { entries: Entry[]; others: Entry[]; loading: boolean; finding: boolean; unsearched?: string } {
   const me = useSession();
   // No interval: the screens and the shell poll this query already.
@@ -391,7 +392,7 @@ function QuickSwitcherDialog({
   onConfirmPower,
 }: {
   onClose: () => void;
-  onConfirmPower: (guest: GuestResource, def: PowerActionDef) => void;
+  onConfirmPower: (guest: GuestResource, def: PowerActionDef, hostName?: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const { entries, others, loading, finding, unsearched } = useEntries(query, onConfirmPower);
@@ -596,12 +597,12 @@ function QuickSwitcherDialog({
  *  afterward so a ConfirmSheet triggered by a destructive command completes cleanly. */
 export default function QuickSwitcher({ open = true, onClose }: { open?: boolean; onClose: () => void }) {
   const me = useSession();
-  const [confirm, setConfirm] = useState<{ guest: GuestResource; def: PowerActionDef } | undefined>();
+  const [confirm, setConfirm] = useState<{ guest: GuestResource; def: PowerActionDef; hostName?: string | undefined } | undefined>();
   const c = useLast(confirm);
 
   return (
     <>
-      {open && <QuickSwitcherDialog onClose={onClose} onConfirmPower={(guest, def) => setConfirm({ guest, def })} />}
+      {open && <QuickSwitcherDialog onClose={onClose} onConfirmPower={(guest, def, hostName) => setConfirm({ guest, def, hostName })} />}
       {c && (
         <ConfirmSheet
           open={!!confirm}
@@ -609,7 +610,7 @@ export default function QuickSwitcher({ open = true, onClose }: { open?: boolean
           onConfirm={() => runPowerAction(c.guest, c.def.action)}
           title={`${c.def.label} this guest?`}
           subject={guestName(c.guest)}
-          subjectDetail={`${GUEST_KIND[c.guest.type].short} ${c.guest.vmid} on ${c.guest.node}`}
+          subjectDetail={[`${GUEST_KIND[c.guest.type].short} ${c.guest.vmid} on ${c.guest.node}`, c.hostName].filter(Boolean).join(" · ")}
           message={c.def.confirm}
           confirmLabel={`${c.def.label} ${GUEST_KIND[c.guest.type].short} ${c.guest.vmid}`}
           tone={c.def.destructive ? "danger" : "default"}
