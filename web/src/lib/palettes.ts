@@ -98,7 +98,7 @@ export const PALETTES: readonly Palette[] = [
       "line-strong": "rgba(15, 23, 32, 0.22)",
       fg: "#12161c",
       "fg-2": "#465160",
-      "fg-3": "#647080",
+      "fg-3": "#626e7e",
       accent: "#1d5bd0",
       "accent-fg": "#ffffff",
       ok: "#0f7535",

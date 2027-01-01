@@ -5,14 +5,15 @@
 //
 //   pnpm build:demo && node web/scripts/e2e-demo.mjs
 //
-// Options: --out=shots/e2e-demo (screenshots), --site=<dir containing demo/>, --headed
+// Options: --out=shots/e2e-demo (screenshots), --site=<dir containing demo/>, --headed,
+// --only=start,typing or --skip=start (parts: see the end)
 //
 // It serves the static files itself (serveDemoSite in lib.mjs). Nothing here talks to a
 // PocketPVE server or a Proxmox host.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, checker, chromePath, serveDemoSite } from "./lib.mjs";
+import { arg, checker, chosenParts, chromePath, serveDemoSite, stillBox, TERMINAL_IN_DOM } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-demo");
 mkdirSync(OUT, { recursive: true });
@@ -22,7 +23,7 @@ const { origin: ORIGIN, close } = await serveDemoSite();
 // --- checks -------------------------------------------------------------------------------
 const { problems, check } = checker();
 
-const browser = await chromium.launch({ executablePath: chromePath(), headless: !arg("headed", false) });
+const browser = await chromium.launch({ executablePath: chromePath(), args: TERMINAL_IN_DOM, headless: !arg("headed", false) });
 const foreign = [];
 const apiCalls = [];
 const sockets = [];
@@ -160,6 +161,30 @@ async function changes() {
     await shot("2-stopped");
   });
 
+  await step("2b a double tap on a confirm button acts once", async () => {
+    await go("/guests/lxc/113");
+    await page.getByRole("group", { name: "Power" }).getByRole("button", { name: /^Stop/ }).click();
+    await dialog().getByRole("button", { name: "Stop CT 113" }).waitFor();
+    await page.waitForTimeout(400); // it has slid in
+    // Taps whatever is under the finger in every frame until the sheet is gone.
+    const taken = await page.evaluate(() => new Promise((resolve) => {
+      const button = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Stop CT 113");
+      let n = 0;
+      const tap = () => {
+        if (!button.isConnected) return resolve(n);
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        if (!button.disabled && button.contains(hit)) {
+          n++;
+          hit.click();
+        }
+        requestAnimationFrame(tap);
+      };
+      tap();
+    }));
+    if (taken !== 1) throw new Error(`it took ${taken} taps`);
+  });
+
   await step("3 takes a snapshot", async () => {
     await go("/guests/lxc/112?tab=snapshots");
     await page.getByRole("button", { name: "Take snapshot" }).first().click();
@@ -259,8 +284,7 @@ async function typing() {
     // Save directly from the field: the typed value counts.
     await cores.fill("3");
     // The button still reads "No changes": the tap on it applies the value first, then saves.
-    await page.waitForTimeout(400); // the sheet has stopped sliding in
-    const save = await dialog().getByRole("button", { name: "No changes" }).boundingBox();
+    const save = await stillBox(dialog().getByRole("button", { name: "No changes" }));
     await page.touchscreen.tap(save.x + save.width / 2, save.y + save.height / 2);
     await dialog().waitFor({ state: "detached", timeout: 10_000 });
     await page.getByRole("button", { name: "Edit" }).first().tap();
@@ -327,7 +351,7 @@ async function sheets(watcher) {
     await p.getByRole("button", { name: "Add", exact: true }).tap();
     const note = sheet.locator("textarea");
     await note.fill("typed on the phone");
-    await p.waitForTimeout(300); // the sheet has stopped sliding in
+    await stillBox(note);
     await scrim();
     await sheet.getByText("Discard changes?").waitFor({ timeout: 3000 });
     await back();
@@ -564,6 +588,56 @@ async function hostDown() {
 }
 
 /** Watching a screen. */
+async function motion() {
+  const { context, page, go, step } = await phone();
+  await step("with reduced motion a tab strip jumps to the chosen tab", async () => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await go("/guests/lxc/112");
+    await page.getByRole("tab", { name: "Summary" }).waitFor();
+    // Pressed from the page: Playwright would scroll the tab into view itself first.
+    const [early, late] = await page.evaluate(async () => {
+      const list = document.querySelector('[role="tablist"]');
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      [...list.querySelectorAll('[role="tab"]')].at(-1).click();
+      // The first place the strip is seen to move to.
+      for (let i = 0; i < 300 && list.scrollLeft === 0; i++) await frame();
+      const early = list.scrollLeft;
+      await new Promise((r) => setTimeout(r, 800));
+      return [early, list.scrollLeft];
+    });
+    // A glide starts a few pixels in. A jump is (nearly) there at once; a count may then widen a tab.
+    if (late === 0 || early < late * 0.6) throw new Error(`first moved to ${early}, ${late} in the end`);
+  });
+
+  await step("text twice as large fits in the header", async () => {
+    await go("/guests");
+    await page.getByRole("heading", { level: 1, name: "Guests" }).waitFor();
+    await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "2"));
+    const spill = await page.evaluate(() => {
+      const h1 = document.querySelector("h1");
+      const row = h1.closest("header").firstElementChild.getBoundingClientRect();
+      const text = h1.parentElement.parentElement.getBoundingClientRect();
+      return Math.round(Math.max(row.top - text.top, text.bottom - row.bottom));
+    });
+    await page.evaluate(() => document.documentElement.style.removeProperty("--text-scale"));
+    if (spill > 0) throw new Error(`${spill}px outside the header`);
+  });
+
+  await step("the Licences link is 44px to touch", async () => {
+    await go("/settings");
+    const link = page.getByRole("link", { name: "Licences" });
+    await link.scrollIntoViewIfNeeded();
+    const missed = await link.evaluate((a) => {
+      a.scrollIntoView({ block: "center" });
+      const r = a.getBoundingClientRect();
+      const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+      return [-21, 21].filter((dy) => document.elementFromPoint(x, y + dy) !== a);
+    });
+    if (missed.length) throw new Error(`no hit at ${missed.join(", ")}px from its middle`);
+  });
+  await context.close();
+}
+
 async function idle() {
   const { context, page, go, step } = await phone();
   // Watching a screen: a poll moves the usage bars without animating them. A width transition
@@ -585,9 +659,11 @@ async function idle() {
   await context.close();
 }
 
+const PARTS = { start, changes, typing, sheetsWatcher: () => sheets(true), sheetsHistory: () => sheets(false), forms, reasons, search, hostDown, motion, idle };
+const parts = chosenParts(PARTS);
 // Alone: it watches every frame, and a slow machine turns its tap into a long press.
-await start();
-await Promise.all([changes(), typing(), sheets(true), sheets(false), forms(), reasons(), search(), hostDown(), idle()]);
+if (parts.includes("start")) await start();
+await Promise.all(parts.filter((p) => p !== "start").map((p) => PARTS[p]()));
 check("no request left the origin", foreign.length === 0, foreign.slice(0, 5).join(", "));
 check("no request to /api (the backend is in the page)", apiCalls.length === 0, apiCalls.slice(0, 5).join(", "));
 check("no websocket", sockets.length === 0, sockets.join(", "));

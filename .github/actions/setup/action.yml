@@ -1,0 +1,25 @@
+name: Set up
+description: pnpm, Node and the packages of the lockfile
+
+inputs:
+  node:
+    description: Node version
+    default: "24"
+
+runs:
+  using: composite
+  steps:
+    # No version: the action reads "packageManager" from package.json.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node }}
+        cache: pnpm
+
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+
+    # The runner's own Chrome: playwright-core downloads no browser.
+    - run: echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+      shell: bash
