@@ -5,14 +5,15 @@
 //
 //   pnpm build:demo && node web/scripts/e2e-demo.mjs
 //
-// Options: --out=shots/e2e-demo (screenshots), --site=<dir containing demo/>, --headed
+// Options: --out=shots/e2e-demo (screenshots), --site=<dir containing demo/>, --headed,
+// --only=start,typing or --skip=start (parts: see the end)
 //
 // It serves the static files itself (serveDemoSite in lib.mjs). Nothing here talks to a
 // PocketPVE server or a Proxmox host.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, checker, chromePath, serveDemoSite } from "./lib.mjs";
+import { arg, checker, chosenParts, chromePath, serveDemoSite, stillBox, TERMINAL_IN_DOM } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-demo");
 mkdirSync(OUT, { recursive: true });
@@ -22,7 +23,7 @@ const { origin: ORIGIN, close } = await serveDemoSite();
 // --- checks -------------------------------------------------------------------------------
 const { problems, check } = checker();
 
-const browser = await chromium.launch({ executablePath: chromePath(), headless: !arg("headed", false) });
+const browser = await chromium.launch({ executablePath: chromePath(), args: TERMINAL_IN_DOM, headless: !arg("headed", false) });
 const foreign = [];
 const apiCalls = [];
 const sockets = [];
@@ -283,8 +284,7 @@ async function typing() {
     // Save directly from the field: the typed value counts.
     await cores.fill("3");
     // The button still reads "No changes": the tap on it applies the value first, then saves.
-    await page.waitForTimeout(400); // the sheet has stopped sliding in
-    const save = await dialog().getByRole("button", { name: "No changes" }).boundingBox();
+    const save = await stillBox(dialog().getByRole("button", { name: "No changes" }));
     await page.touchscreen.tap(save.x + save.width / 2, save.y + save.height / 2);
     await dialog().waitFor({ state: "detached", timeout: 10_000 });
     await page.getByRole("button", { name: "Edit" }).first().tap();
@@ -351,7 +351,7 @@ async function sheets(watcher) {
     await p.getByRole("button", { name: "Add", exact: true }).tap();
     const note = sheet.locator("textarea");
     await note.fill("typed on the phone");
-    await p.waitForTimeout(300); // the sheet has stopped sliding in
+    await stillBox(note);
     await scrim();
     await sheet.getByText("Discard changes?").waitFor({ timeout: 3000 });
     await back();
@@ -659,9 +659,11 @@ async function idle() {
   await context.close();
 }
 
+const PARTS = { start, changes, typing, sheetsWatcher: () => sheets(true), sheetsHistory: () => sheets(false), forms, reasons, search, hostDown, motion, idle };
+const parts = chosenParts(PARTS);
 // Alone: it watches every frame, and a slow machine turns its tap into a long press.
-await start();
-await Promise.all([changes(), typing(), sheets(true), sheets(false), forms(), reasons(), search(), hostDown(), motion(), idle()]);
+if (parts.includes("start")) await start();
+await Promise.all(parts.filter((p) => p !== "start").map((p) => PARTS[p]()));
 check("no request left the origin", foreign.length === 0, foreign.slice(0, 5).join(", "));
 check("no request to /api (the backend is in the page)", apiCalls.length === 0, apiCalls.slice(0, 5).join(", "));
 check("no websocket", sockets.length === 0, sockets.join(", "));

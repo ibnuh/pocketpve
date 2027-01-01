@@ -24,6 +24,10 @@ export function chromePath() {
   throw new Error(`No Chromium in ${cache}; set CHROME_PATH`);
 }
 
+/** Chrome's arguments for a script that reads the terminal's text. With a GPU, or a driver that passes
+ *  for one, the terminal is drawn on a canvas and `.xterm-rows` does not exist. */
+export const TERMINAL_IN_DOM = ["--disable-3d-apis"];
+
 export const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 
 /** Serves site/ (or `--site=<dir containing demo/>`) on a free localhost port with a plain
@@ -69,6 +73,19 @@ export async function settle(page, ms = 600) {
   await page.waitForTimeout(ms);
 }
 
+/** The box of an element once it has stopped moving, on screen: a sheet that slides in takes its time on
+ *  a busy machine, and a tap at coordinates read before that lands beside it. */
+export async function stillBox(locator) {
+  const handle = await locator.elementHandle();
+  await handle.waitForElementState("stable");
+  await locator.page().waitForFunction((el) => {
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= innerHeight;
+  }, handle);
+  await handle.waitForElementState("stable");
+  return handle.boundingBox();
+}
+
 /** The worker pid that marks a UPID as made up, so its status and log can be mocked. */
 export const FAKE_PID = "0000FA4E";
 export const fakeUpid = (node, type, id = "") =>
@@ -110,6 +127,16 @@ export function checker() {
     if (!ok) problems.push(`${name}${detail ? `: ${detail}` : ""}`);
   };
   return { problems, check };
+}
+
+/** The names of the parts to run: all of them, those of --only=a,b, or all but those of --skip=a,b. */
+export function chosenParts(parts) {
+  const all = Object.keys(parts);
+  const list = (name) => String(arg(name, "")).split(",").filter(Boolean);
+  const [only, skip] = [list("only"), list("skip")];
+  const unknown = [...only, ...skip].filter((p) => !all.includes(p));
+  if (unknown.length) throw new Error(`no part ${unknown.join(", ")}; there are ${all.join(", ")}`);
+  return (only.length ? only : all).filter((p) => !skip.includes(p));
 }
 
 /** A CDP authenticator standing in for the phone's passkey store. */

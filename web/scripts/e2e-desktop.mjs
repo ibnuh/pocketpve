@@ -10,7 +10,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, checker, chromePath, serveDemoSite } from "./lib.mjs";
+import { arg, checker, chosenParts, chromePath, serveDemoSite, TERMINAL_IN_DOM } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-desktop");
 mkdirSync(OUT, { recursive: true });
@@ -43,7 +43,7 @@ const expect = async (what, read, want, timeout = 20_000) => {
 };
 
 // Headless hides scrollbars; a desktop with a mouse has them, and the layout has to cope.
-const browser = await chromium.launch({ executablePath: chromePath(), headless: !arg("headed", false), ignoreDefaultArgs: ["--hide-scrollbars"] });
+const browser = await chromium.launch({ executablePath: chromePath(), args: TERMINAL_IN_DOM, headless: !arg("headed", false), ignoreDefaultArgs: ["--hide-scrollbars"] });
 const errors = [];
 /** A fresh context is a fresh demo: its state lives in the browser's storage. */
 async function open(options = { viewport: { width: 1440, height: 900 } }) {
@@ -551,10 +551,7 @@ async function screens(width) {
 }
 
 const PARTS = { table, hosts, scrollbars, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, screens1200: () => screens(1200), screens1440: () => screens(1440) };
-const only = arg("only", "");
-const parts = only ? only.split(",") : Object.keys(PARTS);
-const unknown = parts.filter((p) => !PARTS[p]);
-if (unknown.length) throw new Error(`no part ${unknown.join(", ")}; there are ${Object.keys(PARTS).join(", ")}`);
+const parts = chosenParts(PARTS);
 await Promise.all(parts.map((p) => PARTS[p]()));
 check("no page or console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 
