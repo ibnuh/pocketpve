@@ -558,6 +558,17 @@ describe("notifier", () => {
     expect(n.data.channels.webhook.last).toBeNull();
   });
 
+  it("has the results on disk once a send or idle is done", async () => {
+    const { n } = await open(async () => new Response(null));
+    await n.update("webhook", { url: "https://hooks.example.com/x", enabled: true });
+    const stored = async () => (JSON.parse(await readFile(join(dir, CHANNELS_FILE), "utf8")) as { channels: { webhook: { last: unknown } } }).channels.webhook.last;
+    n.dispatch([msg()]);
+    await n.idle();
+    expect(await stored()).toMatchObject({ ok: true });
+    await n.test("webhook");
+    expect(await stored()).toMatchObject({ ok: true, test: true });
+  });
+
   it("rate-limits test sends per channel and overall", async () => {
     const { n } = await open(async () => new Response(null));
     expect(n.allowTest("ntfy", 0)).toBe(true);

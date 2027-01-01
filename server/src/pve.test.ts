@@ -11,6 +11,8 @@ import { pveTls } from "./tls.ts";
 
 /** Long enough for a TLS handshake on a busy machine: the tests wait for it side by side. */
 const CONNECT_MS = 2000;
+/** For the tests whose host is on: there a slow handshake is a busy machine, not a result. */
+const PATIENT_MS = 10_000;
 
 /** A Proxmox that is switched off (TCP accepts, TLS never answers), or on. */
 async function fakeHost(dir: string) {
@@ -79,7 +81,7 @@ describe.concurrent("a host that is switched off", () => {
 
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "pve-test-"));
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
+    execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -104,7 +106,8 @@ describe.concurrent("a host that is switched off", () => {
       expect(next.ms).toBeLessThan(CONNECT_MS / 2);
     }
     await new Promise((r) => setTimeout(r, 100));
-    expect(host.state.connects - before).toBe(1);
+    // On a busy machine the one probe takes longer than that to arrive.
+    await t.expect.poll(() => host.state.connects - before, { timeout: CONNECT_MS }).toBe(1);
     expect((await outcome(pve.request("GET", "version", { probe: true }))).ms).toBeGreaterThan(CONNECT_MS / 2);
     expect((await outcome(pve.request("POST", "write"))).ms).toBeGreaterThan(CONNECT_MS / 2);
   });
@@ -183,7 +186,7 @@ describe.concurrent("a host that is switched off", () => {
   });
 });
 
-describe("the pinned websocket agent", () => {
+describe.concurrent("the pinned websocket agent", () => {
   it("gives up on a TLS handshake that never finishes", async () => {
     const held: Socket[] = [];
     const silent = createServer((s) => void held.push(s.on("error", () => {})));
@@ -205,17 +208,17 @@ describe.concurrent("the turns of reads", () => {
   let dir: string;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "pve-turns-"));
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
+    execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", join(dir, "k.pem"), "-out", join(dir, "c.pem"), "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   /** A host that answers nothing until told to: `open` holds the paths it was asked for. */
-  async function holding(t: TestContext) {
+  async function holding(t: TestContext, connectTimeoutMs = PATIENT_MS) {
     const host = await fakeHost(dir);
     t.onTestFinished(host.close);
     host.state.on = true;
     host.state.hold = () => true;
-    return { host, open: host.state.open, pve: createPve(host.config, { connectTimeoutMs: CONNECT_MS }) };
+    return { host, open: host.state.open, pve: createPve(host.config, { connectTimeoutMs }) };
   }
   const agent = (vmid: number) => `nodes/pve/qemu/${vmid}/agent/network-get-interfaces`;
   const content = (i: number) => `nodes/pve/storage/s${i}/content`;
@@ -234,7 +237,7 @@ describe.concurrent("the turns of reads", () => {
   it("lets a write and a probe through whatever reads hang, and no more reads than there are turns", async (t) => {
     const { host, open, pve } = await holding(t);
     const hanging = Array.from({ length: 12 }, (_, i) => [agent(i), content(i), `nodes/n${i}/status`, `nodes/pve/qemu/${i}/config`]).flat().map((p) => outcome(pve.request("GET", p)));
-    await t.expect.poll(() => open.length).toBe(READS.slow + READS.home + READS.other);
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(READS.slow + READS.home + READS.other);
     host.state.hold = (path) => !/start|version/.test(path);
     expect((await outcome(pve.request("POST", "nodes/pve/qemu/100/status/start"))).result).toBe("ok");
     expect((await outcome(pve.request("GET", "version", { probe: true }))).result).toBe("ok");
@@ -250,7 +253,7 @@ describe.concurrent("the turns of reads", () => {
   it("lets Home's reads pass when slow and unknown reads hang", async (t) => {
     const { host, open, pve } = await holding(t);
     const hanging = Array.from({ length: 8 }, (_, i) => [content(i), `nodes/pve/unknown${i}`]).flat().map((p) => outcome(pve.request("GET", p)));
-    await t.expect.poll(() => open.length).toBe(READS.slow + READS.other);
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(READS.slow + READS.other);
     host.state.hold = () => false;
     const home = await Promise.all(["cluster/resources", "nodes/pve/status", "cluster/tasks"].map((p) => outcome(pve.request("GET", p))));
     expect(home.map((o) => o.result)).toEqual(["ok", "ok", "ok"]);
@@ -261,7 +264,7 @@ describe.concurrent("the turns of reads", () => {
   it("counts the wait for a turn, and never sends what timed out waiting", async (t) => {
     const { host, open, pve } = await holding(t);
     const hanging = [0, 1].map((i) => outcome(pve.request("GET", content(i))));
-    await t.expect.poll(() => open.length).toBe(2);
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(2);
     expect((await outcome(pve.request("GET", content(2), { timeoutMs: 200 }))).result).toBe("504 unreachable");
     host.state.hold = () => false;
     host.state.release();
@@ -272,6 +275,10 @@ describe.concurrent("the turns of reads", () => {
 
   it("keeps the turn of a slow read whose caller gave up until Proxmox is done with it", async (t) => {
     const { host, open, pve } = await holding(t);
+    // Two connections ahead of time: the 700 ms below are then all spent waiting for an answer.
+    host.state.hold = () => false;
+    await Promise.all([pve.request("GET", "version"), pve.request("GET", "cluster/tasks")]);
+    host.state.hold = () => true;
     const gaveUp = await Promise.all([0, 1].map((i) => outcome(pve.request("GET", content(i), { timeoutMs: 700 }))));
     expect(gaveUp.map((o) => o.result)).toEqual(["504 no-answer", "504 no-answer"]);
     const next = outcome(pve.request("GET", content(2)));
@@ -285,7 +292,7 @@ describe.concurrent("the turns of reads", () => {
   it("asks guest agents one by one, so that a storage always has a turn", async (t) => {
     const { host, open, pve } = await holding(t);
     const hanging = [0, 1, 2].map((i) => outcome(pve.request("GET", agent(i))));
-    await t.expect.poll(() => open.length).toBe(1);
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(1);
     host.state.hold = (path) => path.includes("/agent/");
     expect((await outcome(pve.request("GET", content(0)))).result).toBe("ok");
     expect(paths(open)).toEqual([agent(0)]);
@@ -305,7 +312,7 @@ describe.concurrent("the turns of reads", () => {
       host.state.status = 200;
       host.state.hold = () => true;
       const dropped = Array.from({ length: turns }, (_, i) => outcome(pve.request("GET", path(i))));
-      await t.expect.poll(() => open.length).toBe(turns);
+      await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(turns);
       host.state.hold = () => false;
       host.state.drop();
       expect((await Promise.all(dropped)).map((o) => o.result)).toEqual(dropped.map(() => "502 no-answer"));
@@ -319,7 +326,7 @@ describe.concurrent("the turns of reads", () => {
   });
 
   it("fails reads that wait for a turn with the first failed connect, and asks for none of them", async (t) => {
-    const { host, pve } = await holding(t);
+    const { host, pve } = await holding(t, CONNECT_MS);
     host.state.on = false;
     const since = Date.now();
     const all = await Promise.all(Array.from({ length: 12 }, (_, i) => outcome(pve.request("GET", i % 2 ? agent(i) : content(i)), since)));
