@@ -17,7 +17,7 @@ import { app, errorMessage } from "../lib/api.ts";
 import { backupTestsQuery, useBackupTests } from "../lib/backup-tests.ts";
 import { coverageKey, coverageQuery, filterGuests, useCoverage, type Coverage, type GuestFilter } from "../lib/backups.ts";
 import { sameSession } from "../lib/host-memory.ts";
-import { useDesk } from "../lib/media.ts";
+import { scrollMotion, useDesk } from "../lib/media.ts";
 import { mutationBlock, useSession } from "../lib/queries.ts";
 import { rememberedCount } from "../lib/remembered.ts";
 import { toast } from "../lib/toast.ts";
@@ -122,7 +122,7 @@ export default function Backups() {
             c={c}
             onFilter={(f) => {
               setFilter(f);
-              requestAnimationFrame(() => document.getElementById("backup-guests")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+              requestAnimationFrame(() => document.getElementById("backup-guests")?.scrollIntoView({ behavior: scrollMotion(), block: "start" }));
             }}
           />
           <div id="backup-guests" className="scroll-mt-28">

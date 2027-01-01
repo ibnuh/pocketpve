@@ -31,6 +31,8 @@ import { buildSummary, localParts, summaryDue, type SummaryHost } from "./summar
 export const CHANNELS_FILE = "channels.json";
 /** More messages than this from one check go to a channel as one. */
 export const MAX_PER_CHECK = 3;
+/** Messages that wait for a channel's earlier ones; past this the oldest are dropped. */
+export const MAX_QUEUED = 20;
 export const SUMMARY_TICK_MS = 30_000;
 /** "Send test" (a channel or the summary): at most one per channel per TEST_GAP_MS, and TEST_BURST in TEST_WINDOW_MS overall. */
 export const TEST_GAP_MS = 5_000;
@@ -90,6 +92,8 @@ export class Notifier {
   private pinging = false;
   private pingFailing = false;
   private tests: { key: string; at: number }[] = [];
+  /** Per channel with a delivery under way: what is to follow it, oldest first. */
+  private queues = new Map<ChannelKind, Message[]>();
   /** In-flight deliveries (tests wait for them). */
   readonly inflight = new Set<Promise<void>>();
 
@@ -170,10 +174,11 @@ export class Notifier {
 
   /* -------------------------------------------------------------- delivery */
 
-  private record(kind: ChannelKind | "summary", last: LastResult) {
+  /** Notes how a send went. Never rejects; whoever sends waits for the save, so `idle` does too. */
+  private record(kind: ChannelKind | "summary", last: LastResult): Promise<void> {
     if (kind === "summary") this.data.summaryLast = last;
     else this.data.channels[kind].last = last;
-    this.saveQuietly();
+    return this.saveQuietly();
   }
 
   /** One message on one channel, with retries (none for tests). Never throws. */
@@ -277,27 +282,47 @@ export class Notifier {
 
   private fanOut(listFor: (ch: StoredChannel) => Message[]): void {
     for (const kind of CHANNEL_KINDS) {
-      let run: Promise<void>;
       try {
         const live = this.data.channels[kind] as StoredChannel;
         if (!live.enabled) continue;
-        // A copy: a settings change while retrying does not mix two configurations.
-        const ch = structuredClone(live);
-        const list = listFor(ch);
-        if (!list.length) continue;
-        run = (async () => {
-          for (const m of list) {
-            const r = await this.deliver(kind, ch, m);
-            // Removed or turned off while this was out: nothing to note on it.
-            if (this.data.channels[kind].enabled) this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
-            if (!r.ok) this.warn(`alerts: ${kind} delivery failed: ${r.detail}`);
-          }
-        })().catch((e: unknown) => this.warn(`alerts: ${kind}: ${(e as Error)?.name ?? "error"}`));
+        const list = listFor(structuredClone(live));
+        if (list.length) this.enqueue(kind, list);
       } catch (e) {
         this.warn(`alerts: ${kind}: cannot prepare the message (${(e as Error)?.name ?? "error"})`);
-        continue;
       }
-      this.track(run);
+    }
+  }
+
+  /** One delivery at a time per channel, so what one check sends cannot overtake the check before. */
+  private enqueue(kind: ChannelKind, list: Message[]): void {
+    const waiting = this.queues.get(kind);
+    const queue = waiting ?? [];
+    queue.push(...list);
+    const excess = queue.length - MAX_QUEUED;
+    if (waiting && excess > 0) {
+      queue.splice(0, excess);
+      this.warn(`alerts: ${kind}: too many messages waiting, dropped the ${excess} oldest`);
+    }
+    if (waiting) return;
+    this.queues.set(kind, queue);
+    this.track(this.drain(kind, queue));
+  }
+
+  private async drain(kind: ChannelKind, queue: Message[]): Promise<void> {
+    try {
+      for (let m = queue.shift(); m; m = queue.shift()) {
+        const live = this.data.channels[kind] as StoredChannel;
+        if (!live.enabled) break;
+        // A copy: a settings change while retrying does not mix two configurations.
+        const r = await this.deliver(kind, structuredClone(live), m);
+        // Removed or turned off while this was out: nothing to note on it.
+        if (this.data.channels[kind].enabled) await this.record(kind, { at: this.deps.now(), ok: r.ok, ...(r.detail ? { detail: r.detail } : {}) });
+        if (!r.ok) this.warn(`alerts: ${kind} delivery failed: ${r.detail}`);
+      }
+    } catch (e) {
+      this.warn(`alerts: ${kind}: ${(e as Error)?.name ?? "error"}`);
+    } finally {
+      this.queues.delete(kind);
     }
   }
 
@@ -322,7 +347,7 @@ export class Notifier {
       path: "/settings#notifications",
     };
     const r = await this.deliver(kind, ch, m, 0);
-    this.record(kind, { at: this.deps.now(), ok: r.ok, test: true, ...(r.detail ? { detail: r.detail } : {}) });
+    await this.record(kind, { at: this.deps.now(), ok: r.ok, test: true, ...(r.detail ? { detail: r.detail } : {}) });
     return r;
   }
 
@@ -345,7 +370,7 @@ export class Notifier {
       }),
     );
     const at = this.deps.now();
-    this.record("summary", { at, ok: !failed.length && sent.length > 0, ...(failed.length ? { detail: failed.map((f) => `${f.kind}: ${f.detail}`).join(", ") } : !sent.length ? { detail: "no channel" } : {}), ...(test ? { test: true } : {}) });
+    await this.record("summary", { at, ok: !failed.length && sent.length > 0, ...(failed.length ? { detail: failed.map((f) => `${f.kind}: ${f.detail}`).join(", ") } : !sent.length ? { detail: "no channel" } : {}), ...(test ? { test: true } : {}) });
     return { sent, failed, skipped };
   }
 

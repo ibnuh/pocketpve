@@ -99,6 +99,7 @@ function normalizeEngine(e: Record<string, unknown>): EngineState {
     guests: isRecord(e.guests) ? (e.guests as Record<string, string>) : base.guests,
     lastOkCheck: typeof e.lastOkCheck === "number" ? e.lastOkCheck : base.lastOkCheck,
     taskCursor: typeof e.taskCursor === "number" ? e.taskCursor : base.taskCursor,
+    ...(isRecord(e.taskSeen) ? { taskSeen: e.taskSeen as Record<string, number> } : {}),
     smart: isRecord(e.smart) ? (e.smart as EngineState["smart"]) : base.smart,
     pveFailures: typeof e.pveFailures === "number" ? e.pveFailures : 0,
   };

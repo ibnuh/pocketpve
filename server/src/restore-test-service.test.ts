@@ -65,6 +65,16 @@ describe("test this backup", () => {
     expect(world.data().runs).toEqual([]);
   });
 
+  it("names its temporary guest while it runs and for a while after, so alerts can pass it over", async () => {
+    const world = new World();
+    const { tests, host } = world.server();
+    const plan = await tests.plan(host, { node: "pve", volid: QEMU_VOLID });
+    await tests.start(host, plan.planId!);
+    expect(tests.copies(host.id)).toEqual([{ vmid: plan.vmid, name: null, from: expect.any(Number), to: null }]);
+    await tests.idle();
+    expect(tests.copies(host.id)).toEqual([{ vmid: plan.vmid, name: plan.name, from: expect.any(Number), to: expect.any(Number) }]);
+  });
+
   it("does the same for a container and drops its bind mount", async () => {
     const world = new World();
     const { status, plan } = await run(world, LXC_VOLID);

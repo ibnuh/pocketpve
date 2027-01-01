@@ -5,6 +5,7 @@
  * backup-service.ts; the alert engine and `GET /api/backups` both use the result.
  */
 
+import { diskId } from "./alerts/types.ts";
 import { countGuests } from "./backup-skips.ts";
 
 export interface CovGuest {
@@ -205,8 +206,10 @@ export interface Coverage {
   orphans: Orphan[];
   storages: StorageCoverage[];
   runs: JobRun[];
-  /** Consecutive failed job runs, newest first, per node (0 when the last one was fine). */
+  /** Consecutive failed job runs of one node, the worst node's (0 when every node's last one was fine). */
   failStreak: number;
+  /** The newest of those runs; null when none failed. */
+  failRun: { node: string; upid: string } | null;
   deviceNote: string | null;
   /** Every backup storage on an online node was read: without that, ages and copies may be understated. */
   complete: boolean;
@@ -511,10 +514,16 @@ export function computeCoverage(input: CoverageInput): Coverage {
         guests: log ? log.length : null,
       };
     });
+  // Each node runs its own part of a job: one node's good run says nothing about another's.
   let failStreak = 0;
-  for (const r of runs.filter((r) => r.vmid === null && r.ok !== null)) {
-    if (r.ok) break;
-    failStreak++;
+  let failRun: Coverage["failRun"] = null;
+  for (const [node, ofNode] of groupBy(runs.filter((r) => r.vmid === null && r.ok !== null), (r) => r.node)) {
+    const fine = ofNode.findIndex((r) => r.ok);
+    const streak = fine < 0 ? ofNode.length : fine;
+    // Equal streaks: the first found, which is the one with the newest run.
+    if (streak <= failStreak) continue;
+    failStreak = streak;
+    failRun = { node, upid: ofNode[0]!.upid };
   }
 
   // Latest attempt per guest from job logs and one-off tasks.
@@ -609,6 +618,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
     storages,
     runs,
     failStreak,
+    failRun,
     deviceNote: input.deviceNote,
     complete: unread.size === 0,
     unreadPools: [...new Set(unreadPoolJobs.map((j) => j.pool!))],
@@ -646,7 +656,7 @@ export function backupsAlertInfo(c: Coverage): {
       const st = c.storages.find((s) => s.storage === name && (s.shared || s.node === g.last?.node || s.node === g.node));
       for (const d of st?.device?.disks ?? []) {
         if (!d.problems.length) continue;
-        const id = d.serial || d.devpath;
+        const id = diskId(d);
         const entry = disks.get(id) ?? {
           id,
           devpath: d.devpath,

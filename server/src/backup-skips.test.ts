@@ -17,12 +17,14 @@ import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
 import type { Pve } from "./pve.ts";
 import { signSession } from "./session.ts";
+import type { TestCopy } from "./restore-test.ts";
+import type { RestoreTests } from "./restore-test-service.ts";
 
 let dir: string;
 beforeEach(async () => void (dir = await mkdtemp(join(tmpdir(), "pp-skips-"))));
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
-async function setup({ store = true } = {}) {
+async function setup({ store = true, copies }: { store?: boolean; copies?: () => TestCopy[] } = {}) {
   const guests = [
     { type: "lxc", vmid: 112, name: "media", node: "pve", status: "running" },
     { type: "qemu", vmid: 113, name: "scratch", node: "pve", status: "running" },
@@ -53,7 +55,8 @@ async function setup({ store = true } = {}) {
   const alerts = createAlerts({ hosts: hosts.list, store: alertStore, vapidSubject: config.vapidSubject, backups, now: () => clock });
   const events: ActivityInput[] = [];
   const activity = { record: (e: ActivityInput) => events.push(e) } as unknown as ActivityLog;
-  const app = createApp({ config, hosts, backups, alerts, activity, vnc: async () => ({ id: "x", password: "y" }), distDir: "/nonexistent" });
+  const restoreTests = copies ? ({ copies, temporary: () => [] } as unknown as RestoreTests) : undefined;
+  const app = createApp({ config, hosts, backups, alerts, restoreTests, activity, vnc: async () => ({ id: "x", password: "y" }), distDir: "/nonexistent" });
   const cookie = `pp_session=${signSession(config.sessionKey)}`;
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await app.request(
@@ -73,6 +76,15 @@ async function setup({ store = true } = {}) {
 }
 
 const CT = { type: "lxc", vmid: 112 };
+
+describe("the temporary guest of a backup test", () => {
+  it("is not listed or counted", async () => {
+    const { coverage } = await setup({ copies: () => [{ vmid: 112, name: null, from: 0, to: null }] });
+    const c = await coverage();
+    expect(c.guests.map((g) => g.vmid)).toEqual([113]);
+    expect(c.summary).toMatchObject({ guests: 1, stale: 1, noJob: 1 });
+  });
+});
 const VM = { type: "qemu", vmid: 113 };
 
 describe("guests that need no backup", () => {
