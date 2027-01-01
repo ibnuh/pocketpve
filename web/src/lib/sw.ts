@@ -1,3 +1,5 @@
+import { toast } from "./toast.ts";
+
 /** Service worker registration (production builds only).
  *
  *  Update flow: navigations are network-first inside the worker, so a reload gets the newest
@@ -48,4 +50,26 @@ export async function checkForUpdate(): Promise<boolean | null> {
   } catch {
     return null;
   }
+}
+
+const HOUR = 60 * 60_000;
+const RETRY_MS = 5 * 60_000;
+
+/** An installed app stays open for days and has every screen's code loaded, so nothing makes it
+ *  reload after an update: look now and then, and offer it. Never reloads by itself, which
+ *  would lose what is being typed. */
+export function watchForUpdate(): void {
+  let next = Date.now() + HOUR;
+  const look = async () => {
+    // Not over a terminal, which a reload would end.
+    if (document.visibilityState !== "visible" || Date.now() < next || window.location.pathname.startsWith("/console")) return;
+    next = Date.now() + HOUR;
+    const found = await checkForUpdate();
+    if (found === null) next = Date.now() + RETRY_MS;
+    if (!found) return;
+    next = Date.now() + 24 * HOUR;
+    toast("PocketPVE was updated", { detail: "Reload to use the new version", durationMs: 15_000, action: { label: "Reload", onClick: () => window.location.reload() } });
+  };
+  document.addEventListener("visibilitychange", () => void look());
+  setInterval(() => void look(), RETRY_MS);
 }

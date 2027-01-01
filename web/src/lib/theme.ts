@@ -1,6 +1,20 @@
 import { createStore, useStore } from "./store.ts";
-import { ACCENTS, DEFAULT_PALETTE, PALETTES, paletteById, paletteMode } from "./palettes.ts";
 import type { Mode } from "./palettes.ts";
+
+/** Page background of each palette in palettes.ts, [dark, light]; null: no such mode. Written out
+ *  here because the app needs no other colour of it to start (theme.test.ts compares). */
+export const BACKGROUNDS: Readonly<Record<string, readonly [dark: string | null, light: string | null]>> = {
+  default: ["#0b0d10", "#f1f3f5"],
+  midnight: ["#000000", null],
+  paper: [null, "#f3eee3"],
+  contrast: ["#000000", "#ffffff"],
+  arctic: ["#242933", "#e5e9f0"],
+  solar: ["#002b36", "#eee8d5"],
+  retro: ["#1d2021", "#f2e5bc"],
+  pastel: ["#181825", "#e6e9ef"],
+  forest: ["#0c1410", "#ecf1ea"],
+};
+export const ACCENT_IDS: readonly string[] = ["blue", "teal", "green", "amber", "orange", "red", "pink", "violet"];
 
 /* Appearance, per device. Keep the storage keys, defaults and resolution rules in sync with
    web/public/theme.js (the pre-paint script); theme.test.ts runs both and compares. */
@@ -18,7 +32,7 @@ export interface Appearance {
 }
 
 export const KEYS = { mode: "pp-theme", palette: "pp-palette", accent: "pp-accent", text: "pp-text" } as const;
-export const DEFAULTS: Appearance = { mode: "system", palette: DEFAULT_PALETTE, accent: "", text: "default" };
+export const DEFAULTS: Appearance = { mode: "system", palette: "default", accent: "", text: "default" };
 
 const MODES: readonly string[] = ["system", "dark", "light"];
 const TEXT_SIZES: readonly string[] = ["xs", "small", "default", "large"];
@@ -38,8 +52,8 @@ export function parseAppearance(get: (key: string) => string | null): Appearance
   const text = read(KEYS.text);
   return {
     mode: mode && MODES.includes(mode) ? (mode as ThemeChoice) : DEFAULTS.mode,
-    palette: palette && paletteById(palette) ? palette : DEFAULTS.palette,
-    accent: accent && ACCENTS.some((a) => a.id === accent) ? accent : DEFAULTS.accent,
+    palette: palette && Object.hasOwn(BACKGROUNDS, palette) ? palette : DEFAULTS.palette,
+    accent: accent && ACCENT_IDS.includes(accent) ? accent : DEFAULTS.accent,
     text: text && TEXT_SIZES.includes(text) ? (text as TextSize) : DEFAULTS.text,
   };
 }
@@ -55,10 +69,11 @@ export interface ResolvedAppearance {
 
 /** What actually renders: system mode follows the OS, single-mode palettes force their mode. */
 export function resolveAppearance(a: Appearance, prefersLight: boolean): ResolvedAppearance {
-  const palette = paletteById(a.palette) ?? PALETTES[0]!;
+  const palette = Object.hasOwn(BACKGROUNDS, a.palette) ? a.palette : DEFAULTS.palette;
+  const [dark, light] = BACKGROUNDS[palette]!;
   const wanted: Mode = a.mode === "system" ? (prefersLight ? "light" : "dark") : a.mode;
-  const theme = paletteMode(palette, wanted);
-  return { theme, palette: palette.id, accent: a.accent, text: a.text, themeColor: palette[theme]!.bg };
+  const theme: Mode = wanted === "dark" ? (dark ? "dark" : "light") : light ? "light" : "dark";
+  return { theme, palette, accent: a.accent, text: a.text, themeColor: (theme === "dark" ? dark : light)! };
 }
 
 const storage = (): Storage | undefined => {
@@ -109,8 +124,8 @@ media?.addEventListener("change", refresh);
 apply(); // theme.js already did this before paint; repeat in case it is stale (cached by the SW)
 
 export const setTheme = (mode: ThemeChoice): void => save("mode", mode);
-export const setPalette = (id: string): void => save("palette", paletteById(id) ? id : DEFAULTS.palette);
-export const setAccent = (id: string): void => save("accent", ACCENTS.some((a) => a.id === id) ? id : "");
+export const setPalette = (id: string): void => save("palette", Object.hasOwn(BACKGROUNDS, id) ? id : DEFAULTS.palette);
+export const setAccent = (id: string): void => save("accent", ACCENT_IDS.includes(id) ? id : "");
 export const setTextSize = (size: TextSize): void => save("text", size);
 
 export const useAppearance = (): Appearance => useStore(store);

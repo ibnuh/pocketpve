@@ -261,3 +261,13 @@ export function isStorage(r: ClusterResource): r is StorageResource {
 export function isNode(r: ClusterResource): r is NodeResource {
   return r.type === "node";
 }
+
+/** PVE sends some numbers as strings ("1793501047", "5425") or as "N/A". */
+export function toNum(v: unknown): number | undefined {
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
