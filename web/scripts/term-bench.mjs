@@ -330,6 +330,28 @@ w("\\033[?25h\\033[?1049l")'`;
     return { "key to screen p50": ms(pct(list, 50)), p95: ms(pct(list, 95)), n: list.length };
   },
 
+  /** Pasting a 200 KB file: how long the page stands still. */
+  async paste() {
+    fastLink();
+    const s = await openShell();
+    await s.run("cat > /dev/null");
+    await sleep(300);
+    await s.throttle(CPU);
+    const times = [];
+    for (let i = 0; i < 3; i++) {
+      times.push(
+        await s.page.evaluate(() => {
+          const text = "option = value # a line of a configuration file\n".repeat(4200);
+          const at = performance.now();
+          window.term.paste(text);
+          return performance.now() - at;
+        }),
+      );
+      await sleep(1000);
+    }
+    return { "page blocked p50": ms(pct(times, 50)), max: ms(Math.max(...times)) };
+  },
+
   /** A finger dragging and then flinging through the scrollback. */
   async scroll() {
     fastLink();

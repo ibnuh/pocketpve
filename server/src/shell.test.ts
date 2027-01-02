@@ -58,7 +58,7 @@ describe("parseTermFrame, flow control", () => {
 describe("sshShellCommand", () => {
   it("is a fixed argv with the target after --", () => {
     expect(sshShellCommand("root@proxmox", null)).toEqual([
-      "ssh", "-tt", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", "--", "root@proxmox",
+      "ssh", "-tt", "-o", "EscapeChar=none", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", "--", "root@proxmox",
     ]);
     expect(sshShellCommand("root@proxmox", 2222).slice(-4)).toEqual(["-p", "2222", "--", "root@proxmox"]);
   });
@@ -269,6 +269,45 @@ describe.skipIf(!python)("shell bridge", () => {
     expect(next.shells.active).toBe(0);
     expect(() => next!.shells.closeAll()).not.toThrow();
     next = null;
+  });
+
+  it("says that the connection to the host broke, and stays quiet when the shell was left", async () => {
+    const ending = async (line: string, status: number) => {
+      next = { shells: createShells({ command: ["/bin/sh", "-c", `echo welcome; sleep 0.2; echo '${line}' >&2; exit ${status}`], sizeWaitMs: 20 }) };
+      const term = open();
+      await term.closed;
+      next = null;
+      return term.control;
+    };
+    const lost = "Timeout, server pve.example.lan not responding.";
+    expect(await ending(lost, 255)).toEqual([{ type: "ready" }, { type: "error", message: `Connection to the host lost: ${lost}` }]);
+    // What ssh prints when sshd goes away (checked with OpenSSH 10.2).
+    const both = "Connection to pve.example.lan closed by remote host.\nConnection to pve.example.lan closed.";
+    expect((await ending(both, 255)).at(-1)?.message).toBe("Connection to the host lost: Connection to pve.example.lan closed by remote host.");
+    // `exit` after a command that failed with 255 ends the shell with it.
+    expect(await ending("Connection to pve.example.lan closed.", 255)).toEqual([{ type: "ready" }]);
+    expect(await ending("Connection to pve.example.lan closed.", 0)).toEqual([{ type: "ready" }]);
+  });
+
+  it("puts the end of an interrupted command's output before the line that says how it ended", async () => {
+    next = {
+      shells: createShells({
+        command: ["/bin/sh", "-c", "trap 'echo; echo last-words; exit 130' INT; echo go; while :; do yes a-line-of-a-runaway-command | head -c 1000000; done"],
+        sizeWaitMs: 20,
+        reportExit: "the command",
+      }),
+    };
+    const term = open((ws) => {
+      ws.send("2:0:");
+      ws.send("1:80:24:");
+    });
+    await term.waitFor("flood", () => term.output().length > ACK_WINDOW);
+    await sleep(300);
+    term.send("\x03");
+    term.ws.send("3:");
+    await term.closed;
+    next = null;
+    expect(term.output()).toMatch(/last-words\s+\x1b\[1m--- the command ended with exit status 130 ---\x1b\[0m\r\n$/);
   });
 
   it("keeps a flood short for a page that reports, and gets to the prompt right after Ctrl+C", async () => {

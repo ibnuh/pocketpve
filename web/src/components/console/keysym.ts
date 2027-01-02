@@ -17,6 +17,7 @@ export const KEYSYM = {
   PageDown: 0xff56,
   End: 0xff57,
   F1: 0xffbe,
+  ShiftLeft: 0xffe1,
   ControlLeft: 0xffe3,
   AltLeft: 0xffe9,
   SuperLeft: 0xffeb,
@@ -64,6 +65,25 @@ export function namedKeysym(key: string): { keysym: number; code: string } | und
     if (n >= 1 && n <= 12) return { keysym: KEYSYM.F1 + n - 1, code: key };
   }
   return undefined;
+}
+
+type Key = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "getModifierState">;
+
+/** A key press of a hardware keyboard that types no text (Enter, Ctrl+C, Alt+Tab): the key, and
+ *  the modifiers to hold around it. Undefined for text, which arrives as input. */
+export function keyPress(e: Key): { keysym: number; code: string | null; held: { keysym: number; code: string }[] } | undefined {
+  const named = namedKeysym(e.key);
+  // AltGr, which Windows reports as Ctrl+Alt, types a character of its own ("@" on a German keyboard).
+  const modified = (e.ctrlKey || e.altKey || e.metaKey) && !e.getModifierState("AltGraph");
+  const char = !named && modified && [...e.key].length === 1 ? charKeysym(e.key) : undefined;
+  if (!named && char === undefined) return undefined;
+  const held = [];
+  if (e.ctrlKey) held.push({ keysym: KEYSYM.ControlLeft, code: "ControlLeft" });
+  if (e.altKey) held.push({ keysym: KEYSYM.AltLeft, code: "AltLeft" });
+  if (e.metaKey) held.push({ keysym: KEYSYM.SuperLeft, code: "MetaLeft" });
+  // A character's keysym already says that it is shifted.
+  if (e.shiftKey && named) held.push({ keysym: KEYSYM.ShiftLeft, code: "ShiftLeft" });
+  return named ? { ...named, held } : { keysym: char!, code: e.code || null, held };
 }
 
 /** What changed in the hidden input between two `input` events: how many characters were

@@ -28,6 +28,8 @@ export const MAX_PENDING_VNC = 8;
 const HEARTBEAT_MS = 30_000;
 /** Heartbeats a socket paused for backpressure may miss before it is dropped anyway. */
 const MAX_PAUSED_BEATS = 4;
+/** Pings in a row a Proxmox host may leave unanswered before its console is closed. */
+const MAX_UNANSWERED = 2;
 /** A console closed for lock or sign-out is cut off when the browser has not answered by then. */
 const CLOSE_GRACE_MS = 3000;
 
@@ -165,6 +167,8 @@ interface PendingVnc {
   vmid: number;
   upstream: WebSocket;
   buffered: Buffer[];
+  /** Fills `buffered` until the browser is there. */
+  hold: (data: RawData) => void;
   timer: NodeJS.Timeout;
 }
 
@@ -228,6 +232,7 @@ export function createConsoles(
       alive.delete(ws);
       ws.ping();
     }
+    beatUpstreams();
   }, heartbeatMs);
   heartbeat.unref();
   // The consoles of each session, closed the moment it locks or signs out.
@@ -264,11 +269,38 @@ export function createConsoles(
   };
   const pendingVnc = new Map<string, PendingVnc>();
   const upstreams = new Set<WebSocket>();
+  /** Pings each upstream left without a sign of life since; kept only for those that answer pings. */
+  const unanswered = new Map<WebSocket, number>();
 
   function track(upstream: WebSocket): WebSocket {
     upstreams.add(upstream);
-    upstream.once("close", () => upstreams.delete(upstream));
+    upstream.once("close", () => {
+      upstreams.delete(upstream);
+      unanswered.delete(upstream);
+    });
+    upstream.on("pong", () => unanswered.set(upstream, 0));
+    // In a flood the answer waits behind megabytes of output.
+    upstream.on("message", () => unanswered.has(upstream) && unanswered.set(upstream, 0));
     return upstream;
+  }
+
+  /**
+   * A host that lost power or its network closes nothing, and TCP takes a quarter of an hour to
+   * give up. Only an upstream that has answered a ping before is held to it, and not while it is
+   * paused: then nothing it sends is read.
+   */
+  function beatUpstreams(): void {
+    for (const up of upstreams) {
+      if (up.readyState !== WebSocket.OPEN || up.isPaused) continue;
+      const missed = unanswered.get(up);
+      if (missed !== undefined && missed >= MAX_UNANSWERED) {
+        up.emit("error", new Error("the Proxmox host stopped answering"));
+        up.terminate();
+        continue;
+      }
+      if (missed !== undefined) unanswered.set(up, missed + 1);
+      up.ping();
+    }
   }
 
   function session(label: string) {
@@ -451,14 +483,14 @@ export function createConsoles(
     // Reserved before any await, so concurrent requests cannot all pass the check.
     if (pendingVnc.size + openingVnc >= maxPendingVnc) throw new PveError(429, "Too many graphical consoles are being opened at once");
     openingVnc++;
-    let opened: { upstream: WebSocket; buffered: Buffer[]; proxy: { port?: number | string; ticket?: string; password?: string } };
+    let opened: Awaited<ReturnType<typeof openVncUpstream>>;
     const base = `nodes/${node}/qemu/${vmid}`;
     try {
       opened = await openVncUpstream(host, base);
     } finally {
       openingVnc--;
     }
-    const { upstream, buffered, proxy } = opened;
+    const { upstream, buffered, hold, proxy } = opened;
 
     const id = randomBytes(16).toString("hex");
     const entry: PendingVnc = {
@@ -468,6 +500,7 @@ export function createConsoles(
       vmid,
       upstream,
       buffered,
+      hold,
       timer: setTimeout(() => drop("not opened in time"), VNC_PENDING_MS),
     };
     const drop = (why: string) => {
@@ -493,7 +526,8 @@ export function createConsoles(
     );
     // Listen before the socket opens: the RFB greeting can arrive in the same tick as "open".
     const buffered: Buffer[] = [];
-    upstream.on("message", (d) => buffered.push(toBuffer(d)));
+    const hold = (d: RawData) => void buffered.push(toBuffer(d));
+    upstream.on("message", hold);
     try {
       await new Promise<void>((resolve, reject) => {
         upstream.once("open", resolve);
@@ -506,7 +540,7 @@ export function createConsoles(
       upstream.terminate();
       throw e;
     }
-    return { upstream, buffered, proxy };
+    return { upstream, buffered, hold, proxy };
   }
 
   function bridgeVnc(browser: WebSocket, entry: PendingVnc): void {
@@ -520,7 +554,7 @@ export function createConsoles(
       stop(browser);
       logClose(why);
     };
-    upstream.removeAllListeners("message");
+    upstream.off("message", entry.hold);
     for (const chunk of entry.buffered.splice(0)) forward(upstream, browser, chunk);
     upstream.on("message", (d) => forward(upstream, browser, toBuffer(d)));
     onBrowserMessage(browser, (d) => forward(browser, upstream, toBuffer(d)));
