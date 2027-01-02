@@ -8,7 +8,7 @@ import { GUEST_KIND, guestName } from "../lib/guests.ts";
 import { nodeQuery } from "../lib/cluster.ts";
 import { useSelectedNode } from "../lib/cluster-queries.ts";
 import { forgetCt } from "../lib/ct-updates.ts";
-import { qk, queryClient, useGuest, useGuests, useSession } from "../lib/queries.ts";
+import { qk, queryClient, useGuest, useResources, useSession } from "../lib/queries.ts";
 import { disarmUpgrade, upgradeArmed } from "../lib/upgrade.ts";
 
 // xterm.js and noVNC are heavy: each view is its own lazy chunk, loaded only here.
@@ -19,6 +19,7 @@ const VncView = import.meta.env.VITE_DEMO
 
 type Kind = "node" | "upgrade" | "ct-upgrade" | "lxc" | "qemu";
 const isKind = (v: string | undefined): v is Kind => v === "node" || v === "upgrade" || v === "ct-upgrade" || v === "lxc" || v === "qemu";
+const loaded = () => true;
 const UPDATES = "/node?tab=updates";
 
 /** After an upgrade: the package list, the versions and the reboot check are all out of date. */
@@ -54,7 +55,7 @@ export default function ConsolePage() {
   const nodeLevel = kind === "node" || kind === "upgrade";
   const ctUpgrade = kind === "ct-upgrade";
   const guest = useGuest(nodeLevel ? undefined : ctUpgrade ? "lxc" : kind, vmid);
-  const guestsLoaded = !!useGuests().data;
+  const guestsLoaded = !!useResources(loaded).data;
   // A guest's console goes to the node it runs on; the node shell to `?node=` (clusters) or
   // the local node. The upgrade terminal only ever runs on the local node (the server refuses others).
   const picked = useSelectedNode(kind === "node" ? search.get("node") : undefined);

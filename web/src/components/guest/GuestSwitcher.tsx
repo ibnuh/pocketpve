@@ -2,24 +2,28 @@ import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { guestName, guestPath } from "../../lib/guests.ts";
-import type { GuestResource } from "../../lib/pve-types.ts";
-import { useGuests } from "../../lib/queries.ts";
+import type { ClusterResource, GuestResource } from "../../lib/pve-types.ts";
+import { isGuest } from "../../lib/pve-types.ts";
+import { useResources } from "../../lib/queries.ts";
 import { BottomSheet, SearchInput, SheetAction, StatusDot } from "../ui/index.ts";
 
 const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
-const byName = (a: GuestResource, b: GuestResource) => guestName(a).localeCompare(guestName(b), undefined, { numeric: true }) || a.vmid - b.vmid;
+type Entry = Pick<GuestResource, "id" | "type" | "vmid" | "name" | "status" | "template">;
+/** Only what the list shows: a poll that moves usage neither sorts nor draws it again. */
+const entries = (d: ClusterResource[]): Entry[] => d.filter(isGuest).map(({ id, type, vmid, name, status, template }) => ({ id, type, vmid, name, status, template }));
+const byName = (a: Entry, b: Entry) => guestName(a).localeCompare(guestName(b), undefined, { numeric: true }) || a.vmid - b.vmid;
 
 /** Another guest of this host, from the `desk:` title: a searchable list, and "[" and "]" for
  *  the previous and next one by name. The open tab stays. */
 export function GuestSwitcher({ g }: { g: GuestResource }) {
-  const data = useGuests().data;
+  const data = useResources(entries).data;
   const guests = useMemo(() => [...(data ?? [])].sort(byName), [data]);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const { search } = useLocation();
 
-  const go = (to: GuestResource) => {
+  const go = (to: Entry) => {
     setOpen(false);
     if (to.id !== g.id) void navigate(`${guestPath(to)}${search}`, { replace: true });
   };

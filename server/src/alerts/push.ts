@@ -3,7 +3,6 @@
  * only accepted for the browsers' own push services, so a session cannot point the server at
  * an arbitrary URL; ones the push service reports gone (404/410) are dropped.
  */
-import { sendNotification as webPushSend, WebPushError } from "web-push";
 import type { PushSubscription, RequestOptions, SendResult } from "web-push";
 import { newSubscriptionId, UNKNOWN_DEVICE, type AlertStore, type StoredSubscription } from "./store.ts";
 import type { PushPayload } from "./types.ts";
@@ -67,6 +66,9 @@ export interface PushDevice {
   current: boolean;
 }
 
+/** Loaded with the first notification, not at the start of the server. */
+const webPushSend: Send = async (...args) => (await import("web-push")).sendNotification(...args);
+
 export function createPusher(store: AlertStore, subject: string, send: Send = webPushSend) {
   async function sendAll(payload: PushPayload, opts: { urgency?: RequestOptions["urgency"]; only?: string } = {}): Promise<SendSummary> {
     const targets = store.data.subscriptions.filter((s) => opts.only === undefined || s.endpoint === opts.only);
@@ -86,6 +88,7 @@ export function createPusher(store: AlertStore, subject: string, send: Send = we
           sent++;
         } catch (e) {
           failed++;
+          const { WebPushError } = await import("web-push");
           const status = e instanceof WebPushError ? e.statusCode : undefined;
           if (status === 404 || status === 410) gone.add(s.endpoint);
           // The endpoint is a bearer capability: log the push service host only.

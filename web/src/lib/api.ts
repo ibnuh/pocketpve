@@ -1,4 +1,6 @@
 /** Thin typed client for the PocketPVE server (see docs/app-api.md). */
+import { PATCH, applyPatch, hold } from "./delta.ts";
+import type { Held } from "./delta.ts";
 import { HOST_HEADER, getHostId } from "./host.ts";
 import { REQUEST_HEADER, follow } from "./stuck.ts";
 
@@ -63,6 +65,8 @@ export interface RequestOptions {
   timeoutMs?: number;
   /** Reads from this host instead of the selected one (loading a host ahead, lib/warm-host.ts). */
   host?: string;
+  /** What the app still has of this answer: the server then sends only what changed. */
+  held?: Held;
   /** Called with the response headers of a successful request, before it resolves. */
   onHeaders?: (headers: Headers) => void;
 }
@@ -190,6 +194,11 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   if (host) headers[HOST_HEADER] = host;
   // On reads too: the server asks for it on those that make the node connect somewhere.
   headers["X-Requested-With"] = "pocketpve";
+  const { held } = opts;
+  if (held) {
+    headers["If-None-Match"] = held.tag;
+    headers["A-IM"] = PATCH;
+  }
   const init: RequestInit = { method, headers, credentials: "same-origin" };
   if (opts.signal) init.signal = opts.signal;
   if (method !== "GET" && opts.body !== undefined) {
@@ -204,6 +213,7 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   // the selected host are dropped; the rest (session, overview, alerts, agents...) are the
   // same whichever host was selected. A read that named its host was never for the cache.
   if (method === "GET" && opts.host === undefined && getHostId() !== host && hostScoped(url)) throw new DOMException("The Proxmox host was switched", "AbortError");
+  if (held && res.status === 304) return held.value as T;
   let data: unknown = undefined;
   if (text) {
     try {
@@ -226,6 +236,9 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
     if (typeof obj.code === "string") error.code = obj.code;
     throw error;
   }
+  if (held && res.status === 226) data = applyPatch(held.value, data);
+  const tag = res.headers.get("ETag");
+  if (tag) hold(data, { tag, value: data, ...(res.status === 226 ? { from: held?.value } : {}) });
   opts.onHeaders?.(res.headers);
   return data as T;
 }
@@ -259,7 +272,7 @@ export function pvePath(...segments: (string | number)[]): string {
   return segments.map((s) => encodeURIComponent(String(s))).join("/");
 }
 
-export type ReadOptions = Pick<RequestOptions, "noAuthRedirect" | "timeoutMs" | "host">;
+export type ReadOptions = Pick<RequestOptions, "noAuthRedirect" | "timeoutMs" | "host" | "held">;
 
 const pveUrl = (path: string) => `/api/pve/${path.replace(/^\/+/, "")}`;
 

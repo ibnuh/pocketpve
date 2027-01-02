@@ -14,7 +14,6 @@
  * (the session itself is fine; 401 would send the app to the login screen).
  */
 import { Hono } from "hono";
-import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkAssertion, checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
@@ -47,6 +46,7 @@ export function lockRoutes(kit: AuthKit) {
   app.post("/passkey/options", async (c) => {
     const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
+    const { generateAuthenticationOptions } = await import("@simplewebauthn/server"); // loaded on first use, see checkAssertion
     const options = await generateAuthenticationOptions({
       rpID: rp.rpId,
       userVerification: "required",

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useLocation, useNavigate } from "react-router";
 import { cx } from "../lib/cx.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
-import { setHomeView, useOverview, type HostSummary } from "../lib/overview.ts";
+import { hostBriefs, setHomeView, useOverview, type HostBrief } from "../lib/overview.ts";
 import type { Tone } from "../lib/guests.ts";
 import type { HostInfo } from "../lib/pve-types.ts";
 import { POLL_MS, SLOW_POLL_MS, useSession } from "../lib/queries.ts";
@@ -88,11 +88,11 @@ export function useAllHostsView(): boolean {
 }
 
 /** Dot tone of a host: from the overview, else what the caller knows. */
-export const hostTone = (summary: HostSummary | undefined, fallback: Tone = "off"): Tone => (summary ? (summary.ok ? "ok" : "err") : fallback);
+export const hostTone = (summary: HostBrief | undefined, fallback: Tone = "off"): Tone => (summary ? (summary.ok ? "ok" : "err") : fallback);
 
 /** Open alerts of a host as a small count; nothing at zero. */
 export function HostAlertCount({ summary, onFill, expected }: {
-  summary: HostSummary | undefined;
+  summary: HostBrief | undefined;
   /** On a filled (selected) pill. */
   onFill?: boolean;
   /** The count seen last time: its room is kept until `summary` is there. */
@@ -123,9 +123,9 @@ const hostDetail = (h: HostInfo) => {
   }
 };
 
-function hostOptionDescription(host: HostInfo, summary: HostSummary | undefined, wolOnline: boolean | undefined): ReactNode {
+function hostOptionDescription(host: HostInfo, summary: HostBrief | undefined, wolOnline: boolean | undefined): ReactNode {
   if (summary) {
-    if (!summary.ok) return <Meta items={[hostDetail(host) || host.id, "unreachable"]} />;
+    if (!summary.ok || !summary.guests) return <Meta items={[hostDetail(host) || host.id, "unreachable"]} />;
     const parts = [
       `${summary.guests.running}/${summary.guests.total} guests`,
       summary.rebootRequired ? "reboot required" : undefined,
@@ -136,6 +136,9 @@ function hostOptionDescription(host: HostInfo, summary: HostSummary | undefined,
   if (wolOnline === false) return <Meta items={[hostDetail(host) || host.id, "not answering"]} />;
   return hostDetail(host);
 }
+
+/** While the sheet is closed. */
+const unseen = () => undefined;
 
 /** Reusable host picker BottomSheet enriched with live overview status, guest counts, and alerts. */
 export function HostPickerSheet({
@@ -148,8 +151,8 @@ export function HostPickerSheet({
   all: boolean;
 }) {
   const { hosts, current, choose, openAllHosts } = useHosts();
-  const overview = useOverview({ enabled: open && hosts.length > 1, interval: POLL_MS }).data;
-  const byId = new Map((overview?.hosts ?? []).map((h) => [h.id, h]));
+  const briefs = useOverview({ enabled: open && hosts.length > 1, interval: POLL_MS, select: open ? hostBriefs : unseen }).data;
+  const byId = new Map((briefs ?? []).map((h) => [h.id, h]));
   if (!hosts.length || !current) return null;
 
   return (
@@ -235,13 +238,13 @@ const pillClass = (selected: boolean) =>
  *  state and open alerts, one tap each. Above MAX_INLINE_HOSTS the hosts move into a sheet. */
 export function HostBar({ allHosts }: { allHosts?: boolean }) {
   const { hosts, current, choose, openAllHosts } = useHosts();
-  const overview = useOverview({ enabled: hosts.length > 1, interval: allHosts ? POLL_MS : SLOW_POLL_MS }).data;
+  const overview = useOverview({ enabled: hosts.length > 1, interval: allHosts ? POLL_MS : SLOW_POLL_MS, select: hostBriefs }).data;
   const [open, setOpen] = useState(false);
   const selected = useRef<HTMLButtonElement>(null);
   const currentId = allHosts ? undefined : current?.id;
   const [remembered] = useState(readAlertCounts);
   useEffect(() => {
-    if (overview) writeAlertCounts(overview.hosts);
+    if (overview) writeAlertCounts(overview);
   }, [overview]);
 
   // Bring the selected host into view when the strip is wider than the screen.
@@ -252,7 +255,7 @@ export function HostBar({ allHosts }: { allHosts?: boolean }) {
   }, [currentId]);
 
   if (hosts.length < 2 || !current) return null;
-  const byId = new Map((overview?.hosts ?? []).map((h) => [h.id, h]));
+  const byId = new Map((overview ?? []).map((h) => [h.id, h]));
   const inline = hosts.length <= MAX_INLINE_HOSTS;
 
   return (
@@ -303,7 +306,7 @@ export function HostBar({ allHosts }: { allHosts?: boolean }) {
 export function HostScope({ menu, more }: { menu: boolean; more: boolean }) {
   const { hosts, current } = useHosts();
   const [open, setOpen] = useState(false);
-  const overview = useOverview({ enabled: hosts.length > 1, interval: false }).data;
+  const overview = useOverview({ enabled: hosts.length > 1, interval: false, select: hostBriefs }).data;
   if (hosts.length < 2 || !current) return null;
   if (!menu)
     return (
@@ -312,7 +315,7 @@ export function HostScope({ menu, more }: { menu: boolean; more: boolean }) {
         {more && <span aria-hidden>·</span>}
       </span>
     );
-  const summary = overview?.hosts.find((h) => h.id === current.id);
+  const summary = overview?.find((h) => h.id === current.id);
   return (
     <>
       <button
@@ -341,7 +344,7 @@ function HostOption({
   onChoose,
 }: {
   host: HostInfo;
-  summary: HostSummary | undefined;
+  summary: HostBrief | undefined;
   selected: boolean;
   open: boolean;
   onChoose: () => void;
