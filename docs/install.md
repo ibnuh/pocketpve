@@ -122,7 +122,7 @@ to the `bash` at the end of the one-liner, or download the script and run it):
 | `--vm-monitor` | PVE 8 only: add `VM.Monitor`, to show VM addresses from the guest agent. It allows [much more](#what-each-kind-of-token-can-do). Give it on every run: without it the script takes `VM.Monitor` away. Not with `--strict` or `--root`. |
 | `--root` | A `root@pam!pocketpve` token instead. Everything works, including node reboot/shutdown and creating or reconfiguring guests. The trade-off: whoever gets this token, or the PocketPVE password, controls the whole host. |
 | `--rotate` | Replace the token with a new secret. The old one stops working immediately. |
-| `--remove` | Delete the token and, in the default mode, the ACL entry, user and role. With `--root`: only the root token. |
+| `--remove` | Delete the token and, in the default mode, the ACL entry, user and role. The user and role stay while other tokens or users need them. With `--root`: only the root token. |
 | `--user`, `--role`, `--token-name` | Use other names. |
 
 ### The same by hand

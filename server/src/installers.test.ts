@@ -210,6 +210,14 @@ describe("install.sh", () => {
     expect(existsSync(join(dir, "units/pocketpve.service"))).toBe(false);
   });
 
+  it("uninstalls an install that has no service (no systemd there)", () => {
+    mkdirSync(join(dir, "plain"));
+    writeFileSync(join(dir, "plain/.pocketpve-install"), "mode=native\n");
+    const r = uninstall("plain");
+    expect(r.code, r.err).toBe(0);
+    expect(existsSync(join(dir, "plain"))).toBe(false);
+  });
+
   it("names a custom --dir in the upgrade and remove hints", () => {
     const hints = (summary: string, at: string) => bash("install.sh", `DIR=${at} PVE_HOST=pve.example.com FRESH=0 SYSTEMD=1; as_svc() { :; }; ${summary} 0.0.0.0 8600 1`).out;
     for (const summary of ["summary_native", "summary_docker"]) {
@@ -229,6 +237,46 @@ describe("install.sh", () => {
     expect(failed.err).toContain("nothing was removed");
     expect(failed.out).not.toContain("Container removed");
     expect(existsSync(join(dir, "app/docker-compose.yml"))).toBe(true);
+  });
+
+  it("takes --dir only as a plain path, and tidies its slashes", () => {
+    const dirOf = (given: string) => bash("install.sh", `parse_args --dir '${given}'; echo "$DIR"`);
+    expect(dirOf("/srv//pp///").out).toBe("/srv/pp\n");
+    for (const given of ["/opt//", "//", "/opt/x/..", "/opt/./x", "/opt/pocket pve", "/opt/$(id)"]) expect(dirOf(given).code, given).toBe(1);
+  });
+
+  it("installs only into a folder that is empty or already its own", () => {
+    mkdirSync(join(dir, "used/sub"), { recursive: true });
+    mkdirSync(join(dir, "disk/lost+found"), { recursive: true });
+    mkdirSync(join(dir, "own/data"), { recursive: true });
+    writeFileSync(join(dir, "own/.pocketpve-install"), "mode=native\n");
+    const at = (name: string) => bash("install.sh", `DIR="$T/${name}"; check_dir_free`);
+    for (const name of ["missing", "disk", "own"]) expect(at(name).code, name).toBe(0);
+    expect(at("used").err).toContain("is not empty");
+  });
+
+  it("does not install a second time beside a service that runs from another folder", () => {
+    mkdirSync(join(dir, "units"));
+    writeFileSync(join(dir, "units/pocketpve.service"), `[Service]\nWorkingDirectory=${dir}/custom/app\n`);
+    const script = readFileSync(join(dir, "install.sh"), "utf8").replaceAll("/etc/systemd/system/", `${dir}/units/`);
+    writeFileSync(join(dir, "install.sh"), script);
+    const check = (at: string) => bash("install.sh", `DIR="$T/${at}"; check_unit_dir`);
+    expect(check("custom").code).toBe(0);
+    expect(check("default").err).toContain(`--dir ${dir}/custom`);
+  });
+
+  it("names the SSH target of an IPv6 host without brackets", () => {
+    const out = bash("install.sh", `PVE_HOST='[2001:db8::1]'; hint_host; echo "$PVE_HOST"`).out;
+    expect(out).toBe("2001:db8::1\n");
+  });
+
+  it("keeps an image of the owner's own choosing on an upgrade", () => {
+    const image = (was: string, set = "") =>
+      bash("install.sh", `DIR="$T"; write_compose ${was}; ${set} pick_image; echo "$IMAGE_PICKED"`).out.trim();
+    expect(image("registry.example.lan/pocketpve:1.0")).toBe("registry.example.lan/pocketpve:1.0");
+    expect(image("ghcr.io/ibnuh/pocketpve:0.2.1")).toBe("ghcr.io/ibnuh/pocketpve:edge");
+    expect(image("registry.example.lan/pocketpve:1.0", "REF=v1.2.3;")).toBe("ghcr.io/ibnuh/pocketpve:1.2.3");
+    expect(image("registry.example.lan/pocketpve:1.0", "IMAGE=other:2;")).toBe("other:2");
   });
 
   it("adds port 8006 to a bare address, IPv6 in brackets included", () => {
@@ -382,6 +430,45 @@ describe("pve-install.sh", () => {
     expect(note("--yes")).toBe("");
   });
 
+  it("keeps the given password when the plan is edited and Enter is pressed", () => {
+    const r = bash("pve-install.sh", 'ask() { printf -v "$1" %s "${3:-}"; }; ask_secret() { printf -v "$1" %s ""; }; PASSWORD=given-password-1 STORAGE=s; edit_plan; echo "$PASSWORD"');
+    expect(r.out, r.err).toBe("given-password-1\n");
+  });
+
+  // pve-install.sh with the host's and container's /root moved into the test folder.
+  function movedRoot() {
+    mkdirSync(join(dir, "root/.ssh"), { recursive: true });
+    const script = readFileSync(join(dir, "pve-install.sh"), "utf8").replaceAll("/root/", `${dir}/root/`);
+    writeFileSync(join(dir, "pve-install.sh"), script);
+    return join(dir, "root/.ssh/authorized_keys");
+  }
+
+  it("leaves authorized_keys alone when it cannot filter it", () => {
+    const keys = movedRoot();
+    writeFileSync(keys, "ssh-ed25519 AAAA admin\nssh-ed25519 BBBB pocketpve-105 (PocketPVE in CT 105)\n");
+    const before = readFileSync(keys, "utf8");
+    const r = host('grep() { case "$1" in -v) return 2 ;; *) command grep "$@" ;; esac; }; WORK="$T" UPGRADE=1 ASSUME_YES=1; uninstall', line(id), line(id));
+    expect(r.code).not.toBe(0);
+    expect(readFileSync(keys, "utf8")).toBe(before);
+  });
+
+  it("adds SSH_TARGET on a line of its own", () => {
+    movedRoot();
+    mkdirSync(join(dir, "app/data/.ssh"), { recursive: true });
+    writeFileSync(join(dir, "app/.env"), "PORT=8600");
+    writeFileSync(join(dir, "app/data/.ssh/id_ed25519.pub"), "ssh-ed25519 AAAA pocketpve\n");
+    const r = bash(
+      "pve-install.sh",
+      `CTID=105 WORK="$T" APP_DIR="$T/app" PVE_IP=192.0.2.10
+       ct() { case "$1" in systemctl|runuser) ;; *) "$@" ;; esac; }
+       pct() { [ "$1" != push ] || cp "$3" "$4"; }
+       runuser() { shift 3; "$@"; }; export -f runuser
+       setup_ssh`,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(dir, "app/.env"), "utf8")).toBe("PORT=8600\nSSH_TARGET=root@192.0.2.10\n");
+  });
+
   it("takes --adopt only with --ctid", () => {
     expect(bash("pve-install.sh", "parse_args --adopt").err).toContain("--adopt needs --ctid");
     expect(bash("pve-install.sh", "parse_args --adopt --ctid 105").code).toBe(0);
@@ -527,5 +614,96 @@ esac
     expect(setup(["--vm-monitor"], added, known).privs).toBe(`${DEFAULT},VM.Monitor,VM.Config.CPU,VM.Config.Memory`);
     expect(setup(["--strict"], added, known).privs).toBe("Sys.Audit,VM.Audit,VM.Config.CPU,VM.Config.Memory");
     expect(setup([], DEFAULT).err).not.toContain("Keeping privileges");
+  });
+});
+
+describe("pve-setup.sh --remove", () => {
+  const made = { userid: "pocketpve@pve", comment: "PocketPVE API user (no password, token only)" };
+  const acl = (ugid: string) => ({ path: "/", ugid, roleid: "PocketPVE" });
+
+  // A host with these users, tokens of the user and ACL entries; returns what was deleted.
+  function remove(users: object[], tokens: string[], entries: object[] | "unreadable", args: string[] = []) {
+    const script = readFileSync(join(root, "scripts/pve-setup.sh"), "utf8").replace(/^(\[ "\$\(id -u\)"|command -v pveum|\[ -d \/etc\/pve).*$/gm, "");
+    writeFileSync(join(dir, "pve-setup.sh"), script);
+    writeFileSync(join(dir, "users"), JSON.stringify(users));
+    writeFileSync(join(dir, "tokens"), JSON.stringify(tokens.map((tokenid) => ({ tokenid }))));
+    writeFileSync(join(dir, "acl"), entries === "unreadable" ? "" : JSON.stringify(entries));
+    writeFileSync(join(dir, "calls"), "");
+    writeFileSync(
+      join(dir, "pveum"),
+      `#!/bin/sh
+case "$1 $2 $3" in
+  "role list "*) echo '[{"roleid":"PocketPVE","privs":"Sys.Audit"}]' ;;
+  "user list "*) cat "$T/users" ;;
+  "user token list") cat "$T/tokens" ;;
+  "acl list "*) cat "$T/acl" ;;
+  *) echo "$*" >>"$T/calls" ;;
+esac
+`,
+    );
+    chmodSync(join(dir, "pveum"), 0o755);
+    const r = spawnSync("bash", [join(dir, "pve-setup.sh"), "--remove", ...args], { env: { PATH: `${dir}:${process.env.PATH}`, T: dir }, encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    return readFileSync(join(dir, "calls"), "utf8").trim().split("\n").filter(Boolean).map((c) => c.split(" ").slice(0, 3).join(" "));
+  }
+
+  it("removes the token, user and role it made", () => {
+    expect(remove([made], ["pocketpve"], [acl("pocketpve@pve")])).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve", "role delete PocketPVE"]);
+  });
+
+  it("keeps the user and role while other installs have tokens", () => {
+    expect(remove([made], ["pocketpve", "pocketpve-105"], [acl("pocketpve@pve")])).toEqual(["user token remove"]);
+  });
+
+  it("never deletes a user it did not make", () => {
+    const calls = remove([{ userid: "alice@pve" }], ["pocketpve"], [acl("alice@pve")], ["--user", "alice@pve"]);
+    expect(calls).toEqual(["user token remove", "acl delete /", "role delete PocketPVE"]);
+  });
+
+  it("keeps a role that another user still has", () => {
+    expect(remove([made], ["pocketpve"], [acl("pocketpve@pve"), acl("bob@pve")])).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve"]);
+  });
+
+  it("keeps the role when it cannot read who has it", () => {
+    expect(remove([made], ["pocketpve"], "unreadable")).toEqual(["user token remove", "acl delete /", "user delete pocketpve@pve"]);
+  });
+});
+
+describe("install.sh on/off switches", () => {
+  // .env of an earlier install that check_existing_env accepts, plus `line`.
+  function upgrade(line: string, mode = "native") {
+    mkdirSync(join(dir, "app"), { recursive: true });
+    writeFileSync(join(dir, "app/.env"), `APP_PASSWORD=long-enough-password\nSESSION_SECRET=0123456789abcdef0123456789abcdef\n${line}\n`);
+    return bash("install.sh", `DIR="$T/app" MODE=${mode}; check_existing_env`);
+  }
+
+  // Both readers of the .env it writes strip quotes and comments: Node (service) and Compose (--docker).
+  it("accepts on, off and nothing, however Node or Compose reads them", () => {
+    for (const line of ["READ_ONLY=1", 'READ_ONLY="1"', "export OIDC_ONLY = 'Yes' # why", "ACTIVITY_LOG=off", "PVE_INSECURE=", "#READ_ONLY=maybe", "READ_ONLY=maybe\nREAD_ONLY=true"]) {
+      for (const mode of ["native", "docker"]) {
+        const r = upgrade(line, mode);
+        expect(r.code, `${line}: ${r.err}`).toBe(0);
+      }
+    }
+  });
+
+  it("stops an upgrade on any other value, naming the setting", () => {
+    for (const name of ["READ_ONLY", "ALLOW_ACCESS_WRITES", "AUTH_REQUIRE_2FA", "OIDC_ONLY", "PVE_INSECURE", "ACTIVITY_LOG"]) {
+      for (const line of [`${name}=enabled`, `${name}='"1"'`, `${name}=1\n${name}=2`]) {
+        const r = upgrade(line);
+        expect(r.code, line).toBe(1);
+        expect(r.err).toContain(name);
+        expect(r.err).toContain("Nothing was changed");
+      }
+    }
+    // Compose takes a "#" for a comment only after a space; Node always does.
+    expect(upgrade("READ_ONLY=1#x").code).toBe(0);
+    expect(upgrade("READ_ONLY=1#x", "docker").code).toBe(1);
+  });
+
+  it("does not write one on a first install", () => {
+    const r = bash("install.sh", "check_optional_env", { READ_ONLY: "maybe" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("READ_ONLY");
   });
 });

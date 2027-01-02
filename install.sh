@@ -87,7 +87,7 @@ Install
   --listen ADDR          Address to listen on (default 0.0.0.0 = reachable from
                          your network; 127.0.0.1 = only through a reverse proxy
                          or `tailscale serve` on this machine)                   [POCKETPVE_LISTEN]
-  --dir PATH             Install directory (default /opt/pocketpve)              [POCKETPVE_DIR]
+  --dir PATH             Install directory, new or empty (default /opt/pocketpve) [POCKETPVE_DIR]
   --docker               Run the container image with Docker Compose instead of
                          installing Node.js and a systemd service
   --image IMAGE          Container image for --docker                            [POCKETPVE_IMAGE]
@@ -177,6 +177,32 @@ env_safe() {
 # The value of KEY in an env file (first match, surrounding quotes removed).
 env_get() {
   sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+
+# The server refuses to start when one of these holds anything else.
+SWITCHES="READ_ONLY ALLOW_ACCESS_WRITES AUTH_REQUIRE_2FA OIDC_ONLY PVE_INSECURE ACTIVITY_LOG"
+
+is_switch() {
+  case "${1,,}" in ""|1|true|yes|on|0|false|no|off) return 0 ;; *) return 1 ;; esac
+}
+
+# The value of KEY in an env file as the service will get it: the last one, without the quotes
+# or comment that Node (native) and Compose (--docker) take off.
+env_read() {
+  local value
+  value="$(sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2[[:space:]]*=[[:space:]]*//p" "$1" | tail -n 1)"
+  case "$value" in
+    \"*\"*) value="${value#\"}"; value="${value%%\"*}" ;;
+    \'*\'*) value="${value#\'}"; value="${value%%\'*}" ;;
+    *)
+      if [ "$MODE" = "docker" ]; then
+        value="${value%%[[:space:]]#*}"
+      else
+        value="${value%%#*}"
+      fi ;;
+  esac
+  value="${value#"${value%%[![:space:]]*}"}"
+  printf '%s' "${value%"${value##*[![:space:]]}"}"
 }
 
 # What a command run as the service user gets from this shell's environment. Everything else
@@ -279,7 +305,11 @@ parse_args() {
     /*) ;;
     *) die "--dir must be an absolute path" ;;
   esac
+  # It goes unquoted into the systemd unit and, on an uninstall, into rm -rf.
+  [[ "$DIR" =~ ^[A-Za-z0-9._/+-]+$ ]] || die "--dir may hold only letters, digits and . _ - + /"
+  while [[ "$DIR" == *//* ]]; do DIR="${DIR//\/\///}"; done
   DIR="${DIR%/}"
+  case "$DIR/" in */./*|*/../*) die "--dir must not contain . or .. parts" ;; esac
   case "$DIR" in
     ""|/|/opt|/usr|/usr/local|/etc|/var|/home|/root|/srv|/tmp|/bin|/sbin|/lib|/boot|/dev|/proc|/sys|/run)
       die "--dir $DIR is not a directory PocketPVE can own; use something like /opt/pocketpve" ;;
@@ -336,6 +366,32 @@ check_os() {
       fi
       ;;
   esac
+}
+
+# An uninstall removes DIR as a whole, so it must never have held anything else.
+check_dir_free() {
+  [ -d "$DIR" ] && [ ! -f "$DIR/.pocketpve-install" ] || return 0
+  [ -z "$(find "$DIR/" -mindepth 1 -maxdepth 1 ! -name lost+found | head -n 1)" ] \
+    || die "$DIR is not empty and holds no install made by this script (uninstalling removes the
+       whole directory). Pick an empty or new one with --dir."
+}
+
+# The folder the installed service runs from, or nothing.
+service_dir() {
+  local dir
+  dir="$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/$SERVICE.service" 2>/dev/null | tail -n 1 || true)"
+  dir="${dir%/}"
+  printf '%s' "${dir%/app}"
+}
+
+# One service per machine: installing elsewhere (say, without the --dir of the first time)
+# would point it at a new folder with new settings and leave the old one behind.
+check_unit_dir() {
+  local unit_dir
+  unit_dir="$(service_dir)"
+  [ -z "$unit_dir" ] || [ "$unit_dir" = "$DIR" ] || [ "$unit_dir" -ef "$DIR" ] \
+    || die "PocketPVE is already installed in $unit_dir. To upgrade it, run the installer with
+       --dir $unit_dir. To move it, uninstall it first. Nothing was changed."
 }
 
 # What is already installed in DIR decides the mode and whether this is an upgrade.
@@ -494,6 +550,9 @@ check_optional_env() {
     value="${value%,}"
     printf -v "$name" '%s' "$value"
     [ -z "$value" ] || env_safe "$value" || die "$name contains quotes, '#', '\$' or a backslash. Correct it, then run the installer again."
+    case " $SWITCHES " in
+      *" $name "*) is_switch "$value" || die "$name must be 1 or 0 (or true/false, yes/no, on/off). Correct it, then run the installer again." ;;
+    esac
   done
 }
 
@@ -548,8 +607,13 @@ collect_config() {
 # Upgrades keep .env, but PocketPVE now refuses to start with a weak APP_PASSWORD or
 # SESSION_SECRET. Stop before anything is replaced rather than leave a crash-looping service.
 check_existing_env() {
-  local env="$DIR/.env" password secret
+  local env="$DIR/.env" password secret name
   [ -r "$env" ] || return 0
+  for name in $SWITCHES; do
+    is_switch "$(env_read "$env" "$name")" \
+      || die "$env: $name must be 1 or 0 (or true/false, yes/no, on/off). This version refuses to
+       start with anything else. Edit it first, then re-run. Nothing was changed."
+  done
   password="$(env_get "$env" APP_PASSWORD)"
   secret="$(env_get "$env" SESSION_SECRET)"
   local distinct
@@ -1005,6 +1069,8 @@ install_native() {
     warn "service is created: the command to start PocketPVE is printed at the end."
   fi
 
+  check_unit_dir
+  check_dir_free
   configure
 
   mkdir -p "$DIR"
@@ -1083,10 +1149,32 @@ install_native() {
 
 # --- docker install -----------------------------------------------------------
 
+# Sets IMAGE_PICKED: the one asked for, a local build, or the published one for --ref. A
+# plain re-run keeps an image from elsewhere that the last install was told to use.
+pick_image() {
+  local tag was
+  was="$(sed -n 's/^    image: //p' "$DIR/docker-compose.yml" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$IMAGE" ]; then
+    IMAGE_PICKED="$IMAGE"
+  elif [ -n "$LOCAL_SRC" ]; then
+    IMAGE_PICKED="pocketpve:local"
+  elif [ -z "$REF" ] && [ -n "$was" ] && [[ "$was" != "$DEFAULT_IMAGE:"* && "$was" != pocketpve:local ]]; then
+    IMAGE_PICKED="$was"
+  else
+    case "${REF:-main}" in
+      main) tag="edge" ;;
+      v[0-9]*) tag="${REF#v}" ;;
+      *) tag="$REF" ;;
+    esac
+    IMAGE_PICKED="$DEFAULT_IMAGE:$tag"
+  fi
+}
+
 write_compose() {
   local image="$1"
   cat >"$DIR/docker-compose.yml" <<COMPOSE
 # Written by the PocketPVE installer (same service as docker-compose.yml in the repository).
+# Re-running install.sh replaces this file: local changes belong in docker-compose.override.yml.
 # Settings are in .env next to this file; POCKETPVE_BIND and POCKETPVE_PORT there decide
 # where the port is published.
 services:
@@ -1118,7 +1206,7 @@ COMPOSE
 }
 
 install_docker() {
-  local image tag base listen port health_ok=1
+  local image base listen port health_ok=1
 
   step "Preparing"
   check_os
@@ -1128,23 +1216,15 @@ install_docker() {
   have curl || die "curl is needed."
   ok "$(docker --version)"
 
-  if [ -n "$IMAGE" ]; then
-    image="$IMAGE"
-  elif [ -n "$LOCAL_SRC" ]; then
-    image="pocketpve:local"
-  else
-    case "${REF:-main}" in
-      main) tag="edge" ;;
-      v[0-9]*) tag="${REF#v}" ;;
-      *) tag="$REF" ;;
-    esac
-    image="$DEFAULT_IMAGE:$tag"
-  fi
+  pick_image
+  image="$IMAGE_PICKED"
 
+  check_dir_free
   configure
 
-  mkdir -p "$DIR/data/ssh" 2>/dev/null || die "Cannot create $DIR. Run as root or choose a --dir you can write to."
-  printf 'mode=docker\n' >"$DIR/.pocketpve-install"
+  # The marker first: a run cut short must leave a folder the next one accepts.
+  { mkdir -p "$DIR" && printf 'mode=docker\n' >"$DIR/.pocketpve-install" && mkdir -p "$DIR/data/ssh"; } 2>/dev/null \
+    || die "Cannot create $DIR. Run as root or choose a --dir you can write to."
   # The container runs as uid 1000 and keeps its state (alerts.json, auth.json, ...) and
   # the SSH key in data/, so all of it must belong to 1000:1000.
   if [ "$(id -u)" -eq 0 ]; then
@@ -1217,11 +1297,14 @@ hint_host() {
     url="${url#https://}"
     url="${url%%/*}"
     case "$url" in
-      \[*) url="${url%%]*}"; url="${url#[}" ;;
+      \[*) url="${url%%]*}]" ;;
       *) url="${url%%:*}" ;;
     esac
     PVE_HOST="$url"
   fi
+  # ssh and ssh-keyscan take an IPv6 address bare.
+  PVE_HOST="${PVE_HOST#[}"
+  PVE_HOST="${PVE_HOST%]}"
   PVE_HOST="${PVE_HOST:-pve.example.lan}"
 }
 
@@ -1365,9 +1448,7 @@ uninstall() {
   # The service and its user belong to the folder the unit runs from: removing them for
   # another one would leave that folder, with its secrets, behind.
   if [ "$mode" != "docker" ]; then
-    unit_dir="$(sed -n 's/^WorkingDirectory=//p' "/etc/systemd/system/$SERVICE.service" 2>/dev/null | tail -n 1)"
-    unit_dir="${unit_dir%/}"
-    unit_dir="${unit_dir%/app}"
+    unit_dir="$(service_dir)"
     if [ -n "$unit_dir" ] && [ "$unit_dir" != "$DIR" ] && ! [ "$unit_dir" -ef "$DIR" ]; then
       die "The $SERVICE service runs from $unit_dir, not $DIR. Nothing was removed. To uninstall it: install.sh --uninstall --dir $unit_dir"
     fi

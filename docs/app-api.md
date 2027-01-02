@@ -1243,8 +1243,8 @@ brotli- or gzip-compressed (`Vary: Accept-Encoding`). `pnpm build` makes the com
 when it unpacks to exactly the file, and otherwise makes its own once in the background. The copies
 that browsers asked for are kept in memory (at most 24 MB).
 
-`GET /api/health` returns `{ ok: true }` without a session (but is subject to
-`APP_ALLOWED_HOSTS`, so probe it with a listed `Host`).
+`GET /api/health` returns `{ ok: true }` without a session, under any `Host` (the one path
+`APP_ALLOWED_HOSTS` does not cover).
 
 `GET /api/health?requests=<id>,<id>` also says which of those requests arrived, answered or not:
 `{ ok: true, received: id[] }` (with `Connection: close`). An id is 16 hex digits, chosen at
