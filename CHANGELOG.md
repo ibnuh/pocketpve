@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Updated dependencies, among them the ones that send email (nodemailer 11.2) and serve the app
+  (@hono/node-server 2.2).
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
