@@ -434,13 +434,14 @@ describe("createOverview: onboot reads behind the answer", () => {
     expect(performance.now() - started).toBeLessThan(1000); // not the 3 s deadline
     g.open();
     await settled(5);
-    // Within the 5 s the answer is cached for: the finished reads dropped it.
+    // Within the 5 s the answer is cached for, and without asking for anything else again.
     expect(await listed(ov)).toHaveLength(8);
     expect(configReads(a)).toBe(8);
     const resourceReads = () => a.pve.calls.filter((p) => p === "cluster/resources").length;
-    expect(resourceReads()).toBe(2);
-    await ov.read();
-    expect(resourceReads()).toBe(2);
+    expect(resourceReads()).toBe(1);
+    // One object as long as nothing changes: the route serialises it once.
+    expect(await ov.read()).toBe(await ov.read());
+    expect(resourceReads()).toBe(1);
   });
 
   it("never claims an empty list while a guest is unread or its read fails", async () => {
@@ -549,7 +550,7 @@ describe("createOverview: onboot reads behind the answer", () => {
 
   it("stops when the host cannot be reached, and reads the rest once it can", async () => {
     let up = false;
-    const a = withStopped([nodeRow("pve1"), ...stoppedCts(12)], async (vmid) => {
+    const a = withStopped([nodeRow("pve1"), nodeRow("pve2"), ...stoppedCts(12)], async (vmid) => {
       await settled(2);
       if (!up && vmid !== 200) throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)", undefined, "unreachable");
       return { onboot: 1 };
@@ -567,7 +568,7 @@ describe("createOverview: onboot reads behind the answer", () => {
     const a = host("a", async (path) => {
       if (path === "cluster/resources") {
         if (!up) throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)", undefined, "unreachable");
-        return [nodeRow("pve1"), ...stoppedCts(12)];
+        return [nodeRow("pve1"), nodeRow("pve2"), ...stoppedCts(12)];
       }
       if (path.endsWith("/config")) return await g.opened, { onboot: 1 };
       return STATUS;

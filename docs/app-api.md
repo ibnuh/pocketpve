@@ -894,7 +894,7 @@ deadline: `cluster/resources` first (a host that fails or misses the deadline is
 flag from the guest config (read 3 at a time per host, again after 60 s, or at the next call
 after the app wrote that config). The `onboot` reads run in the background: an answer waits for
 them up to 250 ms when it starts them or when a guest has never been checked, and otherwise uses
-the last flags. When they find something new, the cached answer is dropped. `cluster/resources` and the
+the last flags. What they find is in the next answer, also in a cached one. `cluster/resources` and the
 node status may come from the host's shared read cache (at most 2.5 s old); the reboot
 check's last answer is used while a newer one is read over SSH. The answer is cached for 5 s
 and concurrent calls share one run.
