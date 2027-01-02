@@ -396,18 +396,30 @@ it at once. `path` is the log's Proxmox path; anything else answers `400`:
 |---|---|---|
 | `nodes/<node>/firewall/log`, `nodes/<node>/<qemu\|lxc>/<vmid>/firewall/log` | | the newest 1500 lines |
 | `nodes/<node>/syslog` | `service`, `since` (`YYYY-MM-DD`), both needed | the newest 200 lines of the service |
-| `nodes/<node>/tasks/<upid>/log` | `from` (lines to skip, default 0), `newest=1` (the last lines first) | up to 20,000 lines |
+| `nodes/<node>/tasks/<upid>/log` | `from` (lines to skip, default 0), `to` (stop after this many), `newest=1` (the last lines first) | up to 20,000 lines |
 
-The answer is a list of parts, `[{ from, lines, end, more }, { from, lines }?]`. `from` is how many
-lines of the log come before the part, `end` how many there are up to the last line of the answer,
-and `more` says that the log goes on. The first part is what the screen shows first (about 200
-lines), the second all other lines. Each part is a line of its own in the JSON, and the gzip data is
-flushed after the first, so a client can show it while the other is on its way.
+The answer is JSON Lines (`application/x-ndjson`), and each line is sent as soon as it is there:
+
+- `{ from, lines }`: a part of the log; `from` is how many lines of the log come before it. The first
+  part is what the screen shows first (about 200 lines), the others hold about 2000 each. With
+  `newest=1`, and for firewall and service logs, they go from the end of the log up, otherwise down.
+- an empty line: one more read of Proxmox is done, but there is nothing to show yet.
+- `{ end, more }`, always the last line: `end` is how many lines there are up to the last one of the
+  answer, `more` says that the log goes on. Without it the answer was cut off; the parts before it
+  are good.
+- `{ error: { status, message, code? } }`, in place of the last line: Proxmox failed after the answer
+  had begun. Before that the failure is the answer's own status, as everywhere.
+
+So something arrives after every read of Proxmox, and a client can tell a slow answer (wait) from a
+dead connection (silence for longer than Proxmox's 15 s). The app waits 20 s for the next piece,
+however long the whole takes, and after a break asks for what is missing with `from` and `to`.
+When a later read of a task log fails, the answer ends there with `more: true`.
 
 Proxmox goes through the whole log for every page it answers, so the server asks for few and large
-ones. New lines are read from Proxmox's own routes, through the passthrough: a firewall or task log
-with `start`, a service's with `since` set to the second of its newest line, for which `journalctl`
-reads only the end of the journal. Agent tokens cannot use this route; the passthrough answers them.
+ones, and for smaller ones only where a page is longer than the 32 MB it takes. New lines are read from
+Proxmox's own routes, through the passthrough: a firewall or task log with `start`, a service's with
+`since` set to the second of its newest line, for which `journalctl` reads only the end of the
+journal. Agent tokens cannot use this route; the passthrough answers them.
 
 ### Downloads onto a storage
 

@@ -39,12 +39,16 @@ export function useFirewallLog(path: string | undefined, follow: boolean): FwLog
       try {
         if (initial || p.cursor.lastN === 0) {
           const parse = (from: number, lines: string[]) => lines.map((t, i) => parseFwLogLine({ n: from + i + 1, t }));
+          let had: boolean | undefined;
           const { from, lines } = await openLog(path, {}, {
-            // The newest lines, on screen until the older ones are there. Not over lines that are.
-            onHead: (head) => {
+            // From the newest lines up. Not in place of lines that are on screen already.
+            onPart: (part) => {
               if (gen !== p.gen) return;
-              const newest = parse(head.from, head.lines);
-              setState((s) => (s.status === "ready" ? s : { ...s, lines: newest, status: "ready", updatedAt: Date.now(), truncated: head.from > 0 }));
+              const older = parse(part.from, part.lines);
+              setState((s) => {
+                had ??= s.status === "ready";
+                return had ? s : { ...s, lines: part.from < (s.lines[0]?.n ?? Infinity) ? [...older, ...s.lines] : s.lines, status: "ready", updatedAt: Date.now(), truncated: part.from > 0 };
+              });
             },
           });
           if (gen !== p.gen) return;

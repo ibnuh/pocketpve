@@ -3,7 +3,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { QueryClient, QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TASK_LINES } from "../../../server/src/log-read.ts";
+import { TASK_LINES, type LogPart } from "../../../server/src/log-read.ts";
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
 import { openLog } from "./log-open.ts";
@@ -237,6 +237,18 @@ export function appendLogRows(lines: (string | undefined)[], rows: readonly Task
   return added;
 }
 
+/** Puts a part where it belongs in `lines`, which may leave a gap before it or make the one there is
+ *  smaller. Answers the gap that is left. */
+export function placePart(lines: (string | undefined)[], gap: TaskLog["gap"], { from, lines: part }: LogPart): TaskLog["gap"] {
+  const end = from + part.length;
+  const before = lines.length;
+  while (lines.length < from) lines.push(undefined);
+  part.forEach((t, i) => (lines[from + i] = t));
+  if (!gap) return from > before ? { from: before, to: from } : undefined;
+  const left = from <= gap.from ? { from: Math.max(gap.from, end), to: gap.to } : end >= gap.to ? { from: gap.from, to: Math.min(gap.to, from) } : gap;
+  return left.from < left.to ? left : undefined;
+}
+
 /** Incremental task log.
  *  - running: asks only for the lines after the last one it has, every second;
  *  - when the task stops: one more pass so the final "TASK OK/ERROR" lines are not lost;
@@ -247,6 +259,8 @@ export function appendLogRows(lines: (string | undefined)[], rows: readonly Task
  *  unknown UPID the log endpoint answers 200 with a fake "unable to open file" line). */
 export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running: boolean, enabled: boolean): TaskLog {
   const linesRef = useRef<(string | undefined)[]>([]);
+  /** Kept when a read fails, like the lines: the next one asks for what is missing. */
+  const gapRef = useRef<TaskLog["gap"]>(undefined);
   const [count, setCount] = useState(0);
   const [gap, setGap] = useState<TaskLog["gap"]>(undefined);
   const [loading, setLoading] = useState(true);
@@ -265,6 +279,7 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
   if (keyRef.current !== taskKey) {
     keyRef.current = taskKey;
     linesRef.current = [];
+    gapRef.current = undefined;
     capRef.current = LOG_AUTO_CAP;
   }
 
@@ -274,7 +289,7 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
     let timer: ReturnType<typeof setTimeout> | undefined;
     const lines = linesRef.current;
     setCount(lines.length);
-    setGap(undefined);
+    setGap(gapRef.current);
     setError(undefined);
     setCapped(false);
     setLoading(lines.length === 0);
@@ -296,44 +311,40 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
         const isRunning = runningRef.current;
         if (isRunning) sawRunning = true;
         const path = pvePath("nodes", node, "tasks", upid, "log");
-        const from = lines.length;
-        /** How many lines are there without a hole, should the rest not arrive. */
-        let whole = from;
-        let full: boolean;
+        let got = false;
+        let more: boolean;
         try {
           if (isRunning && !behind) {
-            const rows = await pve.get<TaskLogLine[]>(path, { start: from, limit: LOG_TAIL_LIMIT }, abort.signal);
+            const rows = await pve.get<TaskLogLine[]>(path, { start: lines.length, limit: LOG_TAIL_LIMIT }, abort.signal);
             if (abort.signal.aborted) return;
             appendLogRows(lines, Array.isArray(rows) ? rows : []);
-            full = Array.isArray(rows) && rows.length >= LOG_TAIL_LIMIT;
+            more = Array.isArray(rows) && rows.length >= LOG_TAIL_LIMIT;
           } else {
-            const log = await openLog(path, { from, newest: isRunning && from === 0 }, {
+            const hole = gapRef.current;
+            const what = hole ? { ...hole, newest: true } : { from: lines.length, newest: isRunning && lines.length === 0 };
+            const log = await openLog(path, what, {
               signal: abort.signal,
-              onHead: (head) => {
-                if (abort.signal.aborted || lines.length !== from) return;
-                head.lines.forEach((t, i) => (lines[head.from + i] = t));
-                lines.length = head.end;
-                const atStart = head.from === from;
-                if (atStart) whole = from + head.lines.length;
-                setGap(atStart ? { from: whole, to: head.end } : { from, to: head.from });
+              onPart: (part) => {
+                if (abort.signal.aborted) return;
+                got = true;
+                gapRef.current = placePart(lines, gapRef.current, part);
+                setGap(gapRef.current);
                 setCount(lines.length);
                 setLoading(false);
               },
             });
             if (abort.signal.aborted) return;
-            log.lines.forEach((t, i) => (lines[log.from + i] = t));
-            full = log.more;
+            // Nothing there after all: asking again would not change that.
+            if (!got) gapRef.current = undefined;
+            more = log.more && !hole;
           }
           failures = 0;
         } catch (e) {
           if (abort.signal.aborted) return;
-          if (lines.length > whole) {
-            lines.length = whole;
-            setCount(whole);
-          }
-          setGap(undefined);
-          // While tailing, a blip must not end the tail: back off and try again.
-          if (sawRunning && ++failures < 6) {
+          // While tailing, a blip must not end the tail: back off and try again. So does a log that
+          // is on its way, as long as each try brings some of it.
+          if (got) failures = 0;
+          if ((sawRunning || got) && ++failures < 6) {
             await sleep(Math.min(8000, TAIL_MS * 2 ** failures));
             continue;
           }
@@ -343,14 +354,15 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
           return;
         }
         setCount(lines.length);
-        setGap(undefined);
+        setGap(gapRef.current);
         setLoading(false);
 
+        const full = more || gapRef.current !== undefined;
         // A task that has written nothing yet is opened again: PVE answers an empty log file with one
         // row "no content", which the server takes out. Kept, it would pass for line 1.
         behind = full || lines.length === 0;
         if (full) {
-          if (lines.length >= capRef.current) {
+          if (more && lines.length >= capRef.current) {
             setCapped(true);
             setTailing(false);
             return;

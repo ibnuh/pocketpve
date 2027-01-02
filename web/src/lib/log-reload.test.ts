@@ -150,41 +150,47 @@ describe("a running task's log after a failed load", () => {
     ]);
   });
 
-  it("shows the newest lines first, and drops them when the others do not arrive", async () => {
-    total = 1000;
-    let lost!: (e: Error) => void;
-    vi.mocked(openLog).mockImplementationOnce(async (path, params, more) => {
-      await openLogOver(async (_path, params) => ({ data: page(params), total }))(path, params, more);
-      return new Promise((_, reject) => (lost = reject));
-    });
-    log();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(log()).toMatchObject({ count: 1000, gap: { from: 0, to: 800 }, loading: false });
-    expect(log().lines.slice(800)).toEqual(upTo(1000, 200));
-    expect(log().lines[799]).toBeUndefined();
-    lost(offline);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(log()).toMatchObject({ count: 0, gap: undefined, error: undefined });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(log()).toMatchObject({ lines: upTo(1000), count: 1000, gap: undefined });
-  });
-
-  it("keeps the start of an ended task's log when the others do not arrive, and goes on from there", async () => {
-    total = 1000;
-    vi.mocked(openLog).mockImplementationOnce(async (path, params, more) => {
-      await openLogOver(async (_path, params) => ({ data: page(params), total }))(path, params, more);
-      expect(log().gap).toEqual({ from: 200, to: 1000 });
+  /** The next log opened breaks off after this many parts. */
+  const breakAfter = (parts: number, run?: () => void) =>
+    vi.mocked(openLog).mockImplementationOnce(async (path, params, { onPart } = {}) => {
+      let n = 0;
+      await openLogOver(async (_path, params) => ({ data: page(params), total }))(path, params, { onPart: (p) => void (n++ < parts && onPart!(p)) });
+      run?.();
       throw offline;
     });
+
+  it("shows the newest lines first, keeps them when the others do not arrive, and asks only for those", async () => {
+    total = 5000;
+    breakAfter(2, () => expect(log()).toMatchObject({ count: 5000, gap: { from: 0, to: 2800 }, loading: false }));
+    log();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log()).toMatchObject({ count: 5000, gap: { from: 0, to: 2800 }, error: undefined });
+    expect(log().lines.slice(2800)).toEqual(upTo(5000, 2200));
+    expect(log().lines[2799]).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(log()).toMatchObject({ lines: upTo(5000), count: 5000, gap: undefined });
+    expect(get.mock.calls.map((c) => c[1])).toContainEqual({ start: 0, limit: 2800 });
+  });
+
+  it("keeps an ended task's lines when the others do not arrive, and goes on by itself while some come", async () => {
+    total = 9000;
+    breakAfter(2);
+    breakAfter(1);
+    for (let i = 0; i < 6; i++) breakAfter(0);
     const log = () => render(() => useTaskLog("UPID:pve:3", parsed, false, true));
     log();
     await vi.advanceTimersByTimeAsync(0);
-    expect(log()).toMatchObject({ lines: upTo(200), count: 200, gap: undefined, error: offline });
+    expect(log()).toMatchObject({ lines: upTo(2200), count: 2200, gap: undefined, error: undefined });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(log()).toMatchObject({ lines: upTo(2400), error: undefined });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(log()).toMatchObject({ lines: upTo(2400), error: offline });
+    vi.mocked(openLog).mockReset().mockImplementation(openLogOver(async (_path, params) => ({ data: await pve.get("", params as never), total: undefined })));
     log().retry();
     log();
     await vi.advanceTimersByTimeAsync(0);
-    expect(log()).toMatchObject({ lines: upTo(1000), count: 1000, error: undefined });
-    expect(get.mock.calls.at(-1)![1]).toEqual({ start: 200, limit: 20_000 });
+    expect(log()).toMatchObject({ lines: upTo(9000), count: 9000, error: undefined });
+    expect(get.mock.calls.at(-1)![1]).toEqual({ start: 2400, limit: 20_000 });
   });
 
   it("goes on after Try again, once the tail gave up", async () => {

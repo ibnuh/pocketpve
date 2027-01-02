@@ -18,6 +18,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - "Jump to error" lands on the error in a long log with wrapped lines. It could stop thousands of
   lines away.
+- On a very slow link an answer that is still arriving is no longer given up after 20 seconds, and a
+  task log that breaks off goes on where it stopped.
 
 ## [0.3.0] - 2027-01-02
 

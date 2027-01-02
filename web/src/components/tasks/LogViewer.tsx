@@ -9,18 +9,10 @@ import { toast } from "../../lib/toast.ts";
 import { copyText } from "../console/clipboard.ts";
 import { Button, Skeleton } from "../ui/index.ts";
 import { LogLines } from "./LogLines.tsx";
-import { copyableText, lineLevel, takenText, type LineLevel } from "./log-text.ts";
+import { classify, copyableText, newStats, takenText, type LogStats } from "./log-text.ts";
 
 const WRAP_KEY = "pp-log-wrap";
 const LINE_NUMS_KEY = "pp-log-linenums";
-
-const newStats = ({ lines, gap }: Pick<TaskLog, "lines" | "gap">) => ({
-  lines,
-  gap,
-  levels: [] as LineLevel[],
-  errorIndices: [] as number[],
-  problemIndices: [] as number[],
-});
 
 /** The lines with `needle` (lower case) in them: of `among`, or of the first `count`. */
 function matching(lines: TaskLog["lines"], needle: string, among: readonly number[] | undefined, count: number): number[] {
@@ -96,19 +88,10 @@ export function LogViewer({ log, running }: LogViewerProps) {
 
   // Classify each line once, when it arrives. The arrays only grow and stay the same objects, so
   // a poll of a running task redraws the last block, not every block near the screen.
-  const classified = useRef<ReturnType<typeof newStats>>(undefined);
+  const classified = useRef<LogStats>(undefined);
   const stats = useMemo(() => {
     let s = classified.current;
-    if (!s || s.lines !== lines || s.gap !== gap || s.levels.length > count) s = classified.current = newStats({ lines, gap });
-    for (let i = s.levels.length; i < count; i++) {
-      // Lines on their way: read once they are here.
-      if (i === gap?.from) i = gap.to;
-      if (i >= count) break;
-      const lvl = lineLevel(lines[i] ?? "");
-      s.levels[i] = lvl;
-      if (lvl === "error") s.errorIndices.push(i);
-      if (lvl) s.problemIndices.push(i);
-    }
+    if (s?.lines !== lines || !classify(s, count, gap)) classify((s = classified.current = newStats(lines)), count, gap);
     return s;
   }, [lines, count, gap]);
 
@@ -493,7 +476,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
           tabIndex={wrap ? -1 : 0} // sideways scrolling: keep it reachable with Tab
           className={cx("select-text bg-surface py-1.5 font-mono text-xs leading-[18px] text-fg", !wrap && "overflow-x-auto")}
           data-testid="task-log"
-          aria-busy={!!gap}
+          aria-busy={!!gap && !log.error}
           data-wrap={wrap}
         >
           <LogLines

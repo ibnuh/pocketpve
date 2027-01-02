@@ -249,7 +249,8 @@ async function installMocks(page, state) {
     // SAFETY rail: nothing but GETs is answered, exactly like shots.mjs.
     if (method !== "GET") return json(route, { message: "blocked by perf.mjs" }, 403);
 
-    const hit = path === "host/log" ? { body: await openedLog(url, (log, q) => ({ data: state.respond(`pve/${log}`, new URLSearchParams(q)).body })) } : state.respond?.(path, url.searchParams);
+    if (path === "host/log") return route.fulfill(await openedLog(url, (log, q) => ({ data: state.respond(`pve/${log}`, new URLSearchParams(q)).body })));
+    const hit = state.respond?.(path, url.searchParams);
     if (hit !== null && hit !== undefined) return json(route, hit.body ?? hit, hit.status ?? 200);
     return json(route, { message: `no mock for ${path}` }, 404);
   });

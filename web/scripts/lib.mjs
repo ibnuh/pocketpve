@@ -70,8 +70,14 @@ export async function signIn(page, base) {
 export const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 /** What `GET /api/host/log` answers to `url`, over Proxmox's own pages: `read(path, query)`. */
-export const openedLog = (url, read) =>
-  logReader((segments, query) => read(segments.join("/"), query), url.searchParams.get("path").split("/").map(decodeURIComponent), (name) => url.searchParams.get(name))();
+export async function openedLog(url, read) {
+  const log = logReader(async (segments, query) => read(segments.join("/"), query), url.searchParams.get("path").split("/").map(decodeURIComponent), (name) => url.searchParams.get(name))();
+  for (let text = ""; ; ) {
+    const { done, value } = await log.next();
+    if (value) text += `${JSON.stringify(value)}\n`;
+    if (done) return { status: 200, contentType: "application/x-ndjson", body: text };
+  }
+}
 
 /** Opens logs as the server does, from whatever this page or context answers for Proxmox's log pages.
  *  Call it after the script's own routes: the last one added is asked first. */
@@ -84,7 +90,7 @@ export const openLogsFromPages = (target) =>
         return { data: await res.json(), total: Number(res.headers.get("x-pve-total")) || undefined };
       }, `/api/pve/${path}?${query}`),
     );
-    return json(route, body);
+    return route.fulfill(body);
   });
 
 export async function settle(page, ms = 600) {

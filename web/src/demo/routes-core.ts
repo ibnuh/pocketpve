@@ -324,7 +324,7 @@ export function registerCore(r: Router): void {
     };
   });
   // The server's own code, over the demo's Proxmox routes.
-  r.get("host/log", (c) => {
+  r.get("host/log", async (c) => {
     const segments = (c.q.get("path") ?? "").split("/").map(decodeURIComponent);
     const open = logReader(
       async (of, query) => {
@@ -337,7 +337,12 @@ export function registerCore(r: Router): void {
       (name) => c.q.get(name),
     );
     if (!open) throw new HttpError(400, "Not a log this can open");
-    return open();
+    const lines: string[] = [];
+    for (const log = open(); ; ) {
+      const { done, value } = await log.next();
+      if (value) lines.push(`${JSON.stringify(value)}\n`);
+      if (done) return new Reply(undefined, 200, { "Content-Type": "application/x-ndjson" }, lines.join(""));
+    }
   });
   r.get("host/sensors", (c) => (c.host.online ? sensors(c.host, c.now) : { available: false, readings: [], reason: "unreachable" }));
   r.get("host/sensors/history", (c) => tempHistory(c.host, c.q.get("timeframe") ?? "hour", c.now));
