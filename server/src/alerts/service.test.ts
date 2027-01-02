@@ -11,7 +11,8 @@ import { PveError, type Pve } from "../pve.ts";
 import { unavailable } from "../reboot.ts";
 import { signSession } from "../session.ts";
 import { parseSubscription, pushHostAllowed, type Send } from "./push.ts";
-import { BACKUPS_MS, createAlerts, mapResources, RETRY_MS, smartCounters, SMART_MS, withHostParam, type AlertHost } from "./service.ts";
+import { type AlertsDeps, BACKUPS_MS, createAlerts, mapResources, RETRY_MS, smartCounters, SMART_MS, withHostParam, type AlertHost } from "./service.ts";
+import type { BackupCoverage } from "../backup-service.ts";
 import { applySettingsPatch, normalizeSettings } from "./settings.ts";
 import { AlertStore, STORE_FILE, writeAtomic } from "./store.ts";
 import { DEFAULT_SETTINGS } from "./types.ts";
@@ -120,19 +121,19 @@ describe("PVE mapping", () => {
 
 describe("service and routes", () => {
 
-  const fakePve = (resources: () => unknown): Pve => ({
+  const fakePve = (resources: () => unknown, tasks: () => unknown = () => []): Pve => ({
       request: async (_m, path) => {
         if (path === "cluster/resources") return { status: 200, data: resources() };
-        if (path === "cluster/tasks") return { status: 200, data: [] };
+        if (path === "cluster/tasks") return { status: 200, data: tasks() };
         throw new PveError(404, "nope");
       },
       ...pveStub("pve"),
     });
   const noReboot = { read: async () => unavailable(1), invalidate: () => {} };
 
-  async function setup(resources: () => unknown, extraHosts: AlertHost[] = [], extraEnv: Record<string, string> = {}, clock?: () => number) {
+  async function setup(resources: () => unknown, extraHosts: AlertHost[] = [], extraEnv: Record<string, string> = {}, clock?: () => number, deps: Partial<AlertsDeps> & { tasks?: () => unknown } = {}) {
     const config = loadConfig({ ...TEST_ENV, ...extraEnv });
-    const pve = fakePve(resources);
+    const pve = fakePve(resources, deps.tasks);
     const sent: { endpoint: string; payload: unknown; urgency: string | undefined }[] = [];
     let reject: number | null = null;
     const send: Send = async (sub, payload, opts) => {
@@ -144,7 +145,7 @@ describe("service and routes", () => {
     store.data.settings = { ...DEFAULT_SETTINGS, smart: { enabled: false }, temperature: { enabled: false, threshold: "crit" } };
     const hosts = createHostRegistry(config.hosts.map((h) => makeHost(h, { pve, rebootRequired: noReboot })));
     // Checks run back to back here, with new data each time: no shared answer is reused.
-    const alerts = createAlerts({ hosts: [...hosts.list, ...extraHosts], store, vapidSubject: config.vapidSubject, send, sharedMaxAgeMs: 0, ...(clock ? { now: clock } : {}) });
+    const alerts = createAlerts({ hosts: [...hosts.list, ...extraHosts], store, vapidSubject: config.vapidSubject, send, sharedMaxAgeMs: 0, ...(clock ? { now: clock } : {}), ...deps });
     const app = createApp({ config, hosts, vnc: async () => ({ id: "x", password: "y" }), distDir: "/nonexistent", alerts });
     const cookie = `pp_session=${signSession(config.sessionKey)}`;
     const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = { cookie, "x-requested-with": "pocketpve" }) =>
@@ -189,6 +190,25 @@ describe("service and routes", () => {
     expect(await (await call("POST", "/api/alerts/test", {})).json()).toEqual({ sent: 0, failed: 1, removed: 1 });
     expect(store.data.subscriptions).toEqual([]);
     expect((await call("POST", "/api/alerts/test", {})).status).toBe(409);
+  });
+
+  it("says nothing about the temporary guest of a backup test, or its tasks", async () => {
+    let status = "running";
+    let tasks: unknown[] = [];
+    const guest = (vmid: number, name: string) => ({ type: "qemu", vmid, name, node: "pve", status });
+    const guests = [guest(104, "pp-test-0123456789ab"), guest(106, "web")];
+    const coverage = { complete: true, storages: [], runs: [], guests: guests.map((g) => ({ ...g, template: false, skipped: false, last: null, unread: false })) };
+    const { alerts } = await setup(() => guests.map((g) => ({ ...g, status })), [], {}, undefined, {
+      tasks: () => tasks,
+      copies: () => [{ vmid: 104, name: null, from: Date.now() - 60_000, to: null }],
+      backups: { get: async () => coverage } as unknown as BackupCoverage,
+    });
+    await alerts.check();
+    status = "stopped";
+    const end = Math.floor(Date.now() / 1000) + 5;
+    tasks = [104, 106].map((id) => ({ upid: `UPID:pve:${id}:`, type: "qmstart", id: String(id), node: "pve", starttime: end - 2, endtime: end, status: "start failed" }));
+    await alerts.check();
+    expect(alerts.list().open.map((a) => a.title).sort()).toEqual(["Task failed: qmstart web (VM 106)", "web has no backup", "web stopped unexpectedly"]);
   });
 
   it("does not call a batch of resolves and reminders new alerts", async () => {

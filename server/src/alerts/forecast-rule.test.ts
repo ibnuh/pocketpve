@@ -113,6 +113,18 @@ describe("storage filling up (engine)", () => {
   });
 });
 
+describe("storage filling up (one reading an hour)", () => {
+  it("clears only after two new readings, not the same one twice", () => {
+    const h = harness();
+    const at = (checkedAt: number, daysTo100: number | null) => [{ ...fc(daysTo100), checkedAt }];
+    h.check(at(1, 10));
+    for (let i = 0; i < 5; i++) h.check(at(2, null));
+    expect(h.open()).toHaveLength(1);
+    h.check(at(3, null));
+    expect(h.open()).toHaveLength(0);
+  });
+});
+
 describe("storage filling up (settings)", () => {
   it("validates the thresholds and defaults old files", () => {
     expect(normalizeSettings({}).storageForecast).toEqual({ enabled: true, warnDays: 14, critDays: 3 });

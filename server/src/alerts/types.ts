@@ -31,6 +31,8 @@ export interface Alert {
   resolvedAt: number | null;
   /** Internal: consecutive checks the condition was clear (anti-flap). */
   clearStreak?: number;
+  /** Internal, storage forecasts: when the last reading counted as clear was taken. */
+  clearReading?: number;
   /** Internal: event alerts (failed task, SMART counter rise) close by themselves at this time. */
   expiresAt?: number;
   /** Internal, failed tasks: `type/id/endtime` so a later success of the same job resolves it. */
@@ -139,6 +141,8 @@ export interface EngineState {
   lastOkCheck: number | null;
   /** Highest task endtime already looked at (epoch seconds). Null: baseline on the next check. */
   taskCursor: number | null;
+  /** Tasks already looked at that ended within LATE_TASK_S of the cursor, `upid` -> endtime. */
+  taskSeen?: Record<string, number>;
   /** SMART counters per disk serial. */
   smart: Record<string, SmartCounters>;
   pveFailures: number;
@@ -165,6 +169,8 @@ export interface GuestInfo {
 export interface StorageInfo {
   node: string;
   storage: string;
+  /** One storage every node sees (NFS, PBS, Ceph). */
+  shared?: boolean;
   status?: string;
   disk?: number;
   maxdisk?: number;
@@ -188,6 +194,11 @@ export interface DiskInfo {
   health: string;
   counters: SmartCounters;
 }
+
+/** What tells one disk from another: its serial, else its path (PVE says "unknown" when udev has none). */
+export const diskId = (d: { serial: string; devpath: string }) => (d.serial && d.serial.toLowerCase() !== "unknown" ? d.serial : d.devpath);
+/** " (serial X)" for a disk that has one. */
+export const serialPart = (id: string) => (id.startsWith("/dev/") ? "" : ` (serial ${id})`);
 
 export interface TempReading {
   chip: string;
@@ -253,6 +264,8 @@ export interface ForecastInfo {
   /** Days until 100 % at the current rate; null unless growing. */
   daysTo100: number | null;
   bytesPerDay: number | null;
+  /** When the history behind it was read (epoch ms): the same reading counts once towards clearing. */
+  checkedAt?: number;
   used: number | null;
   total: number | null;
 }

@@ -109,8 +109,8 @@ try {
     console.warn(`Notification channels are off: ${(e as NodeJS.ErrnoException).code ?? e.name}`);
     return undefined;
   });
-  alerts = createAlerts({ hosts: hosts.list, store, vapidSubject: config.vapidSubject, forecasts, notifier, backups });
-  alerts.start();
+  // `restoreTests` comes below: the first check runs only after `start`.
+  alerts = createAlerts({ hosts: hosts.list, store, vapidSubject: config.vapidSubject, forecasts, notifier, backups, copies: (id) => restoreTests.copies(id) });
 } catch (e) {
   alertsUnavailable = "Alerts are off: the server cannot use its DATA_DIR (see the server log)";
   console.warn(`Alerts are off: cannot use DATA_DIR ${resolve(config.dataDir)}: ${(e as Error).message}`);
@@ -123,6 +123,7 @@ const testStore = await FileTestStore.open(resolve(config.dataDir)).catch((e: Er
 });
 const restoreTests = createRestoreTests({ hosts, readOnly: config.readOnly, store: testStore, activity, notify: alerts?.notify });
 restoreTests.resume();
+alerts?.start();
 
 // Temperature history: sampled once a minute from each host with SSH. Without a writable
 // DATA_DIR it is kept in memory only.

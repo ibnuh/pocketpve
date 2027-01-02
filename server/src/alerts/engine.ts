@@ -19,7 +19,7 @@
  * silently. A muted rule still updates its baselines (guests, task cursor, SMART counters),
  * so unmuting does not replay history.
  */
-import { RULES } from "./types.ts";
+import { diskId, RULES, serialPart } from "./types.ts";
 import type {
   Alert,
   AlertSettings,
@@ -44,6 +44,8 @@ export const CLEAR_CHECKS = 2;
 export const EVENT_TTL_MS = 24 * 3600_000;
 export const HISTORY_MS = 7 * 24 * 3600_000;
 export const MAX_RESOLVED = 200;
+/** A task can reach cluster/tasks after a later one has: its node's clock is behind, or its list arrived late. */
+export const LATE_TASK_S = 600;
 /** Storage and temperature must drop this far below the threshold before the alert clears. */
 export const STORAGE_HYSTERESIS_PCT = 2;
 export const TEMP_HYSTERESIS_C = 3;
@@ -120,7 +122,7 @@ export function muteLabel(a: Alert): string {
       return storage ? `${storage} on ${node}` : subject;
     }
     case "smart":
-      return (/^Disk (\S+):/.exec(a.title)?.[1] ?? "disk") + ` (serial ${subject})`;
+      return (/^Disk (\S+):/.exec(a.title)?.[1] ?? "disk") + serialPart(subject);
     case "temperature": {
       const i = subject.lastIndexOf("/");
       return i > 0 ? `${subject.slice(i + 1)} (${subject.slice(0, i)})` : subject;
@@ -130,7 +132,7 @@ export function muteLabel(a: Alert): string {
     case "backupAge":
       return /^(.*?) (?:not backed up|has no backup)/.exec(a.title)?.[1] || subject;
     case "backupDegraded":
-      return (/ disk (\S+)$/.exec(a.title)?.[1] ?? "disk") + ` (serial ${subject})`;
+      return (/ disk (\S+)$/.exec(a.title)?.[1] ?? "disk") + serialPart(subject);
     default:
       return subject;
   }
@@ -209,6 +211,8 @@ class Run {
   changed = false;
   /** Keys that were raised or held this check; open condition alerts not in here count as clear. */
   private touched = new Set<string>();
+  /** For alerts whose source is read less often than checks run: key -> when it was read. */
+  readonly readings = new Map<string, number>();
   private readonly s: EngineState;
   private readonly now: number;
   private readonly settings: AlertSettings;
@@ -228,6 +232,10 @@ class Run {
 
   open(key: string): Alert | undefined {
     return this.openByKey.get(key);
+  }
+
+  muted(rule: RuleId, key: string): boolean {
+    return isMuted(this.mutes, { rule, key });
   }
 
   push(a: Alert, kind: Notification["kind"], to: Notification[] = this.notifications) {
@@ -250,7 +258,7 @@ class Run {
     extra: Pick<Alert, "expiresAt"> = {},
   ): Alert | undefined {
     this.touched.add(key);
-    if (isMuted(this.mutes, { rule, key })) return undefined;
+    if (this.muted(rule, key)) return undefined;
     const existing = this.open(key);
     if (existing) {
       if (existing.clearStreak) {
@@ -316,6 +324,7 @@ class Run {
     a.resolvedAt = this.now;
     this.openByKey.delete(a.key);
     delete a.clearStreak;
+    delete a.clearReading;
     this.changed = true;
     // Acknowledged and snoozed alerts stay silent to the end (also one whose snooze ran out
     // while it was clearing: it never woke).
@@ -328,6 +337,12 @@ class Run {
   sweep(rule: RuleId) {
     for (const a of this.s.alerts) {
       if (a.rule !== rule || a.resolvedAt !== null || a.expiresAt !== undefined || this.touched.has(a.key)) continue;
+      const reading = this.readings.get(a.key);
+      if (reading !== undefined) {
+        // The same reading again is not a second clear check (a streak of 0 was since interrupted).
+        if (a.clearStreak && a.clearReading === reading) continue;
+        a.clearReading = reading;
+      }
       a.clearStreak = (a.clearStreak ?? 0) + 1;
       this.changed = true;
       if (a.clearStreak >= CLEAR_CHECKS) this.resolve(a, this.settings.notifyResolved, true);
@@ -412,21 +427,39 @@ function taskTitle(t: TaskInfo, guests: GuestInfo[], tasks: TaskInfo[], history:
   return `Task failed: ${t.type}${subject ? ` ${subject}` : ""}`;
 }
 
+/** The same type and guest, or type, id and node: a guest may have moved to another node. */
+const sameJob = (a: { type: string; id: string; node?: string }, b: TaskInfo) =>
+  a.type === b.type && a.id === b.id && (isGuestId(b.id) || !a.node || a.node === b.node);
+
+/** The looked-at tasks that could still show up as new, `upid` -> endtime. */
+function seenTasks(seen: Record<string, number>, ended: TaskInfo[], cursor: number): Record<string, number> {
+  const all = { ...seen };
+  for (const t of ended) all[t.upid] = t.endtime ?? 0;
+  return Object.fromEntries(Object.entries(all).filter(([, end]) => end > cursor - LATE_TASK_S));
+}
+
 function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestInfo[], settings: AlertSettings, now: number, history: JobRunInfo[]) {
   const ended = tasks.filter((t) => typeof t.endtime === "number" && !CONSOLE_TASKS.has(t.type));
   const maxEnd = ended.reduce((m, t) => Math.max(m, t.endtime ?? 0), 0);
   if (s.taskCursor === null) {
     // Baseline: what failed before we started watching is history, not news.
     s.taskCursor = maxEnd || Math.floor(now / 1000);
+    s.taskSeen = seenTasks({}, ended, s.taskCursor);
     run.changed = true;
     return;
   }
   const cursor = s.taskCursor;
   const rule = settings.taskFailed;
-  for (const t of ended.filter((t) => (t.endtime ?? 0) > cursor).sort((a, b) => (a.endtime ?? 0) - (b.endtime ?? 0))) {
+  // A state from an older version knows only its cursor: nothing before it is looked at again.
+  const floor = s.taskSeen ? cursor - LATE_TASK_S : cursor;
+  const seen = s.taskSeen ?? {};
+  const fresh = ended.filter((t) => (t.endtime ?? 0) > floor && seen[t.upid] !== t.endtime);
+  for (const t of fresh.sort((a, b) => (a.endtime ?? 0) - (b.endtime ?? 0))) {
     const endtime = t.endtime ?? 0;
     if (isFailedTask(t)) {
       if (!rule.enabled || (rule.backupsOnly && t.type !== "vzdump")) continue;
+      // A late one that a success already seen has settled.
+      if (ended.some((x) => Object.hasOwn(seen, x.upid) && !isFailedTask(x) && sameJob(t, x) && (x.endtime ?? 0) > endtime)) continue;
       // One alert per job (type + guest): a script retrying a failing start every few minutes
       // gives one alert with a count, not one notification per attempt. Bulk tasks (no id)
       // stay one alert per task.
@@ -453,22 +486,51 @@ function checkTasks(run: Run, s: EngineState, tasks: TaskInfo[], guests: GuestIn
     } else {
       // A later success of the same job (type and guest, or type, id and node) settles the earlier failure.
       for (const a of s.alerts) {
-        if (a.rule === "taskFailed" && a.resolvedAt === null && a.task && a.task.type === t.type && a.task.id === t.id && a.task.endtime < endtime && (isGuestId(t.id) || !a.task.node || a.task.node === t.node))
+        if (a.rule === "taskFailed" && a.resolvedAt === null && a.task && a.task.endtime < endtime && sameJob(a.task, t))
           run.resolve(a, settings.notifyResolved, true);
       }
     }
   }
-  if (maxEnd > cursor) {
-    s.taskCursor = maxEnd;
+  const next = Math.max(cursor, maxEnd);
+  const keep = seenTasks(seen, ended, next);
+  if (next !== cursor || JSON.stringify(keep) !== JSON.stringify(seen)) {
+    s.taskCursor = next;
+    s.taskSeen = keep;
     run.changed = true;
   }
 }
 
+/**
+ * Every node lists a shared storage, so one full NAS would alert once per node: one entry is
+ * left of each. It is named after the node it is muted under, else the one with the open alert,
+ * else the first; what it says comes from a node that can read it.
+ */
+function onePerShared<T extends { node: string; storage: string }>(
+  run: Run,
+  rule: "storage" | "storageForecast",
+  items: T[],
+  shared: ReadonlySet<string>,
+  readable: (item: T) => boolean,
+): T[] {
+  const out = items.filter((i) => !shared.has(i.storage));
+  for (const name of shared) {
+    const group = items.filter((i) => i.storage === name).sort((a, b) => a.node.localeCompare(b.node));
+    if (!group.length) continue;
+    const key = (i: T) => `${rule === "storage" ? "storage" : "storagefc"}:${i.node}/${i.storage}`;
+    const named = group.find((i) => run.muted(rule, key(i))) ?? group.find((i) => run.open(key(i))) ?? group[0]!;
+    out.push({ ...(group.find(readable) ?? named), node: named.node });
+  }
+  return out;
+}
+
+const available = (st: StorageInfo) => st.status === undefined || st.status === "available";
+const sharedNames = (storages: StorageInfo[]) => new Set(storages.filter((s) => s.shared).map((s) => s.storage));
+
 function checkStorage(run: Run, storages: StorageInfo[], settings: AlertSettings) {
   const { warnPct, critPct } = settings.storage;
-  for (const st of storages) {
+  for (const st of onePerShared(run, "storage", storages, sharedNames(storages), available)) {
     const key = `storage:${st.node}/${st.storage}`;
-    if (st.status !== undefined && st.status !== "available") {
+    if (!available(st)) {
       run.hold(key); // inactive or unknown: not a reason to open or clear
       continue;
     }
@@ -525,11 +587,12 @@ export function fillIn(days: number): string {
   return `in about ${d} ${d === 1 ? "day" : "days"}`;
 }
 
-function checkForecasts(run: Run, forecasts: ForecastInfo[], settings: AlertSettings) {
+function checkForecasts(run: Run, forecasts: ForecastInfo[], storages: StorageInfo[], settings: AlertSettings) {
   const { warnDays, critDays } = settings.storageForecast;
-  for (const f of forecasts) {
+  for (const f of onePerShared(run, "storageForecast", forecasts, sharedNames(storages), (f) => f.trend !== "unknown")) {
     const key = `storagefc:${f.node}/${f.storage}`;
     const open = run.open(key);
+    if (f.checkedAt !== undefined) run.readings.set(key, f.checkedAt);
     if (f.trend === "unknown") {
       run.hold(key); // not enough data or not read: not a reason to open or clear
       continue;
@@ -592,7 +655,7 @@ const COUNTER_NAMES: Record<string, string> = {
 
 function checkSmart(run: Run, s: EngineState, disks: DiskInfo[], enabled: boolean, now: number) {
   for (const d of disks) {
-    const id = d.serial || d.devpath;
+    const id = diskId(d);
     const name = d.devpath.replace(/^\/dev\//, "");
     const health = d.health.trim().toUpperCase();
     const key = `smart:${id}`;
@@ -601,7 +664,7 @@ function checkSmart(run: Run, s: EngineState, disks: DiskInfo[], enabled: boolea
       else if (!HEALTHY.has(health))
         run.raise("smart", key, "critical", {
           title: `Disk ${name}: SMART ${clip(health, 24)}`,
-          body: `${d.model ?? "Disk"} ${name} (serial ${id}) reports SMART health ${clip(health, 40)}. Back up its data and plan a replacement.`,
+          body: `${d.model ?? "Disk"} ${name}${serialPart(id)} reports SMART health ${clip(health, 40)}. Back up its data and plan a replacement.`,
           url: "/node?tab=disks",
         });
     }
@@ -699,7 +762,7 @@ function checkBackupDisks(run: Run, disks: NonNullable<BackupsInfo["degradedDisk
     const who = d.guests === 1 ? "1 guest" : `${d.guests} guests`;
     run.raise("backupDegraded", `backupdisk:${d.id}`, d.failing ? "critical" : "warning", {
       title: `Only backups of ${who} are on failing disk ${name}`,
-      body: `${d.storages.join(", ")} ${d.storages.length === 1 ? "is" : "are"} on ${d.model ?? "disk"} ${name} (serial ${d.id}): ${clip(d.problems.join(", "), 140)}. Keep a second copy on another disk.`,
+      body: `${d.storages.join(", ")} ${d.storages.length === 1 ? "is" : "are"} on ${d.model ?? "disk"} ${name}${serialPart(d.id)}: ${clip(d.problems.join(", "), 140)}. Keep a second copy on another disk.`,
       url: "/backups",
     });
   }
@@ -798,7 +861,7 @@ export function evaluate(prev: EngineState, snap: Snapshot, settings: AlertSetti
   if (disks) checkSmart(run, s, disks, settings.smart.enabled, now);
   if (snap.temps && settings.temperature.enabled) checkTemps(run, snap.temps, settings);
   if (snap.reboot && settings.rebootRequired.enabled) checkReboot(run, snap.reboot);
-  if (snap.forecasts && settings.storageForecast.enabled) checkForecasts(run, snap.forecasts, settings);
+  if (snap.forecasts && settings.storageForecast.enabled) checkForecasts(run, snap.forecasts, storages, settings);
   // Backups are read every few checks: without them this time, their alerts stay as they are.
   if (snap.backups && settings.backupAge.enabled) checkBackupAge(run, snap.backups, settings.backupAge.days, now);
   if (snap.backups?.degradedDisks && settings.backupDegraded.enabled) checkBackupDisks(run, snap.backups.degradedDisks);

@@ -29,6 +29,7 @@ import {
   type GuestConfig,
   type Observed,
   type PendingItem,
+  type TestCopy,
   type TestGuestType,
   type TestResult,
   type TestRun,
@@ -46,6 +47,8 @@ const TASK_LIMIT_MS = 15 * 60_000;
 const RESTORE_APPEARS_MS = 30_000;
 export const CLEANUP_TRIES = 20;
 const PLAN_TTL_MS = 15 * 60_000;
+/** How long a deleted copy is still named: its tasks stay in Proxmox's list for a while. */
+const PAST_COPY_MS = 3600_000;
 
 export interface TestPlan {
   /** Present when the test can be started. */
@@ -135,6 +138,9 @@ export function createRestoreTests(deps: RestoreTestDeps) {
   /** Hosts with a test being started or running. */
   const busy = new Set<string>();
   const jobs = new Map<string, Promise<void>>();
+  /** Copies deleted lately, and when the jobs of left-over ones ended. */
+  let past: (TestCopy & { host: string })[] = [];
+  const endedAt = new Map<string, number>();
 
   async function read(host: Host, path: string): Promise<unknown> {
     return (await host.pve.request("GET", path)).data;
@@ -565,6 +571,12 @@ export function createRestoreTests(deps: RestoreTestDeps) {
 
   async function finish(host: Host, run: TestRun, leftover: string | null): Promise<void> {
     const data = store!.data;
+    const ended = now();
+    if (leftover) endedAt.set(run.id, ended);
+    else {
+      endedAt.delete(run.id);
+      past = [...past.filter((c) => ended - c.to! < PAST_COPY_MS), { host: run.host, vmid: run.vmid, name: run.name, from: run.startedAt, to: ended }];
+    }
     // The result is written once: a later Retry of the cleanup only cleans up.
     const verdict = run.verdict;
     if (!run.reported) {
@@ -622,6 +634,17 @@ export function createRestoreTests(deps: RestoreTestDeps) {
   return {
     /** The guests on a host that are copies made by a test, left-over ones included. */
     temporary: (hostId: string): number[] => (store?.data.runs ?? []).filter((r) => r.host === hostId).map((r) => r.vmid),
+
+    /** The same with their names and times, those deleted lately too: for what should not alert. */
+    copies: (hostId: string): TestCopy[] => [
+      ...(store?.data.runs ?? [])
+        .filter((r) => r.host === hostId)
+        .map((r): TestCopy => {
+          const over = r.phase === "leftover";
+          return { vmid: r.vmid, name: over ? r.name : null, from: r.startedAt, to: over ? (endedAt.get(r.id) ?? r.startedAt) : null };
+        }),
+      ...past.filter((c) => c.host === hostId && now() - c.to! < PAST_COPY_MS).map(({ host: _host, ...c }) => c),
+    ],
 
     status(host: Host) {
       const data = store?.data;
