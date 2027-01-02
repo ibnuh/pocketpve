@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { fitLimit, screenRows } from "./row-fill.ts";
 
 describe("row fill", () => {
-  it("covers the screen with the lowest rows there are", () => {
-    for (const height of [568, 915, 1080, 2560]) expect(screenRows(height) * 48).toBeGreaterThan(height);
+  it("covers the screen", () => {
+    for (const row of [41, 49, 65]) for (const height of [568, 915, 1080, 2560]) expect(screenRows(height, row) * row).toBeGreaterThan(height);
   });
 
   it("never hides a row that was drawn, whatever the list shrinks or grows to", () => {

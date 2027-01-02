@@ -6,6 +6,10 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+- Hosts with hundreds of guests: the guest list opens, scrolls, searches and takes in new numbers
+  several times faster, and scrolls without dropping frames on a slow phone.
+- Going back from a guest to a long list shows the same rows as before, not some a little further up.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the

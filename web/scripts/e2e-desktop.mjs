@@ -58,7 +58,7 @@ async function open(options = { viewport: { width: 1440, height: 900 } }) {
 const hash = (page) => new URL(page.url()).hash;
 const dialog = (page) => page.getByRole("dialog");
 // By content, not by cell position: a column may be added in front of the name.
-const guestRows = (page) => page.locator("tbody tr").filter({ has: page.getByRole("link") });
+const guestRows = (page) => page.locator(":is(tbody tr, .guest-row)").filter({ has: page.getByRole("link") });
 const guestRow = (page, name) => guestRows(page).filter({ has: page.getByRole("link", { name, exact: true }) });
 const hostSwitch = (page) => page.getByRole("button", { name: /Switch host$/ });
 const keyBarEsc = (page) => page.getByRole("button", { name: /^Esc/ });
@@ -86,8 +86,8 @@ async function table() {
   await step(page, "table: every row is as high as the next, with tags on one line and the rest in the hover text", async () => {
     for (const width of [1200, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(`row heights at ${width}`, () => page.locator("main tbody tr").evaluateAll((rows) => [...new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height)))].length), 1);
-      await expect(`names cut off at ${width}`, () => page.locator("main tbody [data-row-link]").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).length), 0);
+      await expect(`row heights at ${width}`, () => page.locator("main .guest-row").evaluateAll((rows) => [...new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height)))].length), 1);
+      await expect(`names cut off at ${width}`, () => page.locator("main .guest-row [data-row-link]").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).length), 0);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const devbox = guestRows(page).filter({ hasText: "devbox" });
@@ -227,7 +227,7 @@ async function hosts() {
     for (const width of [1200, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       const { names, cut } = await page.evaluate(() => {
-        const links = [...document.querySelectorAll('tbody a[href*="/guests/"]')];
+        const links = [...document.querySelectorAll(':is(tbody tr, .guest-row) a[href*="/guests/"]')];
         return { names: links.length, cut: links.filter((a) => a.scrollWidth > a.clientWidth).map((a) => a.textContent) };
       });
       if (!names) throw new Error(`no name links at ${width}`);
