@@ -6,6 +6,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
 whole app, and makes slow networks, clusters and long consoles faster.
 
