@@ -1,1 +1,1 @@
-{ "extends": "../tsconfig.base.json", "compilerOptions": { "jsx": "react-jsx", "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["vite/client"] }, "include": ["src"] }
+{ "extends": "../tsconfig.base.json", "compilerOptions": { "incremental": true, "tsBuildInfoFile": "../node_modules/.cache/tsc-web.tsbuildinfo", "jsx": "react-jsx", "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["vite/client"] }, "include": ["src"] }

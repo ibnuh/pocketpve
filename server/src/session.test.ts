@@ -31,7 +31,8 @@ describe("session tokens", () => {
     const [payload, sig] = token.split(".") as [string, string];
     const forged = Buffer.from(JSON.stringify({ iat: now, exp: now + 10 * SESSION_TTL_S })).toString("base64url");
     expect(verifySession(secret, `${forged}.${sig}`, now)).toBeNull();
-    expect(verifySession(secret, `${payload}.${sig.slice(0, -2)}AA`, now)).toBeNull();
+    // One signature in a thousand ends in "AA" already, and `now` changes from run to run.
+    expect(verifySession(secret, `${payload}.${sig.slice(0, -2)}${sig.endsWith("AA") ? "BB" : "AA"}`, now)).toBeNull();
     expect(verifySession(secret, `${payload}.`, now)).toBeNull();
     expect(verifySession(secret, payload, now)).toBeNull();
     expect(verifySession(secret, `${token}.x`, now)).toBeNull();

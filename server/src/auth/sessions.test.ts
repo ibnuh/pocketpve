@@ -76,6 +76,8 @@ describe("Sessions", () => {
     expect(again.lockInUse(NOW + SESSION_TTL_S + 61)).toBe(false);
     first.noteLock("phone", false, NOW);
     expect(first.lockInUse(NOW)).toBe(false);
+    // Saves run one after another: after this one, none is left to make the folder again.
+    await first.revoke("phone", NOW);
   });
 
   it("does not refuse every sign-in after the clock was set back", () => {
