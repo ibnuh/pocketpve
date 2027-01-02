@@ -5,6 +5,7 @@ import { cx } from "../lib/cx.ts";
 import { useHostId } from "../lib/host.ts";
 import { setHomeView, useHomeView } from "../lib/overview.ts";
 import { POLL_MS, SLOW_POLL_MS, isConsoleTask, isRunningTask, qk, useClusterTasks, useSession, useShellPoll } from "../lib/queries.ts";
+import type { PveTask } from "../lib/pve-types.ts";
 import { useOpenAlertCount } from "../lib/alerts.ts";
 
 interface Dest {
@@ -22,10 +23,12 @@ const DESTS: Dest[] = [
   { to: "/node", label: "Node", icon: <Server size={22} aria-hidden /> },
 ];
 
+const runningCount = (tasks: PveTask[]): number => tasks.filter((t) => isRunningTask(t) && !isConsoleTask(t)).length;
+
 /** Running tasks for the nav badge, and the shared poll for `cluster/tasks` (used by Home
  *  too): every POLL_MS while a non-console task runs, every SLOW_POLL_MS otherwise. */
 export function useRunningTaskCount(): number {
-  const running = useClusterTasks({ interval: false }).data?.filter((t) => isRunningTask(t) && !isConsoleTask(t)).length ?? 0;
+  const running = useClusterTasks({ interval: false, select: runningCount }).data ?? 0;
   useShellPoll(qk.clusterTasks, running > 0 ? POLL_MS : SLOW_POLL_MS);
   return running;
 }

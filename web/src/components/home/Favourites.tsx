@@ -1,43 +1,57 @@
 import { SquareTerminal, Star } from "lucide-react";
-import { useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router";
 import { openAlertUrl } from "../../lib/alerts.ts";
 import { favouriteKey, isGone, toggle, useFavourites, type Favourite } from "../../lib/favourites.ts";
 import { DASH, formatBytes, formatPercent } from "../../lib/format.ts";
 import { GUEST_KIND, guestName, guestPath, isRunning } from "../../lib/guests.ts";
-import { onHost, useCurrentHostId, useOverview } from "../../lib/overview.ts";
-import { mutationBlock, useGuests, useSession } from "../../lib/queries.ts";
+import { onHost, useCurrentHostId, useOverview, type Overview } from "../../lib/overview.ts";
+import { isGuest } from "../../lib/pve-types.ts";
+import type { ClusterResource } from "../../lib/pve-types.ts";
+import { mutationBlock, useResources, useSession } from "../../lib/queries.ts";
 import { Card, IconButton, ListRow, Meta, Section, StatusDot } from "../ui/index.ts";
 
-/** What a favourite row shows; `live` is undefined when the guest or its host gave no data. */
-interface Row {
+/** What a row draws of its guest. The numbers as their text, so that one which looks the same is the same. */
+interface Live {
+  name?: string | undefined;
+  status?: string | undefined;
+  cpu: string;
+  mem: string;
+  template: boolean;
+}
+
+const liveOf = (g: { name?: string | undefined; status?: string | undefined; cpu?: number | undefined; mem?: number | undefined; template?: number | undefined } | undefined): Live | null =>
+  g ? { name: g.name, status: g.status, cpu: formatPercent(g.cpu), mem: formatBytes(g.mem), template: !!g.template } : null;
+
+/** `live` is null when the guest or its host gave no data. Props that compare equal, for `memo`. */
+const FavouriteRow = memo(function FavouriteRow({
+  fav,
+  live,
+  hostName,
+  pending,
+  gone,
+  to,
+  consoleTo,
+  elsewhere,
+}: {
   fav: Favourite;
+  live: Live | null;
   hostName?: string;
-  live?: { name?: string; status?: string; cpu?: number; mem?: number; template?: number };
   /** The data is still on its way. */
   pending: boolean;
   /** Its host answered without it: there is no screen left to unstar it on. */
-  gone?: boolean;
-}
-
-function FavouriteRow({
-  row,
-  to,
-  onOpen,
-  consoleTo,
-  onConsole,
-}: {
-  row: Row;
-  to?: string;
-  onOpen?: () => void;
-  consoleTo?: string;
-  onConsole?: () => void;
+  gone: boolean;
+  to: string;
+  consoleTo?: string | undefined;
+  /** The paths name a host, which is switched to first. */
+  elsewhere?: boolean;
 }) {
-  const { fav, live, hostName, pending, gone } = row;
+  const navigate = useNavigate();
+  const open = (path: string) => () => openAlertUrl(path, (p) => void navigate(p));
   const name = guestName({ type: fav.type, vmid: fav.vmid, name: live?.name });
   const running = !!live?.status && isRunning({ status: live.status });
   const kind = `${GUEST_KIND[fav.type].short} ${fav.vmid}`;
-  const canConsole = !!(consoleTo || onConsole);
+  const canConsole = !!consoleTo;
   const showConsole = running && !live?.template && canConsole;
   // Most favourites run: keep the button's place until the answer says.
   const holdConsole = pending && canConsole;
@@ -49,13 +63,12 @@ function FavouriteRow({
       trailing={
         // A width of its own, so the numbers arriving move nothing left of them.
         <span className="num flex min-w-14 flex-col items-end text-13 leading-tight">
-          <span>{running ? formatPercent(live?.cpu) : DASH}</span>
-          <span className="text-xs text-fg-2">{running ? formatBytes(live?.mem) : (live?.status ?? DASH)}</span>
+          <span>{running ? live?.cpu : DASH}</span>
+          <span className="text-xs text-fg-2">{running ? live?.mem : (live?.status ?? DASH)}</span>
         </span>
       }
       chevron={!showConsole && !holdConsole && !gone}
-      to={to}
-      onClick={onOpen}
+      {...(elsewhere ? { onClick: open(to) } : { to })}
       action={
         gone ? (
           <IconButton label={`Remove ${name} from favourites`} icon={<Star size={19} className="fill-current text-accent" aria-hidden />} onClick={() => toggle(fav)} />
@@ -63,7 +76,7 @@ function FavouriteRow({
           <IconButton
             label={`Console of ${name}`}
             icon={<SquareTerminal size={19} aria-hidden />}
-            {...(consoleTo ? { to: consoleTo } : { onClick: onConsole })}
+            {...(elsewhere ? { onClick: open(consoleTo!) } : { to: consoleTo! })}
           />
         ) : holdConsole ? (
           <span className="block size-touch" />
@@ -71,7 +84,7 @@ function FavouriteRow({
       }
     />
   );
-}
+});
 
 /** Favourites of the selected host, from the shared resources poll. Nothing when there are none. */
 export function HostFavourites() {
@@ -82,28 +95,28 @@ export function HostFavourites() {
   return mine.length ? <HostFavouritesLive mine={mine} /> : null;
 }
 
+/** `guests` is undefined while their host does not answer. */
+const seenIn = (favourites: readonly Favourite[], guests: readonly (Parameters<typeof liveOf>[0] & { type: string; vmid: number })[] | undefined) =>
+  favourites.map((f) => ({ live: liveOf(guests?.find((g) => g.type === f.type && g.vmid === f.vmid)), gone: isGone(f, guests) }));
+
 function HostFavouritesLive({ mine }: { mine: Favourite[] }) {
-  const q = useGuests();
-  const guests = q.data;
+  const q = useResources(useCallback((d: ClusterResource[]) => seenIn(mine, d.filter(isGuest)), [mine]));
   const me = useSession();
 
   return (
     <Section title="Favourites">
       <Card pad="none">
-        {mine.map((fav) => {
-          const g = guests?.find((x) => x.type === fav.type && x.vmid === fav.vmid);
-          const pending = !guests && !q.isError;
-          const row: Row = g
-            ? { fav, pending, live: { name: g.name, status: g.status, cpu: g.cpu, mem: g.mem, template: g.template } }
-            : { fav, pending, gone: isGone(fav, guests) };
-          const consoleBlocked = !!mutationBlock(me, fav.vmid, "console");
-          const consolePath = `/console/${fav.type}/${fav.vmid}`;
+        {mine.map((fav, i) => {
+          const seen = q.data?.[i];
           return (
             <FavouriteRow
               key={favouriteKey(fav)}
-              row={row}
+              fav={fav}
+              live={seen?.live ?? null}
+              pending={!q.data && !q.isError}
+              gone={!!seen?.gone}
               to={guestPath(fav)}
-              consoleTo={consoleBlocked ? undefined : consolePath}
+              consoleTo={mutationBlock(me, fav.vmid, "console") ? undefined : `/console/${fav.type}/${fav.vmid}`}
             />
           );
         })}
@@ -119,37 +132,38 @@ export function AllFavourites() {
   return all.length ? <AllFavouritesLive favourites={all} /> : null;
 }
 
+/** One entry per favourite; null for one of a host the server no longer has: nothing to open. */
+const favouritesIn = (favourites: Favourite[]) => (o: Overview) =>
+  favourites.map((fav) => {
+    const h = o.hosts.find((x) => x.id === fav.host);
+    if (!h) return null;
+    return { hostName: h.name, ...seenIn([fav], h.ok ? h.guestList : undefined)[0]! };
+  });
+
 function AllFavouritesLive({ favourites }: { favourites: Favourite[] }) {
-  const q = useOverview();
-  const overview = q.data;
+  const q = useOverview({ select: useMemo(() => favouritesIn(favourites), [favourites]) });
   const me = useSession();
-  const navigate = useNavigate();
-  const hosts = new Map((overview?.hosts ?? []).map((h) => [h.id, h]));
-  // A favourite of a host the server no longer has: nothing to open.
-  const shown = overview ? favourites.filter((f) => hosts.has(f.host)) : favourites;
+  const shown = favourites.flatMap((fav, i) => {
+    const seen = q.data?.[i];
+    return q.data && !seen ? [] : [{ fav, seen }];
+  });
   if (!shown.length) return null;
   return (
     <Section title="Favourites">
       <Card pad="none">
-        {shown.map((fav) => {
-          const h = hosts.get(fav.host);
-          const g = h?.ok ? h.guestList.find((x) => x.type === fav.type && x.vmid === fav.vmid) : undefined;
-          const row: Row = { fav, pending: !overview && !q.isError, hostName: h?.name ?? fav.host, ...(g ? { live: g } : { gone: isGone(fav, h?.ok ? h.guestList : undefined) }) };
-          const consoleBlocked = !!mutationBlock(me, fav.vmid, "console");
-          const consolePath = `/console/${fav.type}/${fav.vmid}`;
-          return (
-            <FavouriteRow
-              key={favouriteKey(fav)}
-              row={row}
-              onOpen={() => openAlertUrl(onHost(guestPath(fav), fav.host), (path) => void navigate(path))}
-              onConsole={
-                consoleBlocked
-                  ? undefined
-                  : () => openAlertUrl(onHost(consolePath, fav.host), (path) => void navigate(path))
-              }
-            />
-          );
-        })}
+        {shown.map(({ fav, seen }) => (
+          <FavouriteRow
+            key={favouriteKey(fav)}
+            fav={fav}
+            live={seen?.live ?? null}
+            hostName={seen?.hostName ?? fav.host}
+            pending={!q.data && !q.isError}
+            gone={!!seen?.gone}
+            to={onHost(guestPath(fav), fav.host)}
+            consoleTo={mutationBlock(me, fav.vmid, "console") ? undefined : onHost(`/console/${fav.type}/${fav.vmid}`, fav.host)}
+            elsewhere
+          />
+        ))}
       </Card>
     </Section>
   );

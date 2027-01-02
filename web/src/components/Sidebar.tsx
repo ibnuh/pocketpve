@@ -15,7 +15,7 @@ import {
   Settings,
   Star,
 } from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { usePendingApprovals } from "../lib/agents.ts";
@@ -25,7 +25,7 @@ import { favouriteKey, useFavourites } from "../lib/favourites.ts";
 import { GUEST_KIND, guestName, guestPath } from "../lib/guests.ts";
 import { currentHost, useHostId } from "../lib/host.ts";
 import { useDesk } from "../lib/media.ts";
-import { setHomeView, useOverview } from "../lib/overview.ts";
+import { hostBriefs, setHomeView, useOverview } from "../lib/overview.ts";
 import { openRowMenu } from "../lib/row-keys.ts";
 import { isGuest, isNode } from "../lib/pve-types.ts";
 import type { ClusterResource, GuestResource } from "../lib/pve-types.ts";
@@ -33,8 +33,7 @@ import { SLOW_POLL_MS, useResources, useSession } from "../lib/queries.ts";
 import { warmHost } from "../lib/warm-host.ts";
 import { SidebarFrame, useRunningTaskCount } from "./BottomNav.tsx";
 import { HostAlertCount, HostSwitcher, MAX_INLINE_HOSTS, hostTone, useAllHostsView, useHosts } from "./HostSwitcher.tsx";
-import { SidebarGuests } from "./SidebarGuests.tsx";
-import { GuestActionSheet } from "./GuestActionSheet.tsx";
+import { RowMenu, SidebarGuests } from "./SidebarGuests.tsx";
 import { StatusDot } from "./ui/index.ts";
 
 type Tone = "accent" | "warn" | "err";
@@ -42,6 +41,9 @@ const BADGE: Record<Tone, string> = { accent: "bg-accent text-accent-fg", warn: 
 
 const COMPACT_KEY = "pp-sidebar-compact";
 const MAX_SIDEBAR_FAVS = 6;
+
+const nodeStates = (d: ClusterResource[]) => d.filter(isNode).map((n) => ({ node: n.node, status: n.status }));
+const favGuest = (g: GuestResource | undefined) => (g ? { id: g.id, type: g.type, vmid: g.vmid, name: g.name, status: g.status } : null);
 
 function readCompact(): boolean {
   try {
@@ -148,10 +150,17 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
   const alerts = useOpenAlertCount();
   const approvals = usePendingApprovals();
   const favourites = useFavourites();
-  // No interval: the screens and TaskDock already poll this query.
-  const resources = useResources<ClusterResource[]>(undefined, { interval: false });
-  const overview = useOverview({ enabled: several, interval: SLOW_POLL_MS }).data;
-  const overviewById = new Map((overview?.hosts ?? []).map((h) => [h.id, h]));
+  const host = me ? currentHost(me, hostId) : undefined;
+  const hostFavs = useMemo(() => favourites.filter((f) => f.host === host?.id).slice(0, MAX_SIDEBAR_FAVS), [favourites, host?.id]);
+  // No interval: the screens and TaskDock already poll this query. Only what is drawn, so that
+  // a poll which moves usage renders nothing here.
+  const resources = useResources(nodeStates, { interval: false });
+  const favGuests = useResources(
+    useCallback((d: ClusterResource[]) => hostFavs.map((f) => d.find((r): r is GuestResource => isGuest(r) && r.type === f.type && r.vmid === f.vmid)).map(favGuest), [hostFavs]),
+    { interval: false },
+  ).data;
+  const overview = useOverview({ enabled: several, interval: SLOW_POLL_MS, select: hostBriefs }).data;
+  const overviewById = new Map((overview ?? []).map((h) => [h.id, h]));
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -174,20 +183,10 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
     });
   };
 
-  const host = me ? currentHost(me, hostId) : undefined;
-  const data = resources.data ?? [];
-  const nodes = data.filter(isNode);
+  const nodes = resources.data ?? [];
   const activeNode = (me?.node ? nodes.find((n) => n.node === me.node) : undefined) ?? nodes[0];
   const liveTone = resources.isError || activeNode?.status === "offline" ? "err" : activeNode?.status === "online" || resources.data ? "ok" : "off";
   const liveStatus = liveTone === "ok" ? "online" : liveTone === "err" ? "offline" : "connecting";
-
-  const hostFavs = host ? favourites.filter((f) => f.host === host.id).slice(0, MAX_SIDEBAR_FAVS) : [];
-  const guestByKey = new Map<string, GuestResource>();
-  if (hostFavs.length > 0) {
-    for (const r of data) {
-      if (isGuest(r)) guestByKey.set(`${r.type}/${r.vmid}`, r);
-    }
-  }
 
   return (
     <SidebarFrame>
@@ -318,7 +317,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
             )}
             <ul className="space-y-0.5" aria-label="Favourites">
               {hostFavs.map((fav) => {
-                const live = guestByKey.get(`${fav.type}/${fav.vmid}`);
+                const live = favGuests?.find((g) => g?.type === fav.type && g.vmid === fav.vmid) ?? undefined;
                 const label = guestName(live ?? { type: fav.type, vmid: fav.vmid });
                 const status = live?.status ?? "unknown";
                 return (
@@ -388,7 +387,7 @@ export default function Sidebar({ onSearch, searchKey }: { onSearch: () => void;
           </button>
         </li>
       </ul>
-      {asked && <GuestActionSheet guest={data.find((r): r is GuestResource => isGuest(r) && r.id === menu)} onClose={() => setMenu(undefined)} />}
+      {asked && <RowMenu id={menu} onClose={() => setMenu(undefined)} />}
     </SidebarFrame>
   );
 }

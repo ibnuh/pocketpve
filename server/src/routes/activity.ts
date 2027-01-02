@@ -26,7 +26,11 @@ export function activityRoutes(log: ActivityLog | null | undefined) {
     const day = new Date().toISOString().slice(0, 10);
     c.header("Content-Type", "application/x-ndjson; charset=utf-8");
     c.header("Content-Disposition", `attachment; filename="pocketpve-activity-${day}.jsonl"`);
-    return c.body(await log.exportText());
+    const { bytes, stream } = await log.exportStream();
+    c.header("Content-Length", String(bytes));
+    if (c.req.method !== "HEAD") return c.body(stream);
+    await stream.cancel();
+    return c.body(null);
   });
 
   return app;

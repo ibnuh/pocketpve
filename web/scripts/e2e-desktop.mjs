@@ -382,6 +382,37 @@ async function quickSwitcher() {
     await expect("hash", () => hash(page), "#/");
   });
 
+  await step(page, "quick switcher: arrows, pointer and Shift+Enter", async () => {
+    await page.keyboard.press("Control+k");
+    await opened();
+    await page.keyboard.type("piho");
+    const rows = page.getByRole("option");
+    // Which rows are marked, and which one the field names to a screen reader.
+    const marked = () =>
+      rows.evaluateAll((all) => {
+        const named = document.activeElement?.getAttribute("aria-activedescendant");
+        return all.flatMap((r, i) => (r.getAttribute("aria-selected") === "true" ? [`${i}${r.id === named ? "" : " not named"}`] : [])).join();
+      });
+    const last = (await rows.count()) - 1;
+    await expect("several rows", () => Promise.resolve(last > 2), true);
+    await expect("the first row", marked, "0");
+    await page.keyboard.press("ArrowDown");
+    await expect("one down", marked, "1");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect("up from the first is the last", marked, String(last));
+    await rows.nth(2).hover();
+    await expect("the one under the pointer", marked, "2");
+    await expect("focus stays in the field", () => field.evaluate((el) => el === document.activeElement), true);
+    await page.keyboard.type("l");
+    await expect("the first again after a key", marked, "0");
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForURL((u) => u.hash === "#/console/lxc/110");
+    await field.waitFor({ state: "detached" });
+    await page.goto(`${BASE}#/`);
+    await page.getByRole("link", { name: "Activity", exact: true }).waitFor();
+  });
+
   await step(page, "quick switcher: on a console Ctrl+K goes to the shell", async () => {
     await page.goto(`${BASE}#/console/node`);
     await terminalText(page, /Type help/);

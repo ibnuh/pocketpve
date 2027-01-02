@@ -98,7 +98,7 @@ phone should not download them.
   `setBarInset()` so the task pill and toasts float above it. At
   `desk:` the dock shows at most four task pills, failed ones first, and links to the rest.
 - `components/QuickSwitcher.tsx` is the Ctrl+K dialog (every width, loaded on first use). Add
-  a new page or node tab to its `pageEntries`; ranking is in `lib/quick-search.ts`.
+  a new page or node tab to its `pageEntries`; ranking is in `lib/quick-rank.ts`.
 - `dense:` is `desk:` with a mouse (`useDense()`): controls are 36 px instead of 44, corners
   tighter. The tokens do most of it (`h-touch`, `h-field`, `rounded-card` follow it); use the
   variant for a height of your own. A touch screen of any width keeps the large sizes.

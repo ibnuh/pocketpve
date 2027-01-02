@@ -16,7 +16,8 @@
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <!-- Blocking and tiny on purpose: applies the saved theme before first paint, and (data-early)
-         asks for the first data while the app's scripts download. -->
+         asks for the first data while the app's scripts download. The build names a copy of it by
+         its content (vite.config.ts), so that a repeat visit does not ask the server for it. -->
     <script src="/theme.js" data-early></script>
   </head>
   <body>

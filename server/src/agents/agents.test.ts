@@ -727,6 +727,8 @@ describe("scopes and guards", () => {
     const t = setup();
     const total = async (over: Partial<TokenSettings>, path: string) => {
       const res = await (await t.token({ scope: "read", ...over })).call("GET", path);
+      // Nor when anything about the others changed.
+      if (over.guests) expect(res.headers.get("etag")).toBeNull();
       return [res.status, res.headers.get("x-pve-total")];
     };
     const guests = { vmids: [112], tags: [] };

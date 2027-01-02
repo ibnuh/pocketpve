@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { blocksShown, useHostDown } from "../lib/host-down.ts";
 import { getHostId } from "../lib/host.ts";
-import { overviewKey, useOverview } from "../lib/overview.ts";
+import { hostBriefs, overviewKey, useOverview, type Overview } from "../lib/overview.ts";
 import type { HostInfo } from "../lib/pve-types.ts";
 import { POLL_MS, qk } from "../lib/queries.ts";
 import { switchHost } from "../lib/switch-host.ts";
@@ -19,7 +19,7 @@ import { Button, Card, ListRow, Page, Section, StatusDot } from "./ui/index.ts";
 export function HostDown({ host, compact }: { host: HostInfo; compact?: boolean }) {
   const client = useQueryClient();
   const { hosts, choose } = useHosts();
-  const overview = useOverview({ enabled: hosts.length > 1, interval: POLL_MS }).data;
+  const overview = useOverview({ enabled: hosts.length > 1, interval: POLL_MS, select: hostBriefs }).data;
   const status = useHostOnline(host.id, true, POLL_MS);
   const [retrying, setRetrying] = useState(false);
 
@@ -38,7 +38,7 @@ export function HostDown({ host, compact }: { host: HostInfo; compact?: boolean 
     void Promise.all([status.refetch(), client.refetchQueries({ queryKey: qk.resources }), client.refetchQueries({ queryKey: overviewKey })]).finally(() => setRetrying(false));
   };
 
-  const others = compact ? [] : hosts.filter((h) => h.id !== host.id && overview?.hosts.some((o) => o.id === h.id && o.ok));
+  const others = compact ? [] : hosts.filter((h) => h.id !== host.id && overview?.some((o) => o.id === h.id && o.ok));
   return (
     <>
       <Card className="mb-4 space-y-3" data-testid="host-down">
@@ -110,19 +110,19 @@ export function HostScreen({ children }: { children: ReactNode }) {
   );
 }
 
+const startOf = ({ hosts }: Overview) => ({ silent: !!hosts[0] && !hosts[0].ok && !!hosts[0].noAnswer, up: hosts.find((h) => h.ok)?.id });
+
 /** A device that has never chosen a host starts on one that answers: the first, unless the
  *  overview says it gives no answer. Decided once, without holding up the start. */
 export function StartOnAnsweringHost() {
   const { pathname } = useLocation();
-  const overview = useOverview({ interval: false }).data;
+  const start = useOverview({ interval: false, select: startOf }).data;
   const decided = useRef(false);
   useEffect(() => {
-    if (!overview || decided.current) return;
+    if (!start || decided.current) return;
     decided.current = true;
-    const [first] = overview.hosts;
-    const up = overview.hosts.find((h) => h.ok);
     // Not on the screen of one guest or storage: another host has another one by that name.
-    if (getHostId() === null && first && !first.ok && first.noAnswer && up && pathname.split("/").filter(Boolean).length < 2) switchHost(up.id);
-  }, [overview, pathname]);
+    if (getHostId() === null && start.silent && start.up !== undefined && pathname.split("/").filter(Boolean).length < 2) switchHost(start.up);
+  }, [start, pathname]);
   return null;
 }
