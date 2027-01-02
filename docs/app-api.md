@@ -562,7 +562,7 @@ Graphical console (noVNC) for VMs:
    (or a PVE error as `{ message }`, `403` in read-only mode).
 2. Within 30 s open `WS /api/console/vnc/<id>`; it is a raw binary RFB stream.
    The server has logged in to the display by then (classic VNC authentication, RFB 3.8) and
-   offers the viewer a display without a password, its whole greeting at once; the viewer's
+   offers the viewer a display without a password, its whole greeting at once (the version as a message of its own, which noVNC needs); the viewer's
    answers to that go no further. A display that wants any other login is passed through as it
    is, and a refused one says so as VNC does, also when the display has closed by the time the
    viewer comes. `password` is the VNC credential for those.

@@ -536,7 +536,7 @@ export function createConsoles(
     const login = createVncLogin(password, (bytes) => upstream.readyState === WebSocket.OPEN && upstream.send(bytes, { binary: true }));
     const hold = (d: RawData) => {
       try {
-        buffered.push(login.fromHost(toBuffer(d)));
+        buffered.push(...login.fromHost(toBuffer(d)));
       } catch (e) {
         console.warn(`console vnc ${base} login failed: ${errorMessage(e)}`);
         upstream.terminate();
@@ -572,15 +572,15 @@ export function createConsoles(
     upstream.off("message", entry.hold);
     for (const chunk of entry.buffered.splice(0)) forward(upstream, browser, chunk);
     // Thrown in a listener, an error would stop the whole server: here it ends this console.
-    const pass = (from: WebSocket, to: WebSocket, take: (bytes: Buffer) => Buffer) => (d: RawData) => {
+    const pass = (from: WebSocket, to: WebSocket, take: (bytes: Buffer) => Buffer[]) => (d: RawData) => {
       try {
-        forward(from, to, take(toBuffer(d)));
+        for (const bytes of take(toBuffer(d))) forward(from, to, bytes);
       } catch (e) {
         close(`login failed: ${errorMessage(e)}`);
       }
     };
     upstream.on("message", pass(upstream, browser, login.fromHost));
-    onBrowserMessage(browser, pass(browser, upstream, login.fromBrowser));
+    onBrowserMessage(browser, pass(browser, upstream, (bytes) => [login.fromBrowser(bytes)]));
     upstream.on("close", () => close());
     upstream.on("error", (e) => close(e.message));
     browser.on("close", () => close());

@@ -7,6 +7,9 @@ import { createCipheriv, getCiphers } from "node:crypto";
  * gets the greeting of a display without a password, all of it at once, and its answers, which
  * are known beforehand, go no further than this server.
  *
+ * At once, but the version as a message of its own: noVNC stops reading after it until the next
+ * message comes. With a refusal there is no next one, so its reason would never be read.
+ *
  * A display that speaks anything but RFB 3.8 with VNC's own login, or none, is left to the browser.
  */
 const VERSION = Buffer.from("RFB 003.008\n");
@@ -31,8 +34,8 @@ export function vncResponse(password: string, challenge: Buffer): Buffer {
 }
 
 export interface VncLogin {
-  /** Takes what the display sent, and returns what the browser gets of it. */
-  fromHost(chunk: Buffer): Buffer;
+  /** Takes what the display sent, and returns what the browser gets of it, message by message. */
+  fromHost(chunk: Buffer): Buffer[];
   /** Takes what the browser sent, and returns what the display gets of it. */
   fromBrowser(frame: Buffer): Buffer;
   /** Has the display said no? It closes then, and what it said is all there will be. */
@@ -50,13 +53,13 @@ export function createVncLogin(password: string, answer: (bytes: Buffer) => void
   const done = (bytes: Buffer, answers: number) => {
     step = "done";
     answered = answers;
-    return bytes;
+    return [bytes.subarray(0, VERSION.length), bytes.subarray(VERSION.length)].filter((b) => b.length);
   };
   const leaveToBrowser = () => done(seen, answered);
   const greeting = () => done(Buffer.concat([VERSION, Buffer.from([1, NONE]), seen.subarray(at)]), ANSWERS);
 
   /** One turn; undefined when more has to arrive first, null when there is a next one. */
-  function turn(): Buffer | null | undefined {
+  function turn(): Buffer[] | null | undefined {
     const rest = seen.subarray(at);
     if (step === "version") {
       if (rest.length < VERSION.length) return undefined;
@@ -96,11 +99,11 @@ export function createVncLogin(password: string, answer: (bytes: Buffer) => void
 
   return {
     fromHost(chunk) {
-      if (step === "done") return chunk;
+      if (step === "done") return [chunk];
       seen = Buffer.concat([seen, chunk]);
       for (;;) {
         const out = turn();
-        if (out === undefined) return Buffer.alloc(0);
+        if (out === undefined) return [];
         if (out) return out;
       }
     },

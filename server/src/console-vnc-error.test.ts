@@ -14,7 +14,7 @@ vi.mock("./vnc-login.ts", () => {
     if (bytes.includes("bad")) throw new TypeError("not thought of");
     return bytes;
   };
-  return { createVncLogin: () => ({ fromHost: take, fromBrowser: take, refused: false }) };
+  return { createVncLogin: () => ({ fromHost: (bytes: Buffer) => [take(bytes)], fromBrowser: take, refused: false }) };
 });
 
 it("ends only the console whose login throws", async () => {

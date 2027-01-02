@@ -29,7 +29,8 @@ describe("VNC login", () => {
       const t = setup();
       const host = bytes(VERSION, [2, 19, 2], CHALLENGE, [0, 0, 0, 0], INIT);
       const got: Buffer[] = [];
-      for (let i = 0; i < host.length; i += size) got.push(t.login.fromHost(host.subarray(i, i + size)));
+      for (let i = 0; i < host.length; i += size) got.push(...t.login.fromHost(host.subarray(i, i + size)));
+      expect(got[0]).toEqual(bytes(VERSION)); // alone: noVNC reads no further until the next message
       expect(Buffer.concat(got)).toEqual(bytes(VERSION, [1, 1], [0, 0, 0, 0], INIT));
       expect(t.sent()).toEqual(bytes(VERSION, [2], vncResponse("vncpass1", CHALLENGE), [1]));
       // The browser's own answers stop here, however they are cut; what follows goes on.
@@ -42,14 +43,14 @@ describe("VNC login", () => {
 
   it("takes a display without a password", () => {
     const t = setup();
-    expect(t.login.fromHost(bytes(VERSION, [1, 1], [0, 0, 0, 0]))).toEqual(bytes(VERSION, [1, 1], [0, 0, 0, 0]));
+    expect(t.login.fromHost(bytes(VERSION, [1, 1], [0, 0, 0, 0]))).toEqual([bytes(VERSION), bytes([1, 1], [0, 0, 0, 0])]);
     expect(t.sent()).toEqual(bytes(VERSION, [1, 1]));
   });
 
   it("passes a refusal on with its reason, and keeps only the answers that were given", () => {
     const t = setup();
     const no = bytes([0, 0, 0, 1], [0, 0, 0, 2], "no");
-    expect(t.login.fromHost(bytes(VERSION, [1, 2], CHALLENGE, no))).toEqual(bytes(VERSION, [1, 1], no));
+    expect(t.login.fromHost(bytes(VERSION, [1, 2], CHALLENGE, no))).toEqual([bytes(VERSION), bytes([1, 1], no)]);
     expect(t.login.refused).toBe(true);
     expect(t.sent()).toEqual(bytes(VERSION, [2], vncResponse("vncpass1", CHALLENGE)));
     expect(t.login.fromBrowser(bytes(VERSION, [1], "x"))).toEqual(bytes("x"));
@@ -57,15 +58,15 @@ describe("VNC login", () => {
 
   it("leaves what it does not know to the browser", () => {
     const old = setup();
-    expect(old.login.fromHost(bytes("RFB 003.003\n"))).toEqual(bytes("RFB 003.003\n"));
+    expect(old.login.fromHost(bytes("RFB 003.003\n"))).toEqual([bytes("RFB 003.003\n")]);
     expect(old.login.fromBrowser(bytes("RFB 003.003\n"))).toEqual(bytes("RFB 003.003\n"));
     expect(old.answers).toEqual([]);
 
     for (const types of [[1, 19], [0, 0, 0, 0, 2, 110, 111]]) { // the second: none, because "no"
       const t = setup();
-      expect(t.login.fromHost(bytes(VERSION, types))).toEqual(bytes(VERSION, types));
+      expect(t.login.fromHost(bytes(VERSION, types))).toEqual([bytes(VERSION), bytes(types)]);
       expect(t.login.fromBrowser(bytes(VERSION, [19]))).toEqual(bytes([19])); // the version is there already
-      expect(t.login.fromHost(bytes("more"))).toEqual(bytes("more"));
+      expect(t.login.fromHost(bytes("more"))).toEqual([bytes("more")]);
       expect(t.login.refused).toBe(types[0] === 0);
     }
   });
