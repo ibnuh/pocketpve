@@ -35,8 +35,78 @@ function linesIn(buf: Buffer, atLineStart: boolean, atFileEnd: boolean): number[
   return ends;
 }
 
+/** How much of the text before the checked end is compared, to see that the file only grew. */
+const LAST = 512;
+
+interface Checked {
+  grows: boolean;
+  /** The last id up to `end`, where the last whole line that was checked ends. */
+  lastId: number;
+  end: number;
+  last: Buffer;
+  size: number;
+  mtimeMs: number;
+}
+
 /**
- * Where the events from id `before` on start in a file. Ids only grow, and lines are of similar
+ * Whether the ids in a file only grow, which is what lets a page be found without reading what is
+ * newer. They do in what one server writes, not when two share a DATA_DIR or a file was put
+ * together by hand. Each file is looked through once, and after that only what was added to it.
+ */
+export class IdOrder {
+  private readonly files = new Map<number, Checked>();
+
+  /** Whether the ids grow in every file checked so far. */
+  get everywhere(): boolean {
+    return [...this.files.values()].every((f) => f.grows);
+  }
+
+  async growsIn(file: FileHandle, { ino, size, mtimeMs }: { ino: number; size: number; mtimeMs: number }): Promise<boolean> {
+    const known = this.files.get(ino);
+    if (known && known.size === size && known.mtimeMs === mtimeMs) return known.grows;
+    let { end, lastId, grows, last }: Omit<Checked, "size" | "mtimeMs"> = { end: 0, lastId: -Infinity, grows: true, last: Buffer.alloc(0) };
+    // Only longer, and the same up to where it was checked: appended to. Anything else is a new text.
+    if (known && known.size < size) {
+      const same = Buffer.allocUnsafe(known.last.length);
+      const got = await readAt(file, same, known.end - same.length, same.length);
+      if (got === same.length && same.equals(known.last)) ({ end, lastId, grows, last } = known);
+    }
+    let buf = Buffer.allocUnsafe(Math.min(MAX_BLOCK, size - end));
+    // In a file where they do not grow, nothing added changes that.
+    while (grows && end < size) {
+      const want = Math.min(buf.length, size - end);
+      const text = buf.subarray(0, await readAt(file, buf, end, want));
+      if (text.length < want) throw new Error("the file became shorter while it was read");
+      let start = 0;
+      for (let newline = text.indexOf(NEWLINE); newline >= 0 && grows; newline = text.indexOf(NEWLINE, start)) {
+        const id = idAt(text, start, newline);
+        if (id !== null) {
+          grows = id >= lastId;
+          lastId = id;
+        }
+        start = newline + 1;
+      }
+      if (start > 0) last = Buffer.from(text.subarray(Math.max(0, start - LAST), start));
+      end += start;
+      if (end + text.length - start === size) {
+        // A last line without its end yet is looked at again when there is more.
+        const id = start < text.length ? idAt(text, start, text.length) : null;
+        if (grows && id !== null && id < lastId) return false;
+        break;
+      }
+      // One line longer than the block.
+      if (start === 0) buf = Buffer.allocUnsafe(Math.min(buf.length * 2, size - end));
+    }
+    this.files.delete(ino);
+    this.files.set(ino, { grows, lastId, end, last, size, mtimeMs });
+    // Files that were rotated away: the ones checked longest ago.
+    if (this.files.size > 16) this.files.delete(this.files.keys().next().value!);
+    return grows;
+  }
+}
+
+/**
+ * Where the events from id `before` on start in a file whose ids only grow. Lines are of similar
  * length, so the place is guessed from the ids at both ends and found in two or three short reads,
  * the first of them at the start of the file. `above` is an id larger than any in it; `firstId` in
  * the answer is the file's first, when that was read.
@@ -115,11 +185,12 @@ async function blockBefore(file: FileHandle, end: number, length: number, buf: B
 /**
  * Hands the events of `paths` (newest file first) with an id below `before` to `take`, newest
  * first, until it answers false; then the answer is false too. `above` is an id larger than any
- * there. A missing file is passed over, and with `lenient` so is one that cannot be read.
+ * there. A missing file is passed over, and with `lenient` so is one that cannot be read. With
+ * `check`, every file read is checked for its order, not only those a place is looked for in.
  */
 export async function readBack(
   paths: readonly string[],
-  { before, above, marks, lenient }: { before: number; above: number; marks: Marks | null; lenient: boolean },
+  { before, above, marks, order, lenient = false, check = false }: { before: number; above: number; marks: Marks | null; order: IdOrder; lenient?: boolean; check?: boolean },
   take: (e: ActivityEvent) => boolean,
 ): Promise<boolean> {
   const wanted = (e: ActivityEvent) => e.id >= before || take(e);
@@ -140,11 +211,13 @@ export async function readBack(
     let next: Promise<Block> | null = null;
     try {
       file = await open(path, "r");
-      const { size, ino } = await file.stat();
+      const info = await file.stat();
+      const { size, ino } = info;
       // Rotated to its next name since it was read.
       if (seen.has(ino)) continue;
       seen.add(ino);
-      const { at: end, firstId } = await offsetOf(file, size, before, above);
+      const grows = (check || before < above) && (await order.growsIn(file, info));
+      const { at: end, firstId } = grows ? await offsetOf(file, size, before, above) : { at: size };
       above = Math.min(above, firstId ?? above);
       // The first block is often the last one needed: only after it is the next read ahead.
       for (let block = end > 0 ? await read(file, end) : null, first = true; block; first = false) {

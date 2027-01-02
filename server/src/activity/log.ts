@@ -11,7 +11,7 @@ import { appendFile, chmod, mkdir, rename, stat, unlink, open, type FileHandle }
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { summarise } from "./describe.ts";
-import { readBack } from "./files.ts";
+import { IdOrder, readBack } from "./files.ts";
 import { eachEvent, idOfLine, marksOf, matcher, type ActivityFilter, type Marks } from "./search.ts";
 import type { ActivityEvent, ActivityInput } from "./types.ts";
 
@@ -73,6 +73,9 @@ export class ActivityLog implements Activity {
   private readonly warn: (message: string) => void;
   /** The newest events as their lines in the file, oldest first. */
   private tail: string[] = [];
+  /** Whether their ids only grow: not when the files were written by two servers, or by hand. */
+  private tailGrows = true;
+  private readonly order = new IdOrder();
   /** True once events older than `tail[0]` exist only on disk. */
   private truncated = false;
   private nextId = 1;
@@ -103,11 +106,18 @@ export class ActivityLog implements Activity {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
     const newest: ActivityEvent[] = [];
-    const all = await readBack(log.files(), { before: Infinity, above: Infinity, marks: null, lenient: false }, (e) => newest.push(e) <= log.tailSize);
-    // One more than the tail holds was read, to know that there are more.
-    log.truncated = !all;
-    log.tail = newest.slice(0, log.tailSize).reverse().map((e) => JSON.stringify(e));
-    log.nextId = newest.reduce((max, e) => Math.max(max, e.id), 0) + 1;
+    const all = { before: Infinity, above: Infinity, marks: null, order: log.order };
+    log.truncated = !(await readBack(log.files(), { ...all, check: true }, (e) => newest.push(e) < log.tailSize));
+    log.tail = newest.toReversed().map((e) => JSON.stringify(e));
+    log.tailGrows = newest.every((e, i) => i === 0 || e.id <= newest[i - 1]!.id);
+    let max = newest.reduce((n, e) => Math.max(n, e.id), 0);
+    // The largest id can then be anywhere, and a new event must not get one that is taken.
+    if (!log.order.everywhere)
+      await readBack(log.files(), all, (e) => {
+        max = Math.max(max, e.id);
+        return true;
+      });
+    log.nextId = max + 1;
     return log;
   }
 
@@ -191,9 +201,9 @@ export class ActivityLog implements Activity {
     const take = (e: ActivityEvent) => !match(e) || out.push(e) <= limit;
     const { tail, truncated, nextId } = this;
     const oldest = tail.length ? idOf(tail[0]!) : Infinity;
-    if (before > oldest) await this.searchTail(before, marks, take);
+    if (before > oldest || !this.tailGrows) await this.searchTail(before, marks, take);
     if (out.length <= limit && truncated)
-      await readBack(this.files(), { before: Math.min(before, oldest), above: nextId, marks, lenient: true }, take);
+      await readBack(this.files(), { before: Math.min(before, oldest), above: nextId, marks, order: this.order, lenient: true }, take);
     const more = out.length > limit;
     const page = out.slice(0, limit);
     return {
@@ -206,7 +216,7 @@ export class ActivityLog implements Activity {
   private async searchTail(before: number, marks: Marks | null, take: (e: ActivityEvent) => boolean): Promise<void> {
     const tail = this.tail.slice();
     let [lo, hi] = [0, tail.length];
-    while (lo < hi) {
+    while (this.tailGrows && lo < hi) {
       const mid = (lo + hi) >> 1;
       if (idOf(tail[mid]!) < before) lo = mid + 1;
       else hi = mid;
@@ -215,7 +225,7 @@ export class ActivityLog implements Activity {
     for (const count = MAX_LIMIT; hi > 0; hi -= count) {
       if (hi < tail.length) await setImmediate();
       const text = Buffer.from(tail.slice(Math.max(0, hi - count), hi).join("\n"));
-      if (!eachEvent(text, 0, text.length, marks, take)) return;
+      if (!eachEvent(text, 0, text.length, marks, (e) => e.id >= before || take(e))) return;
     }
   }
 

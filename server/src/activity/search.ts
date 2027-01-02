@@ -101,10 +101,17 @@ export function idOfLine(line: string): number | null {
   return m ? Number(m[1]) : (parseLine(line)?.id ?? null);
 }
 
-/** `idOfLine` for the line of `buf` from `from` to `to`. */
+const ID_BYTES = Buffer.from(WRITTEN);
+
+/** `idOfLine` for the line of `buf` from `from` to `to`, from the bytes: a whole file is checked with it. */
 export function idAt(buf: Buffer, from: number, to: number): number | null {
-  const m = ID.exec(buf.toString("latin1", from, Math.min(to, from + 24)));
-  return m ? Number(m[1]) : idOfLine(buf.toString("utf8", from, to));
+  let at = from;
+  for (const byte of ID_BYTES) if (buf[at++] !== byte) return idOfLine(buf.toString("utf8", from, to));
+  const digits = at;
+  let id = 0;
+  for (let c = buf[at]!; c >= 0x30 && c <= 0x39; c = buf[++at]!) id = id * 10 + c - 0x30;
+  const whole = at > digits && at - digits <= 15 && at + 1 < to && buf[at] === 0x2c && buf[at + 1] === 0x22;
+  return whole ? id : idOfLine(buf.toString("utf8", from, to));
 }
 
 /** What the lines of the log are mostly made of, the most common first. */

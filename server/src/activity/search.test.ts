@@ -198,6 +198,70 @@ describe("pages from the files", () => {
     for (const q of [{}, { q: "p17" }, { host: "h1", before: 300 }, { kind: "power", before: 50 }]) await expectSame(log, q);
   });
 
+  /** The answer of the version before this search: every file parsed whole, ids in any order. */
+  function plainly(tail: ActivityEvent[], truncated: boolean, { before = Infinity, limit = 50, ...filter }: ActivityQuery) {
+    const match = matcher(filter);
+    const oldest = tail[0]?.id ?? Infinity;
+    const all = tail.filter((e) => e.id < before && match(e)).reverse();
+    if (truncated) all.push(...everything().filter((e) => e.id < Math.min(before, oldest) && match(e)));
+    return { events: all.slice(0, limit).map((e) => ({ ...e, summary: summarise(e) })), nextBefore: all.length > limit ? all[limit - 1]!.id : null };
+  }
+
+  it("are the same when the ids in the files do not grow: two servers' files, or an older part put back", async () => {
+    const line = (id: number) => JSON.stringify({ id, ts: 1, kind: id % 3 ? "power" : "auth", action: "guest.stop", ok: true, host: id % 2 ? "h1" : "h2", path: `p${id}${"x".repeat((id * 37) % 300)}` });
+    const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+    const ids = fc.oneof(
+      // Two counters, each going on for a while.
+      fc.tuple(fc.integer({ min: 1, max: 900 }), fc.integer({ min: 1, max: 900 }), fc.array(fc.integer({ min: 1, max: 60 }), { minLength: 4, maxLength: 24 })).map(([a, b, runs]) => {
+        const next = [a, b];
+        return runs.flatMap((n, i) => range((next[i % 2]! += n) - n, n));
+      }),
+      // Blocks in any order.
+      fc.array(fc.tuple(fc.integer({ min: 1, max: 1200 }), fc.integer({ min: 1, max: 300 })), { minLength: 2, maxLength: 5 }).map((blocks) => blocks.flatMap(([from, count]) => range(from, count))),
+    );
+    await fc.assert(
+      fc.asyncProperty(ids, fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 120 }), fc.boolean(), fc.array(fc.integer({ min: 1, max: 1500 }), { maxLength: 30 }), fc.array(query, { minLength: 4, maxLength: 12 }), async (all, files, tailSize, torn, later, queries) => {
+        for (const f of readdirSync(dir)) await rm(join(dir, f));
+        const each = Math.ceil(all.length / files);
+        for (let f = 0; f < files; f++) {
+          const text = all.slice(f * each, (f + 1) * each).map(line).join("\n");
+          const name = f === files - 1 ? ACTIVITY_FILE : `${ACTIVITY_FILE}.${files - 1 - f}`;
+          await writeFile(join(dir, name), torn && f === 0 ? text : `${text}\n`);
+        }
+        const kept = everything();
+        const tail = kept.slice(0, tailSize).reverse();
+        const truncated = kept.length >= tailSize;
+        const log = await ActivityLog.open(dir, { tailSize });
+        for (const q of [{}, ...queries]) expect(await log.query(q)).toEqual(plainly(tail, truncated, q));
+        // Another server writes into the file this one has read.
+        for (const id of later) {
+          await appendFile(join(dir, ACTIVITY_FILE), `\n${line(id)}`);
+          const q = { before: id + 1, limit: 5 };
+          expect(await log.query(q)).toEqual(plainly(tail, truncated, q));
+        }
+        // And this one goes on after the largest id there was.
+        log.record({ kind: "power", action: "guest.start", ok: true });
+        expect((await log.query({ limit: 1 })).events[0]!.id).toBeGreaterThan(Math.max(...tail.map((e) => e.id)));
+        await log.flush();
+      }),
+      { numRuns: 150 },
+    );
+  });
+
+  it("are right when a file is written anew in place while the server runs", async () => {
+    const line = (id: number) => JSON.stringify({ id, ts: 1, kind: "power", action: "guest.stop", ok: true, path: "x".repeat(300) });
+    const write = (ids: number[]) => writeFile(join(dir, ACTIVITY_FILE), ids.map((id) => `${line(id)}\n`).join(""));
+    const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    await write(upTo(900));
+    const log = await ActivityLog.open(dir, { tailSize: 1 });
+    await expectSame(log, { before: 400, limit: 5 });
+    // Same length, then longer.
+    for (const ids of [[...upTo(900).slice(450), ...upTo(450)], [...upTo(900).slice(300), ...upTo(900).slice(0, 400)]]) {
+      await write(ids);
+      for (const before of [400, 200, 700]) await expectSame(log, { before, limit: 5 });
+    }
+  });
+
   it("show each event once while the files are rotated", async () => {
     const log = await ActivityLog.open(dir, { tailSize: 3, maxBytes: 3000, keep: 3 });
     const add = () => log.record({ kind: "power", action: "guest.stop", ok: true, host: "h1" });
