@@ -10,6 +10,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - An open app uses far less data and keeps the phone less busy: each refresh of Home, the guest list
   and the tasks now sends only what changed since the last one, and next to nothing when nothing did.
+- The app opens sooner, most of all on a slow or distant connection: it downloads less to start, a
+  repeat visit over plain HTTP waits for one round trip less, and the server itself starts faster. The
+  login screen no longer waits behind the logo once it is ready.
+- The quick switcher (Ctrl+K) keeps up with typing on large clusters. With 5,000 guests on a
+  slow device a key took half a second, often more, and an arrow key a third of a second.
 - Updated dependencies, among them the ones that send email (nodemailer 11.2) and serve the app
   (@hono/node-server 2.2).
 

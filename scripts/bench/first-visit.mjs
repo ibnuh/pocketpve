@@ -8,6 +8,7 @@
 //          --net=none|1600|400 (kbit/s down, with 150 and 400 ms round trips)
 //
 // Median (min-max) of the runs, each with a new server and browser context:
+//   start    process start until the server listens, and its processor time by then
 //   ready    navigation start until Home shows a guest count
 //   cpu      processor time of the server from the visit until it is idle again
 //   busy     how long after navigation start the server last worked
@@ -71,6 +72,7 @@ for (let n = 0; n < RUNS; n++) {
   const node = [process.execPath, join(ROOT, "server/src/index.ts")];
   // --scope: systemd-run becomes the server, so the process id is the server's.
   const command = QUOTA ? ["systemd-run", "--user", "--scope", "--quiet", "-p", `CPUQuota=${QUOTA}`, ...node] : node;
+  const spawned = performance.now();
   const server = spawn(command[0], command.slice(1), { env, stdio: ["ignore", "pipe", "pipe"] });
   const exited = new Promise((r) => server.on("exit", r));
   await new Promise((ok, fail) => {
@@ -80,7 +82,11 @@ for (let n = 0; n < RUNS; n++) {
     server.stderr.on("data", on);
     exited.then(() => fail(new Error(log)));
   });
-  // Its own start-up work first: until it has been idle for a second.
+  const startMs = performance.now() - spawned;
+  const startCpu = cpuOf(server.pid);
+  // Its own work first, which is not the visit's: the alerts look at every host 5 s after the
+  // start (alerts/service.ts), and then it must have been idle for a second.
+  await sleep(6000);
   for (let seen = -1, idle = 0; idle < 5; ) { await sleep(200); const now = cpuOf(server.pid); idle = now - seen <= 10 ? idle + 1 : 0; seen = now; }
 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
@@ -115,7 +121,7 @@ for (let n = 0; n < RUNS; n++) {
   while (performance.now() - start - Math.max(busy, ready) < 2000) await sleep(100);
   watching = false;
   await watch;
-  results.push({ ready, cpu: last - before, busy, bytes: sent.reduce((s, f) => s + f.bytes, 0), encodings: [...new Set(sent.map((f) => f.encoding))].sort().join("+"), files: sent.length });
+  results.push({ startMs, startCpu, ready, cpu: last - before, busy, bytes: sent.reduce((s, f) => s + f.bytes, 0), encodings: [...new Set(sent.map((f) => f.encoding))].sort().join("+"), files: sent.length });
   await context.close();
   server.kill("SIGTERM");
   await exited;
@@ -124,4 +130,4 @@ await browser.close();
 pve.close();
 pve.closeAllConnections();
 const stat = (key) => { const v = results.map((r) => r[key]).sort((a, b) => a - b); return `${Math.round(v[v.length >> 1])} (${Math.round(v[0])}-${Math.round(v.at(-1))})`; };
-console.log(`quota ${QUOTA || "none"}, net ${NET}, ${RUNS} runs: ready ${stat("ready")} ms | cpu ${stat("cpu")} ms | busy ${stat("busy")} ms | static ${stat("bytes")} B in ${results[0].files} files, ${results[0].encodings}`);
+console.log(`quota ${QUOTA || "none"}, net ${NET}, ${RUNS} runs: start ${stat("startMs")} ms, ${stat("startCpu")} ms cpu | ready ${stat("ready")} ms | cpu ${stat("cpu")} ms | busy ${stat("busy")} ms | static ${stat("bytes")} B in ${results[0].files} files, ${results[0].encodings}`);

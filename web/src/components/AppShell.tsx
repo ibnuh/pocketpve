@@ -30,6 +30,7 @@ import { useAllHostsView } from "./HostSwitcher.tsx";
 import { PullToRefresh } from "./PullToRefresh.tsx";
 import { Dock } from "./TaskDock.tsx";
 import { BottomSheet, ErrorState } from "./ui/index.ts";
+import { later } from "./later.tsx";
 
 /** When the shimmer of index.html's splash began, so that React's splash carries it on instead of
  *  starting over, which would show as a flash. Read before React replaces that markup. */
@@ -49,11 +50,11 @@ export function Splash() {
 }
 
 // Signed out and locked are rare screens: keep them out of the startup bundle.
-const Login = lazy(() => import("../pages/Login.tsx"));
+const Login = later(() => import("../pages/Login.tsx").then((m) => m.default), Splash);
 const loadLockScreen = () => import("./LockScreen.tsx");
 // Desktop only: phones and tablets keep the tab bar / rail and never load it.
-const Sidebar = lazy(() => import("./Sidebar.tsx"));
-const LockScreen = lazy(() => loadLockScreen().then((m) => ({ default: m.LockScreen })));
+const Sidebar = later(() => import("./Sidebar.tsx").then((m) => m.default), SidebarFrame);
+const LockScreen = later(() => loadLockScreen().then((m) => m.LockScreen), Splash);
 // The demo build's "Demo" strip; null (and gone) in the normal build.
 const DemoStrip = import.meta.env.VITE_DEMO ? lazy(() => import("../demo/ui.tsx").then((m) => ({ default: m.DemoStrip }))) : null;
 
@@ -341,17 +342,9 @@ export function AppShell() {
   if (me.error) lastError.current = me.error;
   if (!me.data) return lastError.current ? <CannotStart error={lastError.current} retry={me.refetch} /> : <Splash />;
   if (!me.data.authenticated)
-    return (
-      <Suspense fallback={<Splash />}>
-        <Login />
-      </Suspense>
-    );
+    return <Login />;
   if (me.data.locked)
-    return (
-      <Suspense fallback={<Splash />}>
-        <LockScreen me={me.data} />
-      </Suspense>
-    );
+    return <LockScreen me={me.data} />;
 
   // Keyed by host: a switch remounts the screen, the nav badge and the dock, so no
   // observer keeps showing the previous host's data. A screen about every host is not: opening
@@ -382,11 +375,7 @@ export function AppShell() {
       {!fullscreen && !desk && <BottomNav />}
       <Fragment key={hostKey}>
         {!fullscreen && <PullToRefresh />}
-        {!fullscreen && desk && (
-          <Suspense fallback={<SidebarFrame />}>
-            <Sidebar onSearch={openQuickSwitcher} searchKey={APPLE ? "⌘K" : "Ctrl K"} />
-          </Suspense>
-        )}
+        {!fullscreen && desk && <Sidebar onSearch={openQuickSwitcher} searchKey={APPLE ? "⌘K" : "Ctrl K"} />}
         <Dock nav={!fullscreen} />
         {!fullscreen && <QuickSwitch />}
         {!fullscreen && <KeyboardShortcuts />}

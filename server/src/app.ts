@@ -31,7 +31,7 @@ import { serveSpa } from "./static.ts";
 import { createAgents, hostRefusal, type AgentPrincipal, type Agents } from "./agents/service.ts";
 import { AgentStore } from "./agents/tokens.ts";
 import { agentRoutes, ownerAgentRoutes } from "./routes/agents.ts";
-import { mcpRoutes } from "./agents/mcp.ts";
+import { mcpRoutes } from "./routes/mcp.ts";
 
 /** Request bodies: PVE parameters are small; the login body is a password. */
 export const MAX_BODY = 256 * 1024;
@@ -192,7 +192,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   // Token management and approvals: the owner's session only. What agents call themselves.
   app.route("/api", ownerAgentRoutes(deps, agents, auth.lock));
   app.route("/api/agent", agentRoutes(deps, agents));
-  app.route("/api/mcp", mcpRoutes(deps, agents));
+  app.route("/api/mcp", mcpRoutes(agents));
   // Not tied to one host: a stale X-PocketPVE-Host must not hide the log.
   app.route("/api/activity", activityRoutes(deps.activity));
   // Every host at once, like the overview, which says which ones are down.

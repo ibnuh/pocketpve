@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router/dom";
-import { hostsHint, prefetchMe, queryClient } from "./lib/queries.ts";
+import { prefetchMe, queryClient } from "./lib/queries.ts";
 import "./lib/install.ts"; // captures the install prompt before anything else runs
 import { registerServiceWorker, watchForUpdate } from "./lib/sw.ts";
 import { listenForNotificationClicks } from "./lib/alerts.ts";
@@ -15,8 +15,6 @@ import "./styles.css";
 
 // The session check and the first screen's data load while the router loads its chunk.
 void startScreenData(preloadPage, Promise.all([prefetchMe(), startEarlyData()]));
-// No sign-in remembered: the login screen comes next, so its code need not wait for the answer.
-if (!hostsHint() && !import.meta.env.VITE_DEMO) import("./pages/Login.tsx").catch(() => {});
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root missing");
