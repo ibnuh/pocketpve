@@ -153,22 +153,25 @@ export function withSharedReads(pve: Pve): Pve {
   return Object.assign(Object.create(pve) as Pve, { request });
 }
 
-/** Turns for reads sent together: up to `depth` of them share one turn of `lane`. */
+/**
+ * Turns for reads sent together: those of one connection share one turn of `lane`. `work` is told
+ * which connection: the one with the fewest reads, so that a few reads are not all left to one worker.
+ */
 function sharedTurns(lane: ReturnType<typeof createLimit>, { connections, depth }: typeof TOGETHER) {
-  interface Group { size: number; turn: Promise<void>; leave: () => void }
+  interface Group { connection: number; size: number; turn: Promise<void>; leave: () => void }
   const limit = createLimit(connections * depth);
-  const groups = new Set<Group>();
-  function open(): Group {
+  const groups: (Group | undefined)[] = Array.from({ length: connections });
+  function open(connection: number): Group {
     let leave = () => {};
     const over = new Promise<void>((resolve) => (leave = resolve));
     const turn = new Promise<void>((granted) => void lane(() => (granted(), over)));
-    const group = { size: 0, turn, leave };
-    groups.add(group);
-    return group;
+    return (groups[connection] = { connection, size: 0, turn, leave });
   }
-  return <T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> =>
+  return <T>(work: (connection: number) => Promise<T>, signal: AbortSignal): Promise<T> =>
     limit(async () => {
-      const group = [...groups].find((g) => g.size < depth) ?? open();
+      const sizes = groups.map((g) => g?.size ?? 0);
+      const connection = sizes.indexOf(Math.min(...sizes));
+      const group = groups[connection] ?? open(connection);
       group.size++;
       let gaveUp = () => {};
       try {
@@ -176,11 +179,11 @@ function sharedTurns(lane: ReturnType<typeof createLimit>, { connections, depth 
           gaveUp = () => reject(signal.reason as Error);
           signal.addEventListener("abort", gaveUp, { once: true });
         })]);
-        return await work();
+        return await work(group.connection);
       } finally {
         signal.removeEventListener("abort", gaveUp);
         if (--group.size === 0) {
-          groups.delete(group);
+          groups[group.connection] = undefined;
           group.leave();
         }
       }
@@ -213,7 +216,7 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     connect: tls.undici,
   };
   const dispatcher = new Agent({ ...connectionOptions, connections: CONNECTIONS, pipelining: 1 });
-  const togetherDispatcher = new Agent({ ...connectionOptions, connections: TOGETHER.connections, pipelining: TOGETHER.depth });
+  const togetherDispatchers = Array.from({ length: TOGETHER.connections }, () => new Agent({ ...connectionOptions, connections: 1, pipelining: TOGETHER.depth }));
 
   /** The last connect failed; cleared by any answer from the host. */
   let down: { error: PveError; at: number } | null = null;
@@ -308,13 +311,13 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
       for (const [read, of] of waiting) if (of === node) read.abort(error);
     }
 
-    async function exchange(signal: AbortSignal): Promise<void> {
+    async function exchange(signal: AbortSignal, via = dispatcher): Promise<void> {
       try {
         const res = await fetch(base + path, {
           method,
           headers,
           body: options.form,
-          dispatcher: (joins ? togetherDispatcher : dispatcher).compose((dispatch) => (opts, handler) => {
+          dispatcher: via.compose((dispatch) => (opts, handler) => {
             // Called when the request is about to be written to a connection.
             const start = handler.onRequestStart;
             handler.onRequestStart = function (controller, context) {
@@ -362,7 +365,7 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     const lane = waits ? readLane(path) : null;
     if (waits) waiting.set(cancel, node);
     try {
-      await (joins ? together(() => exchange(signal), signal) : lane === "slow" || lane === "agent" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
+      await (joins ? together((i) => exchange(signal, togetherDispatchers[i]), signal) : lane === "slow" || lane === "agent" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
     } catch (e) {
       throw failure(e);
     } finally {
@@ -410,6 +413,6 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
         perMessageDeflate: false,
         maxPayload: 16 * 1024 * 1024,
       }),
-    close: async () => void (await Promise.all([dispatcher.close(), togetherDispatcher.close()])),
+    close: async () => void (await Promise.all([dispatcher, ...togetherDispatchers].map((d) => d.close()))),
   };
 }

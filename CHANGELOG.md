@@ -8,7 +8,7 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
-- "All hosts" knows about four times sooner which stopped guests should have started at boot, on a
+- "All hosts" knows three to four times sooner which stopped guests should have started at boot, on a
   single host with many of them over a slow connection.
 
 ## [0.3.0] - 2027-01-02

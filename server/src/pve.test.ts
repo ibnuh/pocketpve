@@ -20,7 +20,7 @@ async function fakeHost(dir: string) {
     on: false, status: 200, statusText: undefined as string | undefined, hang: false, connects: 0, data: "ok" as unknown, total: undefined as unknown,
     /** Every path asked for, and the answers held back (`hold`) until `release` or `drop`. */
     asked: [] as string[],
-    open: [] as { path: string; answer: () => void; drop: () => void }[],
+    open: [] as { path: string; socket: unknown; answer: () => void; drop: () => void }[],
     hold: (_path: string): boolean => false,
     /** Answers with the path. */
     echo: false,
@@ -44,7 +44,7 @@ async function fakeHost(dir: string) {
       }
       res.end(JSON.stringify({ data: state.echo ? path : state.data, total: state.total }));
     };
-    if (state.hold(path)) state.open.push({ path, answer, drop: () => req.socket.destroy() });
+    if (state.hold(path)) state.open.push({ path, socket: req.socket, answer, drop: () => req.socket.destroy() });
     else answer();
   });
   await new Promise<void>((r) => https.listen(0, "127.0.0.1", r));
@@ -358,6 +358,16 @@ describe.concurrent("the turns of reads", () => {
     expect((await Promise.all(reads)).map((r) => r.data)).toEqual(reads.map((_, i) => config(i)));
     expect(host.state.connects).toBe(TOGETHER.connections);
     expect(host.state.asked).toHaveLength(reads.length);
+  });
+
+  it("spreads a few reads over the connections", async (t) => {
+    const { host, open, pve } = await holding(t);
+    const reads = Array.from({ length: 2 * TOGETHER.connections }, (_, i) => pve.request("GET", config(i), { together: true }));
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(reads.length);
+    const sockets = [...new Set(open.map((o) => o.socket))];
+    expect(sockets.map((s) => open.filter((o) => o.socket === s).length)).toEqual(Array(TOGETHER.connections).fill(2));
+    host.state.release();
+    await Promise.all(reads);
   });
 
   it("takes one turn for each connection of those, and gives it back", async (t) => {
