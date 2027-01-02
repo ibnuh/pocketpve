@@ -4,6 +4,7 @@ import { gzip } from "node:zlib";
 import type { MiddlewareHandler } from "hono";
 import { compress } from "hono/compress";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { createTracker } from "./delta.ts";
 import type { Ctx } from "./http.ts";
 import { acceptsEncoding } from "./static.ts";
 
@@ -22,6 +23,7 @@ export function compressAnswers(): MiddlewareHandler {
   return async (c, next) => {
     await next();
     const res = c.res;
+    if (res.status === 304) return;
     if (
       c.req.method === "HEAD" ||
       res.headers.get("content-type") !== JSON_TYPE ||
@@ -43,7 +45,23 @@ export function compressAnswers(): MiddlewareHandler {
   };
 }
 
-const encoded = new WeakMap<object, { text: string; gz?: Promise<Uint8Array<ArrayBuffer>> }>();
+interface Encoded {
+  text: string;
+  gz?: Promise<Uint8Array<ArrayBuffer>>;
+}
+
+async function send(c: Ctx, made: Encoded, status: number, extra: Record<string, string> = {}) {
+  const headers: Record<string, string> = { "Content-Type": JSON_TYPE, ...extra };
+  // Byte length is at least the text's, so nothing small is taken for large.
+  if (made.text.length < MIN_GZIP_BYTES || c.req.method === "HEAD" || !acceptsEncoding(c.req.header("accept-encoding"), "gzip"))
+    return c.body(made.text, status as ContentfulStatusCode, headers);
+  made.gz ??= gzipAsync(made.text).then((b) => new Uint8Array(b));
+  const body = await made.gz;
+  Object.assign(headers, { "Content-Encoding": "gzip", "Content-Length": String(body.byteLength), Vary: "Accept-Encoding" });
+  return c.body(body, status as ContentfulStatusCode, headers);
+}
+
+const encoded = new WeakMap<object, Encoded>();
 
 /**
  * `value` as a JSON answer, serialised and compressed once for each `key`: for a cached
@@ -52,12 +70,37 @@ const encoded = new WeakMap<object, { text: string; gz?: Promise<Uint8Array<Arra
 export async function sharedJson(c: Ctx, key: object, value: unknown, status = 200) {
   let made = encoded.get(key);
   if (!made) encoded.set(key, (made = { text: JSON.stringify(value) }));
-  const headers: Record<string, string> = { "Content-Type": JSON_TYPE };
-  // Byte length is at least the text's, so nothing small is taken for large.
-  if (made.text.length < MIN_GZIP_BYTES || c.req.method === "HEAD" || !acceptsEncoding(c.req.header("accept-encoding"), "gzip"))
-    return c.body(made.text, status as ContentfulStatusCode, headers);
-  made.gz ??= gzipAsync(made.text).then((b) => new Uint8Array(b));
-  const body = await made.gz;
-  Object.assign(headers, { "Content-Encoding": "gzip", "Content-Length": String(body.byteLength), Vary: "Accept-Encoding" });
-  return c.body(body, status as ContentfulStatusCode, headers);
+  return send(c, made, status);
+}
+
+/** `A-IM` of a client that can apply a patch (RFC 3229), and `IM` of an answer that is one. */
+export const PATCH = "pocketpve-patch";
+
+/**
+ * Answers of one route that is polled, and large: what was just read, told by what changed since
+ * the answer the client still has (its `If-None-Match`). 304 when nothing did, 226 with a patch
+ * (delta.ts) for a client that takes one, else all of it. Each is written and compressed once,
+ * however many clients are at the same version. `key` is that of `createTracker`.
+ */
+export function createPolled(key?: string) {
+  const tracker = createTracker(key);
+  let version = 0;
+  /** By the version a patch starts from; 0 is the whole answer. */
+  const made = new Map<number, Encoded>();
+  return async (c: Ctx, value: unknown) => {
+    tracker.take(value);
+    if (tracker.version !== version) {
+      version = tracker.version;
+      made.clear();
+    }
+    const headers = { ETag: `"${tracker.tag}"` };
+    // A proxy that compresses by itself makes a tag weak.
+    const held = /^(?:W\/)?"([^"]*)"$/.exec(c.req.header("if-none-match") ?? "")?.[1];
+    const since = held === undefined ? undefined : tracker.known(held);
+    if (since === version) return c.body(null, 304, headers);
+    const from = since !== undefined && c.req.header("a-im") === PATCH ? since : 0;
+    let answer = made.get(from);
+    if (!answer) made.set(from, (answer = { text: JSON.stringify(from ? tracker.patch(from) : tracker.value) }));
+    return send(c, answer, from ? 226 : 200, from ? { ...headers, IM: PATCH } : headers);
+  };
 }

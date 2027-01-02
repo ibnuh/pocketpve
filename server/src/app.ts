@@ -95,6 +95,12 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     await next();
     // Set on the answer's own headers: `c.header` copies a finished response each time.
     const headers = c.res.headers;
+    const api = c.req.path.startsWith("/api/");
+    // "Nothing changed" to a poll: there is no content for the rest to protect.
+    if (api && c.res.status === 304) {
+      headers.set("Cache-Control", "no-store");
+      return;
+    }
     headers.set("Content-Security-Policy", csp(requestHost({ host: c.req.header("host"), "x-forwarded-host": c.req.header("x-forwarded-host") }, c.env?.incoming, config.trustedProxies)));
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("X-Frame-Options", "DENY");
@@ -103,7 +109,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     headers.set("Permissions-Policy", PERMISSIONS_POLICY);
     // Only on a response that came over HTTPS (directly or through the proxy): browsers ignore it on http.
     if (isHttps(c.env?.incoming, config.trustedProxies)) headers.set("Strict-Transport-Security", "max-age=31536000");
-    if (c.req.path.startsWith("/api/")) headers.set("Cache-Control", "no-store");
+    if (api) headers.set("Cache-Control", "no-store");
     // Path only: query strings and bodies never reach the log. It arrives percent-decoded.
     if (c.res.status >= 400) console.warn(`${c.req.method} ${logSafe(c.req.path)} ${c.res.status} ${Date.now() - started}ms`);
   });

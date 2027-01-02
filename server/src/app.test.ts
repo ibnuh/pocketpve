@@ -436,6 +436,27 @@ describe("app guards", () => {
     ]);
   });
 
+  it("tells a poll that nothing changed only after the checks, and after asking Proxmox", async () => {
+    let cpu = 0.1;
+    const { calls, send } = setup({}, () => [{ id: "qemu/104", type: "qemu", vmid: 104, cpu }]);
+    const path = "/api/pve/cluster/resources";
+    const first = await send("GET", path);
+    const held = { "if-none-match": first.headers.get("etag")!, "a-im": "pocketpve-patch" };
+    // A write drops what was read before it: the next answer is compared with a new read.
+    await send("POST", "/api/pve/nodes/proxmox/qemu/104/status/start", {});
+    const same = await send("GET", path, undefined, held);
+    expect([same.status, await same.text(), same.headers.get("cache-control")]).toEqual([304, "", "no-store"]);
+    cpu = 0.2;
+    await send("POST", "/api/pve/nodes/proxmox/qemu/104/status/stop", {});
+    const changed = await send("GET", path, undefined, held);
+    expect([changed.status, await changed.json()]).toEqual([226, { "0": { cpu: 0.2 } }]);
+    expect(changed.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(3);
+    expect((await send("GET", path, undefined, { ...held, cookie: "" })).status).toBe(401);
+    expect((await send("GET", path, undefined, { ...held, "x-pocketpve-host": "nope" })).status).toBe(400);
+    expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(3);
+  });
+
   it("caches cluster/resources briefly and sets security headers", async () => {
     const { calls, send } = setup({}, () => []);
     const [a] = await Promise.all([send("GET", "/api/pve/cluster/resources"), send("GET", "/api/pve/cluster/resources")]);
