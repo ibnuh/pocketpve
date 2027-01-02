@@ -11,6 +11,8 @@ All notable changes to PocketPVE are listed here. The format follows
 - The app opens sooner, most of all on a slow or distant connection: it downloads less to start, a
   repeat visit over plain HTTP waits for one round trip less, and the server itself starts faster. The
   login screen no longer waits behind the logo once it is ready.
+- Updated dependencies, among them the ones that send email (nodemailer 11.2) and serve the app
+  (@hono/node-server 2.2).
 
 ## [0.3.0] - 2027-01-02
 
