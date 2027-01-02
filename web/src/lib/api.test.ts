@@ -102,6 +102,37 @@ describe("GET time limit", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  /** An answer that comes in `pieces`, one every `ms`; `after` them nothing more, but no end either. */
+  const dripping = (pieces: string[], ms: number, after: "end" | "silence") => async (_url: string, init: RequestInit) =>
+    new Response(
+      new ReadableStream({
+        async start(controller) {
+          init.signal?.addEventListener("abort", () => controller.error(init.signal!.reason));
+          for (const piece of pieces) {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            controller.enqueue(new TextEncoder().encode(piece));
+          }
+          if (after === "end") controller.close();
+        },
+      }),
+    );
+
+  it("is for silence: an answer that keeps coming takes as long as it needs", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", dripping(['{"a":', "1", ",", '"b":2', "}"], GET_TIMEOUT_MS - 1, "end"));
+    const result = settle(app.get("alerts").then((data) => expect(data).toEqual({ a: 1, b: 2 })));
+    await vi.advanceTimersByTimeAsync(5 * GET_TIMEOUT_MS);
+    expect(await result).toBe("resolved");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.stubGlobal("fetch", dripping(['{"a":', "1"], GET_TIMEOUT_MS - 1, "silence"));
+    let error: unknown;
+    void settle(app.get("alerts")).then((e) => (error = e));
+    await vi.advanceTimersByTimeAsync(3 * GET_TIMEOUT_MS - 3);
+    expect(error).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(error).toMatchObject({ status: 0, timedOut: true });
+  });
+
   it.each([
     ["backups?days=2", 120_000],
     ["backup-tests/plan?node=n&volid=v", 120_000],

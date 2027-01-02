@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, TestTube } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ago, GuestCoverageTable, GuestMenu, guestState, kind, label } from "./CoverageTables.tsx";
@@ -14,6 +14,7 @@ import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { rememberCount, rememberedCount } from "../../lib/remembered.ts";
 import { useDesk } from "../../lib/media.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
+import { useRowFill } from "../../lib/row-fill.ts";
 import { toast } from "../../lib/toast.ts";
 import { BottomSheet, Button, Card, Chip, EmptyState, Gap, KeyValue, ListRow, Meta, Section, SkeletonRows, StatusDot, Switch } from "../ui/index.ts";
 
@@ -115,7 +116,37 @@ function GuestSheet({ g, onClose, c, tested, onTest }: { g: GuestCoverage | null
   );
 }
 
-export function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter: GuestFilter; setFilter: (f: GuestFilter) => void; limit: ReactNode }) {
+/** A row's height with its usual two lines, and one for each line more, at the default text size. */
+const ROW_PX = 61.5;
+const ROW_CV = ["row-cv", "row-cv [--row-h:78.4px]", "row-cv [--row-h:96.3px]", "row-cv [--row-h:114.1px]"];
+
+/** `age` and `test`: how long ago the last backup and its restore test were, in words: the row is
+ *  drawn again when those change. */
+const GuestRow = memo(function GuestRow({ g, tested, test, age, onOpen }: { g: GuestCoverage; tested: TestResult | undefined; test: string | undefined; age: string; onOpen: (g: GuestCoverage) => void }) {
+  const { tone, flags, word } = guestState(g, tested);
+  const oneCopy = g.singleCopy && !g.onDegradedOnly;
+  return (
+    <ListRow
+      className={ROW_CV[+!!tested + +g.skipped + +!!flags.length]!}
+      leading={<StatusDot tone={tone} status={word} />}
+      title={label(g)}
+      subtitle={
+        <span className="num">
+          <span className="block truncate">
+            <Meta items={[kind(g), ...(g.last ? [age, oneCopy && "1 copy", g.last.storage] : [g.unknown ? "backups not read" : !g.skipped && "no backup"])]} />
+          </span>
+          {tested ? <span className={`block truncate ${resultTone(tested)}`}>{test}</span> : null}
+          {g.skipped ? <span className="block truncate">no backup needed</span> : null}
+          {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
+        </span>
+      }
+      chevron
+      onClick={() => onOpen(g)}
+    />
+  );
+});
+
+export function GuestRows({ c, filter, setFilter, ageLimit }: { c: Coverage; filter: GuestFilter; setFilter: (f: GuestFilter) => void; ageLimit: ReactNode }) {
   const strip = useRef<HTMLDivElement>(null);
   // "Show them" picks a chip that may be scrolled out of the strip on a phone.
   useEffect(() => {
@@ -139,18 +170,21 @@ export function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter
   useEffect(() => {
     if (resultCount !== undefined) rememberCount("testResults", resultCount);
   }, [resultCount]);
-  const testOf = (g: Pick<GuestCoverage, "type" | "vmid">) => results?.find((r) => r.vmid === g.vmid && r.type === g.type);
-  const list = filterGuests(c.guests, filter);
-  const counts = {
-    attention: filterGuests(c.guests, "attention").length,
-    stale: c.summary.stale,
-    nojob: c.summary.noJob,
-    single: filterGuests(c.guests, "single").length,
-  };
-  const testNewest = (g: GuestCoverage) => g.last && setTest({ node: g.last.node, volid: g.last.volid });
+  const testOf = useMemo(() => {
+    const byGuest = new Map<string, TestResult>();
+    for (const r of results ?? []) if (!byGuest.has(`${r.type}/${r.vmid}`)) byGuest.set(`${r.type}/${r.vmid}`, r);
+    return (g: Pick<GuestCoverage, "type" | "vmid">) => byGuest.get(`${g.type}/${g.vmid}`);
+  }, [results]);
+  const list = useMemo(() => filterGuests(c.guests, filter), [c.guests, filter]);
+  const limit = useRowFill(desk ? 0 : list.length, ROW_PX);
+  const counts = useMemo(
+    () => ({ attention: filterGuests(c.guests, "attention").length, stale: c.summary.stale, nojob: c.summary.noJob, single: filterGuests(c.guests, "single").length }),
+    [c.guests, c.summary],
+  );
+  const testNewest = useCallback((g: GuestCoverage) => g.last && setTest({ node: g.last.node, volid: g.last.volid }), []);
 
   return (
-    <Section title="Guests" action={limit}>
+    <Section title="Guests" action={ageLimit}>
       <div ref={strip} className="no-scrollbar relative -mx-gutter mb-2.5 flex gap-1.5 overflow-x-auto px-gutter py-1">
         <Chip selected={filter === "all"} onClick={() => setFilter("all")} count={c.guests.length}>
           All
@@ -188,30 +222,13 @@ export function GuestRows({ c, filter, setFilter, limit }: { c: Coverage; filter
         ) : list.length === 0 ? (
           <EmptyState icon={<CircleCheck size={22} aria-hidden />} title="Nothing here" description="No guest matches this filter." />
         ) : (
-          list.map((g) => {
-            const tested = testOf(g);
-            const { tone, flags, word } = guestState(g, tested);
-            const oneCopy = g.singleCopy && !g.onDegradedOnly;
-            return (
-              <ListRow
-                key={g.vmid}
-                leading={<StatusDot tone={tone} status={word} />}
-                title={label(g)}
-                subtitle={
-                  <span className="num">
-                    <span className="block truncate">
-                      <Meta items={[kind(g), ...(g.last ? [ago(g.last.at), oneCopy && "1 copy", g.last.storage] : [g.unknown ? "backups not read" : !g.skipped && "no backup"])]} />
-                    </span>
-                    {tested ? <span className={`block truncate ${resultTone(tested)}`}>{resultShort(tested)}</span> : null}
-                    {g.skipped ? <span className="block truncate">no backup needed</span> : null}
-                    {flags.length ? <span className={`block truncate ${tone === "err" ? "text-err" : "text-warn"}`}>{flags.join(" · ")}</span> : null}
-                  </span>
-                }
-                chevron
-                onClick={() => setOpen(g)}
-              />
-            );
-          })
+          <>
+            {list.slice(0, limit).map((g) => {
+              const tested = testOf(g);
+              return <GuestRow key={`${g.type}/${g.vmid}`} g={g} tested={tested} test={tested && resultShort(tested)} age={ago(g.last?.at)} onOpen={setOpen} />;
+            })}
+            {list.length > limit && <div aria-hidden style={{ height: (list.length - limit) * ROW_PX }} />}
+          </>
         )}
       </Card>
       )}

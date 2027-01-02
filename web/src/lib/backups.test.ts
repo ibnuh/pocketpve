@@ -309,7 +309,7 @@ describe("rereadCoverageAfter", () => {
     done = true;
     await vi.advanceTimersByTimeAsync(2000);
     await after;
-    expect(urls.at(-1)).toBe("/api/backups?days=2&fresh=1");
+    expect(urls.at(-1)).toBe("/api/backups?days=2&fresh=backups");
     client.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -326,7 +326,7 @@ describe("rereadCoverage", () => {
     const client = new QueryClient();
     client.setQueryData(["host", "backups", 7], { checkedAt: 1 });
     await rereadCoverage(client);
-    expect(urls).toEqual(["/api/backups?days=7&fresh=1"]);
+    expect(urls).toEqual(["/api/backups?days=7&fresh=backups"]);
     expect(client.getQueryData(["host", "backups", 7])).toEqual({ checkedAt: 2 });
     client.clear();
     vi.unstubAllGlobals();

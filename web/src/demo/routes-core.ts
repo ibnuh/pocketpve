@@ -1,6 +1,7 @@
 /** App routes of the demo (everything under /api that is not the Proxmox passthrough):
  *  session, all-hosts overview, alerts, activity, forecast, host extras, Wake-on-LAN. */
 import { applySettingsPatch } from "../../../server/src/alerts/settings.ts";
+import { logReader } from "../../../server/src/log-read.ts";
 import type { Channels } from "../lib/channels.ts";
 import type { AuthedMe, HostInfo, Me, RebootStatus, Sensors, TempHistory, TempSeries } from "../lib/pve-types.ts";
 import { activityPage, record } from "./activity.ts";
@@ -321,6 +322,27 @@ export function registerCore(r: Router): void {
     return {
       storages: c.host.storages.flatMap((st) => (st.shared ? [st.nodes[0]!] : st.nodes).map((node) => forecast(c.host, st, node, c.now))),
     };
+  });
+  // The server's own code, over the demo's Proxmox routes.
+  r.get("host/log", async (c) => {
+    const segments = (c.q.get("path") ?? "").split("/").map(decodeURIComponent);
+    const open = logReader(
+      async (of, query) => {
+        const hit = r.match("GET", ["pve", ...of]);
+        if (!hit) throw new HttpError(501, "Not in the demo");
+        const page = hit.handler({ ...c, p: hit.p, q: new URLSearchParams(query) });
+        return page instanceof Reply ? { data: page.data, total: Number(page.headers["X-PVE-Total"]) } : { data: page };
+      },
+      segments,
+      (name) => c.q.get(name),
+    );
+    if (!open) throw new HttpError(400, "Not a log this can open");
+    const lines: string[] = [];
+    for (const log = open(); ; ) {
+      const { done, value } = await log.next();
+      if (value) lines.push(`${JSON.stringify(value)}\n`);
+      if (done) return new Reply(undefined, 200, { "Content-Type": "application/x-ndjson" }, lines.join(""));
+    }
   });
   r.get("host/sensors", (c) => (c.host.online ? sensors(c.host, c.now) : { available: false, readings: [], reason: "unreachable" }));
   r.get("host/sensors/history", (c) => tempHistory(c.host, c.q.get("timeframe") ?? "hour", c.now));

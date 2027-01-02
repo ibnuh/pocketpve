@@ -13,7 +13,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, json, signIn } from "./lib.mjs";
+import { arg, chromePath, json, openLogsFromPages, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/network");
@@ -114,6 +114,7 @@ async function install(page, mock) {
     }
     return route.continue();
   });
+  await openLogsFromPages(page);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath(), headless: true });

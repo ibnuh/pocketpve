@@ -1,7 +1,7 @@
 // The desktop layout of the in-browser demo with a mouse, against the static files of
 // site/demo: the guest table (sorting, "/" search, action dialog, row links), the sidebar's
 // host switcher, the icon rail below the breakpoint, scrollbars that move nothing, Ctrl+K, actions on several guests, the console without and with its key
-// bar (and a phone, which keeps it), and no page overflow or page error on any screen.
+// bar (and a phone, which keeps it), the guest list in an older browser, and no page overflow or page error on any screen.
 //
 //   pnpm build:demo && pnpm e2e:desktop
 //
@@ -58,7 +58,7 @@ async function open(options = { viewport: { width: 1440, height: 900 } }) {
 const hash = (page) => new URL(page.url()).hash;
 const dialog = (page) => page.getByRole("dialog");
 // By content, not by cell position: a column may be added in front of the name.
-const guestRows = (page) => page.locator("tbody tr").filter({ has: page.getByRole("link") });
+const guestRows = (page) => page.locator(":is(tbody tr, .guest-row)").filter({ has: page.getByRole("link") });
 const guestRow = (page, name) => guestRows(page).filter({ has: page.getByRole("link", { name, exact: true }) });
 const hostSwitch = (page) => page.getByRole("button", { name: /Switch host$/ });
 const keyBarEsc = (page) => page.getByRole("button", { name: /^Esc/ });
@@ -86,8 +86,8 @@ async function table() {
   await step(page, "table: every row is as high as the next, with tags on one line and the rest in the hover text", async () => {
     for (const width of [1200, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(`row heights at ${width}`, () => page.locator("main tbody tr").evaluateAll((rows) => [...new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height)))].length), 1);
-      await expect(`names cut off at ${width}`, () => page.locator("main tbody [data-row-link]").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).length), 0);
+      await expect(`row heights at ${width}`, () => page.locator("main .guest-row").evaluateAll((rows) => [...new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height)))].length), 1);
+      await expect(`names cut off at ${width}`, () => page.locator("main .guest-row [data-row-link]").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).length), 0);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const devbox = guestRows(page).filter({ hasText: "devbox" });
@@ -227,7 +227,7 @@ async function hosts() {
     for (const width of [1200, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       const { names, cut } = await page.evaluate(() => {
-        const links = [...document.querySelectorAll('tbody a[href*="/guests/"]')];
+        const links = [...document.querySelectorAll(':is(tbody tr, .guest-row) a[href*="/guests/"]')];
         return { names: links.length, cut: links.filter((a) => a.scrollWidth > a.clientWidth).map((a) => a.textContent) };
       });
       if (!names) throw new Error(`no name links at ${width}`);
@@ -553,6 +553,44 @@ async function consoleOnPhone() {
   await context.close();
 }
 
+// --- an older browser ---------------------------------------------------------------------
+/** Safari before 16.4 cannot give rows to a slot: the guest list then does without its groups. */
+async function olderBrowser() {
+  for (const [name, options] of [["desktop", undefined], ["phone", { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true }]]) {
+    const { context, page } = await open(options);
+    await context.addInitScript(() => {
+      // Not `assign`: one table has it in Safari 16.0, where it would only throw.
+      delete ShadowRoot.prototype.slotAssignment;
+      const attach = Element.prototype.attachShadow;
+      Element.prototype.attachShadow = function ({ slotAssignment, ...init }) {
+        return attach.call(this, init);
+      };
+    });
+    await page.goto(`${BASE}#/guests`);
+    await step(page, `older browser: every guest is shown, with its numbers, on a ${name}`, async () => {
+      await guestRows(page).first().waitFor();
+      const look = () =>
+        page.evaluate(() => {
+          const rows = [...document.querySelectorAll("main .guest-row")];
+          const meters = rows.flatMap((e) => [...e.querySelectorAll("[role=meter]")]);
+          return {
+            hidden: rows.filter((e) => !e.checkVisibility() || e.getBoundingClientRect().height < 20).length,
+            wrong: meters.filter((m) => !m.closest(".guest-row").textContent.includes(m.ariaValueText)).length,
+            rows: rows.length,
+            figures: meters.map((m) => m.ariaValueText).join(),
+          };
+        });
+      const all = Number(/\d+/.exec(await page.getByRole("button", { name: /^All\s*\d/ }).innerText())[0]);
+      await expect("rows", async () => (await look()).rows, all);
+      const first = await look();
+      await expect("numbers after a poll are others", async () => (await look()).figures !== first.figures, true);
+      const { hidden, wrong } = await look();
+      if (hidden || wrong || !first.figures) throw new Error(`${hidden} rows hidden, ${wrong} numbers wrong`);
+    });
+    await context.close();
+  }
+}
+
 // --- every screen -------------------------------------------------------------------------
 const ROUTES = [
   "/",
@@ -591,7 +629,7 @@ async function screens(width) {
   await context.close();
 }
 
-const PARTS = { table, hosts, scrollbars, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, screens1200: () => screens(1200), screens1440: () => screens(1440) };
+const PARTS = { table, hosts, scrollbars, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, olderBrowser, screens1200: () => screens(1200), screens1440: () => screens(1440) };
 const parts = chosenParts(PARTS);
 await Promise.all(parts.map((p) => PARTS[p]()));
 check("no page or console errors", errors.length === 0, errors.slice(0, 3).join(" | "));

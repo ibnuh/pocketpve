@@ -3,6 +3,7 @@ import { addAudit } from "../activity/middleware.ts";
 import { guestLabel } from "../activity/describe.ts";
 import { get } from "../alerts/service.ts";
 import type { AlertsDep } from "./alerts.ts";
+import { sharedJson } from "../answer.ts";
 import { fail, failFrom } from "../http.ts";
 import type { AppEnv } from "../http.ts";
 import { backupHost, DEFAULT_STALE_DAYS, mapGuests, type BackupCoverage } from "../backup-service.ts";
@@ -39,8 +40,10 @@ export function backupRoutes(coverage: BackupCoverage, alerts?: AlertsDep, copie
     const days = raw === undefined ? DEFAULT_STALE_DAYS : Number(raw);
     if (!Number.isInteger(days) || days < 1 || days > 90) return c.json({ message: "days must be a whole number from 1 to 90" }, 400);
     try {
-      const read = await coverage.get(backupHost(c.var.host), { staleDays: days, fresh: c.req.query("fresh") === "1" });
-      return c.json(withoutCopies(read, copies?.(c.var.host.id) ?? []));
+      const fresh = c.req.query("fresh");
+      const read = await coverage.get(backupHost(c.var.host), { staleDays: days, fresh: fresh === "backups" ? fresh : fresh === "1" });
+      const answer = withoutCopies(read, copies?.(c.var.host.id) ?? []);
+      return await sharedJson(c, answer, answer);
     } catch (e) {
       return failFrom(c, e);
     }

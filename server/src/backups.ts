@@ -254,12 +254,18 @@ export function vmidList(v: unknown): number[] {
     .map(Number);
 }
 
+type GuestPlace = Pick<CovGuest, "vmid" | "node">;
+
+/** `jobCovers` for many guests: the job's lists are read once, not once per guest. */
+export function jobSelector(job: CovJob, pools: Record<string, number[]>): (g: GuestPlace) => boolean {
+  const named = job.pool || !job.all ? new Set(job.pool ? pools[job.pool] : job.vmid) : null;
+  const exclude = new Set(job.pool || job.all ? job.exclude : []);
+  return (g) => (!job.node || job.node === g.node) && (!named || named.has(g.vmid)) && !exclude.has(g.vmid);
+}
+
 /** Whether a job backs up this guest (for a `node`-limited job, only guests on that node). */
-export function jobCovers(job: CovJob, g: Pick<CovGuest, "vmid" | "node">, pools: Record<string, number[]>): boolean {
-  if (job.node && job.node !== g.node) return false;
-  if (job.pool) return (pools[job.pool] ?? []).includes(g.vmid) && !job.exclude.includes(g.vmid);
-  if (job.all) return !job.exclude.includes(g.vmid);
-  return job.vmid.includes(g.vmid);
+export function jobCovers(job: CovJob, g: GuestPlace, pools: Record<string, number[]>): boolean {
+  return jobSelector(job, pools)(g);
 }
 
 /** What may stand before vzdump's own text: the guest id and time a job log puts there. */
@@ -392,13 +398,26 @@ export function disksFor(source: string, list: readonly DiskListEntry[], vgs: Re
   return [...out];
 }
 
-/** Where a backup physically lives, for counting copies: the disks, else the storage itself. */
-function locationOf(st: StorageCoverage | undefined, volume: CovVolume): string {
-  if (!st) return `storage:${volume.node}/${volume.storage}`;
+/** Where the backups on a storage physically live, for counting copies: the disks, else the storage itself. */
+function locationOf(st: StorageCoverage | undefined, node: string, storage: string): string {
+  if (!st) return `storage:${node}/${storage}`;
   if (st.device && st.device.disks.length) return `disks:${st.node}:${st.device.disks.map((d) => d.devpath).sort().join("+")}`;
   if (st.shared) return `shared:${st.storage}`;
   if (st.path) return `path:${st.node}:${trimSlashes(st.path)}`;
   return `storage:${st.node}/${st.storage}`;
+}
+
+/** What a backup's storage says about it. */
+interface Place {
+  /** Backups with one location are one copy. */
+  location: string;
+  /** Files of one name under this key are the same file. */
+  files: string;
+  degraded: boolean;
+}
+interface Held {
+  v: CovVolume;
+  place: Place;
 }
 
 /** Items by key, each group in the order of the list. */
@@ -471,24 +490,34 @@ export function computeCoverage(input: CoverageInput): Coverage {
       if (b !== a && b.node === a.node && b.path && trimSlashes(b.path) === trimSlashes(a.path) && !a.sameDeviceAs.includes(b.storage))
         a.sameDeviceAs.push(b.storage);
   }
-  // The first match in list order, as `find` would give it, looked up once per place.
-  const found = new Map<string, StorageCoverage | undefined>();
-  const storageAt = (node: string, storage: string) => {
-    const k = devKey(node, storage);
-    if (!found.has(k)) found.set(k, storages.find((s) => s.storage === storage && (s.shared || s.node === node)));
-    return found.get(k);
+  // Everything a backup's place says is worked out once per place: there are a few of those, and
+  // thousands of backups. The storage is the first match in list order.
+  const places = new Map<string, Map<string, Place>>();
+  const placeOf = ({ node, storage }: CovVolume): Place => {
+    let ofNode = places.get(node);
+    if (!ofNode) places.set(node, (ofNode = new Map()));
+    let place = ofNode.get(storage);
+    if (!place) {
+      const st = storages.find((s) => s.storage === storage && (s.shared || s.node === node));
+      place = { location: locationOf(st, node, storage), files: st ? locationOf(st, node, storage) : storage, degraded: !!st?.degraded };
+      ofNode.set(storage, place);
+    }
+    return place;
   };
 
   // The same file seen through two storages with one path counts once.
-  const seen = new Set<string>();
-  const volumes = input.volumes.filter((v) => {
-    const st = storageAt(v.node, v.storage);
-    const file = v.volid.slice(v.volid.indexOf(":") + 1);
-    const k = `${st ? locationOf(st, v) : v.storage}|${file}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+  const seen = new Map<string, Set<string>>();
+  const volumesOf = new Map<number | null, Held[]>();
+  for (const v of input.volumes) {
+    const place = placeOf(v);
+    let files = seen.get(place.files);
+    if (!files) seen.set(place.files, (files = new Set()));
+    const before = files.size;
+    if (files.add(v.volid.slice(v.volid.indexOf(":") + 1)).size === before) continue;
+    const mine = volumesOf.get(v.vmid);
+    if (mine) mine.push({ v, place });
+    else volumesOf.set(v.vmid, [{ v, place }]);
+  }
 
   // Job runs, newest first.
   const runs: JobRun[] = input.tasks
@@ -540,26 +569,22 @@ export function computeCoverage(input: CoverageInput): Coverage {
       note(res.vmid, { at, ok: r.ok || res.ok, ...(!r.ok && res.error ? { error: res.error } : {}), upid: r.upid });
   }
 
-  const volumesOf = groupBy(volumes, (v) => v.vmid);
   const excludedOf = groupBy(input.excludedVolumes, (x) => x.vmid);
   const enabledJobs = input.jobs.filter((j) => j.enabled);
   const unreadPoolJobs = enabledJobs.filter((j) => j.pool && !input.pools[j.pool]);
+  const selectors = enabledJobs.map((j) => ({ id: j.id, covers: jobSelector(j, input.pools) }));
+  const excluders = input.jobs.filter((j) => j.all || j.pool).map((j) => ({ id: j.id, exclude: new Set(j.exclude) }));
   const guests: GuestCoverage[] = input.guests
     .slice()
     .sort((a, b) => a.vmid - b.vmid)
     .map((g) => {
-      const mine = (volumesOf.get(g.vmid) ?? []).slice().sort((a, b) => b.ctime - a.ctime);
-      const newest = mine[0];
-      const places = new Set(mine.map((v) => locationOf(storageAt(v.node, v.storage), v)));
-      const stores = [...new Set(mine.map((v) => v.storage))];
-      const onDegradedOnly =
-        mine.length > 0 &&
-        mine.every((v) => {
-          const st = storageAt(v.node, v.storage);
-          return !!st?.degraded;
-        });
-      const jobs = enabledJobs.filter((j) => jobCovers(j, g, input.pools)).map((j) => j.id);
-      const excludedBy = input.jobs.filter((j) => (j.all || j.pool) && j.exclude.includes(g.vmid)).map((j) => j.id);
+      const mine = (volumesOf.get(g.vmid) ?? []).slice().sort((a, b) => b.v.ctime - a.v.ctime);
+      const newest = mine[0]?.v;
+      const copies = new Set(mine.map((x) => x.place.location)).size;
+      const stores = [...new Set(mine.map((x) => x.v.storage))];
+      const onDegradedOnly = mine.length > 0 && mine.every((x) => x.place.degraded);
+      const jobs = selectors.filter((j) => j.covers(g)).map((j) => j.id);
+      const excludedBy = excluders.filter((j) => j.exclude.has(g.vmid)).map((j) => j.id);
       const ageDays = newest ? Math.max(0, (nowS - newest.ctime) / DAY_S) : null;
       const exVols = excludedOf.get(g.vmid) ?? [];
       const uniqueEx = [...new Map(exVols.map((x) => [x.id, { id: x.id, name: x.name, reason: x.reason }])).values()];
@@ -575,9 +600,9 @@ export function computeCoverage(input: CoverageInput): Coverage {
         last: newest ? { at: newest.ctime, size: newest.size, storage: newest.storage, node: newest.node, volid: newest.volid } : null,
         lastAttempt: attempts.get(g.vmid) ?? null,
         count: mine.length,
-        bytes: mine.reduce((s, v) => s + v.size, 0),
+        bytes: mine.reduce((s, x) => s + x.v.size, 0),
         storages: stores,
-        copies: places.size,
+        copies,
         jobs,
         excludedBy,
         excludedVolumes: uniqueEx,
@@ -586,7 +611,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
         unknown: old && unread,
         noJob: !g.template && jobs.length === 0 && !jobUnknown,
         jobUnknown,
-        singleCopy: !g.template && !unread && places.size === 1,
+        singleCopy: !g.template && !unread && copies === 1,
         onDegradedOnly: !g.template && onDegradedOnly,
         ageDays,
         skipped: false,
@@ -594,21 +619,13 @@ export function computeCoverage(input: CoverageInput): Coverage {
     });
 
   const known = new Set(input.guests.map((g) => g.vmid));
-  const orphanMap = new Map<number, CovVolume[]>();
-  for (const v of volumes) {
-    if (v.vmid === null || known.has(v.vmid)) continue;
-    const mine = orphanMap.get(v.vmid);
-    if (mine) mine.push(v);
-    else orphanMap.set(v.vmid, [v]);
+  const orphans: Orphan[] = [];
+  for (const [vmid, held] of volumesOf) {
+    if (vmid === null || known.has(vmid)) continue;
+    const vols = held.map((x) => x.v).sort((a, b) => b.ctime - a.ctime);
+    orphans.push({ vmid, volumes: vols, bytes: vols.reduce((s, v) => s + v.size, 0), last: vols[0]!.ctime });
   }
-  const orphans: Orphan[] = [...orphanMap.entries()]
-    .map(([vmid, vols]) => ({
-      vmid,
-      volumes: vols.sort((a, b) => b.ctime - a.ctime),
-      bytes: vols.reduce((s, v) => s + v.size, 0),
-      last: Math.max(...vols.map((v) => v.ctime)),
-    }))
-    .sort((a, b) => a.vmid - b.vmid);
+  orphans.sort((a, b) => a.vmid - b.vmid);
 
   return {
     checkedAt: input.now,

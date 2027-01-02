@@ -25,6 +25,21 @@ All notable changes to PocketPVE are listed here. The format follows
   a seventh of it), and Ctrl+C in a flood answers sooner on a slow one.
 - A VM's display opens four round trips to the server sooner: half a second on a phone connection
   with a delay of 120 ms.
+- Hosts with hundreds of guests: the guest list opens, scrolls, searches and takes in new numbers
+  several times faster, and scrolls without dropping frames on a slow phone.
+- Going back from a guest to a long list shows the same rows as before, not some a little further up.
+- Long logs open in one round trip, with the lines you look at first at the front. Following a
+  service makes Proxmox read only the new lines, no longer the whole log every time.
+- Searching a long task log is faster.
+- Backup coverage asks Proxmox for less and is there sooner, "Old after" answers at once, and with
+  hundreds of guests the Backups screen stays responsive.
+
+### Fixed
+
+- "Jump to error" lands on the error in a long log with wrapped lines. It could stop thousands of
+  lines away.
+- On a very slow link an answer that is still arriving is no longer given up after 20 seconds, and a
+  task log that breaks off goes on where it stopped.
 
 ## [0.3.0] - 2027-01-02
 

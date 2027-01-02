@@ -1,8 +1,6 @@
-/** What a row of the guest list shows of its guest, so that a poll redraws only the rows
- *  whose text or colour moved. The raw CPU and memory numbers differ on every poll while the
- *  screen shows rounded percentages. Pure. */
-import { usageLevel } from "../components/ui/Meter.tsx";
-import { formatBytes, formatBytesPair, formatPercent, formatUptime, ratio } from "./format.ts";
+/** What React draws of a guest in the list: everything but its CPU and memory, which move with every
+ *  poll and are written by `guest-figures`. Pure. */
+import { formatUptime } from "./format.ts";
 import { isRunning } from "./guests.ts";
 import type { GuestResource } from "./pve-types.ts";
 
@@ -10,29 +8,24 @@ import type { GuestResource } from "./pve-types.ts";
 export const CPU_LEVELS = { warnAt: 0.8, critAt: 0.95 };
 export const MEM_LEVELS = { warnAt: 0.85, critAt: 0.95 };
 
-const usage = (v: number | undefined, at: typeof CPU_LEVELS) => [formatPercent(v), usageLevel(v, at.warnAt, at.critAt)];
-
-/** `table` is the desktop table, which also shows sizes and a longer uptime. */
-function drawn(g: GuestResource, table: boolean): unknown[] {
-  const running = isRunning(g);
-  return [
-    g.id,
-    g.type,
-    g.vmid,
-    g.node,
-    g.name,
-    g.status,
-    g.template,
-    g.lock,
-    g.tags,
-    ...(running ? [formatUptime(g.uptime, !table), ...usage(g.cpu, CPU_LEVELS), ...usage(ratio(g.mem, g.maxmem), MEM_LEVELS)] : []),
-    ...(table ? [g.maxdisk && formatBytes(g.maxdisk), running && formatBytesPair(g.mem, g.maxmem)] : []),
-  ];
-}
-
+/** `table` is the desktop table, which has a longer uptime. */
 export function sameGuestRow(a: GuestResource, b: GuestResource, table = false): boolean {
-  if (a === b) return true;
-  const x = drawn(a, table);
-  const y = drawn(b, table);
-  return x.length === y.length && x.every((v, i) => v === y[i]);
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.type === b.type &&
+      a.vmid === b.vmid &&
+      a.node === b.node &&
+      a.name === b.name &&
+      a.status === b.status &&
+      a.template === b.template &&
+      a.lock === b.lock &&
+      a.tags === b.tags &&
+      a.maxdisk === b.maxdisk &&
+      (a.uptime === b.uptime || !isRunning(a) || formatUptime(a.uptime, !table) === formatUptime(b.uptime, !table)))
+  );
 }
+
+/** Whether two answers give the same rows in the same order. */
+export const sameGuestRows = (a: readonly GuestResource[], b: readonly GuestResource[], table = false): boolean =>
+  a === b || (a.length === b.length && a.every((g, i) => sameGuestRow(g, b[i]!, table)));

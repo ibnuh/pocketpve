@@ -1,23 +1,25 @@
-import { Check, CheckSquare, Ellipsis, Lock, Plus, SearchX, ShieldCheck, SquareTerminal } from "lucide-react";
+import { Check, CheckSquare, Lock, Plus, SearchX, ShieldCheck } from "lucide-react";
 import { Suspense, lazy, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import type { HTMLAttributes } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { GuestActionSheet } from "../components/GuestActionSheet.tsx";
+import { ROW_FIGURES, ROW_FIGURES_BYTES } from "../components/guest/figures.ts";
+import { GuestRows } from "../components/guest/GuestRows.tsx";
 import { NewGuestSheet } from "../components/guest/NewGuestSheet.tsx";
 import { StartButton } from "../components/guest/StartButton.tsx";
 import { latestParams, useDebouncedUrlParam } from "../components/node/url.ts";
 import { headerState, selectable, toggleSelection, visibleSelection } from "../lib/bulk.ts";
 import { cx } from "../lib/cx.ts";
-import { DASH, formatBytes, formatPercent, formatUptime, ratio } from "../lib/format.ts";
+import { DASH, formatUptime } from "../lib/format.ts";
 import { keepGuestCounts, readGuestCounts } from "../lib/guest-counts.ts";
 import { matchesFilter, searchGuest, searchWords, withoutFilters, type GuestFilter } from "../lib/guest-search.ts";
 import { openOnHost, unsearchedNote, useGuestFind, type FoundGuest } from "../lib/guest-find.ts";
 import { GUEST_KIND, guestName, guestPath, ipTags, isIpTag, isRunning, parseTags } from "../lib/guests.ts";
-import { CPU_LEVELS, MEM_LEVELS, sameGuestRow } from "../lib/guest-row.ts";
+import { sameGuestRow } from "../lib/guest-row.ts";
 import { DEFAULT_DIR, sortGuests, type GuestSort, type SortDir } from "../lib/guest-sort.ts";
 import { useLongPress } from "../lib/hooks.ts";
 import { currentHost, getHostId, useHostId } from "../lib/host.ts";
 import { matchingAddress } from "../lib/quick-search.ts";
-import { useRowFill } from "../lib/row-fill.ts";
 import type { GuestResource } from "../lib/pve-types.ts";
 import { mutationBlock, useGuests, useSession } from "../lib/queries.ts";
 import { useIsCluster } from "../lib/cluster-queries.ts";
@@ -32,7 +34,6 @@ import {
   Gap,
   IconButton,
   ListRow,
-  Meter,
   Page,
   SearchInput,
   Section,
@@ -49,7 +50,9 @@ import { tagStyleQuery, useTagStyle, type TagStyle } from "../lib/tag-colors.ts"
 // Lazy-loaded once something is selected.
 const BulkActions = lazy(() => import("../components/guest/BulkActions.tsx"));
 const NONE: ReadonlySet<string> = new Set();
+const NO_ADDRESSES: ReadonlyMap<string, string> = new Map();
 const LIST_CARD = "rounded-none border-x-0 border-t-0 sm:mx-gutter sm:mt-3 sm:rounded-card sm:border-x sm:border-t";
+
 
 /** A row with its divider, at the default text size. */
 const ROW_HEIGHT = 65;
@@ -69,19 +72,6 @@ const SORTS: { value: GuestSort; label: string }[] = [
 ];
 const isFilter = (v: string | null): v is GuestFilter => FILTERS.some((f) => f.value === v);
 const isSort = (v: string | null): v is GuestSort => SORTS.some((s) => s.value === v);
-
-/** `text` is shown in place of the percentage; `wide` makes room for it. */
-function MiniMetric({ label, value, text, wide, warnAt, critAt }: { label: string; value: number | undefined; text?: string; wide?: boolean; warnAt: number; critAt: number }) {
-  return (
-    <div className={wide ? "w-[76px]" : "w-[58px] sm:w-[68px]"}>
-      <div className="flex items-baseline justify-between gap-1 leading-none">
-        <span className="text-10 font-medium text-fg-3">{label}</span>
-        <span className="num text-11 font-medium text-fg">{text ?? formatPercent(value)}</span>
-      </div>
-      <Meter value={value} label={label} warnAt={warnAt} critAt={critAt} className="mt-1 w-full" />
-    </div>
-  );
-}
 
 interface RowProps {
   g: GuestResource;
@@ -104,95 +94,86 @@ interface RowProps {
 }
 
 const GuestRow = memo(
+  // The kit's parts without state are called, not rendered: as components of their own they would be
+  // a third of what React goes through to fill the list.
   function GuestRow({ g, isProtected, noConsole, noStart, onMore, showNode, tagStyle, selecting, selected, onSelect, address, byMemory }: RowProps) {
     const running = isRunning(g);
     const name = guestName(g);
     const canPick = selectable(g);
-    const press = useLongPress(() => {
-      if (!selecting) onMore(g.id);
-    });
+    const mark = { "data-guest": g.id } as HTMLAttributes<HTMLElement>;
     const showConsole = running && !g.template && !noConsole;
     const showStart = g.status === "stopped" && !g.template && !noStart;
-    // Kept while only the numbers move: these are most of what a row costs to draw.
-    const tags = useMemo(() => <TagList tags={parseTags(g.tags)} tagStyle={tagStyle} inline />, [g.tags, tagStyle]);
-    const actions = useMemo(
-      () =>
-        selecting ? undefined : (
-          <div className="flex items-center">
-            {showStart && <StartButton g={g} name={name} />}
-            {showConsole && (
-              <IconButton
-                label={`Console of ${name}`}
-                icon={<SquareTerminal size={19} />}
-                to={`/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`}
-              />
-            )}
-            <IconButton label={`Actions for ${name}`} icon={<Ellipsis size={20} />} onClick={() => onMore(g.id)} />
-          </div>
-        ),
-      [selecting, showStart, showConsole, name, g.id, g.type, g.vmid, g.node, onMore],
+    const actions = selecting ? undefined : (
+      <>
+        {showStart && <StartButton g={g} name={name} />}
+        {showConsole &&
+          IconButton({
+            label: `Console of ${name}`,
+            icon: null,
+            className: "icon-console [--icon:19px]",
+            to: `/console/${g.type}/${g.vmid}${g.type === "qemu" ? "?mode=vnc" : ""}`,
+          })}
+        {IconButton({ label: `Actions for ${name}`, icon: null, className: "icon-more [--icon:20px]", onClick: () => onMore(g.id) })}
+      </>
     );
-    return (
-      <ListRow
-        className={cx("row-cv [--row-h:64px]", selecting && selected && "bg-accent-soft")}
-        to={selecting ? undefined : guestPath(g)}
-        onClick={selecting && canPick ? () => onSelect(g.id, !selected, false) : undefined}
-        disabled={selecting && !canPick}
-        pressProps={selecting ? (canPick ? { "aria-pressed": selected } : undefined) : press}
-        leading={
-          selecting ? (
-            <span className="flex items-center gap-2.5">
-              {canPick ? (
-                <span
-                  aria-hidden
-                  className={cx(
-                    "flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors",
-                    selected ? "border-accent bg-accent text-accent-fg" : "border-line-strong bg-surface-2",
-                  )}
-                >
-                  {selected && <Check size={13} strokeWidth={3} />}
-                </span>
-              ) : (
-                <span className="size-[18px] shrink-0" aria-hidden />
+    const dot = StatusDot({ status: g.status ?? "unknown" });
+    const leading =
+      selecting ? (
+        <span className="flex items-center gap-2.5">
+          {canPick ? (
+            <span
+              aria-hidden
+              className={cx(
+                "flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors",
+                selected ? "border-accent bg-accent text-accent-fg" : "border-line-strong bg-surface-2",
               )}
-              <StatusDot status={g.status ?? "unknown"} />
+            >
+              {selected && <Check size={13} strokeWidth={3} />}
             </span>
           ) : (
-            <StatusDot status={g.status ?? "unknown"} />
-          )
-        }
-        title={
-          <span className="flex items-center gap-1.5">
-            <span className="truncate">{name}</span>
-            {isProtected && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
-            {g.lock && <Lock size={13} className="shrink-0 text-warn" aria-label={`locked: ${g.lock}`} />}
-          </span>
-        }
-        subtitle={
-          // One line where they fit: tags follow the id and wrap rather than being cut off.
-          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-[18px]">
-            <span className="num text-fg-2">
-              {GUEST_KIND[g.type].short} {g.vmid}
-              {showNode && <span className="font-mono text-fg-3"><Gap />{g.node}</span>}
-              {running && g.uptime ? <span className="text-fg-3"><Gap />{formatUptime(g.uptime, true)}</span> : null}
-              {address && <><Gap />{address}</>}
-            </span>
-            {tags}
-          </span>
-        }
-        trailing={
-          running ? (
-            <div className="space-y-1.5">
-              <MiniMetric label="CPU" value={g.cpu} wide={byMemory} {...CPU_LEVELS} />
-              <MiniMetric label="MEM" value={ratio(g.mem, g.maxmem)} text={byMemory ? formatBytes(g.mem) : undefined} wide={byMemory} {...MEM_LEVELS} />
-            </div>
-          ) : (
-            <span className="text-xs text-fg-3">{g.template ? "template" : (g.status ?? "unknown")}</span>
-          )
-        }
-        action={actions}
-      />
+            <span className="size-[18px] shrink-0" aria-hidden />
+          )}
+          {dot}
+        </span>
+      ) : (
+        dot
+      );
+    const title = !isProtected && !g.lock ? name : (
+      <span className="flex items-center gap-1.5">
+        <span className="truncate">{name}</span>
+        {isProtected && <ShieldCheck size={14} className="shrink-0 text-accent" aria-label="protected" />}
+        {g.lock && <Lock size={13} className="shrink-0 text-warn" aria-label={`locked: ${g.lock}`} />}
+      </span>
     );
+    const subtitle =
+      // One line where they fit: tags follow the id and wrap rather than being cut off.
+      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-[18px]">
+        <span className="num text-fg-2">
+          {`${GUEST_KIND[g.type].short} ${g.vmid}`}
+          {showNode && <span className="font-mono text-fg-3">{Gap() + g.node}</span>}
+          {running && g.uptime ? <span className="text-fg-3">{Gap() + formatUptime(g.uptime, true)}</span> : null}
+          {address && Gap() + address}
+        </span>
+        {TagList({ tags: parseTags(g.tags), tagStyle, inline: true })}
+      </span>;
+    const trailing =
+      running ? (
+        <guest-figures className="block space-y-1.5" shape={byMemory ? ROW_FIGURES_BYTES : ROW_FIGURES} guest={g} />
+      ) : (
+        <span className="text-xs text-fg-3">{g.template ? "template" : (g.status ?? "unknown")}</span>
+      );
+    return ListRow({
+      className: cx("guest-row", selecting && selected && "bg-accent-soft"),
+      to: selecting ? undefined : guestPath(g),
+      onClick: selecting && canPick ? () => onSelect(g.id, !selected, false) : undefined,
+      disabled: selecting && !canPick,
+      pressProps: selecting && canPick ? { ...mark, "aria-pressed": selected } : mark,
+      leading,
+      title,
+      subtitle,
+      trailing,
+      action: actions,
+    });
   },
   (a, b) =>
     a.isProtected === b.isProtected &&
@@ -206,7 +187,6 @@ const GuestRow = memo(
     a.onSelect === b.onSelect &&
     a.address === b.address &&
     a.byMemory === b.byMemory &&
-    (!a.byMemory || formatBytes(a.g.mem) === formatBytes(b.g.mem)) &&
     sameGuestRow(a.g, b.g),
 );
 
@@ -351,10 +331,8 @@ export default function GuestList() {
       if (hit === "named") named.push(g);
       else if (hit) byAddress.push(g);
     }
-    return { shown: [...sortGuests(named, sort, dir), ...sortGuests(byAddress, sort, dir)], addresses };
+    return { shown: [...sortGuests(named, sort, dir), ...sortGuests(byAddress, sort, dir)], addresses: addresses.size ? addresses : NO_ADDRESSES };
   }, [all, dq, f, tag, sort, dir, cluster, found.guests, host]);
-
-  const limit = useRowFill(shown.length);
 
   const hosts = me?.hosts;
   const others = useMemo(() => {
@@ -412,6 +390,36 @@ export default function GuestList() {
   // Stays mounted after the first selection, so an open dialog survives the list changing.
   const [bulk, setBulk] = useState(false);
   if (!bulk && selected.size > 0) setBulk(true);
+
+  // One for the list and not one per row, which would add to every guest off screen.
+  const pressed = useRef<string>(undefined);
+  const press = useLongPress(
+    () => setSheetId(pressed.current),
+    (target) => {
+      pressed.current = (target as Element).closest<HTMLElement>("[data-guest]")?.dataset.guest;
+      return !selecting && pressed.current !== undefined;
+    },
+  );
+  const drawRow = useCallback(
+    (g: GuestResource) => (
+      <GuestRow
+        key={g.id}
+        g={g}
+        isProtected={protectedSet.has(g.vmid)}
+        noConsole={noConsole}
+        noStart={!!mutationBlock(me, g.vmid)}
+        onMore={setSheetId}
+        showNode={cluster}
+        tagStyle={tagStyle}
+        selecting={selecting}
+        selected={selected.has(g.id)}
+        onSelect={onSelect}
+        address={addresses.get(g.id)}
+        byMemory={sort === "mem"}
+      />
+    ),
+    [protectedSet, noConsole, me, cluster, tagStyle, selecting, selected, onSelect, addresses, sort],
+  );
 
   const sheetGuest = useMemo(() => all?.find((g) => g.id === sheetId), [all, sheetId]);
   const filtered = q !== "" || f !== "all" || tag !== "";
@@ -548,7 +556,6 @@ export default function GuestList() {
       ) : desk ? (
         <GuestTable
           guests={shown}
-          limit={limit}
           protectedIds={protectedSet}
           showNode={cluster}
           showIp={showIp}
@@ -565,25 +572,8 @@ export default function GuestList() {
           onSelectAll={onSelectAll}
         />
       ) : (
-        <Card pad="none" className={LIST_CARD}>
-          {shown.slice(0, limit).map((g) => (
-            <GuestRow
-              key={g.id}
-              g={g}
-              isProtected={protectedSet.has(g.vmid)}
-              noConsole={noConsole}
-              noStart={!!mutationBlock(me, g.vmid)}
-              onMore={setSheetId}
-              showNode={cluster}
-              tagStyle={tagStyle}
-              selecting={selecting}
-              selected={selected.has(g.id)}
-              onSelect={onSelect}
-              address={addresses.get(g.id)}
-              byMemory={sort === "mem"}
-            />
-          ))}
-          {shown.length > limit && <div aria-hidden style={{ height: (shown.length - limit) * ROW_HEIGHT }} />}
+        <Card pad="none" className={LIST_CARD} {...press}>
+          <GuestRows guests={shown} draw={drawRow} rowHeight={ROW_HEIGHT} className="grouped-rows divide-y divide-line" />
         </Card>
       )}
       {others.length > 0 && (

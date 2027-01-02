@@ -2,6 +2,7 @@
  *  field is optional and numbers that may arrive as strings go through `toNum`. */
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
+import { SERVICE_TAIL } from "../../../server/src/log-read.ts";
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
 import { PRUNE_ORDER, parsePrune, skipsQuery } from "./backups.ts";
@@ -838,7 +839,7 @@ export function appendLog(
 }
 
 /** Lines of a service's log shown at first, and kept while it is followed. */
-export const SERVICE_TAIL = 200;
+export { SERVICE_TAIL };
 export const LOG_KEPT = 500;
 /** For each page Proxmox runs journalctl over the whole period, so nearly every log has to fit in
  *  the first one: a smaller page would cost most of them a second run. */
@@ -856,6 +857,69 @@ export function readServiceLog(read: ReadLogPage, from: TailCursor): Promise<Tai
     from,
     { keep, first: SERVICE_PAGE, page: SERVICE_PAGE, maxPages: 8 },
   );
+}
+
+/** Where a service's log was read up to, and its newest lines: all of the last second that has one. */
+export interface ServiceCursor extends TailCursor {
+  /** That second as `syslog` takes it in `since`; undefined when it is not known. */
+  since?: string | undefined;
+  overlap: string[];
+  /** Times in a row that a read from that second on did not begin with those lines. */
+  misses: number;
+}
+
+/** The cursor after `lines`, the last ones read. `whole`: no line of the first one's second is missing.
+ *  journalctl writes no year: it is the latest that is not ahead. */
+export function serviceCursor(at: TailCursor, lines: readonly string[], whole: boolean, now = new Date(), misses = 0): ServiceCursor {
+  const stamp = (text: string) => /^([A-Z][a-z]{2}) +(\d{1,2}) (\d\d:\d\d:\d\d) /.exec(text);
+  let last: RegExpExecArray | null = null;
+  // Only the first line of a message has its time.
+  let i = lines.length - 1;
+  while (i >= 0 && !(last = stamp(lines[i]!))) i--;
+  let first = i;
+  let before = i - 1;
+  for (; last && before >= 0; before--) {
+    const other = stamp(lines[before]!);
+    if (other && other[0] !== last[0]) break;
+    if (other) first = before;
+  }
+  const month = last ? MONTHS.indexOf(last[1]!) : -1;
+  if (!last || month < 0 || (before < 0 && !whole)) return { ...at, overlap: [], misses };
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // A day's room for a clock or a time zone that differs from this phone's.
+  const ahead = new Date(now.getFullYear(), month, Number(last[2])).getTime() > now.getTime() + 86_400_000;
+  const since = `${now.getFullYear() - (ahead ? 1 : 0)}-${pad(month + 1)}-${pad(Number(last[2]))} ${last[3]}`;
+  return { ...at, since, overlap: lines.slice(first), misses };
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** `since`: the second to read from; undefined: the period the log was opened with. */
+export type ReadServicePage = (start: number, limit: number, since?: string) => ReturnType<ReadLogPage>;
+
+/**
+ * What a service wrote after the cursor. journalctl goes through the whole period it is asked for,
+ * which for the log's two days takes it from a fifth of a second to several. So the period begins
+ * with the newest line's second; its answer must begin with the lines known of that second. If not
+ * (the journal was rotated, the clock was set), the log is read from its cursor in the old period,
+ * and after two such answers in a row always.
+ */
+export async function followServiceLog(read: ReadServicePage, from: ServiceCursor, now = new Date()): Promise<Omit<TailRead, "cursor"> & { cursor: ServiceCursor }> {
+  const { since, overlap, misses } = from;
+  if (since !== undefined && misses < 2) {
+    const { data } = await read(0, SERVICE_PAGE, since);
+    const rows = (Array.isArray(data) ? (data as SyslogLine[]) : []).map((r) => r.t);
+    // Older versions of journalctl begin with a line about the journal itself.
+    if (/^-- (Logs begin|Journal begins) /.test(rows[0] ?? "")) rows.shift();
+    if (rows.length < SERVICE_PAGE && overlap.every((t, i) => rows[i] === t)) {
+      const fresh = rows.slice(overlap.length).map((t, i) => ({ n: from.lastN + i + 1, t }));
+      const at = { lastN: from.lastN + fresh.length, lastText: rows.at(-1) };
+      return { fresh: fresh.slice(-LOG_KEPT), cursor: fresh.length ? serviceCursor(at, rows, true, now) : { ...from, misses: 0 }, replace: false, short: false };
+    }
+  }
+  const end = await readServiceLog(read, from);
+  const fresh = end.fresh.map((r) => r.t);
+  const [lines, whole] = end.replace ? [fresh, fresh.length === end.cursor.lastN] : [[...overlap, ...fresh], since !== undefined];
+  return { ...end, cursor: serviceCursor(end.cursor, lines, whole, now, since === undefined ? misses : misses + 1) };
 }
 
 /** Lowercased search terms of a filter box; every term must match (AND). */

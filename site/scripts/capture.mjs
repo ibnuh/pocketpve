@@ -29,7 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import * as fx from "./demo-fixtures.mjs";
-import { arg, chromePath } from "../../web/scripts/lib.mjs";
+import { arg, chromePath, openLogsFromPages } from "../../web/scripts/lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SITE = resolve(HERE, "..");
@@ -217,6 +217,7 @@ async function install(context, state, name) {
     }
     return route.fulfill({ status: res.status ?? 200, contentType: "application/json", body: JSON.stringify(res.body) });
   });
+  await openLogsFromPages(context);
   // Consoles: a canned session. The handler never calls connectToServer(), so nothing goes upstream.
   await context.routeWebSocket(/\/api\//, (ws) => {
     const url = new URL(ws.url());

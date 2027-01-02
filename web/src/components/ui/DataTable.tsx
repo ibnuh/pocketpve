@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { hideCellText, showCellText } from "../../lib/cell-text.ts";
 import { cx } from "../../lib/cx.ts";
+import { useRowFill } from "../../lib/row-fill.ts";
 import { openRowMenu, useRowKeys } from "../../lib/row-keys.ts";
 import { sortRows, type Dir, type SortValue } from "../../lib/table-sort.ts";
 import { Card } from "./Card.tsx";
@@ -47,17 +48,80 @@ export interface DataTableProps<T> {
   muted?: (row: T) => boolean;
   /** Rows drawn while loading. */
   skeleton?: number;
+  /** There can be hundreds of rows: a screenful is drawn at once, the others right after. */
+  long?: boolean;
+  /** What a row shows that is not in the row itself, such as how long ago something was. */
+  version?: (row: T) => string;
   className?: string;
 }
 
 const TH = "h-9 px-3 text-xs font-medium text-fg-2 first:pl-gutter last:pr-gutter";
 const TD = "px-3 py-1.5 first:pl-gutter last:pr-gutter";
+const cellClass = (c: Pick<Column<never>, "align" | "className">) => cx(TD, c.align === "right" && "num text-right", c.className);
+/** A row's height with its line. */
+const ROW_PX = 41;
+/** Rows a long table gets in one go: a step that a poll or a key interrupts has little to do over. */
+const MAX_STEP = 100;
 /** Covers the row, so that a click or middle click anywhere on it opens it. */
 const ROW_LINK = "block max-w-full truncate text-left text-14 font-medium after:absolute after:inset-0";
 
+interface RowProps<T> extends Pick<DataTableProps<T>, "columns" | "onOpen" | "actions" | "onMenu"> {
+  row: T;
+  heading: string | undefined;
+  href: string | undefined;
+  off: boolean;
+  version: string | undefined;
+}
+
+/** Drawn again only when it changed: its caller's `columns` and functions have to stay the same for that. */
+const Row = memo(function Row<T>({ row, columns, heading, href, onOpen, actions, onMenu, off }: RowProps<T>) {
+  return (
+    <>
+      {heading !== undefined && (
+        <tr className="relative border-t border-line">
+          {/* No colSpan: one over columns that are hidden for now would make them take room. */}
+          <th scope="rowgroup" className="h-8 overflow-visible whitespace-nowrap px-gutter before:pointer-events-none before:absolute before:inset-0 before:bg-surface-2/50 text-left text-xs font-semibold text-fg-2">
+            {heading}
+          </th>
+        </tr>
+      )}
+      <tr
+        className={cx("relative h-10 border-t border-line has-[[data-row-link]:focus-visible]:bg-surface-2", (href || onOpen) && "pressable")}
+        onMouseMove={showCellText}
+        onMouseLeave={hideCellText}
+        onContextMenu={onMenu && ((e) => openRowMenu(e, () => onMenu(row)))}
+      >
+        {columns.map((c, n) => (
+          <td key={c.key} className={cx(cellClass(c), n > 0 && "truncate text-fg-2", off && "text-fg-3")}>
+            {n > 0 ? (
+              c.render(row)
+            ) : href ? (
+              <FastLink to={href} data-row-link className={ROW_LINK}>
+                {c.render(row)}
+              </FastLink>
+            ) : onOpen ? (
+              <button type="button" data-row-link onClick={() => onOpen(row)} className={ROW_LINK}>
+                {c.render(row)}
+              </button>
+            ) : (
+              <div className="truncate text-14 font-medium">{c.render(row)}</div>
+            )}
+          </td>
+        ))}
+        {actions && (
+          <td className={cx(TD, "py-1 last:pr-2")}>
+            {/* Above the row's link. An IconButton's own 36 px beats a plain `size-8`, hence the second one. */}
+            <span className="relative z-10 flex items-center justify-end [&_.size-8]:size-8">{actions(row)}</span>
+          </td>
+        )}
+      </tr>
+    </>
+  );
+}) as <T>(props: RowProps<T>) => ReactNode;
+
 /** A list as a table, for `desk:` screens (use `useDesk()`; the phone keeps its ListRows): sorted
  *  by its headings, one line per row, whole row clickable, j/k and arrows to move through it. */
-export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions, actionsClass = "w-24", onMenu, group, initialSort, muted, skeleton = 5, className }: DataTableProps<T>) {
+export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions, actionsClass = "w-24", onMenu, group, initialSort, muted, skeleton = 5, long, version, className }: DataTableProps<T>) {
   const [sort, setSort] = useState(initialSort);
   useRowKeys();
   const by = sort && columns.find((c) => c.key === sort.key)?.sort;
@@ -71,7 +135,9 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
     setSort((cur) => (cur?.key !== c.key ? { key: c.key, dir: first } : cur.dir === first ? { key: c.key, dir: first === "asc" ? "desc" : "asc" } : initialSort?.key === c.key ? initialSort : undefined));
   };
 
-  const cell = (c: Column<T>) => cx(TD, c.align === "right" && "num text-right", c.className);
+  const all = useRowFill(long ? (shown?.length ?? 0) : 0, ROW_PX, MAX_STEP);
+  const limit = long ? all : Infinity;
+
   return (
     <Card pad="none" className={cx("@container", className)}>
       <table className="w-full table-fixed text-13" aria-label={label} aria-busy={!rows || undefined}>
@@ -114,63 +180,21 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
             Array.from({ length: skeleton }, (_, i) => (
               <tr key={i} className="h-10 border-t border-line">
                 {columns.map((c, n) => (
-                  <td key={c.key} className={cell(c)}>
+                  <td key={c.key} className={cellClass(c)}>
                     <Skeleton className={cx("h-3.5", n ? "w-2/3" : i % 2 ? "w-2/5" : "w-3/5", c.align === "right" && "ml-auto")} />
                   </td>
                 ))}
                 {actions && <td className={TD} />}
               </tr>
             ))}
-          {shown?.map((row, i) => {
-            const href = to?.(row);
+          {shown?.slice(0, limit).map((row, i) => {
             const heading = grouped ? group(row) : undefined;
             const newGroup = heading !== undefined && (i === 0 || group!(shown[i - 1]!) !== heading);
-            const off = muted?.(row);
-            return (
-              <Fragment key={rowKey(row)}>
-                {newGroup && (
-                  <tr className="relative border-t border-line">
-                    {/* No colSpan: one over columns that are hidden for now would make them take room. */}
-                    <th scope="rowgroup" className="h-8 overflow-visible whitespace-nowrap px-gutter before:pointer-events-none before:absolute before:inset-0 before:bg-surface-2/50 text-left text-xs font-semibold text-fg-2">
-                      {heading}
-                    </th>
-                  </tr>
-                )}
-                <tr
-                  className={cx("relative h-10 border-t border-line has-[[data-row-link]:focus-visible]:bg-surface-2", (href || onOpen) && "pressable")}
-                  onMouseMove={showCellText}
-                  onMouseLeave={hideCellText}
-                  onContextMenu={onMenu && ((e) => openRowMenu(e, () => onMenu(row)))}
-                >
-                  {columns.map((c, n) => (
-                    <td key={c.key} className={cx(cell(c), n > 0 && "truncate text-fg-2", off && "text-fg-3")}>
-                      {n > 0 ? (
-                        c.render(row)
-                      ) : href ? (
-                        <FastLink to={href} data-row-link className={ROW_LINK}>
-                          {c.render(row)}
-                        </FastLink>
-                      ) : onOpen ? (
-                        <button type="button" data-row-link onClick={() => onOpen(row)} className={ROW_LINK}>
-                          {c.render(row)}
-                        </button>
-                      ) : (
-                        <div className="truncate text-14 font-medium">{c.render(row)}</div>
-                      )}
-                    </td>
-                  ))}
-                  {actions && (
-                    <td className={cx(TD, "py-1 last:pr-2")}>
-                      {/* Above the row's link. An IconButton's own 36 px beats a plain `size-8`, hence the second one. */}
-                      <span className="relative z-10 flex items-center justify-end [&_.size-8]:size-8">{actions(row)}</span>
-                    </td>
-                  )}
-                </tr>
-              </Fragment>
-            );
+            return <Row key={rowKey(row)} row={row} columns={columns} heading={newGroup ? heading : undefined} href={to?.(row)} onOpen={onOpen} actions={actions} onMenu={onMenu} off={!!muted?.(row)} version={version?.(row)} />;
           })}
         </tbody>
       </table>
+      {shown && shown.length > limit && <div aria-hidden style={{ height: (shown.length - limit) * ROW_PX }} />}
     </Card>
   );
 }

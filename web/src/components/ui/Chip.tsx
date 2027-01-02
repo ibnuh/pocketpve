@@ -43,19 +43,23 @@ export interface TagProps {
 
 /** Small static label for PVE tags, coloured like the Proxmox web UI draws it (see tagColor). IP
  *  addresses render in monospace without a fill so they read as data, not as a category. */
-export function Tag({ children, tagStyle }: TagProps) {
-  const ip = isIpTag(children);
-  const color = ip || tagStyle?.pending ? undefined : tagColor(children, tagStyle);
+export const Tag = ({ children, tagStyle }: TagProps) => tagSpan(children, tagStyle);
+
+/** A tag as the one element it is: a long list has thousands. */
+function tagSpan(text: string, tagStyle: TagStyle | undefined) {
+  const ip = isIpTag(text);
+  const color = ip || tagStyle?.pending ? undefined : tagColor(text, tagStyle);
   return (
     <span
+      key={text}
       className={cx(
-        "inline-flex max-w-full shrink-0 items-center",
-        ip ? "num h-[18px] font-mono text-2xs text-fg-2" : "h-4 rounded-[4px] px-1 text-10 leading-none font-medium",
+        "max-w-full shrink-0 truncate",
+        ip ? "num h-[18px] font-mono text-2xs leading-[18px] text-fg-2" : "h-4 rounded-[4px] px-1 text-10 leading-4 font-medium",
         !ip && !color && "bg-surface-3 text-fg-2",
       )}
       style={color && { backgroundColor: color.bg, color: color.fg }}
     >
-      <span className="truncate">{children}</span>
+      {text}
     </span>
   );
 }
@@ -77,11 +81,7 @@ export function TagList({ tags, tagStyle, inline, className }: TagListProps) {
     tags.filter((t) => !isIpTag(t)),
     tagStyle ?? DEFAULT_TAG_STYLE,
   );
-  const items = [...ips, ...rest].map((t) => (
-    <Tag key={t} tagStyle={tagStyle}>
-      {t}
-    </Tag>
-  ));
+  const items = [...ips, ...rest].map((t) => tagSpan(t, tagStyle));
   if (inline) return <>{items}</>;
   return <span className={cx("flex min-w-0 flex-wrap items-center gap-1", className)}>{items}</span>;
 }
@@ -130,7 +130,7 @@ export function TagLine({ tags, tagStyle, room }: { tags: string[]; tagStyle?: T
       {shown.slice(0, fit).map((t) => (
         // Only one that is wider than the column on its own gives way.
         <span key={t} className={cx("flex", fit === 1 ? "min-w-0" : "shrink-0")}>
-          <Tag tagStyle={tagStyle}>{t}</Tag>
+          {tagSpan(t, tagStyle)}
         </span>
       ))}
       {more > 0 && (
