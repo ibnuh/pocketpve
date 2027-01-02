@@ -79,7 +79,8 @@ died without a word, and what it sends to a server that is only slow.
 
 `node web/scripts/guest-list-bench.mjs` (after `pnpm build`) times the guest list with 20, 100
 and 1,000 guests: opening it, clearing a search, a poll, scrolling and typing. `--check` tests that
-every guest stays reachable, with its latest numbers, also for a screen reader.
+every guest stays reachable, with its latest numbers, also for a screen reader, after a switch to
+another host and in a browser that cannot group rows (Safari before 16.4).
 
 `node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the start of the server and
 the first visit after it: time to Home, processor time of the server and bytes sent. `--quota=25%`

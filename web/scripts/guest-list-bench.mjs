@@ -7,6 +7,8 @@
 // Options: --root=<checkout>[,<checkout>] (built checkouts to compare, taking turns)
 //          --n=20,100,1000  --cpu=4 (slowdown)  --device=phone|desktop  --rounds=5
 //          --no-steady (only opening and clearing the search)
+//          --only=list,hosts,old (parts of --check: one host, switching between two, and a browser
+//          that cannot group rows)
 //
 // first: from the tap to the first painted guests; all: until every guest is in the page;
 // longest: the longest task in between, which is how long a tap can go unanswered. In ms.
@@ -20,6 +22,8 @@ import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { PATCH } from "../../server/src/answer.ts";
+import { createTracker } from "../../server/src/delta.ts";
 import * as fx from "./fixtures.mjs";
 import { arg, chromePath } from "./lib.mjs";
 
@@ -38,18 +42,50 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 
 let guests = [];
 let polls = 0;
-/** Every running guest's CPU and memory as of the next poll. */
-const moved = () => {
-  polls++;
-  return guests.map((g, i) => (g.status === "running" ? { ...g, cpu: ((i * 37 + polls * 7) % 100) / 100, mem: (((i * 53 + polls * 3) % 100) / 100) * g.maxmem } : g));
+/** Whether guest `i` has other CPU and memory in the next answer. */
+let drifts = () => true;
+/** The poll in which each guest's numbers last moved. */
+let movedAt = [];
+/** What each host (of `X-PocketPVE-Host`) was last asked: its guests' CPU and memory in percent, and
+ *  how it was answered. */
+const sent = new Map();
+const newGuests = (n) => {
+  guests = fx.manyGuests(n);
+  movedAt = guests.map(() => 0);
 };
+/** The host's guests now. Both hosts of `check` have guests with the same ids, names and states. */
+const answer = (host) => {
+  polls++;
+  const shift = host === "b" ? 41 : 0;
+  const figures = guests.map((_, i) => {
+    if (drifts(i)) movedAt[i] = polls;
+    return [(i * 37 + movedAt[i] * 7 + shift) % 100, (i * 53 + movedAt[i] * 3 + shift) % 100];
+  });
+  sent.set(host, { polls: (sent.get(host)?.polls ?? 0) + 1, figures: Object.fromEntries(guests.map((g, i) => [g.name, figures[i]])) });
+  return guests.map((g, i) => (g.status === "running" ? { ...g, cpu: figures[i][0] / 100, mem: (figures[i][1] / 100) * g.maxmem } : g));
+};
+let me = fx.me;
 /** One checkout's dist/, with just enough of the API for Home and Guests. */
 async function serve(root) {
   const dist = join(root, "dist");
   if (!existsSync(join(dist, "index.html"))) throw new Error(`${dist} is missing: run pnpm build there first`);
-  const api = { "auth/me": () => fx.me, "pve/cluster/resources": moved, "pve/cluster/tasks": () => [], "guests/find": () => ({ guests: [], unanswered: [] }) };
+  const api = { "auth/me": () => me, "pve/cluster/tasks": () => [], "guests/find": () => ({ guests: [], unanswered: [] }) };
+  const site = { root, trackers: new Map(), close: () => server.close() };
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (path === "/api/pve/cluster/resources") {
+      // As server/src/answer.ts does it: nothing, what changed, or all of it.
+      const host = req.headers["x-pocketpve-host"] ?? "";
+      const tracker = site.trackers.get(host) ?? createTracker("id");
+      site.trackers.set(host, tracker);
+      tracker.take(answer(host));
+      const since = tracker.known((req.headers["if-none-match"] ?? "").replaceAll('"', ""));
+      const patched = since !== undefined && req.headers["a-im"] === PATCH;
+      const status = since === tracker.version ? 304 : patched ? 226 : 200;
+      sent.get(host).status = status;
+      res.writeHead(status, { "content-type": "application/json", etag: `"${tracker.tag}"` });
+      return res.end(status === 304 ? undefined : JSON.stringify(patched ? tracker.patch(since) : tracker.value));
+    }
     if (path.startsWith("/api/")) {
       const body = api[path.slice(5)]?.();
       res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
@@ -61,7 +97,7 @@ async function serve(root) {
     res.end(readFileSync(file));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return { root, base: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return Object.assign(site, { base: `http://127.0.0.1:${server.address().port}` });
 }
 
 /** Notes how many rows there are after each paint that follows a change. */
@@ -86,9 +122,19 @@ const sites = await Promise.all(ROOTS.map(serve));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const problems = [];
 
-async function open(base, cpu = CPU) {
+/** A browser that cannot give rows to a slot, such as Safari before 16.4. */
+const WITHOUT_SLOTS = () => {
+  delete HTMLSlotElement.prototype.assign;
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function ({ slotAssignment, ...init }) {
+    return attach.call(this, init);
+  };
+};
+
+async function open(base, cpu = CPU, ...scripts) {
   const context = await browser.newContext({ ...VIEW, colorScheme: "dark", serviceWorkers: "block" });
   await context.addInitScript(INIT, ROWS);
+  for (const script of scripts) await context.addInitScript(script);
   const page = await context.newPage();
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   const cdp = await context.newCDPSession(page);
@@ -166,7 +212,7 @@ async function steady(page, cdp) {
 
 async function bench() {
   for (const n of NS) {
-    guests = fx.manyGuests(n);
+    newGuests(n);
     const got = new Map();
     for (let r = 0; r < ROUNDS; r++)
       for (const site of r % 2 ? [...sites].reverse() : sites) {
@@ -197,14 +243,36 @@ async function bench() {
   }
 }
 
-async function check() {
-  const n = 1000;
-  guests = fx.manyGuests(n);
+/** After the next poll of `host` has been drawn: how many rows show other numbers than it gave. */
+async function wrong(page, host = "") {
+  const seen = sent.get(host)?.polls ?? 0;
+  while ((sent.get(host)?.polls ?? 0) === seen) await sleep(50);
+  await sleep(700);
+  return page.evaluate(([rows, figures]) => {
+    const text = (p) => `${p.toFixed(p < 10 ? 1 : 0)}%`;
+    return [...document.querySelectorAll(rows)].filter((e) => {
+      const meters = [...e.querySelectorAll("[role=meter]")];
+      if (!meters.length) return !e.textContent.includes("stopped") && !e.querySelector("[aria-label^='Start ']");
+      const now = figures[e.querySelector("a[href^='/guests/']").textContent.match(/svc-\d+-[a-z]+/)[0]];
+      return !meters.every((m, i) => m.ariaValueNow === String(now[i]) && m.ariaValueText === text(now[i]) && e.textContent.includes(text(now[i])) && Math.abs(parseFloat(m.firstElementChild.style.width) - (now[i] && Math.max(2, now[i]))) < 0.01);
+    }).length;
+  }, [ROWS, sent.get(host).figures]);
+}
+
+/** Whether every row has its place on screen: below the one before it, and as high as a row. */
+const inPlace = (page) =>
+  page.evaluate((rows) => {
+    const all = [...document.querySelectorAll(rows)].map((e) => e.getBoundingClientRect());
+    return all.length > 0 && all.every((r, i) => r.height > 20 && (i === 0 || r.top > all[i - 1].top));
+  }, ROWS);
+
+const ok = (what, good, detail = "") => {
+  console.log(`${good ? "PASS" : "FAIL"}  ${what}${detail === "" ? "" : `: ${detail}`}`);
+  if (!good) problems.push(what);
+};
+
+async function checkList(n) {
   const last = "svc-999-edge";
-  const ok = (what, good, detail = "") => {
-    console.log(`${good ? "PASS" : "FAIL"}  ${what}${detail === "" ? "" : `: ${detail}`}`);
-    if (!good) problems.push(what);
-  };
   const { context, page, slow: setSlow, cdp } = await open(sites[0].base);
   const guest = (name) => page.locator("main a[href^='/guests/']").filter({ hasText: name });
   const y = () => page.evaluate(() => Math.round(scrollY));
@@ -258,26 +326,38 @@ async function check() {
   for (const at of [0, 20_000, 1e6, 9_000, 9_700, 0]) jumps.push(await bare(at));
   ok("rows are whole in the frame that shows them, wherever the list is scrolled", jumps.every((j) => j.seen > 8 && j.bare === 0), JSON.stringify(jumps.map((j) => [j.seen, j.bare])));
   ok("and so are all the others", jumps.every((j) => j.whole === running), jumps.map((j) => j.whole).join(", "));
-  const wrong = async () => {
-    const seen = polls;
-    while (polls === seen) await sleep(50);
-    await sleep(700);
-    const figures = Object.fromEntries(guests.map((g, i) => [g.name, [(i * 37 + polls * 7) % 100, (i * 53 + polls * 3) % 100]]));
-    return page.evaluate(([rows, figures]) => {
-      const text = (p) => `${p.toFixed(p < 10 ? 1 : 0)}%`;
-      return [...document.querySelectorAll(rows)].filter((e) => {
-        const meters = [...e.querySelectorAll("[role=meter]")];
-        if (!meters.length) return false;
-        const now = figures[e.querySelector("a[href^='/guests/']").textContent.match(/svc-\d+-[a-z]+/)[0]];
-        return !meters.every((m, i) => m.ariaValueNow === String(now[i]) && m.ariaValueText === text(now[i]) && e.textContent.includes(text(now[i])) && Math.abs(parseFloat(m.firstElementChild.style.width) - (now[i] && Math.max(2, now[i]))) < 0.01);
-      }).length;
-    }, [ROWS, figures]);
-  };
   const { nodes } = await cdp.send("Accessibility.getFullAXTree");
   const heard = nodes.filter((x) => !x.ignored && x.role?.value === "meter").length;
   ok("screen readers get the CPU and memory of every running guest", heard === 2 * running, heard);
-  const stale = [await wrong(), await wrong()];
-  ok("each poll reaches the CPU and memory of every row, in its text, its bar and for screen readers", stale.every((n) => n === 0), stale.join(", "));
+  const stale = [await wrong(page), await wrong(page)];
+  ok("each poll reaches the CPU and memory of every row, in its text, its bar and for screen readers", stale.every((n) => n === 0) && sent.get("").status === 226, stale.join(", "));
+  // What the server sends is only what changed: every way it can answer has to leave every row right.
+  const touched = async () => {
+    await page.evaluate(() => {
+      window.__touched = new Set();
+      window.__watch?.disconnect();
+      window.__watch = new MutationObserver((l) => l.forEach((m) => window.__touched.add((m.target.parentElement ?? m.target).closest("main .guest-row"))));
+      window.__watch.observe(document.querySelector("main .grouped-rows"), { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+    const bad = await wrong(page);
+    return { bad, rows: await page.evaluate(() => window.__touched.size), status: sent.get("").status };
+  };
+  drifts = (i) => i % 100 === 1;
+  const few = await touched();
+  ok("a poll in which 10 guests moved writes those 10 rows", few.status === 226 && few.bad === 0 && few.rows === 10, JSON.stringify(few));
+  drifts = () => false;
+  const none = await touched();
+  ok("one in which nothing moved writes nothing", none.status === 304 && none.bad === 0 && none.rows === 0, JSON.stringify(none));
+  drifts = () => true;
+  sites[0].trackers.clear();
+  const whole = await touched();
+  ok("a whole answer, as after a restart of the server, reaches every row", whole.status === 200 && whole.bad === 0, JSON.stringify(whole));
+  await context.setOffline(true);
+  await sleep(7000);
+  const kept = await page.evaluate((rows) => document.querySelectorAll(rows).length, ROWS);
+  const back = wrong(page);
+  await context.setOffline(false);
+  ok("and so does the first one after the connection was gone", (await back) === 0 && kept === n && sent.get("").status === 226, `${kept} rows while it was gone`);
   const still = await page.evaluate(async (steps) => {
     const moved = [];
     const shift = new PerformanceObserver((l) => moved.push(...l.getEntries().map((e) => e.value)));
@@ -333,11 +413,16 @@ async function check() {
   while (polls < seen + 2) await sleep(200);
   await sleep(300);
   ok("the focus stays on its row when a poll moves it", (await focused()) === label && (await order()) !== label, await focused());
-  const shown = await page.evaluate((rows) => {
-    const tops = [...document.querySelectorAll(rows)].map((e) => e.getBoundingClientRect().top);
-    return tops.every((t, i) => i === 0 || t > tops[i - 1]);
-  }, ROWS);
-  ok("rows are shown in the order they have in the page", shown);
+  ok("rows are shown in the order they have in the page", await inPlace(page));
+  const byCpu = async () => ({
+    bad: await wrong(page),
+    sorted: await page.evaluate((rows) => {
+      const cpu = [...document.querySelectorAll(rows)].flatMap((e) => e.querySelector("[role=meter]")?.ariaValueNow ?? []).map(Number);
+      return cpu.every((c, i) => i === 0 || c <= cpu[i - 1]);
+    }, ROWS),
+  });
+  const moved = await byCpu();
+  ok("and each has its own numbers, in the order of CPU use", moved.bad === 0 && moved.sorted, JSON.stringify(moved));
   // Most icons come from the style sheet, by a class: a button could be left without one, or have two.
   const icons = () => page.evaluate(() => [...document.querySelectorAll("main :is([aria-label^='Actions for'], [aria-label^='Console of'], [aria-label^='Start '], [aria-label^='Starting '])")].map((e) => e.querySelectorAll("svg").length + (getComputedStyle(e, "::before").maskImage.startsWith("url") ? 1 : 0)));
   const good = (all) => all.every((c) => c === 1);
@@ -417,7 +502,54 @@ async function check() {
   await slow.context.close();
 }
 
-await (arg("check", false) ? check() : bench());
+/** Two hosts with the same guests, but for their numbers. */
+async function checkHosts(n) {
+  me = { ...fx.me, hosts: ["a", "b"].map((id) => ({ id, name: `pve-${id}`, node: fx.me.node, pve: { url: `https://pve-${id}.example.lan:8006`, tokenId: fx.me.pve.tokenId }, protectedVmids: [], features: fx.me.features })) };
+  const two = await open(sites[0].base, 1, () => localStorage.getItem("pocketpve.host") ?? localStorage.setItem("pocketpve.host", "a"));
+  await press(guestsLink(two.page));
+  await filled(two.page, n);
+  const other = async (host) => {
+    if (DEVICE === "phone") {
+      await press(two.page.getByRole("button", { name: /Switch host$/ }).first());
+      await press(two.page.getByRole("dialog").getByRole("button", { name: new RegExp(`^pve-${host}`) }));
+    } else await two.page.getByRole("list", { name: "Hosts" }).getByRole("button", { name: new RegExp(`^pve-${host}`) }).click();
+    await filled(two.page, n);
+    return [await wrong(two.page, host), sent.get(host).status];
+  };
+  const switched = [[await wrong(two.page, "a"), sent.get("a").status], await other("b"), await other("a"), await other("b")];
+  ok("another host shows its own numbers in every row, and so does the first one again", switched.every(([bad, status]) => bad === 0 && status === 226), JSON.stringify(switched));
+  await two.context.close();
+  me = fx.me;
+}
+
+async function checkOld(n) {
+  const old = await open(sites[0].base, 1, WITHOUT_SLOTS);
+  await press(guestsLink(old.page));
+  await filled(old.page, n);
+  ok("a browser without manual slots has no groups", await old.page.evaluate(() => !("assign" in HTMLSlotElement.prototype) && !document.querySelector("main .grouped-rows").shadowRoot));
+  ok("and shows every row in its place", await inPlace(old.page));
+  ok("with the numbers of each poll", (await wrong(old.page)) + (await wrong(old.page)) === 0);
+  await sortBy(old.page, "cpu", "CPU");
+  ok("also sorted by CPU", (await wrong(old.page)) === 0 && (await inPlace(old.page)));
+  await sortBy(old.page, "name", "Name");
+  const far = old.page.locator("main a[href^='/guests/']").filter({ hasText: "svc-700-" });
+  await far.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  const top = () => far.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  const was = await top();
+  await press(far);
+  await filled(old.page, 0);
+  await old.page.goBack();
+  await filled(old.page, n);
+  await sleep(500);
+  ok("and going back returns to the same place", Math.abs((await top()) - was) <= 2, `${was} then ${await top()}`);
+  await old.context.close();
+}
+
+const CHECKS = { list: checkList, hosts: checkHosts, old: checkOld };
+if (arg("check", false)) {
+  newGuests(1000);
+  for (const part of String(arg("only", Object.keys(CHECKS).join())).split(",")) await CHECKS[part](1000);
+} else await bench();
 await browser.close();
 for (const s of sites) s.close();
 if (problems.length) {
