@@ -51,6 +51,12 @@ export function isFavourite(list: readonly Favourite[], ref: Favourite): boolean
   return list.some((f) => same(f, ref));
 }
 
+/** The guest is not among those its host listed: deleted, or moved away. Never true while there
+ *  is no list (loading, or a host that does not answer). */
+export function isGone(fav: Favourite, listed: readonly { type: string; vmid: number }[] | undefined): boolean {
+  return !!listed && !listed.some((g) => g.type === fav.type && g.vmid === fav.vmid);
+}
+
 /** Adds the guest at the end, or removes it when it is already there. */
 export function toggleFavourite(list: readonly Favourite[], fav: Favourite): Favourite[] {
   if (isFavourite(list, fav)) return list.filter((f) => !same(f, fav));

@@ -511,7 +511,7 @@ async function search() {
     await at("/");
     await page.getByRole("button", { name: /^(Search|Go to)/ }).first().tap();
     await switcher().fill("jelly");
-    await page.getByRole("option", { name: /jellyfin home · CT 112/ }).waitFor();
+    await page.getByRole("option", { name: /(?<!: )jellyfin home · CT 112/ }).waitFor();
     await shot("e9-all-hosts");
     if (await page.getByText("On other hosts").count()) throw new Error("a host came first");
     await page.getByRole("option", { name: /jellyfin-lab lab · CT 212/ }).tap();
