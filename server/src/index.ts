@@ -1,7 +1,6 @@
 import type { Server } from "node:http";
 import { resolve } from "node:path";
 import { serve } from "@hono/node-server";
-import { generateVAPIDKeys } from "web-push";
 import { createAlerts, type Alerts } from "./alerts/service.ts";
 import { Notifier } from "./alerts/channels/notifier.ts";
 import { AlertStore } from "./alerts/store.ts";
@@ -103,7 +102,7 @@ const backups = createBackupCoverage({ skips });
 let alerts: Alerts | null = null;
 let alertsUnavailable = "";
 try {
-  const store = await AlertStore.open(resolve(config.dataDir), generateVAPIDKeys, config.sessionKey);
+  const store = await AlertStore.open(resolve(config.dataDir), async () => (await import("web-push")).generateVAPIDKeys(), config.sessionKey);
   // Channels are extra: a channels.json that cannot be read leaves push working.
   const notifier = await Notifier.open({ dir: resolve(config.dataDir) }).catch((e: Error) => {
     console.warn(`Notification channels are off: ${(e as NodeJS.ErrnoException).code ?? e.name}`);

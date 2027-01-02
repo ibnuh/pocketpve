@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkAssertion, checkPassword, requestIp, saveQuietly, type AuthKit } from "../auth/kit.ts";
@@ -178,6 +177,7 @@ export function authRoutes({ config, hosts }: Deps, kit: AuthKit) {
     optionsLimiter.fail(ip);
     const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
+    const { generateAuthenticationOptions } = await import("@simplewebauthn/server"); // loaded on first use, see checkAssertion
     const challenge = challenges.issueLogin(rp.rpId, rp.origin);
     const options = await generateAuthenticationOptions({ rpID: rp.rpId, challenge, userVerification: "required", timeout: CHALLENGE_TTL_MS });
     return c.json(options);
