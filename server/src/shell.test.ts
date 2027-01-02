@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { PTY_HELPER, UPGRADE_COMMAND, createShells, hasPython, parseTermFrame, sshShellCommand, type Shells } from "./shell.ts";
-import { ACK_WINDOW } from "./term-output.ts";
+import { FIRST_WINDOW } from "./term-window.ts";
 
 // The bridge is exercised for real: the python helper runs /bin/sh on a pseudo terminal,
 // standing in for ssh. Skipped where python3 is missing (the server then falls back as well).
@@ -301,7 +301,7 @@ describe.skipIf(!python)("shell bridge", () => {
       ws.send("2:0:");
       ws.send("1:80:24:");
     });
-    await term.waitFor("flood", () => term.output().length > ACK_WINDOW);
+    await term.waitFor("flood", () => term.output().length > FIRST_WINDOW);
     await sleep(300);
     term.send("\x03");
     term.ws.send("3:");
@@ -318,10 +318,10 @@ describe.skipIf(!python)("shell bridge", () => {
       ws.send("1:80:24:");
     });
     try {
-      await term.waitFor("flood", () => term.output().length > ACK_WINDOW);
+      await term.waitFor("flood", () => term.output().length > FIRST_WINDOW);
       await sleep(300);
       const before = term.output().length;
-      expect(before).toBeLessThan(ACK_WINDOW + 128 * 1024);
+      expect(before).toBeLessThan(FIRST_WINDOW + 128 * 1024);
       term.send("\x03");
       term.ws.send("3:");
       await term.waitFor("prompt", () => term.output().includes("stopped-42"));

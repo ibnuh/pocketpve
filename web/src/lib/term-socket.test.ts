@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ACK_EVERY,
+  ACK_MS,
   TermSocket,
   encodeInput,
   encodeResize,
@@ -196,7 +197,7 @@ describe("TermSocket", () => {
     first.text('{"type":"ready"}');
     const acks = (ws: FakeSocket) => ws.sent.filter((f) => f.startsWith("2:"));
     const piece = Array<number>(ACK_EVERY / 2).fill(65);
-    for (let i = 0; i < 3; i++) first.binary(piece);
+    for (let i = 0; i < 4; i++) first.binary(piece);
     expect(acks(first)).toEqual(["2:0:"]); // arrived, nothing drawn yet
     t.drawn[0]!();
     expect(acks(first)).toEqual(["2:0:"]); // not worth a frame yet
@@ -211,8 +212,31 @@ describe("TermSocket", () => {
     second.text('{"type":"ready"}');
     t.drawn[2]!();
     second.binary(piece);
-    t.drawn[3]!();
+    second.binary(piece);
+    t.drawn[4]!();
     expect([acks(first).length, acks(second)]).toEqual([2, ["2:0:"]]);
+  });
+
+  it("reports as soon as all is drawn, once per frame at most", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const t = setup();
+    t.term.connect();
+    const ws = t.last();
+    ws.open();
+    ws.text('{"type":"ready"}');
+    const draw = (ms: number) => {
+      now += ms;
+      ws.binary([65]);
+      t.drawn.at(-1)!();
+    };
+    draw(ACK_MS);
+    draw(1);
+    draw(1);
+    expect(ws.sent).toEqual(["2:0:", "2:1:"]);
+    draw(ACK_MS);
+    expect(ws.sent).toEqual(["2:0:", "2:1:", "2:4:"]);
+    vi.restoreAllMocks();
   });
 
   it("says when the page goes to the background, and reports again when it is back", () => {

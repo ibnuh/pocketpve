@@ -1,34 +1,36 @@
 import { WebSocket } from "ws";
+import { createWindow } from "./term-window.ts";
 
 /**
  * Terminal output on its way to one browser. The terminal page reports how many bytes it has
- * drawn (`2:<total>:` frames), and at most ACK_WINDOW undrawn bytes are ever underway: in this
- * server, in a reverse proxy, on the phone's link and in the page together. Everything beyond
- * that stays in the program, which waits as it would for a slow terminal. That is what makes
+ * drawn (`2:<total>:` frames), and no more undrawn bytes are underway than its link and its drawing
+ * carry in a round trip (term-window.ts): in this server, in a reverse proxy, on the phone's link
+ * and in the page together. Everything beyond that stays in the program, which waits as it would
+ * for a slow terminal. That is what makes
  * Ctrl+C answer in the middle of a flood: whatever is underway is drawn before the prompt comes
  * back, and without a limit that was megabytes.
  *
  * ssh keeps up to a megabyte more of its own underway and has no setting for it. So a page that
  * sent Ctrl+C while output was held back also asks to skip (`3:`): what was printed before the
- * interrupt is read at full speed and left out, except for its end, with a note in its place.
+ * interrupt is read at full speed and left out, except for its end, with a note in its place. The
+ * terminal says itself where that ends: it prints "^C" when it takes the key.
  *
  * A page in the background is throttled or frozen by its browser and hardly draws. It says so
  * (`4:`), and gets as much as its socket takes until it reports again: an upgrade must not come
  * to a halt because the phone went into a pocket.
  */
-export const ACK_WINDOW = 128 * 1024;
-/** For a page that does not report (in the background, or loaded before the server was updated):
- *  the socket's own queue. */
+/** The socket's own queue, which is this server's memory: for a page that does not report (in the
+ *  background, or loaded before the server was updated), or reports what it never got. */
 const SOCKET_WINDOW = 4 * 1024 * 1024;
-/** A paused source goes on once this share of the window is left underway: early enough that the
- *  page still has something to draw when the next piece arrives. */
-const RESUME_SHARE = 0.5;
 /** Output held back this recently: more of it is still on its way from the program. */
 const HELD_LATELY_MS = 1000;
 
 /** How much of the skipped output is shown after all: a phone screen or two, prompt included. */
 export const SKIP_TAIL = 8 * 1024;
-/** The skipping ends when nothing came for this long: the program has stopped ... */
+/** What a terminal prints for Ctrl+C. Everything after it was printed after the interrupt. */
+const INTERRUPTED = "^C";
+/** A terminal that prints no "^C" (`stty -echoctl`, a program that reads the keys itself): the
+ *  skipping ends when nothing came for this long: the program has stopped ... */
 const SKIP_QUIET_MS = 50;
 /** ... or here, when it goes on printing. */
 const SKIP_MAX_MS = 1500;
@@ -87,11 +89,15 @@ function createSkip() {
     carry = text.slice(-MODE_CARRY);
   };
   return {
-    add(chunk: Buffer) {
+    /** True when `chunk` brought the terminal's "^C". */
+    add(chunk: Buffer): boolean {
+      const seen = Math.max(0, tail.length - 1); // it may be cut in two
       tail = Buffer.concat([tail, chunk]);
-      if (tail.length <= SKIP_TAIL) return;
+      const marked = tail.includes(INTERRUPTED, seen, "latin1");
+      if (tail.length <= SKIP_TAIL) return marked;
       drop(tail.subarray(0, tail.length - SKIP_TAIL));
       tail = tail.subarray(tail.length - SKIP_TAIL);
+      return marked;
     },
     /** What the browser gets instead. */
     result(): Buffer {
@@ -106,37 +112,60 @@ function createSkip() {
 }
 
 export function createOutput(browser: WebSocket): TermOutput {
-  let sent = 0;
-  let drawn: number | null = null; // null while the browser does not report
+  const window = createWindow();
+  /** Taken from the program, but waiting for room in the window. */
+  let waiting: Buffer[] = [];
   const held = new Set<OutputSource>();
   let letGoAt = -Infinity;
   let skipAgainUntil = -Infinity;
   let skipping: { take: ReturnType<typeof createSkip>; quiet: NodeJS.Timeout; end: NodeJS.Timeout } | null = null;
+  /** The "^C" of the last interrupt is still to come. */
+  let marking = false;
+  /** Bytes that may pass a full window: the prompt, right after an interrupt. */
+  let pass = 0;
 
-  const within = (share: number) =>
-    drawn === null ? browser.bufferedAmount <= SOCKET_WINDOW * share : sent - drawn <= ACK_WINDOW * share;
+  const room = () => browser.bufferedAmount <= SOCKET_WINDOW && (!window.reports || window.open());
   const letGo = () => {
     for (const source of held) {
       held.delete(source);
       source.resume();
     }
   };
-  const release = () => {
-    if (!held.size || !within(RESUME_SHARE)) return;
-    letGoAt = performance.now();
-    letGo();
-  };
   const transmit = (bytes: Buffer) => {
     if (!bytes.length || browser.readyState !== WebSocket.OPEN) return;
-    sent += bytes.length;
+    window.sent(bytes.length);
     browser.send(bytes, { binary: true }, release);
+  };
+  /** Sends what is waiting, as far as there is room. */
+  const pump = () => {
+    while (waiting.length && (pass > 0 || room())) {
+      const first = waiting[0]!;
+      const most = window.piece();
+      if (first.length > most) waiting[0] = first.subarray(most);
+      else waiting.shift();
+      const piece = first.subarray(0, most);
+      pass = Math.max(0, pass - piece.length);
+      transmit(piece);
+    }
+    if (waiting.length) window.hold();
+  };
+  const release = () => {
+    if (!held.size && !waiting.length) return;
+    pump();
+    if (waiting.length || !room()) return;
+    letGoAt = performance.now();
+    letGo();
   };
   const startSkip = () => {
     const goesOn = () => {
       skipAgainUntil = -Infinity;
       endSkip();
     };
-    skipping = { take: createSkip(), quiet: setTimeout(endSkip, SKIP_QUIET_MS), end: setTimeout(goesOn, SKIP_MAX_MS) };
+    const take = createSkip();
+    skipping = { take, quiet: setTimeout(endSkip, SKIP_QUIET_MS), end: setTimeout(goesOn, SKIP_MAX_MS) };
+    const rest = waiting;
+    waiting = [];
+    for (const chunk of rest) take.add(chunk); // from before the interrupt, whatever it says
     letGo();
   };
   const endSkip = () => {
@@ -152,29 +181,34 @@ export function createOutput(browser: WebSocket): TermOutput {
     send(chunk, source) {
       if (browser.readyState !== WebSocket.OPEN) return;
       if (skipping) {
-        skipping.take.add(chunk);
         skipping.quiet.refresh();
-        return;
+        if (!skipping.take.add(chunk) || !marking) return;
+        // Once per interrupt: the flood itself may be full of them.
+        marking = false;
+        pass = SKIP_TAIL;
+        return endSkip();
       }
-      transmit(chunk);
-      if (held.has(source) || within(1)) return;
+      waiting.push(chunk);
+      pump();
+      if (held.has(source) || (!waiting.length && room())) return;
       if (performance.now() < skipAgainUntil) return startSkip();
+      window.hold();
       held.add(source);
       source.pause();
     },
     ack(total) {
-      // Never more than was sent, and never backwards: a wrong report only slows its own page.
-      drawn = Math.max(drawn ?? 0, Math.min(total, sent));
+      window.drawn(total);
       release();
     },
     unwatched() {
-      drawn = null;
+      window.silence();
       skipAgainUntil = -Infinity;
       release();
     },
     skip() {
-      if (skipping || drawn === null || (!held.size && performance.now() - letGoAt > HELD_LATELY_MS)) return;
+      if (skipping || !window.reports || (!held.size && performance.now() - letGoAt > HELD_LATELY_MS)) return;
       skipAgainUntil = performance.now() + SKIP_AGAIN_MS;
+      marking = true;
       startSkip();
     },
     typed() {
@@ -182,6 +216,7 @@ export function createOutput(browser: WebSocket): TermOutput {
     },
     close() {
       endSkip();
+      for (const chunk of waiting.splice(0)) transmit(chunk);
       letGo();
     },
   };
