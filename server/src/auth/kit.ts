@@ -3,7 +3,6 @@
  * the one failure limiter (password, TOTP, recovery codes, passkeys and re-entered passwords
  * all count against it), and the second-factor check.
  */
-import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { logSafe } from "../activity/redact.ts";
 import type { Config } from "../config.ts";
@@ -116,6 +115,8 @@ export function commit(store: AuthStore, change: (data: AuthData) => () => void)
  * Null when it does not pass; `use` names the attempt in the server log.
  */
 export async function checkAssertion(passkey: StoredPasskey, response: AuthenticationResponseJSON, challenge: string, rp: RelyingParty, use: "sign-in" | "unlock") {
+  // Some 300 files for the few requests about passkeys: not at the start of the server.
+  const { verifyAuthenticationResponse } = await import("@simplewebauthn/server");
   try {
     const verified = await verifyAuthenticationResponse({
       response,
