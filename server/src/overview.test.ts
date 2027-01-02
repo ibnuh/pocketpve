@@ -3,7 +3,7 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createHostRegistry, makeHost } from "./hosts.ts";
 import { signSession } from "./session.ts";
-import { PveError, type Pve, type PveResult } from "./pve.ts";
+import { PveError, TOGETHER, type Pve, type PveResult } from "./pve.ts";
 import { unavailable, type RebootStatus } from "./reboot.ts";
 import { createOverview, ONBOOT_MAX_AGE_MS, ONBOOT_TTL_MS, STALE_DOWN_MS, summarize, type OverviewAlertInput, type OverviewHostOk, type OverviewSource } from "./overview.ts";
 import { pveStub, TEST_ENV } from "./test-support.ts";
@@ -580,6 +580,35 @@ describe("createOverview: onboot reads behind the answer", () => {
     g.open();
     await settled(5);
     expect(configReads(a)).toBe(3);
+  });
+
+  it("sends the reads of a single node together, and never those of a cluster", async () => {
+    const asked = async (...nodes: string[]) => {
+      const a = withStopped([...nodes.map(nodeRow), ...stoppedCts(3)], () => ({ onboot: 1 }));
+      const options: unknown[] = [];
+      const { request } = a.pve;
+      a.pve.request = (method, path, o) => (path.endsWith("/config") && options.push(o?.together ?? false), request(method, path, o));
+      expect(await listed(createOverview({ hosts: [a] }))).toHaveLength(3);
+      return options;
+    };
+    expect(await asked("pve1")).toEqual([true, true, true]);
+    // Also those of the node asked: behind a shared address that may be another one at any time.
+    expect(await asked("pve1", "pve2")).toEqual([false, false, false]);
+  });
+
+  it("asks a single node that cannot be reached for no more than is under way", async () => {
+    const most = TOGETHER.connections * TOGETHER.depth;
+    let up = false;
+    const a = withStopped([nodeRow("pve1"), ...stoppedCts(3 * most)], async () => {
+      await settled(2);
+      if (!up) throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)", undefined, "unreachable");
+      return { onboot: 1 };
+    });
+    const ov = createOverview({ hosts: [a], ttlMs: 0, onbootWaitMs: 1000 });
+    await ov.read();
+    expect(configReads(a)).toBe(most);
+    up = true;
+    expect(await listed(ov)).toHaveLength(3 * most);
   });
 
   it("skips the rest of a cluster node that does not answer, not the other nodes", async () => {

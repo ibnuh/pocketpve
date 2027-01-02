@@ -10,7 +10,7 @@
  */
 import { atMost } from "./guest-find.ts";
 import { createLimit } from "./limit.ts";
-import { PveError, type Pve } from "./pve.ts";
+import { PveError, TOGETHER, type Pve } from "./pve.ts";
 import type { RebootStatus } from "./reboot.ts";
 import { activeStorages, soonestFull, type StorageForecasts } from "./forecast-service.ts";
 
@@ -37,7 +37,7 @@ export const ONBOOT_WAIT_MS = 250;
 export const ONBOOT_MAX_AGE_MS = 5 * 60_000;
 /** Storages fuller than this are listed on the host card. */
 export const STORAGE_FULL = 0.85;
-/** Config reads at a time per host (pveproxy has three workers). */
+/** Config reads at a time for the hosts of a cluster (pveproxy has three workers). */
 const ONBOOT_CONCURRENCY = 3;
 /** Open alerts sent per host (the count is always complete). */
 const MAX_ALERTS = 10;
@@ -283,21 +283,24 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
   }
 
   /**
-   * Reads the `onboot` flags of `due`, ONBOOT_CONCURRENCY at a time for the whole host. Not tied
+   * Reads the `onboot` flags of `due`. Proxmox has no list of them (`onboot` is in no answer but a
+   * guest's config, up to PVE 9), so this is one read each. On a single node they are sent
+   * together, in about one round trip. In a cluster pveproxy may pass them on to another node,
+   * which rules that out (see `together` in pve.ts): there it is ONBOOT_CONCURRENCY at a time. Not tied
    * to one answer: it goes on until every guest is read. A host that cannot be reached ends it,
    * and a cluster node that does not answer loses the rest of its guests; a later answer retries.
    */
-  async function readOnboot(source: OverviewSource, due: { key: string; node: string; path: string }[]): Promise<void> {
+  async function readOnboot(source: OverviewSource, due: { key: string; node: string; path: string }[], single: boolean): Promise<void> {
     const downBefore = down.get(source.id);
     const silent = new Set<string>();
     let unreachable = false;
-    const limit = createLimit(ONBOOT_CONCURRENCY);
+    const limit = createLimit(single ? TOGETHER.connections * TOGETHER.depth : ONBOOT_CONCURRENCY);
     await Promise.all(due.map(({ key, node, path }) => limit(async () => {
       const failure = down.get(source.id);
       if (unreachable || silent.has(node) || (failure && failure !== downBefore)) return;
       const writes = configWrites;
       try {
-        const { data } = await source.pve.request("GET", path, { timeoutMs });
+        const { data } = await source.pve.request("GET", path, { timeoutMs, ...(single ? { together: true } : {}) });
         if (writes !== configWrites) return;
         onboot.set(key, { at: now(), on: isRecord(data) && Number(data.onboot) === 1 });
       } catch (e) {
@@ -323,11 +326,13 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       // Each guest's config lives on its own node (a cluster); resources tell which.
       const rows = Array.isArray(resources) ? resources.filter(isRecord) : [];
       const nodeOf = new Map(rows.map((r) => [`${String(r.type)}/${String(r.vmid)}`, String(r.node ?? "")]));
+      const nodes = rows.filter((r) => r.type === "node");
       const reads = due.map((g) => {
         const node = nodeOf.get(`${g.type}/${g.vmid}`) || localNode;
         return { key: keyOf(source.id, g), node, path: `nodes/${encodeURIComponent(node)}/${g.type}/${g.vmid}/config` };
       });
-      run = readOnboot(source, reads).finally(() => onbootRuns.delete(source.id));
+      const single = nodes.length === 1 && reads.every((r) => r.node === nodes[0]!.node);
+      run = readOnboot(source, reads, single).finally(() => onbootRuns.delete(source.id));
       onbootRuns.set(source.id, run);
     }
     if (wait) await atMost(run, Math.max(0, waitMs), undefined);

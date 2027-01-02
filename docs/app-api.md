@@ -891,13 +891,14 @@ of kind `settings`.
 ignores `X-PocketPVE-Host`. The server reads all hosts in parallel, each under one 3 s
 deadline: `cluster/resources` first (a host that fails or misses the deadline is down), then
 `nodes/<node>/status`, the reboot-required check and, for stopped guests, their `onboot`
-flag from the guest config (read 3 at a time per host, again after 60 s, or at the next call
-after the app wrote that config). The `onboot` reads run in the background: an answer waits for
-them up to 250 ms when it starts them or when a guest has never been checked, and otherwise uses
-the last flags. What they find is in the next answer, also in a cached one. `cluster/resources` and the
-node status may come from the host's shared read cache (at most 2.5 s old); the reboot
-check's last answer is used while a newer one is read over SSH. The answer is cached for 5 s
-and concurrent calls share one run.
+flag from the guest config (read again after 60 s, or at the next call after the app wrote that
+config). Proxmox has no list of these flags, so that is one read for each guest: sent together on
+two connections to a single node, 3 at a time to a cluster. The `onboot` reads run in the
+background: an answer waits for them up to 250 ms when it starts them or when a guest has never
+been checked, and otherwise uses the last flags. What they find is in the next answer, also in a
+cached one. `cluster/resources` and the node status may come from the host's shared read cache
+(at most 2.5 s old); the reboot check's last answer is used while a newer one is read over SSH.
+The answer is cached for 5 s and concurrent calls share one run.
 
 A host that was down at its last read is retried in the background, one retry at a time, and
 the answer does not wait for it: unless the retry has ended by the time the other hosts are

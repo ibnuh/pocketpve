@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- "All hosts" knows about four times sooner which stopped guests should have started at boot, on a
+  single host with many of them over a slow connection.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
