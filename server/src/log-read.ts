@@ -7,7 +7,7 @@
 import { isRealRow, LOG_CAP, readTail, START_CURSOR, type LogRow, type ReadLogPage } from "./log-tail.ts";
 
 /** Lines that come first when a log is opened: more than a screenful. The task log's blocks of lines
- *  (web/src/components/tasks/LogChunk.tsx) have this size too. */
+ *  (web/src/components/tasks/log-window.ts) fit in it exactly. */
 export const HEAD_LINES = 200;
 /** Lines of a task's log in one answer. */
 export const TASK_LINES = 20_000;

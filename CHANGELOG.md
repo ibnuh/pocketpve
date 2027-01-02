@@ -10,6 +10,7 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - Long logs open in one round trip, with the lines you look at first at the front. Following a
   service makes Proxmox read only the new lines, no longer the whole log every time.
+- Searching a long task log is faster.
 
 ## [0.3.0] - 2027-01-02
 
