@@ -145,12 +145,19 @@ const rate = (mbit: number) => (mbit * 1e6) / 8 / 1000;
 /** The app itself comes over a link that is not too slow, and the log over the one asked for. */
 let bytesPerMs = rate(Math.max(1.6, MBIT));
 function pipe(a: Socket, b: Socket, link: { free: number }) {
+  const queue: Buffer[] = [];
+  // The next in line, not the timer's own: timers a fraction of a millisecond apart can fire in the other order.
+  const deliver = () => {
+    const packet = queue.shift()!;
+    if (!b.destroyed) b.write(packet);
+  };
   a.on("data", (chunk) => {
     // In packets, each when its last byte has crossed the link: the page can use the first ones early.
     for (let at = 0; at < chunk.length; at += PACKET) {
       const packet = chunk.subarray(at, at + PACKET);
       link.free = Math.max(link.free, performance.now()) + packet.length / bytesPerMs;
-      setTimeout(() => !b.destroyed && b.write(packet), link.free + RTT / 2 - performance.now());
+      queue.push(packet);
+      setTimeout(deliver, link.free + RTT / 2 - performance.now());
     }
   });
   // After what is still on the way.
@@ -225,7 +232,7 @@ async function open(kind: Kind): Promise<{ first: number; all: number; reads: nu
             const now = performance.now() - t0;
             if (!seen && new RegExp(first!).test(text)) seen = now;
             if (seen && new RegExp(all!).test(text) && !main?.querySelector("[aria-busy=true]")) done({ first: seen, all: now });
-            else if (/Could not load/.test(text)) done({ first: seen || Infinity, all: Infinity });
+            else if (/Could not load|\nRetry(\n|$)/.test(text)) done({ first: seen || Infinity, all: Infinity });
             else requestAnimationFrame(look);
           };
           look();
