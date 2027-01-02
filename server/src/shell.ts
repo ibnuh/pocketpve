@@ -215,7 +215,8 @@ export function createShells(options: ShellOptions): Shells {
       clearTimeout(sizeTimer);
       const { cols, rows } = size ?? DEFAULT_SIZE;
       // An argv array and no shell: nothing in `argv` is ever interpreted here.
-      const proc = spawn(python, [PTY_HELPER, "--size", `${cols}x${rows}`, "--", ...argv], {
+      // -I -S: the helper needs the standard library only, and starts sooner without the rest.
+      const proc = spawn(python, ["-I", "-S", PTY_HELPER, "--size", `${cols}x${rows}`, "--", ...argv], {
         stdio: ["pipe", "pipe", "pipe", "pipe"],
         env: shellEnv(),
       });

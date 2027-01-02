@@ -210,7 +210,8 @@ def main():
             writers.append(master)
         if to_parent:
             writers.append(1)
-        readable, writable, _ = select.select(readers, writers, [], 1.0)
+        # No timeout: the end of the command wakes this too (SIGCHLD, through the pipe).
+        readable, writable, _ = select.select(readers, writers, [])
 
         if wake_r in readable:
             try:
