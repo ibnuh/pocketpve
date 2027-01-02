@@ -12,6 +12,7 @@ import { createHostRegistry, makeHost, type Hosts } from "./hosts.ts";
 import type { ActivityInput } from "./activity/types.ts";
 import { AppLock } from "./auth/applock.ts";
 import { Sessions } from "./auth/sessions.ts";
+import { vncResponse } from "./vnc-login.ts";
 
 // A stand-in for PVE: termproxy/vncproxy tickets plus the websocket they lead to.
 const baseEnv = {
@@ -39,8 +40,21 @@ beforeAll(async () => {
   upstream.on("connection", (ws, req) => {
     upstreamSeen.push(`connect ${req.url} [${req.headers["sec-websocket-protocol"]}]`);
     if (req.url?.includes("/qemu/")) {
+      // A display with a password, as Proxmox sets it, that repeats what it is sent afterwards.
+      const challenge = Buffer.alloc(16, 7);
+      const turns: [string, Buffer][] = [
+        ["RFB 003.008\n", Buffer.from([1, 2])],
+        ["\x02", challenge],
+        [vncResponse("vncpass1", challenge).toString("latin1"), Buffer.alloc(4)],
+        ["\x01", Buffer.from("server-init")],
+      ];
       ws.send(Buffer.from("RFB 003.008\n"));
-      ws.on("message", (d) => ws.send(d, { binary: true }));
+      ws.on("message", (d: Buffer) => {
+        const turn = turns.shift();
+        if (!turn) return ws.send(d, { binary: true });
+        if (d.toString("latin1") === turn[0]) ws.send(turn[1]);
+        else ws.close();
+      });
       return;
     }
     let authed = false;
@@ -79,6 +93,9 @@ afterAll(() => {
   server.close();
   upstream.close();
 });
+
+/** What a viewer answers during the login: its version, no password, and a shared display. */
+const VNC_ANSWERS = "RFB 003.008\n\x01\x01";
 
 const connect = (path: string) => new WebSocket(origin.replace("http", "ws") + path, { headers: { cookie }, origin });
 
@@ -426,15 +443,17 @@ describe("input after lock or sign-out", () => {
     const s = await serve("sidVnc");
     try {
       const echoed: string[] = [];
-      upstream.once("connection", (peer) => peer.on("message", (d) => echoed.push(d.toString())));
+      upstream.once("connection", (peer) => peer.on("message", (d) => echoed.push(d.toString("latin1"))));
       const { id } = await s.consoles.vnc(mainHosts.list[0]!, "proxmox", 100);
       const ws = await s.openDeaf({}, `vnc/${id}`);
+      ws.send(VNC_ANSWERS);
       ws.send("key-before");
       await settle();
       s.lock.lock("sidVnc");
       ws.send("key-after");
       await settle();
-      expect(echoed).toEqual(["key-before"]);
+      expect(echoed).toHaveLength(5); // the server's own login, and the key
+      expect(echoed.at(-1)).toBe("key-before");
       ws.terminate();
     } finally {
       s.close();
@@ -713,20 +732,21 @@ describe("upgrade terminal", () => {
 });
 
 describe("vnc bridge", () => {
-  it("buffers the greeting until the browser attaches, pipes binary, and is single use", async () => {
+  it("logs in before the browser attaches, pipes binary, and is single use", async () => {
     const { id, password } = await consoles.vnc(mainHosts.list[0]!, "proxmox", 106);
     expect(password).toBe("vncpass1");
-    await new Promise((r) => setTimeout(r, 100)); // greeting arrives before anyone listens
+    await new Promise((r) => setTimeout(r, 100)); // the login is over before anyone listens
 
     const ws = connect(`/api/console/vnc/${id}`);
-    const chunks: string[] = [];
-    ws.on("message", (d) => {
-      chunks.push(d.toString());
-      if (chunks.length === 1) ws.send(Buffer.from("client-bytes"));
-      else ws.close();
+    let got = "";
+    ws.on("message", (d: Buffer) => {
+      got += d.toString("latin1");
+      if (got.endsWith("server-init")) for (const part of [VNC_ANSWERS, "client-bytes"]) ws.send(Buffer.from(part));
+      else if (got.endsWith("client-bytes")) ws.close();
     });
     await new Promise((r) => ws.on("close", r));
-    expect(chunks).toEqual(["RFB 003.008\n", "client-bytes"]);
+    // All it takes from the browser is there at once: no turn of the login waits for it.
+    expect(got).toBe("RFB 003.008\n\x01\x01\0\0\0\0server-initclient-bytes");
 
     expect(await statusOf(connect(`/api/console/vnc/${id}`))).toBe(404);
   });

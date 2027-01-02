@@ -14,6 +14,7 @@ import { Sessions } from "./auth/sessions.ts";
 import type { Session } from "./session.ts";
 import { MAX_QUEUED_BYTES, onBrowserMessage, parseTermFrame, sshShellCommand, stop, toBuffer } from "./shell.ts";
 import { createOutput } from "./term-output.ts";
+import { createVncLogin, type VncLogin } from "./vnc-login.ts";
 import type { AppLock } from "./auth/applock.ts";
 
 const KEEPALIVE_MS = 30_000;
@@ -145,7 +146,7 @@ function vncByPerson(frame: Buffer): boolean {
 
 /** Forwards binary data and pauses the source while the sink is backed up (slow phone link). */
 function forward(from: WebSocket, to: WebSocket, data: Buffer): void {
-  if (to.readyState !== WebSocket.OPEN) return;
+  if (to.readyState !== WebSocket.OPEN || !data.length) return;
   to.send(data, { binary: true }, () => {
     if (from.isPaused && to.bufferedAmount < HIGH_WATER / 4) from.resume();
   });
@@ -166,6 +167,7 @@ interface PendingVnc {
   node: string;
   vmid: number;
   upstream: WebSocket;
+  login: VncLogin;
   buffered: Buffer[];
   /** Fills `buffered` until the browser is there. */
   hold: (data: RawData) => void;
@@ -490,7 +492,7 @@ export function createConsoles(
     } finally {
       openingVnc--;
     }
-    const { upstream, buffered, hold, proxy } = opened;
+    const { upstream, login, buffered, hold, password } = opened;
 
     const id = randomBytes(16).toString("hex");
     const entry: PendingVnc = {
@@ -499,6 +501,7 @@ export function createConsoles(
       node,
       vmid,
       upstream,
+      login,
       buffered,
       hold,
       timer: setTimeout(() => drop("not opened in time"), VNC_PENDING_MS),
@@ -513,7 +516,7 @@ export function createConsoles(
     upstream.on("error", () => drop("upstream error"));
     upstream.on("close", () => drop("upstream closed"));
     pendingVnc.set(id, entry);
-    return { id, password: proxy.password ?? proxy.ticket! };
+    return { id, password };
   }
 
   async function openVncUpstream({ pve }: Host, base: string) {
@@ -526,7 +529,9 @@ export function createConsoles(
     );
     // Listen before the socket opens: the RFB greeting can arrive in the same tick as "open".
     const buffered: Buffer[] = [];
-    const hold = (d: RawData) => void buffered.push(toBuffer(d));
+    const password = proxy.password ?? proxy.ticket;
+    const login = createVncLogin(password, (bytes) => upstream.readyState === WebSocket.OPEN && upstream.send(bytes, { binary: true }));
+    const hold = (d: RawData) => void buffered.push(login.fromHost(toBuffer(d)));
     upstream.on("message", hold);
     try {
       await new Promise<void>((resolve, reject) => {
@@ -540,11 +545,11 @@ export function createConsoles(
       upstream.terminate();
       throw e;
     }
-    return { upstream, buffered, hold, proxy };
+    return { upstream, login, buffered, hold, password };
   }
 
   function bridgeVnc(browser: WebSocket, entry: PendingVnc): void {
-    const { upstream } = entry;
+    const { upstream, login } = entry;
     const logClose = session(entry.label);
     let closed = false;
     const close = (why?: string) => {
@@ -556,8 +561,8 @@ export function createConsoles(
     };
     upstream.off("message", entry.hold);
     for (const chunk of entry.buffered.splice(0)) forward(upstream, browser, chunk);
-    upstream.on("message", (d) => forward(upstream, browser, toBuffer(d)));
-    onBrowserMessage(browser, (d) => forward(browser, upstream, toBuffer(d)));
+    upstream.on("message", (d) => forward(upstream, browser, login.fromHost(toBuffer(d))));
+    onBrowserMessage(browser, (d) => forward(browser, upstream, login.fromBrowser(toBuffer(d))));
     upstream.on("close", () => close());
     upstream.on("error", (e) => close(e.message));
     browser.on("close", () => close());
