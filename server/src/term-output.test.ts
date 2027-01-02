@@ -71,6 +71,18 @@ describe("output window", () => {
     expect(t.source.paused).toBe(false);
   });
 
+  it("does not fill its memory for a page that reports what it never got", () => {
+    const t = setup();
+    t.output.ack(0);
+    t.browser.bufferedAmount = 5 * KB * KB; // nothing leaves the socket
+    for (let i = 0; i < 64; i++) {
+      t.output.send(block(16 * KB), t.source);
+      t.output.ack(10 ** 12);
+    }
+    expect(t.source.paused).toBe(true);
+    expect(t.bytes()).toBe(0);
+  });
+
   it("lets go of what it holds when the session is over", () => {
     const t = setup();
     t.output.ack(0);
