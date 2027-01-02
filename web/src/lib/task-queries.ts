@@ -311,6 +311,9 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
           return;
         }
         if (abort.signal.aborted) return;
+        // PVE answers an empty log file with one row "no content". Kept, it would pass for
+        // line 1, and the task's real first line would never be asked for.
+        if (lines.length === 0 && Array.isArray(rows) && rows.length === 1 && rows[0]?.t === "no content") rows = [];
         const added = appendLogRows(lines, Array.isArray(rows) ? rows : []);
         if (added > 0) setCount(lines.length);
         setLoading(false);

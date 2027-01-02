@@ -1,6 +1,5 @@
 import { AlertCircle, ArrowDown, ArrowDownToLine, Copy, Download, Hash, Search, TextWrap, X } from "lucide-react";
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../../lib/cx.ts";
 import { errorMessage } from "../../lib/api.ts";
 import { DESK_QUERY, scrollMotion } from "../../lib/media.ts";
@@ -9,162 +8,17 @@ import { saveBlob } from "../../lib/save-blob.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../console/clipboard.ts";
 import { Button, Skeleton } from "../ui/index.ts";
+import { CHUNK, LogChunk } from "./LogChunk.tsx";
+import { copyableText, lineLevel, takenText, type LineLevel } from "./log-text.ts";
 
-/** Lines per chunk. Only chunks near the viewport are in the DOM, so a log of tens of
- *  thousands of lines costs a few hundred nodes plus one spacer per off-screen chunk. */
-const CHUNK = 200;
-const LINE_PX = 18;
 const WRAP_KEY = "pp-log-wrap";
 const LINE_NUMS_KEY = "pp-log-linenums";
 
-export type LineLevel = "error" | "warn" | undefined;
-
-const ERROR_RE = /\b(?:error|errors|failed|failure|fatal|abort(?:ed|ing)?|cannot|can't|unable to|no such|denied|timed? ?out|panic)\b/i;
-const WARN_RE = /\bwarn(?:ing|ings)?\b/i;
-const NOT_ERROR_RE = /\b(?:0 errors|no errors|errors: 0|without errors)\b/i;
-
-/** Heuristic: does this log line look like a problem? (PVE logs are plain text.) */
-export function lineLevel(text: string): LineLevel {
-  if (text.length > 2000) text = text.slice(0, 2000);
-  if (WARN_RE.test(text)) return "warn";
-  if (ERROR_RE.test(text) && !NOT_ERROR_RE.test(text)) return "error";
-  return undefined;
-}
-
-/** The log as copied text. Without control characters (but newline and tab): a guest or a
- *  script can put them in a line, and pasted into a terminal they act as keys. */
-export function copyableText(lines: readonly string[]): string {
-  return lines.join("\n").replace(/(?![\n\t])\p{Cc}/gu, "");
-}
-
-function renderHighlighted(text: string, needle: string): ReactNode {
-  if (!text) return " ";
-  if (!needle) return text;
-  const lower = text.toLowerCase();
-  const len = needle.length;
-  let pos = lower.indexOf(needle);
-  if (pos === -1) return text;
-
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  let k = 0;
-  while (pos !== -1 && k < 64) {
-    if (pos > cursor) parts.push(text.slice(cursor, pos));
-    parts.push(
-      <mark key={k++} className="rounded-[2px] bg-accent-soft px-0.5 text-fg">
-        {text.slice(pos, pos + len)}
-      </mark>,
-    );
-    cursor = pos + len;
-    pos = lower.indexOf(needle, cursor);
-  }
-  if (cursor < text.length) parts.push(text.slice(cursor));
-  return parts;
-}
-
-interface ChunkProps {
-  lines: readonly string[];
-  levels: readonly LineLevel[];
-  /** Optional index mapping when filtered. Absent in full-log mode. */
-  indices: readonly number[] | undefined;
-  start: number;
-  /** Exclusive. For the last (growing) chunk this changes as lines arrive. */
-  end: number;
-  wrap: boolean;
-  showLineNums: boolean;
-  gutterCh: number;
-  needle: string;
-  highlightLine: number | null;
-  eager: boolean;
-}
-
-const LogChunk = memo(function LogChunk({
+const newStats = (lines: readonly string[]) => ({
   lines,
-  levels,
-  indices,
-  start,
-  end,
-  wrap,
-  showLineNums,
-  gutterCh,
-  needle,
-  highlightLine,
-  eager,
-}: ChunkProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(eager);
-  const height = useRef<number | undefined>(undefined);
-  const prevIndices = useRef(indices);
-  if (prevIndices.current !== indices) {
-    prevIndices.current = indices;
-    height.current = undefined;
-  }
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const io = new IntersectionObserver((entries) => setNear(entries.some((e) => e.isIntersecting)), {
-      rootMargin: "1500px 0px",
-    });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
-  const show = near || eager;
-  useLayoutEffect(() => {
-    if (show && ref.current) height.current = ref.current.offsetHeight;
-  });
-
-  if (!show) {
-    return <div ref={ref} style={{ height: height.current ?? (end - start) * LINE_PX }} aria-hidden />;
-  }
-  const rows = [];
-  for (let k = start; k < end; k++) {
-    const origIdx = indices ? indices[k]! : k;
-    const text = lines[origIdx] ?? "";
-    const level = levels[origIdx];
-    const isHighlighted = highlightLine === origIdx;
-    const content = renderHighlighted(text, needle);
-    rows.push(
-      <div
-        key={origIdx}
-        data-line={origIdx}
-        data-level={level}
-        className={cx(
-          "min-h-[18px] border-l-2 pl-2 pr-3 transition-colors",
-          showLineNums ? "flex items-start" : wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre",
-          level === "error"
-            ? "border-err bg-err-soft text-err"
-            : level === "warn"
-              ? "border-warn bg-warn-soft text-warn"
-              : "border-transparent",
-          isHighlighted && "ring-1 ring-inset ring-err",
-        )}
-      >
-        {showLineNums ? (
-          <>
-            <span
-              aria-hidden
-              className="num shrink-0 select-none pr-2.5 text-right text-fg-3"
-              style={{ minWidth: `${gutterCh}ch` }}
-            >
-              {origIdx + 1}
-            </span>
-            <span className={cx("min-w-0 flex-1", wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>
-              {content}
-            </span>
-          </>
-        ) : (
-          content
-        )}
-      </div>,
-    );
-  }
-  return (
-    <div ref={ref} className={wrap ? undefined : "w-max min-w-full"}>
-      {rows}
-    </div>
-  );
+  levels: [] as LineLevel[],
+  errorIndices: [] as number[],
+  problemIndices: [] as number[],
 });
 
 function atBottom(): boolean {
@@ -227,22 +81,19 @@ export function LogViewer({ log, running }: LogViewerProps) {
     follow.current = true;
   }
 
-  // Classify lines once per log update so counts, filtering and LogChunk share the result.
+  // Classify each line once, when it arrives. The arrays only grow and stay the same objects, so
+  // a poll of a running task redraws the last chunk, not every chunk near the screen.
+  const classified = useRef<ReturnType<typeof newStats>>(undefined);
   const stats = useMemo(() => {
-    const levels = new Array<LineLevel>(count);
-    const errorIndices: number[] = [];
-    const problemIndices: number[] = [];
-    for (let i = 0; i < count; i++) {
+    let s = classified.current;
+    if (!s || s.lines !== lines || s.levels.length > count) s = classified.current = newStats(lines);
+    for (let i = s.levels.length; i < count; i++) {
       const lvl = lineLevel(lines[i] ?? "");
-      levels[i] = lvl;
-      if (lvl === "error") {
-        errorIndices.push(i);
-        problemIndices.push(i);
-      } else if (lvl === "warn") {
-        problemIndices.push(i);
-      }
+      s.levels.push(lvl);
+      if (lvl === "error") s.errorIndices.push(i);
+      if (lvl) s.problemIndices.push(i);
     }
-    return { levels, errorIndices, problemIndices };
+    return s;
   }, [lines, count]);
 
   const errorCount = stats.errorIndices.length;
@@ -273,7 +124,8 @@ export function LogViewer({ log, running }: LogViewerProps) {
   // Error positions within the currently visible list (for cycling Jump to error).
   const jumpableErrors = useMemo(
     () => (visibleIndices ? visibleIndices.filter((i) => stats.levels[i] === "error") : stats.errorIndices),
-    [visibleIndices, stats.errorIndices, stats.levels],
+    // `count`: these arrays grow in place.
+    [visibleIndices, stats.errorIndices, stats.levels, count],
   );
 
   // Reset cycle cursor whenever the visible error list changes length.
@@ -371,14 +223,14 @@ export function LogViewer({ log, running }: LogViewerProps) {
 
   const copyAll = async () => {
     const ok = await copyText(copyableText(lines));
-    if (ok) toast(`Copied ${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`, { tone: "ok" });
+    if (ok) toast(takenText("Copied", count, log.capped), { tone: "ok" });
     else toast("Copy is not available", { tone: "error", detail: "This browser blocks clipboard access on this page. Select the text instead." });
   };
 
   const downloadLog = () => {
     const text = lines.slice(0, count).join("\n") + "\n";
     saveBlob(new Blob([text], { type: "text/plain;charset=utf-8" }), "task-log.txt");
-    toast(`Downloaded ${count.toLocaleString()} ${count === 1 ? "line" : "lines"}`, { tone: "ok" });
+    toast(takenText("Downloaded", count, log.capped), { tone: "ok" });
   };
 
   const chunks = Math.ceil(visibleCount / CHUNK);
@@ -472,8 +324,8 @@ export function LogViewer({ log, running }: LogViewerProps) {
           </button>
           <button
             type="button"
-            aria-label="Copy the whole log"
-            title="Copy the whole log"
+            aria-label={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
+            title={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
             disabled={count === 0}
             onClick={() => void copyAll()}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"
@@ -482,8 +334,8 @@ export function LogViewer({ log, running }: LogViewerProps) {
           </button>
           <button
             type="button"
-            aria-label="Download log"
-            title="Download log"
+            aria-label={log.capped ? "Download the loaded lines" : "Download log"}
+            title={log.capped ? "Download the loaded lines" : "Download log"}
             disabled={count === 0}
             onClick={downloadLog}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"

@@ -1,7 +1,9 @@
 import { ArchiveRestore, Copy, ExternalLink, Lock, LockOpen, TestTube, Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { pve } from "../../lib/api.ts";
+import { rereadCoverageAfter } from "../../lib/backups.ts";
 import { resultLine, resultTone, useBackupTests } from "../../lib/backup-tests.ts";
 import { formatBytes, formatDateTime } from "../../lib/format.ts";
 import { useLast } from "../../lib/hooks.ts";
@@ -56,6 +58,7 @@ export function toggleProtection(node: string, storage: string, v: StorageVolume
  *  container templates; guest disks are read-only here by design. */
 export function VolumeSheet({ volume, node, storage, guests, onClose, mode = "sheet" }: VolumeSheetProps) {
   const me = useSession();
+  const client = useQueryClient();
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState<StorageVolume | undefined>();
   const [restore, setRestore] = useState<StorageVolume | undefined>();
@@ -238,13 +241,17 @@ export function VolumeSheet({ volume, node, storage, guests, onClose, mode = "sh
         />
       )}
 
+      <TestBackupSheet target={test} onClose={() => setTest(null)} />
+
       {c && (
         <ConfirmSheet
           open={!!confirm}
           onClose={() => setConfirm(undefined)}
-          onConfirm={() =>
-            runTask(`Delete ${parseVolid(c.volid).name}`, () => pve.del(volumePath(node, storage, c.volid)))
-          }
+          onConfirm={async () => {
+            const result = await runTask(`Delete ${parseVolid(c.volid).name}`, () => pve.del(volumePath(node, storage, c.volid)));
+            // The Backups screen counts what is on the storages.
+            if (c.content === "backup") void rereadCoverageAfter(client, [result]);
+          }}
           title={`Delete this ${contentLabel(c.content).toLowerCase()}?`}
           subject={parseVolid(c.volid).name}
           subjectDetail={`${formatBytes(toNum(c.size))} on ${storage}`}
@@ -254,7 +261,9 @@ export function VolumeSheet({ volume, node, storage, guests, onClose, mode = "sh
               <span className="mt-1.5 block">
                 {c.content === "backup"
                   ? "The backup file is removed from the storage. It cannot be restored afterwards."
-                  : "The file is removed from the storage. Guests that still reference it will fail to start with it attached."}
+                  : c.content === "vztmpl"
+                    ? "The template is removed from the storage. Containers made from it keep working."
+                    : "The file is removed from the storage. Guests that still reference it will fail to start with it attached."}
               </span>
             </>
           }

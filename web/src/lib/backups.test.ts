@@ -21,6 +21,7 @@ import {
   type GuestCoverage,
   type JobConfig,
   rereadCoverage,
+  rereadCoverageAfter,
 } from "./backups.ts";
 
 const WEEKLY: JobConfig = {
@@ -131,6 +132,25 @@ describe("backup job form", () => {
     expect(guard("PUT", "cluster/backup/weekly-usb", list)).toBeNull();
   });
 
+  it("does not say ZSTD for a job that stores no compression, and can set it", () => {
+    const bare: JobConfig = { id: "bare", all: 1, schedule: "02:00", storage: "local" };
+    const f = jobToForm(bare);
+    expect(f.compress).toBe("");
+    expect(jobBody({ ...f, schedule: "03:00" }, [], bare)).toEqual({ schedule: "03:00" });
+    expect(jobBody({ ...f, compress: "zstd" }, [], bare)).toEqual({ compress: "zstd" });
+    // vzdump's older spelling of LZO.
+    expect(jobToForm({ ...bare, compress: "1" }).compress).toBe("lzo");
+  });
+
+  it("sees no change in guests that are picked again, whatever order they were stored in", () => {
+    const job: JobConfig = { id: "j", vmid: "104,103,100", storage: "local", schedule: "02:00", mode: "stop", "prune-backups": "keep-last=3" };
+    const f = jobToForm(job);
+    // Unticking and ticking a guest sorts the list.
+    const again = { ...f, vmids: [100, 103, 104] };
+    expect(touchesGuarded(again, job)).toBe(false);
+    expect(jobBody(again, PROT, job)).toEqual({});
+  });
+
   it("validates", () => {
     expect(validateJob(newJobForm(""))).toHaveProperty("storage");
     expect(validateJob({ ...newJobForm("local"), selection: "include" })).toHaveProperty("vmids");
@@ -166,6 +186,13 @@ describe("run now", () => {
     expect(r.plans[0]!.body).not.toHaveProperty("repeat-missed");
     expect(r.plans[0]!.body).not.toHaveProperty("schedule");
     expect(r.plans[0]!.body).not.toHaveProperty("all");
+  });
+
+  it("names the excluded paths this run cannot leave out", () => {
+    const r = runPlan({ ...WEEKLY, "exclude-path": ["/tmp/?*", "/var/cache/?*"] } as JobConfig, guests, []);
+    expect(r.notExcluded).toEqual(["/tmp/?*", "/var/cache/?*"]);
+    expect(r.plans[0]!.body).not.toHaveProperty("exclude-path");
+    expect(runPlan(WEEKLY, guests, [])).not.toHaveProperty("notExcluded");
   });
 
   it("keeps the retention for other guests and refuses a stop-mode run of a protected one", () => {
@@ -262,6 +289,30 @@ describe("keep fields that are not shown", () => {
     expect(validateJob({ ...f, retention: "never" })).toEqual({});
     expect(validateJob({ ...f, retention: "storage" })).toEqual({});
     expect(validateJob(effectiveForm(f, [100]))).toEqual({});
+  });
+});
+
+describe("rereadCoverageAfter", () => {
+  it("reads only once the deleting task has ended", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    let done = false;
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      const body = url.includes("/tasks/") ? { status: done ? "stopped" : "running", exitstatus: "OK" } : { checkedAt: 2 };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    });
+    const client = new QueryClient();
+    const after = rereadCoverageAfter(client, ["UPID:pve:0001:0002:6A000000:imgdel:x@local:root@pam:", null]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(urls.filter((u) => u.includes("backups"))).toEqual([]);
+    done = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await after;
+    expect(urls.at(-1)).toBe("/api/backups?days=2&fresh=1");
+    client.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });
 

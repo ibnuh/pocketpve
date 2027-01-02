@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, MoreHorizontal, Pencil, Play, Plus, Power, PowerOff, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { pve, pvePath } from "../../lib/api.ts";
+import { errorMessage, pve, pvePath } from "../../lib/api.ts";
 import { describeSchedule, rereadCoverage, runPlan, type JobConfig, type StorageCoverage } from "../../lib/backups.ts";
 import { formatDateTime } from "../../lib/format.ts";
 import { backupSelection, neverPrunes, pruneSummary } from "../../lib/node-queries.ts";
@@ -22,14 +22,14 @@ export function useJobs() {
 
 function RunNowSheet({ job, onClose }: { job: JobConfig | null; onClose: () => void }) {
   const me = useSession();
-  const guests = useGuests().data ?? [];
+  const guests = useGuests().data;
   const pool = useQuery({
     queryKey: ["pve", "pools", job?.pool ?? ""],
     queryFn: ({ signal }) => pve.get<{ members?: { vmid?: number }[] }>(pvePath("pools", job?.pool ?? ""), undefined, signal),
     enabled: !!job?.pool,
   });
   const members = (pool.data?.members ?? []).map((m) => m.vmid).filter((v): v is number => typeof v === "number");
-  const plan = job ? runPlan(job, guests, me?.protectedVmids ?? [], members) : null;
+  const plan = job ? runPlan(job, guests ?? [], me?.protectedVmids ?? [], members) : null;
   const count = plan?.plans.reduce((n, p) => n + String(p.body.vmid).split(",").length, 0) ?? 0;
   const nodes = plan?.plans.map((p) => p.node) ?? [];
   return (
@@ -41,16 +41,28 @@ function RunNowSheet({ job, onClose }: { job: JobConfig | null; onClose: () => v
       subject={job?.id ?? ""}
       subjectDetail={job ? `${backupSelection(job)} → ${job.storage ?? "?"}` : undefined}
       message={
-        plan?.blocked ? undefined : (
+        // No count of guests while there is none to give.
+        plan?.blocked || count === 0 ? undefined : (
           <>
             Backs up <span className="num">{count}</span> {count === 1 ? "guest" : "guests"} on {nodes.join(", ") || "no node"} now, with the job's
-            settings{plan?.protectedIncluded ? ". It includes a protected guest, so this run prunes nothing (remove=0)" : ""}. Running guests
+            settings{plan?.notExcluded ? `, but with the paths it leaves out on schedule: ${plan.notExcluded.join(", ")}` : ""}{plan?.protectedIncluded ? ". It includes a protected guest, so this run prunes nothing (remove=0)" : ""}. Running guests
             keep running in snapshot mode.
           </>
         )
       }
       confirmLabel="Run now"
-      blocked={mutationBlock(me) ?? plan?.blocked ?? (count === 0 ? "This job selects no guest right now." : undefined)}
+      // Until the pool and the guests are read, "no guest" would not be true.
+      blocked={
+        mutationBlock(me) ??
+        plan?.blocked ??
+        (guests === undefined || (job?.pool && pool.isPending)
+          ? "Reading the guests of this job…"
+          : job?.pool && pool.isError
+            ? `Could not read pool ${job.pool}: ${errorMessage(pool.error)}`
+            : count === 0
+              ? "This job selects no guest right now."
+              : undefined)
+      }
       onConfirm={async () => {
         for (const p of plan?.plans ?? []) await runTask(`Backup job ${job?.id} on ${p.node}`, () => pve.post(pvePath("nodes", p.node, "vzdump"), p.body));
       }}
