@@ -10,6 +10,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - The quick switcher (Ctrl+K) keeps up with typing on large clusters. With 5,000 guests on a
   slow device a key took half a second, often more, and an arrow key a third of a second.
+- Updated dependencies, among them the ones that send email (nodemailer 11.2) and serve the app
+  (@hono/node-server 2.2).
 
 ## [0.3.0] - 2027-01-02
 
