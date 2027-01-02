@@ -76,6 +76,10 @@ export async function sharedJson(c: Ctx, key: object, value: unknown, status = 2
 /** `A-IM` of a client that can apply a patch (RFC 3229), and `IM` of an answer that is one. */
 export const PATCH = "pocketpve-patch";
 
+/** Patches kept for the clients still to ask. Open apps are a few versions apart; a client that
+ *  asks from every version there was must not fill the memory. */
+const MAX_PATCHES = 32;
+
 /**
  * Answers of one route that is polled, and large: what was just read, told by what changed since
  * the answer the client still has (its `If-None-Match`). 304 when nothing did, 226 with a patch
@@ -100,7 +104,10 @@ export function createPolled(key?: string) {
     if (since === version) return c.body(null, 304, headers);
     const from = since !== undefined && c.req.header("a-im") === PATCH ? since : 0;
     let answer = made.get(from);
-    if (!answer) made.set(from, (answer = { text: JSON.stringify(from ? tracker.patch(from) : tracker.value) }));
+    if (!answer) {
+      answer = { text: JSON.stringify(from ? tracker.patch(from) : tracker.value) };
+      if (!from || made.size < MAX_PATCHES) made.set(from, answer);
+    }
     return send(c, answer, from ? 226 : 200, from ? { ...headers, IM: PATCH } : headers);
   };
 }
