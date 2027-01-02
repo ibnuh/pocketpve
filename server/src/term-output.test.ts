@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { ACK_WINDOW, MAX_MODES, SKIP_TAIL, createOutput, type OutputSource } from "./term-output.ts";
+import { MAX_MODES, SKIP_TAIL, createOutput, type OutputSource } from "./term-output.ts";
+import { FIRST_WINDOW } from "./term-window.ts";
 
 /** A browser that keeps what it is sent, and a source that knows whether it is held back. */
 function setup() {
@@ -25,11 +26,11 @@ describe("output window", () => {
     const t = setup();
     t.output.ack(0);
     while (!t.source.paused) t.output.send(block(16 * KB), t.source);
-    expect(t.bytes()).toBeGreaterThan(ACK_WINDOW);
-    expect(t.bytes()).toBeLessThanOrEqual(ACK_WINDOW + 16 * KB);
-    t.output.ack(t.bytes() / 2);
-    expect(t.source.paused).toBe(true); // still far behind
-    t.output.ack(t.bytes() - 16 * KB); // the page reports every 16 KiB, so the last bit is never reported
+    expect(t.bytes()).toBeGreaterThan(FIRST_WINDOW);
+    expect(t.bytes()).toBeLessThanOrEqual(FIRST_WINDOW + 16 * KB);
+    t.output.ack(0);
+    expect(t.source.paused).toBe(true); // nothing drawn yet
+    t.output.ack(20 * KB); // room again: waiting for more of it would leave the link idle
     expect(t.source.paused).toBe(false);
   });
 
@@ -62,12 +63,24 @@ describe("output window", () => {
     const t = setup();
     t.output.ack(10 ** 12);
     while (!t.source.paused) t.output.send(block(16 * KB), t.source);
-    expect(t.bytes()).toBeLessThanOrEqual(ACK_WINDOW + 16 * KB);
+    expect(t.bytes()).toBeLessThanOrEqual(FIRST_WINDOW + 16 * KB);
     t.output.ack(t.bytes());
     expect(t.source.paused).toBe(false);
     t.output.ack(0);
     t.output.send(block(KB), t.source);
     expect(t.source.paused).toBe(false);
+  });
+
+  it("does not fill its memory for a page that reports what it never got", () => {
+    const t = setup();
+    t.output.ack(0);
+    t.browser.bufferedAmount = 5 * KB * KB; // nothing leaves the socket
+    for (let i = 0; i < 64; i++) {
+      t.output.send(block(16 * KB), t.source);
+      t.output.ack(10 ** 12);
+    }
+    expect(t.source.paused).toBe(true);
+    expect(t.bytes()).toBe(0);
   });
 
   it("lets go of what it holds when the session is over", () => {
@@ -98,15 +111,42 @@ describe("skipping after Ctrl+C", () => {
   it("leaves out what was waiting, and shows its end and a note", () => {
     const t = interrupted();
     for (let i = 0; i < 20; i++) t.output.send(block(50 * KB, "y"), t.source);
-    t.output.send(Buffer.from("^C\r\nroot@pve:~# "), t.source);
     expect(t.bytes()).toBe(0);
-    vi.advanceTimersByTime(60);
+    t.output.send(Buffer.from("^C\r\nroot@pve:~# "), t.source);
     expect(t.bytes()).toBeLessThan(SKIP_TAIL + 200);
     expect(t.text()).toMatch(/^\x18\x1b\[0m\r\n\x1b\[2m--- 1\.0 MB of output skipped ---\x1b\[0m\r\n/);
     expect(t.text().endsWith("^C\r\nroot@pve:~# ")).toBe(true);
     // Afterwards everything arrives again.
     t.output.send(Buffer.from("ls\r\n"), t.source);
     expect(t.text().endsWith("# ls\r\n")).toBe(true);
+  });
+
+  it("shows what follows the terminal's ^C at once, also when it arrives in two halves and the window is full", () => {
+    const t = interrupted();
+    t.output.send(block(50 * KB, "y"), t.source);
+    t.output.send(Buffer.from("yyy^"), t.source);
+    expect(t.bytes()).toBe(0);
+    t.output.send(Buffer.from("C"), t.source);
+    expect(t.text().endsWith("yyy^C")).toBe(true);
+    t.output.send(Buffer.from("\r\n# "), t.source);
+    expect(t.text().endsWith("yyy^C\r\n# ")).toBe(true);
+  });
+
+  it("waits for the program to stop where the terminal prints no ^C", () => {
+    const t = interrupted();
+    t.output.send(block(50 * KB, "y"), t.source);
+    t.output.send(Buffer.from("# "), t.source);
+    expect(t.bytes()).toBe(0);
+    vi.advanceTimersByTime(60);
+    expect(t.text().endsWith("# ")).toBe(true);
+  });
+
+  it("is not led on by a flood that is full of ^C", () => {
+    const t = interrupted();
+    for (let i = 0; i < 40; i++) t.output.send(block(50 * KB, "^C"), t.source);
+    vi.advanceTimersByTime(60);
+    expect(t.text().match(/skipped ---/g)!.length).toBeLessThanOrEqual(2);
+    expect(t.bytes()).toBeLessThan(3 * SKIP_TAIL + 64 * KB);
   });
 
   it("shows it all, without a note, when there is little", () => {

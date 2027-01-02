@@ -507,12 +507,15 @@ Terminal (xterm.js), for the node shell, containers and VMs with a serial port:
   input `0:<utf8 byte length>:<data>`, resize `1:<cols>:<rows>:` (each 1 to 1000). The
   server sends the keepalive itself. Three more frames are PocketPVE's own and never reach PVE:
   - `2:<total>:`: how many bytes of output the page has drawn since it connected. From the
-    first one on (send `2:0:` right after the socket opens), at most 128 KiB are underway
-    undrawn; the rest waits in the program, as it would for a slow terminal. That keeps Ctrl+C
-    quick in the middle of a flood. A page that never reports gets what its socket takes.
+    first one on (send `2:0:` right after the socket opens), only as much is underway undrawn as
+    the link and the page get through in one round trip, which the server measures by these
+    reports (server/src/term-window.ts; 128 KiB until it has, never less than 32 KiB); the rest
+    waits in the program, as it would for a slow terminal. That keeps Ctrl+C quick in the middle of
+    a flood without leaving the link idle. Report as soon as all that arrived is drawn, once per
+    frame at most, and at least every 16 KiB. A page that never reports gets what its socket takes.
   - `3:`: sent after Ctrl+C. If output is waiting, what was printed before the interrupt is left
     out, except for its last 8 KiB, with a note of how much in its place
-    (server/src/term-output.ts). The same goes for more of it that piles up in the next 5 s,
+    (server/src/term-output.ts). It ends at the `^C` the terminal prints. The same goes for more of it that piles up in the next 5 s,
     until something is typed. Do not send it while a full-screen program is open: it would
     miss a part of its screen.
   - `4:`: the page went to the background, where browsers slow it down. Output is not held back
@@ -592,12 +595,16 @@ Graphical console (noVNC) for VMs:
 1. `POST /api/console/vnc` with `{ node, vmid }` returns `{ id, password }`
    (or a PVE error as `{ message }`, `403` in read-only mode).
 2. Within 30 s open `WS /api/console/vnc/<id>`; it is a raw binary RFB stream.
-   Use `password` as the VNC credential (classic VNC authentication, RFB 3.8).
+   The server has logged in to the display by then (classic VNC authentication, RFB 3.8) and
+   offers the viewer a display without a password, its whole greeting at once (the version as a message of its own, which noVNC needs); the viewer's
+   answers to that go no further. A display that wants any other login is passed through as it
+   is, and a refused one says so as VNC does, also when the display has closed by the time the
+   viewer comes. `password` is the VNC credential for those.
    The id works once; afterwards, or after 30 s, the upgrade answers `404`.
    At most 8 such sessions can wait for their browser at a time; step 1 then answers `429`.
 
 The server connects to PVE during step 1 (PVE itself only waits about 10 s for a
-client) and buffers the RFB greeting until the browser attaches.
+client), logs in (server/src/vnc-login.ts), and keeps the greeting until the browser attaches.
 
 ## Host sensors
 

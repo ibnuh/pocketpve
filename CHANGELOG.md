@@ -21,6 +21,10 @@ All notable changes to PocketPVE are listed here. The format follows
   slow device a key took half a second, often more, and an arrow key a third of a second.
 - Updated dependencies, among them the ones that send email (nodemailer 11.2) and serve the app
   (@hono/node-server 2.2).
+- Terminals print as fast as the connection carries (on a fast one to somewhere far away they used
+  a seventh of it), and Ctrl+C in a flood answers sooner on a slow one.
+- A VM's display opens four round trips to the server sooner: half a second on a phone connection
+  with a delay of 120 ms.
 - Hosts with hundreds of guests: the guest list opens, scrolls, searches and takes in new numbers
   several times faster, and scrolls without dropping frames on a slow phone.
 - Going back from a guest to a long list shows the same rows as before, not some a little further up.

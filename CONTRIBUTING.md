@@ -69,8 +69,9 @@ of yours, or to `0` to skip those steps.
 
 `node web/scripts/term-bench.mjs` (after `pnpm build`) measures the terminal on a slow phone and
 a slow link, with a local bash and no host: opening, typing, Ctrl+C in a flood, a full-screen
-program, a flood of output, a long paste and scrolling. `--root=<other checkout>` measures another build, to
-compare before and after. `node web/scripts/perf.mjs` does the same for the other screens, with
+program, a flood of output, a flood over links from slow to fast, a VM's display, a long paste and
+scrolling. `--root=<other checkout>` measures another build, to compare before and after.
+`node scripts/bench/console-path.ts` measures the server's half alone (`--roots=<old>,<new>`). `node web/scripts/perf.mjs` does the same for the other screens, with
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 `node scripts/bench/net-drop.ts` measures how soon the app has fresh data after its connections
 died without a word, and what it sends to a server that is only slow.

@@ -60,9 +60,13 @@ export function encodeResize(cols: number, rows: number): string | undefined {
   return `1:${c}:${r}:`;
 }
 
-/** Report drawn output this often. Well under the quarter of its window (128 KiB) at which the
- *  server goes on, so that an unreported rest never holds it up. */
+/** Report drawn output at least this often. Half of the server's smallest window, so that an
+ *  unreported rest never holds it up. */
 export const ACK_EVERY = 16 * 1024;
+/** And as soon as all that arrived is drawn, but not more often than once per frame: the server
+ *  measures the link by these reports (server/src/term-window.ts), and on a slow one 16 KiB are
+ *  long underway. */
+export const ACK_MS = 16;
 
 export type ControlMessage = { type: "ready" } | { type: "error"; message: string };
 
@@ -159,6 +163,8 @@ export class TermSocket {
   /** Bytes drawn from the current socket, and how many of them the server knows about. */
   private drawn = 0;
   private reported = 0;
+  private reportedAt = -Infinity;
+  private arrived = 0;
   private watched = true;
   /** Bumped on every attempt so that events of an abandoned socket are ignored. */
   private attempt = 0;
@@ -192,13 +198,16 @@ export class TermSocket {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     let opened = false;
-    this.drawn = 0;
-    const output = (bytes: Uint8Array) =>
+    this.drawn = this.arrived = 0;
+    const output = (bytes: Uint8Array) => {
+      this.arrived += bytes.length;
       this.opts.onData(bytes, () => {
         if (attempt !== this.attempt) return;
         this.drawn += bytes.length;
-        if (this.drawn - this.reported >= ACK_EVERY) this.report();
+        const all = this.drawn === this.arrived && performance.now() - this.reportedAt >= ACK_MS;
+        if (all || this.drawn - this.reported >= ACK_EVERY) this.report();
       });
+    };
 
     this.timer = setTimeout(() => {
       if (attempt !== this.attempt || this.current.status !== "connecting") return;
@@ -264,6 +273,7 @@ export class TermSocket {
   private report(): void {
     if (!this.watched || !this.ws || this.ws.readyState !== OPEN) return;
     this.reported = this.drawn;
+    this.reportedAt = performance.now();
     this.ws.send(`2:${this.drawn}:`);
   }
 

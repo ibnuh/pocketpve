@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { connect as tcpConnect, type AddressInfo } from "node:net";
 import { EventEmitter } from "node:events";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { loadConfig } from "./config.ts";
 import { MAX_PENDING_VNC, createConsoles } from "./console.ts";
@@ -12,6 +12,7 @@ import { createHostRegistry, makeHost, type Hosts } from "./hosts.ts";
 import type { ActivityInput } from "./activity/types.ts";
 import { AppLock } from "./auth/applock.ts";
 import { Sessions } from "./auth/sessions.ts";
+import { vncResponse } from "./vnc-login.ts";
 
 // A stand-in for PVE: termproxy/vncproxy tickets plus the websocket they lead to.
 const baseEnv = {
@@ -39,8 +40,21 @@ beforeAll(async () => {
   upstream.on("connection", (ws, req) => {
     upstreamSeen.push(`connect ${req.url} [${req.headers["sec-websocket-protocol"]}]`);
     if (req.url?.includes("/qemu/")) {
+      // A display with a password, as Proxmox sets it, that repeats what it is sent afterwards.
+      const challenge = Buffer.alloc(16, 7);
+      const turns: [string, Buffer][] = [
+        ["RFB 003.008\n", Buffer.from([1, 2])],
+        ["\x02", challenge],
+        [vncResponse("vncpass1", challenge).toString("latin1"), Buffer.alloc(4)],
+        ["\x01", Buffer.from("server-init")],
+      ];
       ws.send(Buffer.from("RFB 003.008\n"));
-      ws.on("message", (d) => ws.send(d, { binary: true }));
+      ws.on("message", (d: Buffer) => {
+        const turn = turns.shift();
+        if (!turn) return ws.send(d, { binary: true });
+        if (d.toString("latin1") === turn[0]) ws.send(turn[1]);
+        else ws.close();
+      });
       return;
     }
     let authed = false;
@@ -79,6 +93,9 @@ afterAll(() => {
   server.close();
   upstream.close();
 });
+
+/** What a viewer answers during the login: its version, no password, and a shared display. */
+const VNC_ANSWERS = "RFB 003.008\n\x01\x01";
 
 const connect = (path: string) => new WebSocket(origin.replace("http", "ws") + path, { headers: { cookie }, origin });
 
@@ -426,15 +443,17 @@ describe("input after lock or sign-out", () => {
     const s = await serve("sidVnc");
     try {
       const echoed: string[] = [];
-      upstream.once("connection", (peer) => peer.on("message", (d) => echoed.push(d.toString())));
+      upstream.once("connection", (peer) => peer.on("message", (d) => echoed.push(d.toString("latin1"))));
       const { id } = await s.consoles.vnc(mainHosts.list[0]!, "proxmox", 100);
       const ws = await s.openDeaf({}, `vnc/${id}`);
+      ws.send(VNC_ANSWERS);
       ws.send("key-before");
       await settle();
       s.lock.lock("sidVnc");
       ws.send("key-after");
       await settle();
-      expect(echoed).toEqual(["key-before"]);
+      expect(echoed).toHaveLength(5); // the server's own login, and the key
+      expect(echoed.at(-1)).toBe("key-before");
       ws.terminate();
     } finally {
       s.close();
@@ -713,20 +732,21 @@ describe("upgrade terminal", () => {
 });
 
 describe("vnc bridge", () => {
-  it("buffers the greeting until the browser attaches, pipes binary, and is single use", async () => {
+  it("logs in before the browser attaches, pipes binary, and is single use", async () => {
     const { id, password } = await consoles.vnc(mainHosts.list[0]!, "proxmox", 106);
     expect(password).toBe("vncpass1");
-    await new Promise((r) => setTimeout(r, 100)); // greeting arrives before anyone listens
+    await new Promise((r) => setTimeout(r, 100)); // the login is over before anyone listens
 
     const ws = connect(`/api/console/vnc/${id}`);
-    const chunks: string[] = [];
-    ws.on("message", (d) => {
-      chunks.push(d.toString());
-      if (chunks.length === 1) ws.send(Buffer.from("client-bytes"));
-      else ws.close();
+    let got = "";
+    ws.on("message", (d: Buffer) => {
+      got += d.toString("latin1");
+      if (got.endsWith("server-init")) for (const part of [VNC_ANSWERS, "client-bytes"]) ws.send(Buffer.from(part));
+      else if (got.endsWith("client-bytes")) ws.close();
     });
     await new Promise((r) => ws.on("close", r));
-    expect(chunks).toEqual(["RFB 003.008\n", "client-bytes"]);
+    // All it takes from the browser is there at once: no turn of the login waits for it.
+    expect(got).toBe("RFB 003.008\n\x01\x01\0\0\0\0server-initclient-bytes");
 
     expect(await statusOf(connect(`/api/console/vnc/${id}`))).toBe(404);
   });
@@ -740,6 +760,101 @@ describe("vnc bridge", () => {
     await new Promise((r) => ws.on("open", r));
     await expect(consoles.vnc(mainHosts.list[0]!, "proxmox", 106)).resolves.toHaveProperty("id");
     ws.close();
+  });
+});
+
+describe("a display that ends the login", () => {
+  /** What the display answers to each thing it is sent, and then closes. */
+  async function withDisplay(answers: Buffer[], ticket: object, use: (c: ReturnType<typeof createConsoles>, host: Hosts["list"][number], at: string, sockets: WebSocketServer) => Promise<void>) {
+    const display = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await new Promise((r) => display.once("listening", r));
+    display.on("connection", (ws) => {
+      const turns = [...answers];
+      const turn = () => {
+        ws.send(turns.shift()!);
+        if (!turns.length) ws.close();
+      };
+      turn();
+      ws.on("message", () => turns.length && turn());
+    });
+    const pve: Pve = {
+      request: async () => ({ status: 200, data: { port: 5900, ticket: "T", ...ticket } }),
+      websocket: (path) => new WebSocket(`ws://127.0.0.1:${(display.address() as AddressInfo).port}/${path}`, ["binary"]),
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    const hosts = hostsWith(pve);
+    recorded.length = 0;
+    const own = createConsoles(config, hosts, { maxPendingVnc: 1 }, { record: (e) => void recorded.push(e) });
+    const srv = createServer().on("upgrade", own.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      await use(own, hosts.list[0]!, `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, display);
+    } finally {
+      own.closeAll();
+      srv.close();
+      display.close();
+    }
+  }
+  const open = (at: string, id: string) => new WebSocket(`${at.replace("http", "ws")}/api/console/vnc/${id}`, { headers: { cookie }, origin: at });
+  const closedByAll = (display: WebSocketServer) => vi.waitFor(() => expect(display.clients.size).toBe(0));
+  const reason = Buffer.concat([Buffer.from([0, 0, 0, 21]), Buffer.from("password check failed")]);
+  const greeting = Buffer.from("RFB 003.008\n");
+
+  it.each([
+    { what: "the password", answers: [greeting, Buffer.from([1, 2]), Buffer.alloc(16, 7), Buffer.concat([Buffer.from([0, 0, 0, 1]), reason])], page: "RFB 003.008\n\x01\x01\0\0\0\x01\0\0\0\x15password check failed" },
+    { what: "every kind of login", answers: [greeting, Buffer.concat([Buffer.from([0]), reason])], page: "RFB 003.008\n\0\0\0\0\x15password check failed" },
+  ])("tells a browser that comes later that $what was refused", async ({ answers, page }) => {
+    await withDisplay(answers, {}, async (own, host, at, display) => {
+      const { id } = await own.vnc(host, "proxmox", 106);
+      await closedByAll(display);
+      await new Promise((r) => setTimeout(r, 60));
+      // It still counts as one that waits for its browser.
+      await expect(own.vnc(host, "proxmox", 106)).rejects.toMatchObject({ status: 429 });
+      const { binary } = await collect(open(at, id));
+      expect(binary).toBe(page);
+      expect(await statusOf(open(at, id))).toBe(404);
+      await expect(own.vnc(host, "proxmox", 106)).resolves.toHaveProperty("id");
+    });
+  });
+
+  it("puts a refused display in the activity log once its browser came, and not before", async () => {
+    await withDisplay([greeting, Buffer.concat([Buffer.from([0]), reason])], {}, async (own, host, at, display) => {
+      const { id } = await own.vnc(host, "proxmox", 106);
+      await closedByAll(display);
+      expect(recorded).toEqual([]);
+      await collect(open(at, id));
+      await vi.waitFor(() => expect(recorded.map((e) => [e.action, e.fields?.term, e.guest?.vmid])).toEqual([["console.open", "vnc", 106], ["console.close", "vnc", 106]]));
+    });
+  });
+
+  it("forgets a refusal nobody came for after 30 seconds", async () => {
+    await withDisplay([greeting, Buffer.concat([Buffer.from([0]), reason])], {}, async (own, host, at, display) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { id } = await own.vnc(host, "proxmox", 106);
+        while (display.clients.size) await new Promise((r) => setImmediate(r));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(await statusOf(open(at, id))).toBe(404);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("forgets one that closes for another reason at once", async () => {
+    await withDisplay([greeting, Buffer.from([1, 2])], {}, async (own, host, at, display) => {
+      const { id } = await own.vnc(host, "proxmox", 106);
+      await closedByAll(display);
+      await vi.waitFor(() => expect(own.vnc(host, "proxmox", 106)).resolves.toHaveProperty("id"));
+      expect(await statusOf(open(at, id))).toBe(404);
+    });
+  });
+
+  it("does not take a password that is no text", async () => {
+    await withDisplay([greeting, Buffer.from([1, 2]), Buffer.alloc(16, 7), Buffer.alloc(4)], { password: 12345678 }, async (own, host) => {
+      await expect(own.vnc(host, "proxmox", 106)).rejects.toMatchObject({ status: 502 });
+    });
   });
 });
 

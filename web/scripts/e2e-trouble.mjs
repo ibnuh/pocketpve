@@ -15,6 +15,8 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { WebSocketServer } from "ws";
+import { vncResponse } from "../../server/src/vnc-login.ts";
 import { arg, checker, chromePath } from "./lib.mjs";
 
 const OUT = arg("out", "shots/e2e-trouble");
@@ -54,11 +56,40 @@ const answers = (nodes) => {
   };
 };
 
+const DISPLAY_PASSWORD = "display1";
+/** A VM's display as QEMU offers it: RFB 3.8 with a password, a small screen, and no picture. */
+function display(ws, state) {
+  const challenge = Buffer.alloc(16, 7);
+  const init = Buffer.alloc(26);
+  init.writeUInt16BE(640, 0);
+  init.writeUInt16BE(480, 2);
+  Buffer.from([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0]).copy(init, 4);
+  init.writeUInt32BE(2, 20);
+  init.write("vm", 24);
+  let turn = 0;
+  ws.send(Buffer.from("RFB 003.008\n"));
+  ws.on("message", (data) => {
+    turn++;
+    if (turn === 1) ws.send(Buffer.from([1, 2]));
+    if (turn === 2) ws.send(challenge);
+    if (turn === 3) {
+      state.logins++;
+      if (state.refuseLogins-- > 0 || !data.equals(vncResponse(DISPLAY_PASSWORD, challenge))) {
+        const reason = "password check failed";
+        ws.send(Buffer.concat([Buffer.from([0, 0, 0, 1, 0, 0, 0, reason.length]), Buffer.from(reason)]));
+        ws.close();
+      } else ws.send(Buffer.alloc(4));
+    }
+    if (turn === 4) ws.send(init);
+  });
+}
+
 /** A host on its own port. `on` false: switched off (TCP accepts, TLS never answers).
  *  `cutWrites`: a write is received and the connection dropped without an answer.
- *  `refuse`: every write is refused with this message. */
+ *  `refuse`: every write is refused with this message.
+ *  `refuseLogins`: a VM's display refuses this many logins; `logins` counts all of them. */
 async function fakeHost(nodes) {
-  const state = { on: true, cutWrites: false, refuse: "" };
+  const state = { on: true, cutWrites: false, refuse: "", refuseLogins: 0, logins: 0 };
   const sockets = new Set();
   const https = createHttps(tls, (req, res) => {
     const path = req.url.replace(/^\/api2\/json\//, "").split("?")[0];
@@ -71,6 +102,7 @@ async function fakeHost(nodes) {
     if (req.method !== "GET") {
       if (state.cutWrites) return void req.socket.destroy();
       if (state.refuse) return reply(403, null, state.refuse);
+      if (path.endsWith("/vncproxy")) return reply(200, { port: 5900, ticket: "PVEVNC:ticket", password: DISPLAY_PASSWORD });
       return reply(200, `UPID:${nodes.names[0]}:00001234:00000000:00000000:vzstart:101:a@pve!t:`);
     }
     const [, on] = /^nodes\/([^/]+)\//.exec(path) ?? [];
@@ -78,6 +110,8 @@ async function fakeHost(nodes) {
     const all = answers(nodes);
     reply(200, all[path] ?? (/^nodes\/[^/]+\/status$/.test(path) ? all.status : []));
   });
+  const displays = new WebSocketServer({ server: https });
+  displays.on("connection", (ws) => display(ws, state));
   const inner = await listen(https);
   const front = createServer((socket) => {
     sockets.add(socket);
@@ -173,7 +207,7 @@ async function run({ name, fn }, hosts) {
     // As every step expects to find them, also after one that failed halfway.
     hosts.attic.power(false);
     hosts.home.power(true);
-    Object.assign(hosts.home.state, { cutWrites: false, refuse: "" });
+    Object.assign(hosts.home.state, { cutWrites: false, refuse: "", refuseLogins: 0, logins: 0 });
   }
 }
 const shot = (page, name) => page.screenshot({ path: join(OUT, `${name}.png`) });
@@ -315,6 +349,20 @@ step("12 a guest on an offline node says so once, with no power controls", async
   await shot(page, "12-offline-node");
   if (await page.getByRole("button", { name: /^(Start|Power actions)$/ }).count()) throw new Error("a power control is offered");
   if (await page.getByText("pve2 is offline").count() !== 1 || await page.getByRole("alert").count()) throw new Error("said more than once");
+});
+
+step("13 a display that refuses its login once is opened with a new ticket, and says why if it goes on", async (open, { home, SEVERAL }) => {
+  const { page, go } = await open(SEVERAL, "home");
+  const logins = (n) => home.state.logins === n || Promise.reject(new Error(`${home.state.logins} logins, not ${n}`));
+  home.state.refuseLogins = 1;
+  await go("/console/qemu/100?mode=vnc");
+  await page.waitForFunction(() => document.querySelector("canvas")?.width === 640, undefined, { timeout: 8000 });
+  await logins(2);
+  home.state.refuseLogins = 2;
+  await go("/console/qemu/100?mode=vnc");
+  await page.getByText("Authentication failed: password check failed").first().waitFor({ timeout: 8000 });
+  await shot(page, "13-display-refused");
+  await logins(4);
 });
 
 // The longest ones first, so that none is left running alone at the end.
