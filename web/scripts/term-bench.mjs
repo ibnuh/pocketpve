@@ -1,12 +1,13 @@
 // Terminal benchmark: how the console feels on a phone, end to end.
 //
-//   pnpm build && node web/scripts/term-bench.mjs             every scenario
+//   pnpm build && node web/scripts/term-bench.mjs             every scenario (about two minutes)
 //   node web/scripts/term-bench.mjs --only=interrupt,echo     a comma list of scenario names
 //   node web/scripts/term-bench.mjs --root=../other-checkout  measure another built checkout
 //
 // Options: --cpu=6 (slowdown of the browser's main thread, a mid-range phone)
 //          --rtt=120 (ms, phone to server)  --mbit=8 (link speed)
-//          --rounds=5 (Ctrl+C presses)  --json=<file>  --profile=<file> (CPU profile of tui)
+//          --rounds=5 (Ctrl+C presses)  --json=<file>  --profile=<file> (CPU profiles of tui, and of flood and open next to it)
+//          --links=120x8,10x100 (round trip in ms and Mbit/s of each link in links)
 //          --dom (without the GPU, as on a machine that has none)
 //          --ssh="-p 2222 me@test-box" (log in there instead of running bash here; ssh keeps a
 //          megabyte of its own in flight, which the interrupt scenario shows)
@@ -25,7 +26,7 @@ import { connect, createServer as createTcp } from "node:net";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import * as fx from "./fixtures.mjs";
 import { arg, chromePath, TYPES } from "./lib.mjs";
 
@@ -35,12 +36,15 @@ const CPU = Number(arg("cpu", 6));
 const RTT = Number(arg("rtt", 120));
 const MBIT = Number(arg("mbit", 8));
 const ONLY = String(arg("only", "")).split(",").filter(Boolean);
+/** Round trip in ms and Mbit/s: bad mobile, 3G, 4G, good 4G far away, and Wi-Fi. */
+const LINKS = String(arg("links", "300x1,200x3,120x8,120x50,10x100")).split(",").map((l) => l.split("x").map(Number));
 const ROUNDS = Number(arg("rounds", 5));
 const PROFILE = arg("profile", "");
 const SSH = String(arg("ssh", ""));
 const JSON_OUT = arg("json", "");
 if (!existsSync(join(DIST, "index.html"))) throw new Error(`${DIST} is missing: run pnpm build first`);
-const { createShells } = await import(pathToFileURL(join(ROOT, "server/src/shell.ts")).href);
+const ours = (file) => import(pathToFileURL(join(ROOT, "server/src", file)).href);
+const { createShells } = await ours("shell.ts");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pct = (list, p) => [...list].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor((list.length * p) / 100))] ?? NaN;
@@ -51,8 +55,12 @@ const ms = (n) => (Number.isFinite(n) ? `${n < 10 ? n.toFixed(1) : Math.round(n)
 const me = { ...fx.me, features: { ...fx.me.features, nodeShell: "ssh" } };
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, "http://x");
+  if (pathname === "/api/console/vnc")
+    return void consoles.vnc(hosts.list[0], fx.NODE ?? "proxmox", 101).then((t) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(t)));
   if (pathname.startsWith("/api/")) {
-    const body = pathname === "/api/auth/me" ? me : pathname === "/api/pve/cluster/resources" ? { data: fx.resources() } : { data: [] };
+    // The app's own routes are not here: an answer of the wrong shape would crash the guest list.
+    if (!pathname.startsWith("/api/pve/") && pathname !== "/api/auth/me") return void res.writeHead(404, { "content-type": "application/json" }).end('{"message":"not in this bench"}');
+    const body = pathname === "/api/auth/me" ? me : pathname === "/api/pve/cluster/resources" ? fx.resources() : [];
     return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
   }
   const file = join(DIST, pathname);
@@ -65,8 +73,50 @@ const PROMPT = "ready$ ";
 const BASH = `exec env 'PS1=${PROMPT}' bash --norc --noprofile -i 2>&1`;
 const shells = createShells({ command: SSH ? ["ssh", "-tt", ...SSH.split(" "), BASH] : ["sh", "-c", BASH], max: 50 });
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+/** A VM's display as Proxmox offers it: RFB 3.8 with a password, and one grey picture per request. */
+const displays = new WebSocketServer({ port: 0, host: "127.0.0.1", perMessageDeflate: false });
+displays.on("connection", (ws) => {
+  const init = Buffer.alloc(26);
+  init.writeUInt16BE(640, 0);
+  init.writeUInt16BE(480, 2);
+  Buffer.from([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0]).copy(init, 4);
+  init.writeUInt32BE(2, 20);
+  init.write("vm", 24);
+  // The login is not checked: how long its turns take is what counts.
+  const turns = [[12, Buffer.from([1, 2])], [1, Buffer.alloc(16, 7)], [16, Buffer.alloc(4)], [1, init]];
+  let got = 0;
+  ws.send(Buffer.from("RFB 003.008\n"));
+  ws.on("message", (data) => {
+    got += data.length;
+    while (turns.length && got >= turns[0][0]) {
+      const [bytes, answer] = turns.shift();
+      got -= bytes;
+      ws.send(answer);
+    }
+    // FramebufferUpdate, one RRE rectangle: the whole screen in one colour.
+    if (turns.length || data.at(-10) !== 3 || data.at(-9) !== 0) return;
+    const picture = Buffer.alloc(24);
+    picture.writeUInt16BE(1, 2);
+    picture.writeUInt16BE(640, 8);
+    picture.writeUInt16BE(480, 10);
+    picture.writeInt32BE(2, 12);
+    picture.writeUInt32BE(0x808080, 20);
+    ws.send(picture);
+  });
+});
+const pve = {
+  request: async () => ({ status: 200, data: { port: 5900, ticket: "T", password: "password" } }),
+  websocket: (path) => new WebSocket(`ws://127.0.0.1:${displays.address().port}/${path}`, ["binary"]),
+  localNode: async () => "proxmox",
+  close: async () => {},
+};
+const config = (await ours("config.ts")).loadConfig({ PVE_URL: "https://pve.example.lan:8006", PVE_TOKEN_ID: "root@pam!t", PVE_TOKEN_SECRET: "x", APP_PASSWORD: "bench-password", SESSION_SECRET: "0123456789abcdef".repeat(3) });
+const { createHostRegistry, makeHost } = await ours("hosts.ts");
+const hosts = createHostRegistry([makeHost(config.hosts[0], { pve, shells: null, upgrades: null })]);
+const consoles = (await ours("console.ts")).createConsoles(config, hosts);
+const session = (await ours("session.ts")).signSession(config.sessionKey);
 server.on("upgrade", (req, socket, head) =>
-  wss.handleUpgrade(req, socket, head, (ws) => {
+  req.url.startsWith("/api/console/vnc/") ? consoles.handleUpgrade(req, socket, head) : wss.handleUpgrade(req, socket, head, (ws) => {
     shells.attach(ws, "bench");
     const q = new URL(req.url, "http://x").searchParams; // as server/src/console.ts does
     if (q.has("cols")) ws.emit("message", Buffer.from(`1:${q.get("cols")}:${q.get("rows")}:`), false);
@@ -75,9 +125,10 @@ server.on("upgrade", (req, socket, head) =>
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 
 /** One direction of a link: every chunk arrives `delay` later, no faster than `bytesPerMs`. The
- *  sender is held back while `WINDOW` bytes are on the way, as TCP would. */
-const WINDOW = 256 * 1024;
-function pipeSlow(from, to, link) {
+ *  sender is held back while `room` bytes are on the way, as TCP would. */
+function pipeSlow(from, to, link, down) {
+  // Room for two round trips of data, as a phone's receive window has on a fast link.
+  const room = () => Math.max(256 * 1024, Number.isFinite(link.bytesPerMs) ? 4 * link.delay * link.bytesPerMs : 0);
   // One queue and one timer: a timer per chunk can fire out of order on a busy machine, which
   // corrupts the stream, and the browser then drops the websocket.
   const queue = [];
@@ -91,7 +142,8 @@ function pipeSlow(from, to, link) {
       const { chunk } = queue.shift();
       if (!chunk) return void to.destroy();
       queued -= chunk.length;
-      if (queued <= WINDOW / 2) from.resume();
+      if (down) link.delivered += chunk.length;
+      if (queued <= room() / 2) from.resume();
       if (!to.destroyed) to.write(chunk);
     }
     if (queue.length) timer = setTimeout(deliver, Math.max(1, queue[0].due - now));
@@ -103,23 +155,23 @@ function pipeSlow(from, to, link) {
   from.on("data", (chunk) => {
     free = Math.max(free, performance.now()) + chunk.length / link.bytesPerMs;
     queued += chunk.length;
-    if (queued > WINDOW) from.pause();
+    if (queued > room()) from.pause();
     add(chunk, free + link.delay);
   });
   from.on("close", () => add(null, performance.now() + link.delay));
   from.on("error", () => {});
 }
-const link = { delay: 0, bytesPerMs: Infinity };
+const link = { delay: 0, bytesPerMs: Infinity, delivered: 0 };
 const proxy = createTcp((client) => {
   const up = connect(server.address().port, "127.0.0.1");
   client.setNoDelay(true);
   up.setNoDelay(true);
   pipeSlow(client, up, link);
-  pipeSlow(up, client, link);
+  pipeSlow(up, client, link, true);
 });
 await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${proxy.address().port}`;
-const slowLink = () => Object.assign(link, { delay: RTT / 2, bytesPerMs: (MBIT * 1e6) / 8 / 1000 });
+const slowLink = (rtt = RTT, mbit = MBIT) => Object.assign(link, { delay: rtt / 2, bytesPerMs: (mbit * 1e6) / 8 / 1000 });
 const fastLink = () => Object.assign(link, { delay: 0, bytesPerMs: Infinity });
 
 // --- the browser ---------------------------------------------------------------------------------
@@ -158,6 +210,17 @@ async function openShell() {
       for (let y = Math.max(0, b.baseY + b.cursorY - n + 1); y <= b.baseY + b.cursorY; y++) out.push(b.getLine(y)?.translateToString(true) ?? "");
       return out.join("\n");
     };
+    /** Ctrl+C, and the time until the prompt is back and painted. */
+    window.interrupt = (prompt) =>
+      new Promise((done) => {
+        const at = performance.now();
+        const sub = window.term.onWriteParsed(() => {
+          if (window.lastLines(1).trim() !== prompt.trim()) return;
+          sub.dispose();
+          requestAnimationFrame(() => setTimeout(() => done(performance.now() - at)));
+        });
+        window.term.input("\x03", true);
+      });
   }, xtermChunk);
   const cdp = await page.context().newCDPSession(page);
   /** Goes to the console and waits for the prompt; the time from the tap to it. */
@@ -230,11 +293,43 @@ const SCENARIOS = {
     slowLink();
     await s.throttle(CPU);
     const times = [];
+    if (PROFILE) {
+      await s.cdp.send("Profiler.enable");
+      await s.cdp.send("Profiler.start");
+    }
     for (let i = 0; i < 5; i++) {
       await s.leave();
       times.push(await s.visit());
     }
+    if (PROFILE) writeFileSync(`${PROFILE}.open`, JSON.stringify((await s.cdp.send("Profiler.stop")).profile));
     return { "tap to prompt p50": ms(pct(times, 50)), min: ms(Math.min(...times)), max: ms(Math.max(...times)) };
+  },
+
+  /** Opening a VM's display on the phone's link, its code already cached: tap to the first picture. */
+  async display() {
+    const page = await browser.newPage({ viewport: null, hasTouch: true });
+    await page.context().addCookies([{ name: "pp_session", value: session, url: BASE }]);
+    await page.goto(`${BASE}/guests`);
+    const go = (path) => page.evaluate((to) => (history.pushState({}, "", to), dispatchEvent(new PopStateEvent("popstate"))), path);
+    const visit = async () => {
+      const at = performance.now();
+      await go("/console/qemu/101?mode=vnc");
+      await page.waitForFunction(() => {
+        const c = document.querySelector("canvas");
+        return c?.width === 640 && c.getContext("2d").getImageData(300, 200, 1, 1).data[1] === 128;
+      }, undefined, { timeout: 15_000, polling: 20 });
+      return performance.now() - at;
+    };
+    await visit();
+    slowLink();
+    const times = [];
+    for (let i = 0; i < 5; i++) {
+      await go("/guests");
+      await sleep(700);
+      times.push(await visit());
+    }
+    await page.close();
+    return { "tap to picture p50": ms(pct(times, 50)), min: ms(Math.min(...times)), max: ms(Math.max(...times)) };
   },
 
   /** A full screen redrawn 20 times a second the way htop does it: a header bar and rows of
@@ -267,6 +362,18 @@ w("\\033[?25h\\033[?1049l")'`;
     return { "draws/s": m.draws, "main thread busy": `${m.busyPct}%`, script: `${m.scriptMs} ms`, "style+layout": `${m.layoutMs} ms`, "frame gap p95": ms(m.gapP95), "longest gap": ms(m.gapMax) };
   },
 
+  /** An open terminal nobody uses, at its prompt: what the page does all the same. */
+  async idle() {
+    fastLink();
+    const s = await openShell();
+    await sleep(1500);
+    await s.page.evaluate(() => void (window.renders.length = 0));
+    const a = await s.busy();
+    await sleep(6000);
+    const b = await s.busy();
+    return { "main thread": `${(((b.TaskDuration - a.TaskDuration) * 1000) / 6).toFixed(1)} ms/s`, "draws/s": ((await s.page.evaluate(() => window.renders.length)) / 6).toFixed(1) };
+  },
+
   /** 6 MB of log at full speed: how long until it is all on screen, how responsive meanwhile. */
   async flood() {
     fastLink();
@@ -274,11 +381,16 @@ w("\\033[?25h\\033[?1049l")'`;
     await s.throttle(CPU);
     await s.run("clear");
     await sleep(300);
+    if (PROFILE) {
+      await s.cdp.send("Profiler.enable");
+      await s.cdp.send("Profiler.start");
+    }
     const m = await measure(s, async () => {
       await s.run("seq -f 'Dec 24 11:20:21 pve kernel: [%.0f] vmbr0: port 3(tap106i0) entered forwarding state' 1 75000; echo done");
       await sleep(300);
       await s.page.waitForFunction((p) => /done\s+ready\$/.test(window.lastLines(3)), PROMPT, { timeout: 60_000, polling: 50 });
     });
+    if (PROFILE) writeFileSync(`${PROFILE}.flood`, JSON.stringify((await s.cdp.send("Profiler.stop")).profile));
     return { "until done": ms(m.wall), "draws/s": m.draws, "main thread busy": `${m.busyPct}%`, "frame gap p95": ms(m.gapP95), "longest gap": ms(m.gapMax) };
   },
 
@@ -286,17 +398,43 @@ w("\\033[?25h\\033[?1049l")'`;
   async interrupt() {
     const s = await openShell();
     slowLink();
+    await s.leave();
+    await s.visit(); // a connection that knows no other link
     const times = [];
     for (let i = 0; i < ROUNDS; i++) {
       await s.run("yes 'a runaway command that prints much more than the link can carry, over and over'");
       await sleep(3000);
-      const t0 = performance.now();
-      await s.type("\x03");
-      await s.atPrompt(30_000);
-      times.push(performance.now() - t0);
+      times.push(await s.page.evaluate((p) => window.interrupt(p), PROMPT));
       await sleep(300);
     }
     return { "until the prompt": times.map(ms).join(", ") };
+  },
+
+  /** A flood over links from slow to fast, the page at full speed: how much of the link is used,
+   *  and how long Ctrl+C takes on top of the round trip. */
+  async links() {
+    const out = {};
+    for (const [rtt, mbit] of LINKS) {
+      fastLink();
+      const s = await openShell();
+      slowLink(rtt, mbit);
+      await s.leave();
+      await s.visit(); // a connection that knows no other link
+      const used = [];
+      const stops = [];
+      for (let i = 0; i < 3; i++) {
+        await s.run("yes 'a runaway command that prints much more than the link can carry, over and over'");
+        await sleep(1500);
+        const from = [link.delivered, performance.now()];
+        await sleep(1500);
+        used.push(((link.delivered - from[0]) / (performance.now() - from[1]) / link.bytesPerMs) * 100);
+        stops.push((await s.page.evaluate((p) => window.interrupt(p), PROMPT)) - rtt);
+        await sleep(300);
+      }
+      await s.page.close();
+      out[`${mbit} Mbit ${rtt} ms`] = `${used.map((u) => Math.round(u)).join("/")}% used, Ctrl+C +${stops.map((t) => Math.round(t)).join("/")} ms`;
+    }
+    return out;
   },
 
   /** Typing at a shell prompt over the phone's link: key press to the character on screen. */
@@ -410,6 +548,8 @@ try {
 } finally {
   await browser.close();
   shells.closeAll();
+  consoles.closeAll();
+  displays.close();
   proxy.close();
   server.close();
 }
