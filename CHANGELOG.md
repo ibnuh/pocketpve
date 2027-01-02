@@ -8,8 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
-- An open app uses far less data and battery: each refresh of Home, the guest list and the tasks now
-  sends only what changed since the last one, and nothing at all when nothing did.
+- An open app uses far less data and keeps the phone less busy: each refresh of Home, the guest list
+  and the tasks now sends only what changed since the last one, and next to nothing when nothing did.
 
 ## [0.3.0] - 2027-01-02
 
