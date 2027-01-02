@@ -99,6 +99,11 @@ own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 running task's log takes to open on a slow phone link. `--lines=300` for a short one,
 `--root=<other checkout>` compares.
 
+`node scripts/bench/server-stores.ts` measures the server's own stores (activity log, alerts,
+temperature history, sessions) with full files: how long each read and write takes, how long it holds
+up everything else, and memory. `--part=activity --only=search` runs some,
+`--roots=<old>,<new>` compares two checkouts in turns.
+
 ## Project layout
 
 - `server/`: the Node server, TypeScript run directly by Node (type stripping, no build
