@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EARLY_MS, request, takeEarly } from "./api.ts";
 import { overviewQuery } from "./overview.ts";
@@ -44,7 +45,7 @@ describe("theme.js asks ahead", () => {
       theirs.push({ url, init });
       return new Response("{}");
     });
-    const context = { signal: undefined, meta: undefined } as never;
+    const context = { signal: undefined, meta: undefined, client: new QueryClient(), queryKey: ["x"] } as never;
     await request("GET", "/api/auth/me");
     await overviewQuery.queryFn(context);
     await resourcesQuery.queryFn(context).catch(() => {});

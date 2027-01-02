@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "./api.ts";
 import { setHostId } from "./host.ts";
-import { hostCardView, hostCardViews, hostsLine, needsAttention, onHost, overviewKey, stoppedUnchecked, topStorages, type HostUp, type Overview } from "./overview.ts";
+import { hostBriefs, hostCardView, hostCardViews, hostsLine, needsAttention, onHost, overviewKey, stoppedUnchecked, topStorages, type HostUp, type Overview } from "./overview.ts";
 import { qk, queryClient } from "./queries.ts";
 import { switchHost } from "./switch-host.ts";
 
@@ -125,6 +125,18 @@ describe("hostCardView", () => {
     expect(next?.[0]).not.toBe(first?.[0]);
     expect(next?.[1]).toBe(first?.[1]);
     off();
+  });
+});
+
+describe("hostBriefs", () => {
+  it("is equal while only gauges, guest usage and alert texts move, and not when an alert opens", () => {
+    const at = (cpu: number, open: number): Overview => ({
+      generatedAt: cpu,
+      hosts: [up("a", { cpu, uptime: cpu, guestList: [{ type: "qemu", vmid: 100, status: "running", cpu }], alerts: { open, critical: 0, items: [] } }), { id: "b", name: "B", ok: false, error: `down ${cpu}`, alerts: null }],
+    });
+    expect(hostBriefs(at(1, 0))).toEqual(hostBriefs(at(2, 0)));
+    expect(hostBriefs(at(1, 0))).not.toEqual(hostBriefs(at(1, 1)));
+    expect(hostBriefs(at(1, 0))[1]).toEqual({ id: "b", ok: false, alerts: null });
   });
 });
 

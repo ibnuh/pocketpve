@@ -4,9 +4,11 @@ import { useLocation } from "react-router";
 import { useIsCluster } from "../lib/cluster-queries.ts";
 import { cx } from "../lib/cx.ts";
 import { guestPath } from "../lib/guests.ts";
-import { useGuests, useResources } from "../lib/queries.ts";
+import { isGuest } from "../lib/pve-types.ts";
+import type { ClusterResource, GuestResource } from "../lib/pve-types.ts";
+import { useResources } from "../lib/queries.ts";
 import { openRowMenu } from "../lib/row-keys.ts";
-import { drawnLines, lineTops, sidebarGuests, sidebarLines, type SidebarGuest } from "../lib/sidebar-guests.ts";
+import { drawnLines, lineTops, sidebarGuests, sidebarLines, sidebarRows, type SidebarGuest } from "../lib/sidebar-guests.ts";
 import { GuestActionSheet } from "./GuestActionSheet.tsx";
 import { FastLink } from "./ui/FastLink.tsx";
 import { StatusDot } from "./ui/index.ts";
@@ -54,9 +56,9 @@ const Row = memo(function Row({ g, active, onMenu }: { g: SidebarGuest; active: 
 
 /** The action menu of one guest, with its live data. Mounted once a menu was asked for, so
  *  the list itself does not follow every poll. */
-function RowMenu({ id, onClose }: { id: string | undefined; onClose: () => void }) {
-  const guests = useGuests();
-  return <GuestActionSheet guest={id ? guests.data?.find((g) => g.id === id) : undefined} onClose={onClose} />;
+export function RowMenu({ id, onClose }: { id: string | undefined; onClose: () => void }) {
+  const guest = useResources(useCallback((d: ClusterResource[]) => (id ? d.find((g): g is GuestResource => isGuest(g) && g.id === id) : undefined), [id])).data;
+  return <GuestActionSheet guest={guest} onClose={onClose} />;
 }
 
 /** The guests, by node in a cluster. Of a long list only the lines near the visible part are
@@ -106,7 +108,8 @@ function List({ guests, byNode, onMenu }: { guests: readonly SidebarGuest[]; byN
 /** Every guest of the selected host, as the Proxmox web UI has them in its tree. It scrolls
  *  with the links above it. */
 export function SidebarGuests() {
-  const guests = useResources(sidebarGuests, { interval: false }).data;
+  const rows = useResources(sidebarRows, { interval: false }).data;
+  const guests = useMemo(() => rows && sidebarGuests(rows), [rows]);
   const cluster = useIsCluster();
   const [open, setOpen] = useState(readOpen);
   const [menu, setMenu] = useState<string>();

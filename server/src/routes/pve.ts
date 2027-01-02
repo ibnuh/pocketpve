@@ -12,11 +12,13 @@ import { createNetGuard, isNetIfaceWrite, isSdnSubnetWrite, type NetGuard } from
 import type { Agents } from "../agents/service.ts";
 import { diskRefusal, haGroupRefusal } from "../diskguard.ts";
 import { affinityRefusal } from "../haguard.ts";
-import { sharedJson } from "../answer.ts";
+import { createPolled, sharedJson } from "../answer.ts";
 
 const PREFIX = "/api/pve/";
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
 const RESOURCES_TTL_MS = 1500;
+/** The lists every open app polls, and what names a row in them: each is answered by what changed. */
+const POLLED: Readonly<Record<string, string>> = { "cluster/resources": "id", "cluster/tasks": "upid" };
 /** Response header carrying PVE's top-level `changes`: base64 of its UTF-8 text. */
 export const CHANGES_HEADER = "X-PVE-Changes";
 /** Set to "1" when the text in CHANGES_HEADER was cut short. */
@@ -40,13 +42,18 @@ export function changesHeaders(changes: string): Record<string, string> {
   return { [CHANGES_HEADER]: bytes.toString("base64"), [CHANGES_TRUNCATED_HEADER]: "1" };
 }
 
+/** What PVE sends next to `data`, as headers. */
+function setHeaders(c: Ctx, result: PveResult): void {
+  if (result.changes !== undefined) for (const [k, v] of Object.entries(changesHeaders(result.changes))) c.header(k, v);
+  if (result.total !== undefined) c.header(TOTAL_HEADER, String(result.total));
+}
+
 function reply(c: Ctx, result: PveResult) {
   // A write that started a task: the activity log links to it. Only a UPID-shaped string is
   // ever taken from a response (others carry tickets and secrets).
   const upid = c.req.method !== "GET" ? asUpid(result.data) : undefined;
   if (upid) addAudit(c, { upid });
-  if (result.changes !== undefined) for (const [k, v] of Object.entries(changesHeaders(result.changes))) c.header(k, v);
-  if (result.total !== undefined) c.header(TOTAL_HEADER, String(result.total));
+  setHeaders(c, result);
   // Serialised and compressed once: a shared (cached) answer is sent to many clients.
   return sharedJson(c, result, result.data, result.status);
 }
@@ -74,6 +81,19 @@ export function pveRoutes({ config }: Deps, agents?: Agents, configWritten?: (ho
     const row = (data as { vmid?: unknown; name?: unknown; type?: unknown }[]).find((r) => r?.vmid === vmid && (r.type === "qemu" || r.type === "lxc"));
     if (!row) return {};
     return { ...(typeof row.name === "string" ? { name: row.name.slice(0, 64) } : {}), type: row.type as "qemu" | "lxc" };
+  }
+
+  const polled = new WeakMap<Host, Map<string, ReturnType<typeof createPolled>>>();
+  /** A read as its answer. What a polled list is compared with is the host's own, and read for this request. */
+  function replyRead(c: Ctx, path: string, query: string, result: PveResult) {
+    const key = query ? undefined : POLLED[path];
+    if (key === undefined || result.status !== 200) return reply(c, result);
+    let routes = polled.get(c.var.host);
+    if (!routes) polled.set(c.var.host, (routes = new Map()));
+    let answer = routes.get(path);
+    if (!answer) routes.set(path, (answer = createPolled(key)));
+    setHeaders(c, result);
+    return answer(c, result.data);
   }
 
   /** GETs share the host's read cache: identical concurrent GETs make one request, and cluster/resources is reused for 1.5 s. */
@@ -134,12 +154,12 @@ export function pveRoutes({ config }: Deps, agents?: Agents, configWritten?: (ho
           const data = await agents.filterPve(c, agent, segments, result.data);
           // Without the headers: PVE's `total` counts the rows left out here too.
           if (data !== result.data) return c.json(data as object, result.status as ContentfulStatusCode);
-          return reply(c, result);
+          return replyRead(c, path, query, result);
         }
         // Some GETs are refused too (the guest agent's `file-read`).
         const refusal = guardDecision({ method, segments, readOnly: config.readOnly, protectedVmids: host.config.protectedVmids });
         if (refusal) return fail(c, 403, refusal);
-        return reply(c, await get(host, target, path === "cluster/resources"));
+        return replyRead(c, path, query, await get(host, target, path === "cluster/resources"));
       }
 
       let body: unknown;
