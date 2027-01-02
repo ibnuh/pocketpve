@@ -3,14 +3,19 @@
 //   pnpm build && node scripts/bench/long-logs.ts            short and long logs of each kind
 //   node scripts/bench/long-logs.ts --root=../other-checkout  measure another built checkout
 //
-// Options: --kinds=fw,svc,task  --lines=300,5000,20000  --runs=5
+// Options: --what=open,follow,filter  --kinds=fw,svc,task,done  --lines=300,5000,20000  --runs=5
 //          --rtt=150 (ms, phone to server)  --mbit=1.6  --cpu=4 (slowdown of the page)
 //          --verbose (every run)
 //
 // The built app runs in Chromium at phone size behind a TCP proxy with the latency and bandwidth
 // of a phone's link. The server is the real one, and its Proxmox a mock over TLS that pages a log
-// as PVE does. Timed is the tap (or the choice of a service) until lines are on screen. All lines
-// are invented; no host is contacted.
+// as PVE does. All lines are invented; no host is contacted.
+//
+// open: from the tap (or the choice of a service) until the first lines are on screen ("first"; of a
+//   running task its newest) and until all lines are there ("all"). `task` is running, `done` ended.
+// follow: what the page computes while a running task (or a followed service) writes a line a second,
+//   less what it computes while nothing is written, per line, and how much Proxmox goes through.
+// filter: what each key in the task log's search box costs, and the longest the page did not answer.
 import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
@@ -34,7 +39,8 @@ const VERBOSE = process.argv.includes("--verbose");
 const RTT = Number(arg("rtt", "150"));
 const MBIT = Number(arg("mbit", "1.6"));
 const CPU = Number(arg("cpu", "4"));
-type Kind = "fw" | "svc" | "task";
+const WHAT = arg("what", "open").split(",");
+type Kind = "fw" | "svc" | "task" | "done";
 
 const from = <T>(path: string): Promise<T> => import(pathToFileURL(join(ROOT, path)).href) as Promise<T>;
 const { createApp } = await from<typeof import("../../server/src/app.ts")>("server/src/app.ts");
@@ -61,6 +67,8 @@ const NODE = fixtures.NODES[0]!;
 const UPID = `UPID:${NODE}:0003D2B1:02F1A9C4:676BC000:vzdump:100:root@pam:`;
 let length = 0;
 let reads = 0;
+let scanned = 0;
+let ended = false;
 
 const start = Date.now() - 20 * 3_600_000;
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -68,7 +76,7 @@ const clock = (n: number) => {
   const d = new Date(start + n * 1000);
   return { day: pad(d.getDate()), month: d.toLocaleString("en", { month: "short" }), year: d.getFullYear(), hms: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` };
 };
-const LINE: Record<Kind, (n: number) => string> = {
+const LINE: Record<Exclude<Kind, "done">, (n: number) => string> = {
   fw: (n) => {
     const c = clock(n);
     return `100 6 tap100i0-IN ${c.day}/${c.month}/${c.year}:${c.hms} +0000 policy DROP: IN=fwbr100i0 OUT=fwbr100i0 MAC=bc:24:11:00:00:01 SRC=192.0.2.${n % 250} DST=198.51.100.7 LEN=60 TTL=47 ID=${(n * 7919) % 65536} DF PROTO=TCP SPT=${1024 + ((n * 31) % 60000)} DPT=${[22, 23, 445, 3389][n % 4]} WINDOW=29200 SYN`;
@@ -77,20 +85,32 @@ const LINE: Record<Kind, (n: number) => string> = {
   task: (n) => `INFO:  ${n % 100}% (${n % 100}.1 GiB of 100.0 GiB) in ${n}s, read: 201.0 MiB/s, write: 180.3 MiB/s`,
 };
 
+/** Lines are made once, ahead of the clock: making a date takes longer than sending it. */
+const made: Partial<Record<Exclude<Kind, "done">, string[]>> = {};
+function lineOf(kind: Exclude<Kind, "done">, n: number): string {
+  const list = (made[kind] ??= [""]);
+  while (list.length <= n) list.push(LINE[kind](list.length));
+  return list[n]!;
+}
+
 const proxmox = createHttps({ key: readFileSync(join(dir, "key.pem")), cert }, (req, res) => {
   const path = decodeURIComponent((req.url ?? "").replace(/^\/api2\/json\//, ""));
   const [name = "", query] = path.split("?");
-  const kind: Kind | undefined = name.endsWith("firewall/log") ? "fw" : name.endsWith("/syslog") ? "svc" : name.endsWith(`${UPID}/log`) ? "task" : undefined;
+  const kind: Exclude<Kind, "done"> | undefined = name.endsWith("firewall/log") ? "fw" : name.endsWith("/syslog") ? "svc" : name.endsWith(`${UPID}/log`) ? "task" : undefined;
   let body: string;
   if (kind) {
     reads++;
     const q = new URLSearchParams(query);
     const skip = Number(q.get("start") ?? 0);
     const limit = Number(q.get("limit") ?? 50);
+    // The period a service's log is asked for; each line here is a second after the one before.
+    const since = kind === "svc" && / /.test(q.get("since") ?? "") ? Math.max(0, Math.ceil((new Date(q.get("since")!.replace(" ", "T")).getTime() - start) / 1000) - 1) : 0;
+    const there = Math.max(0, length - since);
+    scanned += there; // Proxmox reads all of it to count the lines
     const data = [];
-    for (let n = skip + 1; n <= Math.min(length, skip + limit); n++) data.push({ n, t: LINE[kind](n) });
-    body = JSON.stringify({ data, total: length });
-  } else if (name.endsWith(`${UPID}/status`)) body = JSON.stringify({ data: { upid: UPID, node: NODE, type: "vzdump", id: "100", user: "root@pam", status: "running", pid: 1, pstart: 1, starttime: 0x676bc000 } });
+    for (let n = skip + 1; n <= Math.min(there, skip + limit); n++) data.push({ n, t: lineOf(kind, n + since) });
+    body = JSON.stringify({ data, total: there });
+  } else if (name.endsWith(`${UPID}/status`)) body = JSON.stringify({ data: { upid: UPID, node: NODE, type: "vzdump", id: "100", user: "root@pam", ...(ended ? { status: "stopped", exitstatus: "OK" } : { status: "running" }), pid: 1, pstart: 1, starttime: 0x676bc000 } });
   else if (name.endsWith("/services")) body = JSON.stringify({ data: [{ service: "pveproxy", name: "pveproxy", desc: "PVE API Proxy", state: "running" }] });
   else body = fixtures.answer(world, "GET", path) ?? (/(options|config|subscription)$/.test(name) ? '{"data":{}}' : '{"data":[]}');
   setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end(body), 5);
@@ -116,11 +136,16 @@ const app = createApp({ config, hosts, alerts, forecasts, backups, temps, vnc: a
 const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
 if (!server.listening) await once(server, "listening");
 
+const PACKET = 1448;
 const bytesPerMs = (MBIT * 1e6) / 8 / 1000;
 function pipe(a: Socket, b: Socket, link: { free: number }) {
   a.on("data", (chunk) => {
-    link.free = Math.max(link.free, performance.now()) + chunk.length / bytesPerMs;
-    setTimeout(() => !b.destroyed && b.write(chunk), link.free + RTT / 2 - performance.now());
+    // In packets, each when its last byte has crossed the link: the page can use the first ones early.
+    for (let at = 0; at < chunk.length; at += PACKET) {
+      const packet = chunk.subarray(at, at + PACKET);
+      link.free = Math.max(link.free, performance.now()) + packet.length / bytesPerMs;
+      setTimeout(() => !b.destroyed && b.write(packet), link.free + RTT / 2 - performance.now());
+    }
   });
   a.on("close", () => setTimeout(() => b.destroy(), RTT));
   a.on("error", () => b.destroy());
@@ -142,59 +167,163 @@ const BASE = `http://127.0.0.1:${(phone.address() as AddressInfo).port}`;
 
 const browser = await chromium.launch({ executablePath: chromePath() });
 
-async function open(kind: Kind): Promise<{ ms: number; reads: number; kb: number }> {
+/** A page of the app, idle on the screen before the log. */
+async function visit(kind: Kind) {
+  lineOf(kind === "done" ? "task" : kind, length + 100);
+  ended = kind === "done";
   const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
   await context.addCookies([{ name: "pp_session", value: signSession(config.sessionKey), domain: "127.0.0.1", path: "/" }]);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
-  let bytes = 0;
-  cdp.on("Network.loadingFinished", (e) => (bytes += e.encodedDataLength));
-  await page.goto(BASE + { fw: "/node?tab=firewall", svc: "/node?tab=logs", task: "/settings" }[kind]);
+  const net = { bytes: 0 };
+  cdp.on("Network.loadingFinished", (e) => (net.bytes += e.encodedDataLength));
+  await page.goto(BASE + { fw: "/node?tab=firewall", svc: "/node?tab=logs", task: "/settings", done: "/settings" }[kind]);
   const control = kind === "fw" ? page.getByText("Log", { exact: true }).first() : page.locator("select").first();
-  if (kind !== "task") await control.waitFor({ timeout: 60_000 });
+  if (kind === "fw" || kind === "svc") await control.waitFor({ timeout: 60_000 });
   // The app reads the other screens ahead when it is idle: that is over before the clock starts.
-  let quiet = bytes;
+  let quiet = net.bytes;
   do {
-    quiet = bytes;
-    await page.waitForTimeout(2000);
-  } while (bytes - quiet > 5000);
+    quiet = net.bytes;
+    await page.waitForTimeout(1500);
+  } while (net.bytes - quiet > 5000);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU });
-  const wanted = { fw: "\\d+ of [1-9]\\d* lines", svc: "worker \\d+ finished", task: `${length.toLocaleString("en-US")} lines` }[kind];
+  const act = async () => {
+    if (kind === "fw") await control.click();
+    else if (kind === "svc") await control.selectOption("pveproxy");
+    else
+      await page.evaluate((to) => {
+        history.pushState({ idx: 1, key: "bench" }, "", to);
+        dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+      }, `/tasks/${encodeURIComponent(UPID)}`);
+  };
+  return { context, page, cdp, net, act };
+}
+
+async function open(kind: Kind): Promise<{ first: number; all: number; reads: number; kb: number }> {
+  const { context, page, net, act } = await visit(kind);
+  const count = length.toLocaleString("en-US");
   const shown = page.evaluate(
-    ([kind, wanted]) =>
-      new Promise<number>((done) => {
+    ([kind, first, all]) =>
+      new Promise<{ first: number; all: number }>((done) => {
         const go = () => {
           const t0 = performance.now();
-          const look = () => (new RegExp(wanted!).test(document.querySelector("main")?.innerText ?? "") ? done(performance.now() - t0) : requestAnimationFrame(look));
+          let seen = 0;
+          const look = () => {
+            const main = document.querySelector("main");
+            const text = main?.innerText ?? "";
+            const now = performance.now() - t0;
+            if (!seen && new RegExp(first!).test(text)) seen = now;
+            if (seen && new RegExp(all!).test(text) && !main?.querySelector("[aria-busy=true]")) done({ first: seen, all: now });
+            else requestAnimationFrame(look);
+          };
           look();
         };
-        if (kind === "task") go();
+        if (kind === "task" || kind === "done") go();
         else document.addEventListener(kind === "fw" ? "click" : "change", go, { once: true, capture: true });
       }),
-    [kind, wanted],
+    {
+      fw: [kind, "[1-9]\\d* of [1-9]\\d* lines", `${Math.min(length, 1500)} of ${Math.min(length, 1500)} lines`],
+      svc: [kind, `worker ${length} finished`, `worker ${length} finished`],
+      // The newest line of a running task has the last line's time in it, the oldest of an ended one the first's.
+      task: [kind, `in ${length}s,`, `${count} lines`],
+      done: [kind, "in 1s,", `${count} lines`],
+    }[kind] as [string, string, string],
   );
   reads = 0;
-  bytes = 0;
-  if (kind === "fw") await control.click();
-  else if (kind === "svc") await control.selectOption("pveproxy");
-  else
-    await page.evaluate((to) => {
-      history.pushState({ idx: 1, key: "bench" }, "", to);
-      dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
-    }, `/tasks/${encodeURIComponent(UPID)}`);
-  const result = { ms: await shown, reads, kb: bytes / 1000 };
+  net.bytes = 0;
+  await act();
+  const times = await shown;
+  const result = { ...times, reads, kb: net.bytes / 1000 };
   await context.close();
   return result;
 }
 
+/** A task's log with every line loaded, at the cost of some taps on "Load more". */
+async function loaded(kind: "task" | "done" | "svc") {
+  const v = await visit(kind);
+  await v.act();
+  if (kind === "svc") await v.page.getByRole("button", { name: /^Follow/ }).click();
+  const whole = v.page.getByText(new RegExp(`^${length.toLocaleString("en-US")} lines$`)).first();
+  const more = v.page.getByRole("button", { name: "Load more lines" });
+  while (kind !== "svc") {
+    await whole.or(more).first().waitFor({ timeout: 60_000 });
+    if (!(await more.isVisible())) break;
+    await more.click();
+    await v.page.waitForTimeout(1500);
+  }
+  await v.page.waitForTimeout(3000);
+  /** Time of the main thread since the page began, in ms. */
+  const busy = async () => {
+    const { metrics } = await v.cdp.send("Performance.getMetrics");
+    return 1000 * metrics.find((m) => m.name === "TaskDuration")!.value;
+  };
+  await v.cdp.send("Performance.enable");
+  return { ...v, busy };
+}
+
+const FOLLOWED = 8;
+async function follow(kind: "task" | "svc") {
+  const { context, page, net, busy } = await loaded(kind);
+  const over = async (write: boolean) => {
+    const before = [await busy(), net.bytes, scanned] as const;
+    for (let i = 0; i < FOLLOWED; i++) {
+      if (write) length++;
+      await page.waitForTimeout(1000);
+    }
+    return [(await busy()) - before[0], net.bytes - before[1], scanned - before[2]] as const;
+  };
+  const idle = await over(false);
+  const busyWith = await over(true);
+  length -= FOLLOWED;
+  await context.close();
+  return { ms: (busyWith[0] - idle[0]) / FOLLOWED, idle: idle[0] / FOLLOWED, bytes: (busyWith[1] - idle[1]) / FOLLOWED, scanned: busyWith[2] / FOLLOWED };
+}
+
+const TYPED = "s, read";
+async function filter() {
+  const { context, page, busy } = await loaded("done");
+  await page.getByRole("button", { name: "Search log" }).click();
+  await page.evaluate(() => {
+    const w = window as unknown as { __tasks: number[] };
+    w.__tasks = [];
+    new PerformanceObserver((l) => w.__tasks.push(...l.getEntries().map((e) => e.duration))).observe({ type: "longtask" });
+  });
+  await page.waitForTimeout(500);
+  const before = await busy();
+  for (const key of TYPED) {
+    await page.keyboard.press(key === " " ? "Space" : key);
+    await page.waitForTimeout(400);
+  }
+  const ms = ((await busy()) - before) / TYPED.length;
+  const longest = await page.evaluate(() => Math.max(0, ...(window as unknown as { __tasks: number[] }).__tasks));
+  await context.close();
+  return { ms, longest };
+}
+
 const median = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1]!;
+const spread = (list: number[], digits = 0) => `${median(list).toFixed(digits)} (${Math.min(...list).toFixed(digits)}-${Math.max(...list).toFixed(digits)})`;
+const repeat = async <T>(run: () => Promise<T>) => {
+  const runs: T[] = [];
+  for (let i = 0; i < RUNS; i++) runs.push(await run());
+  return runs;
+};
 console.log(`round trip ${RTT} ms, ${MBIT} Mbit/s, page ${CPU}x slower, ${RUNS} runs: median (min-max)`);
-for (const kind of KINDS)
+if (WHAT.includes("open"))
+  for (const kind of KINDS)
+    for (length of SIZES) {
+      const runs = await repeat(() => open(kind));
+      console.log(`${kind.padEnd(5)}${String(length).padStart(7)} lines  first ${spread(runs.map((r) => r.first))} ms  all ${spread(runs.map((r) => r.all))} ms  ${median(runs.map((r) => r.reads))} reads of the log  ${Math.round(median(runs.map((r) => r.kb)))} KB${VERBOSE ? `  [${runs.map((r) => Math.round(r.all)).join(" ")}]` : ""}`);
+    }
+if (WHAT.includes("follow"))
+  for (const kind of KINDS.filter((k) => k === "task" || k === "svc"))
+    for (length of SIZES) {
+      const runs = await repeat(() => follow(kind));
+      console.log(`follow ${kind.padEnd(5)}${String(length).padStart(6)} lines  ${spread(runs.map((r) => r.ms), 1)} ms per new line  ${spread(runs.map((r) => r.idle), 1)} ms per second without one  ${Math.round(median(runs.map((r) => r.bytes)))} bytes per line  ${Math.round(median(runs.map((r) => r.scanned)))} lines read by Proxmox a second`);
+    }
+if (WHAT.includes("filter"))
   for (length of SIZES) {
-    const runs = [];
-    for (let i = 0; i < RUNS; i++) runs.push(await open(kind));
-    const times = runs.map((r) => Math.round(r.ms));
-    console.log(`${kind.padEnd(5)}${String(length).padStart(7)} lines  ${String(median(times)).padStart(6)} ms (${Math.min(...times)}-${Math.max(...times)})  ${median(runs.map((r) => r.reads))} reads of the log  ${Math.round(median(runs.map((r) => r.kb)))} KB${VERBOSE ? `  [${times.join(" ")}]` : ""}`);
+    const runs = await repeat(filter);
+    console.log(`filter${String(length).padStart(6)} lines  ${spread(runs.map((r) => r.ms), 1)} ms per key  longest task ${spread(runs.map((r) => r.longest))} ms`);
   }
 process.exit(0);

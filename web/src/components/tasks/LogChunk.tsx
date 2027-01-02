@@ -1,12 +1,13 @@
 /** A block of log lines, in the DOM only while it is near the screen. */
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { HEAD_LINES } from "../../../../server/src/log-read.ts";
 import { cx } from "../../lib/cx.ts";
 import type { LineLevel } from "./log-text.ts";
 
 /** Lines per chunk. Only chunks near the viewport are in the DOM, so a log of tens of
  *  thousands of lines costs a few hundred nodes plus one spacer per off-screen chunk. */
-export const CHUNK = 200;
+export const CHUNK = HEAD_LINES;
 const LINE_PX = 18;
 function renderHighlighted(text: string, needle: string): ReactNode {
   if (!text) return " ";
@@ -34,7 +35,9 @@ function renderHighlighted(text: string, needle: string): ReactNode {
 }
 
 interface ChunkProps {
-  lines: readonly string[];
+  lines: readonly (string | undefined)[];
+  /** False while its lines are still on their way: only their room is there. */
+  here: boolean;
   levels: readonly LineLevel[];
   /** Optional index mapping when filtered. Absent in full-log mode. */
   indices: readonly number[] | undefined;
@@ -51,6 +54,7 @@ interface ChunkProps {
 
 export const LogChunk = memo(function LogChunk({
   lines,
+  here,
   levels,
   indices,
   start,
@@ -81,7 +85,7 @@ export const LogChunk = memo(function LogChunk({
     return () => io.disconnect();
   }, []);
 
-  const show = near || eager;
+  const show = here && (near || eager);
   useLayoutEffect(() => {
     if (show && ref.current) height.current = ref.current.offsetHeight;
   });

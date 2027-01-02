@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { logReader } from "../../server/src/log-read.ts";
 
 /** `--name=value` (or a bare `--name`, which gives true) from the command line. */
 export const arg = (name, fallback) => {
@@ -67,6 +68,24 @@ export async function signIn(page, base) {
 }
 
 export const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+/** What `GET /api/host/log` answers to `url`, over Proxmox's own pages: `read(path, query)`. */
+export const openedLog = (url, read) =>
+  logReader((segments, query) => read(segments.join("/"), query), url.searchParams.get("path").split("/").map(decodeURIComponent), (name) => url.searchParams.get(name))();
+
+/** Opens logs as the server does, from whatever this page or context answers for Proxmox's log pages.
+ *  Call it after the script's own routes: the last one added is asked first. */
+export const openLogsFromPages = (target) =>
+  target.route("**/api/host/log?*", async (route) => {
+    const page = route.request().frame();
+    const body = await openedLog(new URL(route.request().url()), (path, query) =>
+      page.evaluate(async (url) => {
+        const res = await fetch(url);
+        return { data: await res.json(), total: Number(res.headers.get("x-pve-total")) || undefined };
+      }, `/api/pve/${path}?${query}`),
+    );
+    return json(route, body);
+  });
 
 export async function settle(page, ms = 600) {
   await page.waitForLoadState("networkidle").catch(() => {});

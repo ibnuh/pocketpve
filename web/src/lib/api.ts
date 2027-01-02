@@ -65,6 +65,9 @@ export interface RequestOptions {
   host?: string;
   /** Called with the response headers of a successful request, before it resolves. */
   onHeaders?: (headers: Headers) => void;
+  /** Called with the first line of a successful answer as soon as it has arrived, when more follow.
+   *  Again when the read had to be sent again. */
+  onFirstLine?: (line: string) => void;
 }
 
 /** How long an answer to a request public/theme.js sent stays usable. */
@@ -131,9 +134,26 @@ const SLOW_GETS: readonly [prefix: string, ms: number][] = [
 ];
 const timeoutFor = (url: string) => SLOW_GETS.find(([prefix]) => url.startsWith(prefix))?.[1] ?? GET_TIMEOUT_MS;
 
+/** The body as text; its first line is handed out while the rest is still on its way. */
+async function readLines(body: ReadableStream<Uint8Array>, onFirstLine: (line: string) => void): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let waiting = true;
+  for (;;) {
+    const { done, value } = await reader.read();
+    text += decoder.decode(value, { stream: !done });
+    if (done) return text;
+    const end = waiting ? text.indexOf("\n") : -1;
+    if (end < 0) continue;
+    waiting = false;
+    onFirstLine(text.slice(0, end));
+  }
+}
+
 /** The response and its whole body. A GET is aborted after `timeoutMs`, and until then sent
  *  again when its connection turns out to be dead (lib/stuck.ts). */
-async function exchange(url: string, init: RequestInit, timeoutMs: number | undefined): Promise<{ res: Response; text: string }> {
+async function exchange(url: string, init: RequestInit, timeoutMs: number | undefined, onFirstLine?: (line: string) => void): Promise<{ res: Response; text: string }> {
   const caller = init.signal;
   // Not AbortSignal.any / timeout(): some iPhones still in use lack them.
   let controller = new AbortController();
@@ -166,7 +186,7 @@ async function exchange(url: string, init: RequestInit, timeoutMs: number | unde
   try {
     // One that public/theme.js sent has no id to ask about.
     const res = await (timeoutMs === undefined ? apiFetch(url, init) : (takeEarly(url, init) ?? read()));
-    return { res, text: await res.text() };
+    return { res, text: await (onFirstLine && res.ok && res.body ? readLines(res.body, onFirstLine) : res.text()) };
   } catch (e) {
     if (caller?.aborted) throw new DOMException("The request was aborted", "AbortError");
     if (timedOut) {
@@ -198,7 +218,9 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   }
 
   const limit = method === "GET" ? (opts.timeoutMs ?? timeoutFor(url)) : undefined;
-  const { res, text } = await exchange(url + query(opts.params), init, limit);
+  const { onFirstLine } = opts;
+  const first = onFirstLine && ((line: string) => void (getHostId() === host && onFirstLine(line)));
+  const { res, text } = await exchange(url + query(opts.params), init, limit, first);
   // A read that was sent to the previous host must not land in the cache of the new one.
   // (Writes still resolve: they did happen, on the host they were sent to.) Only reads of
   // the selected host are dropped; the rest (session, overview, alerts, agents...) are the

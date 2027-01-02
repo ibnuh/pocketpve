@@ -96,8 +96,9 @@ guests: how long each answer takes and when the list of those that start at boot
 own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 
 `node scripts/bench/long-logs.ts` (after `pnpm build`) measures how long a firewall, service or
-running task's log takes to open on a slow phone link. `--lines=300` for a short one,
-`--root=<other checkout>` compares.
+task log takes to open on a slow phone link, with `--what=follow` what each new line costs, and with
+`--what=filter` each key in the search box. `--lines=300` for a short one, `--root=<other checkout>`
+compares.
 
 ## Project layout
 

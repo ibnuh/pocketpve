@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Faster
+
+- Long logs open in one round trip, with the lines you look at first at the front. Following a
+  service makes Proxmox read only the new lines, no longer the whole log every time.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the

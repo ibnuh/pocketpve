@@ -14,8 +14,9 @@ import { copyableText, lineLevel, takenText, type LineLevel } from "./log-text.t
 const WRAP_KEY = "pp-log-wrap";
 const LINE_NUMS_KEY = "pp-log-linenums";
 
-const newStats = (lines: readonly string[]) => ({
+const newStats = ({ lines, gap }: Pick<TaskLog, "lines" | "gap">) => ({
   lines,
+  gap,
   levels: [] as LineLevel[],
   errorIndices: [] as number[],
   problemIndices: [] as number[],
@@ -55,7 +56,7 @@ export interface LogViewerProps {
  *  jump-to-error, copy, download, and "follow the end" while the task runs (released as
  *  soon as the user scrolls up). The document scrolls, as on every other page. */
 export function LogViewer({ log, running }: LogViewerProps) {
-  const { lines, count } = log;
+  const { lines, count, gap } = log;
   const [wrap, setWrap] = useState(readWrap);
   const [showLineNums, setShowLineNums] = useState(readLineNums);
   const [errorsOnly, setErrorsOnly] = useState(false);
@@ -86,15 +87,18 @@ export function LogViewer({ log, running }: LogViewerProps) {
   const classified = useRef<ReturnType<typeof newStats>>(undefined);
   const stats = useMemo(() => {
     let s = classified.current;
-    if (!s || s.lines !== lines || s.levels.length > count) s = classified.current = newStats(lines);
+    if (!s || s.lines !== lines || s.gap !== gap || s.levels.length > count) s = classified.current = newStats({ lines, gap });
     for (let i = s.levels.length; i < count; i++) {
+      // Lines on their way: read once they are here.
+      if (i === gap?.from) i = gap.to;
+      if (i >= count) break;
       const lvl = lineLevel(lines[i] ?? "");
-      s.levels.push(lvl);
+      s.levels[i] = lvl;
       if (lvl === "error") s.errorIndices.push(i);
       if (lvl) s.problemIndices.push(i);
     }
     return s;
-  }, [lines, count]);
+  }, [lines, count, gap]);
 
   const errorCount = stats.errorIndices.length;
   const problemCount = stats.problemIndices.length;
@@ -117,7 +121,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
       }
     }
     return out;
-  }, [activeErrorsOnly, stats.problemIndices, needle, lines, count]);
+  }, [activeErrorsOnly, stats.problemIndices, needle, lines, count, gap]);
 
   const visibleCount = visibleIndices ? visibleIndices.length : count;
 
@@ -165,7 +169,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
   useLayoutEffect(() => {
     if (sawRunning.current && follow.current && count > 0 && !filtering) toEnd(false);
     else setBottom(atBottom());
-  }, [count, filtering, toEnd]);
+  }, [count, gap, filtering, toEnd]);
 
   // After Jump to error forces its target chunk eager, scroll smoothly to that line.
   useEffect(() => {
@@ -222,7 +226,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
   };
 
   const copyAll = async () => {
-    const ok = await copyText(copyableText(lines));
+    const ok = await copyText(copyableText(lines.slice(0, count)));
     if (ok) toast(takenText("Copied", count, log.capped), { tone: "ok" });
     else toast("Copy is not available", { tone: "error", detail: "This browser blocks clipboard access on this page. Select the text instead." });
   };
@@ -326,7 +330,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
             type="button"
             aria-label={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
             title={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
-            disabled={count === 0}
+            disabled={count === 0 || !!gap}
             onClick={() => void copyAll()}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"
           >
@@ -336,7 +340,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
             type="button"
             aria-label={log.capped ? "Download the loaded lines" : "Download log"}
             title={log.capped ? "Download the loaded lines" : "Download log"}
-            disabled={count === 0}
+            disabled={count === 0 || !!gap}
             onClick={downloadLog}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"
           >
@@ -482,6 +486,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
           tabIndex={wrap ? -1 : 0} // sideways scrolling: keep it reachable with Tab
           className={cx("select-text bg-surface py-1.5 font-mono text-xs leading-[18px] text-fg", !wrap && "overflow-x-auto")}
           data-testid="task-log"
+          aria-busy={!!gap}
           data-wrap={wrap}
         >
           {Array.from({ length: chunks }, (_, c) => {
@@ -491,6 +496,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
               <LogChunk
                 key={c}
                 lines={lines}
+                here={visibleIndices !== undefined || lines[start] !== undefined}
                 levels={stats.levels}
                 indices={visibleIndices}
                 start={start}

@@ -272,7 +272,7 @@ const SCENARIOS = [
     name: "node-logs-follow-service",
     path: "/node?tab=logs&follow=1&service=sshd",
     wait: 1800,
-    act: (p, s) => followCheck(p, s, "syslog", /[?&]start=[1-9]\d*/),
+    act: (p, s) => followCheck(p, s, "syslog", /[?&]since=[^&]*(%20|\+)/),
   },
   // --- Storage --------------------------------------------------------------------------
   { name: "storage-list", path: "/storage", wait: 900, desktop: true },

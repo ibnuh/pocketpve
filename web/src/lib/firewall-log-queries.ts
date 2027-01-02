@@ -1,12 +1,12 @@
-/** Live tail of a firewall log (guest or node). The log is read with `start`/`limit`:
- *  the first load skips to the end and keeps the tail, then each poll asks for
- *  what follows the last line (overlapping it by one, so a rotated file is noticed and
- *  read again from the start). */
+/** Live tail of a firewall log (guest or node). The server reads its end at first, then each poll
+ *  asks Proxmox for what follows the last line with `start`/`limit` (overlapping it by one, so a
+ *  rotated file is noticed and read again from the start). */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pve } from "./api.ts";
 import { LOG_CAP, parseFwLogLine, readTail, START_CURSOR } from "./firewall-log.ts";
 import type { FwLogLine, TailCursor } from "./firewall-log.ts";
 import { useVisibleInterval } from "./hooks.ts";
+import { openLog } from "./log-open.ts";
 
 export const FOLLOW_MS = 4000;
 
@@ -37,13 +37,28 @@ export function useFirewallLog(path: string | undefined, follow: boolean): FwLog
       const gen = p.gen;
       setState((s) => ({ ...s, busy: true }));
       try {
+        if (initial || p.cursor.lastN === 0) {
+          const parse = (from: number, lines: string[]) => lines.map((t, i) => parseFwLogLine({ n: from + i + 1, t }));
+          const { from, lines } = await openLog(path, {}, {
+            // The newest lines, on screen until the older ones are there. Not over lines that are.
+            onHead: (head) => {
+              if (gen !== p.gen) return;
+              const newest = parse(head.from, head.lines);
+              setState((s) => (s.status === "ready" ? s : { ...s, lines: newest, status: "ready", updatedAt: Date.now(), truncated: head.from > 0 }));
+            },
+          });
+          if (gen !== p.gen) return;
+          p.cursor = lines.length ? { lastN: from + lines.length, lastText: lines.at(-1) } : START_CURSOR;
+          setState({ lines: parse(from, lines), status: "ready", busy: false, updatedAt: Date.now(), truncated: from > 0, failing: false });
+          return;
+        }
         const { fresh, cursor, replace } = await readTail(
           async (start, limit) => {
             const page = await pve.getWithTotal(path, { start, limit });
             if (gen !== p.gen) throw new Error("No longer shown"); // ends the reads
             return page;
           },
-          initial ? START_CURSOR : p.cursor,
+          p.cursor,
         );
         // Kept only once the whole read worked, or a failed one would skip or repeat lines.
         p.cursor = cursor;

@@ -387,6 +387,28 @@ on the request's host (its `url` in `HOSTS_FILE`).
     does refuse them, like every other write. Note also that the node shell in `"ssh"` mode is a
     root shell on the host: `PROTECTED_VMIDS` and `ALLOW_ACCESS_WRITES` are no boundary there.
 
+### Opening a log
+
+`GET /api/host/log?path=<path>` reads a log of the request's host beside Proxmox and answers all of
+it at once. `path` is the log's Proxmox path; anything else answers `400`:
+
+| `path` | Other parameters | Answer |
+|---|---|---|
+| `nodes/<node>/firewall/log`, `nodes/<node>/<qemu\|lxc>/<vmid>/firewall/log` | | the newest 1500 lines |
+| `nodes/<node>/syslog` | `service`, `since` (`YYYY-MM-DD`), both needed | the newest 200 lines of the service |
+| `nodes/<node>/tasks/<upid>/log` | `from` (lines to skip, default 0), `newest=1` (the last lines first) | up to 20,000 lines |
+
+The answer is a list of parts, `[{ from, lines, end, more }, { from, lines }?]`. `from` is how many
+lines of the log come before the part, `end` how many there are up to the last line of the answer,
+and `more` says that the log goes on. The first part is what the screen shows first (about 200
+lines), the second all other lines. Each part is a line of its own in the JSON, and the gzip data is
+flushed after the first, so a client can show it while the other is on its way.
+
+Proxmox goes through the whole log for every page it answers, so the server asks for few and large
+ones. New lines are read from Proxmox's own routes, through the passthrough: a firewall or task log
+with `start`, a service's with `since` set to the second of its newest line, for which `journalctl`
+reads only the end of the journal. Agent tokens cannot use this route; the passthrough answers them.
+
 ### Downloads onto a storage
 
 **Outbound requests from the Proxmox node.** `query-url-metadata`, `download-url`,

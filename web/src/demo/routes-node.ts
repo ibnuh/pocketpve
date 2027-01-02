@@ -319,8 +319,12 @@ function syslog(c: Ctx) {
     }
     rows.push({ n: k + 1, t: line });
   }
-  const page = rows.slice(startN, startN + limit);
-  return new Reply(page.length ? page : [{ n: startN + 1, t: "-- No entries --" }], 200, { "X-PVE-Total": String(count) });
+  // From one second on, as following a service asks for it. The rows are whole minutes apart.
+  const since = c.q.get("since") ?? "";
+  const from = since.includes(" ") ? new Date(since.replace(" ", "T")).getTime() : 0;
+  const there = rows.filter((_, k) => (first + k) * step >= from).map((r, k) => ({ n: k + 1, t: r.t }));
+  const page = there.slice(startN, startN + limit);
+  return new Reply(page.length ? page : [{ n: startN + 1, t: "-- No entries --" }], 200, { "X-PVE-Total": String(there.length) });
 }
 
 // --- register -------------------------------------------------------------------------------

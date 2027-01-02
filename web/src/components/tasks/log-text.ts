@@ -16,7 +16,7 @@ export function lineLevel(text: string): LineLevel {
 
 /** The log as copied text. Without control characters (but newline and tab): a guest or a
  *  script can put them in a line, and pasted into a terminal they act as keys. */
-export function copyableText(lines: readonly string[]): string {
+export function copyableText(lines: readonly (string | undefined)[]): string {
   return lines.join("\n").replace(/(?![\n\t])\p{Cc}/gu, "");
 }
 
