@@ -229,7 +229,7 @@ function backupTestSummary(e: ActivityEvent): string {
 /** `text` plus " on <host>", unless the text already names it (a host named like its node). */
 function withHost(e: ActivityEvent, text: string): string {
   const host = e.hostName || e.host;
-  return (host && !text.split(/\s+/).includes(host) ? `${text}${hostPart(e)}` : text).trim();
+  return (host && !(text.includes(host) && text.split(/\s+/).includes(host)) ? `${text}${hostPart(e)}` : text).trim();
 }
 
 function done(e: ActivityEvent, verb: [string, string], object: string, extra = ""): string {
@@ -471,3 +471,29 @@ const SERVICE_VERBS: Record<string, [string, string]> = {
   restart: ["restart", "Restarted"],
   reload: ["reload", "Reloaded"],
 };
+
+/**
+ * Every fixed word a summary can have, in lower case and cut at anything but letters, digits and
+ * `._/:@+-`. The search (search.ts) looks for any other word in the stored line itself, so one
+ * missing here would hide events; search.test.ts compares the list with the code above.
+ * ("undefined" is what a value an event lacks reads as. Names that stand for the same word in the
+ * line, as "Telegram" for telegram, are not fixed words.)
+ */
+export const SUMMARY_WORDS: readonly string[] = `
+  : a acknowledge acknowledged action add added after agent alert all also an and another app applied apply
+  approval approve: approved approved: as asked attempt attempts back backed backup backups behind cancel
+  cancelled change changed changes channel check checked cleanup clone cloned closed cluster code codes command
+  config configuration console convert converted copy could create created ct daily delete deleted denied:
+  device devices disk disks dismiss dismissed down downloading edit edited entered failed failed: file
+  firewall for from given guest guests h ha here image in install installed is it job left left-over
+  lists lm-sensors lock locked made make may migrate migrated min mode more move moved mute muted network new
+  node not notification notifications oci of off old on open opened or order other out out: outage
+  overwriting package passed passkey password pending ping pulling push reboot rebooted recovery refresh
+  refreshed refused reload reloaded remove removed rename renamed request requests reset resize resized restart
+  restarted restore restored resume resumed retried retry revert reverted revoke revoked right roll rolled run s
+  safely send sent service set settings several shell shut sign sign-in signed snapshot snooze snoozed start
+  started startup stop stopped storage summary suspend suspended template temporary terminal test the
+  there timed to token took turn turned two-factor un-acknowledge un-acknowledged unlock unlocked unsnooze
+  undefined unsnoozed up update updates upgrade upload uploaded vm volume wake wake-on-lan warnings was what with
+  woke
+`.trim().split(/\s+/);

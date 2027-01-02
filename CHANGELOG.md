@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- Consoles and other screens no longer stall while someone searches, filters or exports a long
+  activity log, or pages back in it. Old pages open at once, and searches need far less memory.
 - "All hosts" knows three to four times sooner which stopped guests should have started at boot, on a
   single host with many of them over a slow connection.
 - An open app uses far less data and keeps the phone less busy: each refresh of Home, the guest list
