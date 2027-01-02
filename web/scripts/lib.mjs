@@ -87,9 +87,16 @@ export const openLogsFromPages = (target) =>
     const body = await openedLog(new URL(route.request().url()), (path, query) =>
       page.evaluate(async (url) => {
         const res = await fetch(url);
-        return { data: await res.json(), total: Number(res.headers.get("x-pve-total")) || undefined };
-      }, `/api/pve/${path}?${query}`),
-    );
+        const data = await res.json();
+        return { ok: res.ok, status: res.status, data, total: Number(res.headers.get("x-pve-total")) || undefined };
+      }, `/api/pve/${path}?${query}`).then((page) => {
+        if (!page.ok) throw Object.assign(new Error(page.data?.message), { answer: page });
+        return page;
+      }),
+    ).catch((e) => {
+      if (!e.answer) throw e;
+      return { status: e.answer.status, contentType: "application/json", body: JSON.stringify(e.answer.data) };
+    });
     return route.fulfill(body);
   });
 
