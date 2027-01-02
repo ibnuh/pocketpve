@@ -130,6 +130,24 @@ export function hostCardView(h: HostSummary): HostCardView {
 
 export const hostCardViews = (o: Overview): HostCardView[] => o.hosts.map(hostCardView);
 
+/** What a list of hosts shows of each: the dot, the alert count, and in the picker a line of text. */
+export interface HostBrief {
+  id: string;
+  ok: boolean;
+  alerts: { open: number; critical: number } | null;
+  /** Of a host that answers. */
+  guests?: HostUp["guests"];
+  rebootRequired?: boolean | null;
+}
+
+export const hostBriefs = (o: Overview): HostBrief[] =>
+  o.hosts.map((h) => ({
+    id: h.id,
+    ok: h.ok,
+    alerts: h.alerts && { open: h.alerts.open, critical: h.alerts.critical },
+    ...(h.ok ? { guests: h.guests, rebootRequired: h.rebootRequired } : {}),
+  }));
+
 /** The resolved id of the selected host ("default" on a single-host server). */
 export function useCurrentHostId(): string | undefined {
   const me = useSession();
