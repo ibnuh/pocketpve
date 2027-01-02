@@ -174,14 +174,26 @@ export function LogViewer({ log, running }: LogViewerProps) {
     else setBottom(atBottom());
   }, [count, gap, filtering, toEnd]);
 
-  // Jump to error has drawn its target wherever it is: scroll smoothly to that line.
+  // Jump to error has drawn its target wherever it is: go to that line. The room of lines that were
+  // never drawn is a guess, and they get their real height once they are near the screen. So a far
+  // line is not scrolled to past all of them: be there at once, and aim again when they are drawn.
   useEffect(() => {
     if (jumpToken === 0 || highlightLine === null) return;
-    const el = logContainerRef.current?.querySelector<HTMLElement>(`[data-line="${highlightLine}"]`);
-    if (!el) return;
-    const stickyBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 110;
-    const top = window.scrollY + el.getBoundingClientRect().top - stickyBottom - 16;
-    window.scrollTo({ top: Math.max(0, top), behavior: scrollMotion() });
+    const aim = () => {
+      const el = logContainerRef.current?.querySelector<HTMLElement>(`[data-line="${highlightLine}"]`);
+      if (!el) return 0;
+      const stickyBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 110;
+      return el.getBoundingClientRect().top - stickyBottom - 16;
+    };
+    const by = aim();
+    if (Math.abs(by) < window.innerHeight) {
+      window.scrollBy({ top: by, behavior: scrollMotion() });
+      return;
+    }
+    window.scrollBy({ top: by, behavior: "instant" });
+    linesHandle.current?.update();
+    const frame = requestAnimationFrame(() => window.scrollBy({ top: aim(), behavior: "instant" }));
+    return () => cancelAnimationFrame(frame);
   }, [jumpToken, highlightLine]);
 
   const toggleWrap = () => {

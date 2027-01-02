@@ -12,6 +12,11 @@ All notable changes to PocketPVE are listed here. The format follows
   service makes Proxmox read only the new lines, no longer the whole log every time.
 - Searching a long task log is faster.
 
+### Fixed
+
+- "Jump to error" lands on the error in a long log with wrapped lines. It could stop thousands of
+  lines away.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
