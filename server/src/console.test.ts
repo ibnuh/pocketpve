@@ -784,7 +784,8 @@ describe("a display that ends the login", () => {
       close: async () => {},
     };
     const hosts = hostsWith(pve);
-    const own = createConsoles(config, hosts, { maxPendingVnc: 1 });
+    recorded.length = 0;
+    const own = createConsoles(config, hosts, { maxPendingVnc: 1 }, { record: (e) => void recorded.push(e) });
     const srv = createServer().on("upgrade", own.handleUpgrade);
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
     try {
@@ -814,6 +815,16 @@ describe("a display that ends the login", () => {
       expect(binary).toBe(page);
       expect(await statusOf(open(at, id))).toBe(404);
       await expect(own.vnc(host, "proxmox", 106)).resolves.toHaveProperty("id");
+    });
+  });
+
+  it("puts a refused display in the activity log once its browser came, and not before", async () => {
+    await withDisplay([greeting, Buffer.concat([Buffer.from([0]), reason])], {}, async (own, host, at, display) => {
+      const { id } = await own.vnc(host, "proxmox", 106);
+      await closedByAll(display);
+      expect(recorded).toEqual([]);
+      await collect(open(at, id));
+      await vi.waitFor(() => expect(recorded.map((e) => [e.action, e.fields?.term, e.guest?.vmid])).toEqual([["console.open", "vnc", 106], ["console.close", "vnc", 106]]));
     });
   });
 
