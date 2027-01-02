@@ -222,6 +222,7 @@ const SHORTCUTS: { keys: string[]; label: string; detail: string }[] = [
   { keys: ["/"], label: "Focus search", detail: "Move focus to the search field on the current page" },
   { keys: ["J", "K"], label: "Next or previous row", detail: "Move through a table, then Enter to open the row" },
   { keys: ["Shift", "Enter"], label: "Open console", detail: "Launch the console for the selected guest in the command palette" },
+  { keys: ["Shift", "F6"], label: "Leave or enter the console", detail: "In a console: move between it and the buttons above it" },
   { keys: ["?"], label: "Keyboard shortcuts", detail: "Show or hide this reference" },
   { keys: ["Esc"], label: "Close or clear", detail: "Close the active dialog or clear the current selection" },
 ];
@@ -260,7 +261,7 @@ function KeyboardShortcuts() {
   }, []);
 
   return (
-    <BottomSheet open={open} onClose={closeShortcuts} title="Keyboard shortcuts" subtitle="Available anywhere outside console screens">
+    <BottomSheet open={open} onClose={closeShortcuts} title="Keyboard shortcuts" subtitle="Outside console screens, except where it says so">
       <div className="desk:grid desk:grid-cols-[3fr_2fr] desk:items-start desk:gap-x-6">
         <ul className="divide-y divide-line">
           {SHORTCUTS.map((item) => (
