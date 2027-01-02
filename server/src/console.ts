@@ -513,25 +513,35 @@ export function createConsoles(
       upstream.terminate();
       console.log(`console drop ${entry.label} (${why})`);
     };
-    upstream.on("error", () => drop("upstream error"));
-    upstream.on("close", () => drop("upstream closed"));
+    // A display that refused the login closes at once. The browser still has to hear why, and asks
+    // for a new ticket then: what the display said waits for it, as long as an open one would.
+    const gone = (why: string) => void (login.refused || drop(why));
+    upstream.on("error", () => gone("upstream error"));
+    upstream.on("close", () => gone("upstream closed"));
     pendingVnc.set(id, entry);
     return { id, password };
   }
 
   async function openVncUpstream({ pve }: Host, base: string) {
     const { data } = await pve.request("POST", `${base}/vncproxy`, { form: "websocket=1" });
-    const proxy = data as { port?: number | string; ticket?: string; password?: string };
-    if (!proxy?.port || !proxy.ticket) throw new PveError(502, "Proxmox returned no VNC ticket");
+    const proxy = data as { port?: number | string; ticket?: unknown; password?: unknown } | null;
+    const password = proxy?.password ?? proxy?.ticket;
+    if (!proxy?.port || !proxy.ticket || typeof proxy.ticket !== "string" || typeof password !== "string") throw new PveError(502, "Proxmox returned no VNC ticket");
 
     const upstream = track(
       pve.websocket(`${base}/vncwebsocket?port=${encodeURIComponent(proxy.port)}&vncticket=${encodeURIComponent(proxy.ticket)}`),
     );
     // Listen before the socket opens: the RFB greeting can arrive in the same tick as "open".
     const buffered: Buffer[] = [];
-    const password = proxy.password ?? proxy.ticket;
     const login = createVncLogin(password, (bytes) => upstream.readyState === WebSocket.OPEN && upstream.send(bytes, { binary: true }));
-    const hold = (d: RawData) => void buffered.push(login.fromHost(toBuffer(d)));
+    const hold = (d: RawData) => {
+      try {
+        buffered.push(login.fromHost(toBuffer(d)));
+      } catch (e) {
+        console.warn(`console vnc ${base} login failed: ${errorMessage(e)}`);
+        upstream.terminate();
+      }
+    };
     upstream.on("message", hold);
     try {
       await new Promise<void>((resolve, reject) => {
@@ -561,8 +571,16 @@ export function createConsoles(
     };
     upstream.off("message", entry.hold);
     for (const chunk of entry.buffered.splice(0)) forward(upstream, browser, chunk);
-    upstream.on("message", (d) => forward(upstream, browser, login.fromHost(toBuffer(d))));
-    onBrowserMessage(browser, (d) => forward(browser, upstream, login.fromBrowser(toBuffer(d))));
+    // Thrown in a listener, an error would stop the whole server: here it ends this console.
+    const pass = (from: WebSocket, to: WebSocket, take: (bytes: Buffer) => Buffer) => (d: RawData) => {
+      try {
+        forward(from, to, take(toBuffer(d)));
+      } catch (e) {
+        close(`login failed: ${errorMessage(e)}`);
+      }
+    };
+    upstream.on("message", pass(upstream, browser, login.fromHost));
+    onBrowserMessage(browser, pass(browser, upstream, login.fromBrowser));
     upstream.on("close", () => close());
     upstream.on("error", (e) => close(e.message));
     browser.on("close", () => close());

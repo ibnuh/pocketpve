@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { connect as tcpConnect, type AddressInfo } from "node:net";
 import { EventEmitter } from "node:events";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { loadConfig } from "./config.ts";
 import { MAX_PENDING_VNC, createConsoles } from "./console.ts";
@@ -760,6 +760,90 @@ describe("vnc bridge", () => {
     await new Promise((r) => ws.on("open", r));
     await expect(consoles.vnc(mainHosts.list[0]!, "proxmox", 106)).resolves.toHaveProperty("id");
     ws.close();
+  });
+});
+
+describe("a display that ends the login", () => {
+  /** What the display answers to each thing it is sent, and then closes. */
+  async function withDisplay(answers: Buffer[], ticket: object, use: (c: ReturnType<typeof createConsoles>, host: Hosts["list"][number], at: string, sockets: WebSocketServer) => Promise<void>) {
+    const display = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await new Promise((r) => display.once("listening", r));
+    display.on("connection", (ws) => {
+      const turns = [...answers];
+      const turn = () => {
+        ws.send(turns.shift()!);
+        if (!turns.length) ws.close();
+      };
+      turn();
+      ws.on("message", () => turns.length && turn());
+    });
+    const pve: Pve = {
+      request: async () => ({ status: 200, data: { port: 5900, ticket: "T", ...ticket } }),
+      websocket: (path) => new WebSocket(`ws://127.0.0.1:${(display.address() as AddressInfo).port}/${path}`, ["binary"]),
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    const hosts = hostsWith(pve);
+    const own = createConsoles(config, hosts, { maxPendingVnc: 1 });
+    const srv = createServer().on("upgrade", own.handleUpgrade);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      await use(own, hosts.list[0]!, `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, display);
+    } finally {
+      own.closeAll();
+      srv.close();
+      display.close();
+    }
+  }
+  const open = (at: string, id: string) => new WebSocket(`${at.replace("http", "ws")}/api/console/vnc/${id}`, { headers: { cookie }, origin: at });
+  const closedByAll = (display: WebSocketServer) => vi.waitFor(() => expect(display.clients.size).toBe(0));
+  const reason = Buffer.concat([Buffer.from([0, 0, 0, 21]), Buffer.from("password check failed")]);
+  const greeting = Buffer.from("RFB 003.008\n");
+
+  it.each([
+    { what: "the password", answers: [greeting, Buffer.from([1, 2]), Buffer.alloc(16, 7), Buffer.concat([Buffer.from([0, 0, 0, 1]), reason])], page: "RFB 003.008\n\x01\x01\0\0\0\x01\0\0\0\x15password check failed" },
+    { what: "every kind of login", answers: [greeting, Buffer.concat([Buffer.from([0]), reason])], page: "RFB 003.008\n\0\0\0\0\x15password check failed" },
+  ])("tells a browser that comes later that $what was refused", async ({ answers, page }) => {
+    await withDisplay(answers, {}, async (own, host, at, display) => {
+      const { id } = await own.vnc(host, "proxmox", 106);
+      await closedByAll(display);
+      await new Promise((r) => setTimeout(r, 60));
+      // It still counts as one that waits for its browser.
+      await expect(own.vnc(host, "proxmox", 106)).rejects.toMatchObject({ status: 429 });
+      const { binary } = await collect(open(at, id));
+      expect(binary).toBe(page);
+      expect(await statusOf(open(at, id))).toBe(404);
+      await expect(own.vnc(host, "proxmox", 106)).resolves.toHaveProperty("id");
+    });
+  });
+
+  it("forgets a refusal nobody came for after 30 seconds", async () => {
+    await withDisplay([greeting, Buffer.concat([Buffer.from([0]), reason])], {}, async (own, host, at, display) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { id } = await own.vnc(host, "proxmox", 106);
+        while (display.clients.size) await new Promise((r) => setImmediate(r));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(await statusOf(open(at, id))).toBe(404);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("forgets one that closes for another reason at once", async () => {
+    await withDisplay([greeting, Buffer.from([1, 2])], {}, async (own, host, at, display) => {
+      const { id } = await own.vnc(host, "proxmox", 106);
+      await closedByAll(display);
+      await vi.waitFor(() => expect(own.vnc(host, "proxmox", 106)).resolves.toHaveProperty("id"));
+      expect(await statusOf(open(at, id))).toBe(404);
+    });
+  });
+
+  it("does not take a password that is no text", async () => {
+    await withDisplay([greeting, Buffer.from([1, 2]), Buffer.alloc(16, 7), Buffer.alloc(4)], { password: 12345678 }, async (own, host) => {
+      await expect(own.vnc(host, "proxmox", 106)).rejects.toMatchObject({ status: 502 });
+    });
   });
 });
 

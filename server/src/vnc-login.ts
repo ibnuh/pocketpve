@@ -35,6 +35,8 @@ export interface VncLogin {
   fromHost(chunk: Buffer): Buffer;
   /** Takes what the browser sent, and returns what the display gets of it. */
   fromBrowser(frame: Buffer): Buffer;
+  /** Has the display said no? It closes then, and what it said is all there will be. */
+  readonly refused: boolean;
 }
 
 export function createVncLogin(password: string, answer: (bytes: Buffer) => void): VncLogin {
@@ -43,6 +45,7 @@ export function createVncLogin(password: string, answer: (bytes: Buffer) => void
   let at = 0;
   /** Bytes of the browser that have been answered for it. */
   let answered = 0;
+  let refused = false;
 
   const done = (bytes: Buffer, answers: number) => {
     step = "done";
@@ -66,6 +69,7 @@ export function createVncLogin(password: string, answer: (bytes: Buffer) => void
     }
     if (step === "types") {
       if (!rest.length || rest.length < 1 + rest[0]!) return undefined;
+      refused = rest[0] === 0; // no kind of login at all, and the reason follows
       const type = rest.subarray(1, 1 + rest[0]!).find((t) => t === NONE || (t === VNC_AUTH && hasDes));
       if (!type) return leaveToBrowser();
       at += 1 + rest[0]!;
@@ -82,7 +86,8 @@ export function createVncLogin(password: string, answer: (bytes: Buffer) => void
     }
     if (rest.length < 4) return undefined;
     // Refused: the browser hears so, with the reason that follows, and asks for a new ticket.
-    if (rest.readUInt32BE(0) !== 0) return greeting();
+    refused = rest.readUInt32BE(0) !== 0;
+    if (refused) return greeting();
     answer(SHARED);
     const all = greeting();
     answered += SHARED.length;
@@ -103,6 +108,9 @@ export function createVncLogin(password: string, answer: (bytes: Buffer) => void
       const own = Math.min(answered, frame.length);
       answered -= own;
       return frame.subarray(own);
+    },
+    get refused() {
+      return refused;
     },
   };
 }

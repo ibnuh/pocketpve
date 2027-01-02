@@ -50,6 +50,7 @@ describe("VNC login", () => {
     const t = setup();
     const no = bytes([0, 0, 0, 1], [0, 0, 0, 2], "no");
     expect(t.login.fromHost(bytes(VERSION, [1, 2], CHALLENGE, no))).toEqual(bytes(VERSION, [1, 1], no));
+    expect(t.login.refused).toBe(true);
     expect(t.sent()).toEqual(bytes(VERSION, [2], vncResponse("vncpass1", CHALLENGE)));
     expect(t.login.fromBrowser(bytes(VERSION, [1], "x"))).toEqual(bytes("x"));
   });
@@ -60,11 +61,12 @@ describe("VNC login", () => {
     expect(old.login.fromBrowser(bytes("RFB 003.003\n"))).toEqual(bytes("RFB 003.003\n"));
     expect(old.answers).toEqual([]);
 
-    for (const types of [[1, 19], [0, 0, 0, 0, 2, 110, 111]]) {
+    for (const types of [[1, 19], [0, 0, 0, 0, 2, 110, 111]]) { // the second: none, because "no"
       const t = setup();
       expect(t.login.fromHost(bytes(VERSION, types))).toEqual(bytes(VERSION, types));
       expect(t.login.fromBrowser(bytes(VERSION, [19]))).toEqual(bytes([19])); // the version is there already
       expect(t.login.fromHost(bytes("more"))).toEqual(bytes("more"));
+      expect(t.login.refused).toBe(types[0] === 0);
     }
   });
 });

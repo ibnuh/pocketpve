@@ -543,7 +543,8 @@ Graphical console (noVNC) for VMs:
    The server has logged in to the display by then (classic VNC authentication, RFB 3.8) and
    offers the viewer a display without a password, its whole greeting at once; the viewer's
    answers to that go no further. A display that wants any other login is passed through as it
-   is, and a refused one says so as VNC does. `password` is the VNC credential for those.
+   is, and a refused one says so as VNC does, also when the display has closed by the time the
+   viewer comes. `password` is the VNC credential for those.
    The id works once; afterwards, or after 30 s, the upgrade answers `404`.
    At most 8 such sessions can wait for their browser at a time; step 1 then answers `429`.
 
