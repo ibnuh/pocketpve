@@ -107,8 +107,9 @@ export interface LongPressHandlers {
 
 /** Long-press (touch and mouse). Cancels when the finger moves (scrolling), swallows the
  *  click that follows a fired long-press, and maps the context menu (desktop right click,
- *  Android long-press) to the same callback. */
-export function useLongPress(onLongPress: () => void, ms = 450): LongPressHandlers {
+ *  Android long-press) to the same callback. `on` picks the targets that count, for handlers on a
+ *  whole list. */
+export function useLongPress(onLongPress: () => void, on: (target: EventTarget) => boolean = () => true, ms = 450): LongPressHandlers {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const start = useRef<{ x: number; y: number } | undefined>(undefined);
   const fired = useRef(false);
@@ -126,7 +127,7 @@ export function useLongPress(onLongPress: () => void, ms = 450): LongPressHandle
     onPointerDown(e) {
       // Before the button check: no click follows a right click to reset it.
       fired.current = false;
-      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if ((e.pointerType === "mouse" && e.button !== 0) || !on(e.target)) return;
       start.current = { x: e.clientX, y: e.clientY };
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
@@ -144,6 +145,7 @@ export function useLongPress(onLongPress: () => void, ms = 450): LongPressHandle
     onPointerCancel: clear,
     onPointerLeave: clear,
     onContextMenu(e) {
+      if (!on(e.target)) return;
       e.preventDefault();
       if (!fired.current) {
         fired.current = true;

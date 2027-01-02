@@ -14,7 +14,7 @@ export function useRowKeys(): void {
       const step = e.key === "j" || e.key === "ArrowDown" ? 1 : e.key === "k" || e.key === "ArrowUp" ? -1 : 0;
       if (!step || (e.target instanceof Element && e.target.closest(EDITABLE)) || document.querySelector(DIALOG)) return;
       const rows = [...document.querySelectorAll<HTMLElement>("[data-row-link]")];
-      const current = document.activeElement?.closest("tr");
+      const current = document.activeElement?.closest("tr, [role=row]");
       const at = current ? rows.findIndex((r) => current.contains(r)) : -1;
       // Without a row in focus the arrows scroll the page.
       if (at < 0 && e.key.startsWith("Arrow")) return;
@@ -22,7 +22,7 @@ export function useRowKeys(): void {
       if (!next) return;
       e.preventDefault();
       next.focus({ preventScroll: true });
-      next.closest("tr")?.scrollIntoView({ block: "nearest" });
+      next.closest("tr, [role=row]")?.scrollIntoView({ block: "nearest" });
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

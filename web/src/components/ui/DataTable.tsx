@@ -60,6 +60,8 @@ const TD = "px-3 py-1.5 first:pl-gutter last:pr-gutter";
 const cellClass = (c: Pick<Column<never>, "align" | "className">) => cx(TD, c.align === "right" && "num text-right", c.className);
 /** A row's height with its line. */
 const ROW_PX = 41;
+/** Rows a long table gets in one go: a step that a poll or a key interrupts has little to do over. */
+const MAX_STEP = 100;
 /** Covers the row, so that a click or middle click anywhere on it opens it. */
 const ROW_LINK = "block max-w-full truncate text-left text-14 font-medium after:absolute after:inset-0";
 
@@ -133,7 +135,7 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
     setSort((cur) => (cur?.key !== c.key ? { key: c.key, dir: first } : cur.dir === first ? { key: c.key, dir: first === "asc" ? "desc" : "asc" } : initialSort?.key === c.key ? initialSort : undefined));
   };
 
-  const all = useRowFill(long ? (shown?.length ?? 0) : 0);
+  const all = useRowFill(long ? (shown?.length ?? 0) : 0, ROW_PX, MAX_STEP);
   const limit = long ? all : Infinity;
 
   return (

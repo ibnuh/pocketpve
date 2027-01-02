@@ -90,7 +90,8 @@ phone should not download them.
 - `components/Sidebar.tsx` replaces the tab bar and holds the host menu. The space it takes is
   `var(--rail)`; anything fixed to the left edge uses that.
 - `components/guest/GuestTable.tsx` replaces the guest cards. Its columns follow the width of
-  the table, not of the window.
+  the table, not of the window. Its rows are flex boxes, so a column's width goes on its header and on
+  its cells.
 - `components/guest/BulkActions.tsx` is the bar and dialog for the table's selected rows. The
   rules (who is acted on, who is skipped) are in `lib/bulk.ts`, pure and tested: a guest that
   was not listed when the dialog opened is never added. A bar fixed to the bottom calls
@@ -125,6 +126,12 @@ or another cue.
 `page("my/path/:id", () => import("./pages/MyPage.tsx"))`. Each route is lazy and has its
 own error boundary. The document scrolls (not the Page), so the router restores scroll on
 back; never add your own full-height scroll container except with `fill`.
+
+**Long lists.** `row-cv` on a row lets the browser skip it while it is off screen. Every such element
+costs a little on each frame, so a list of hundreds groups its rows with `groupRows`:
+`components/guest/GuestRows.tsx` does that for both guest lists. Every row is whole, wherever it is.
+CPU and memory, which each poll changes in all of them, are `guest-figures`, written without React.
+Their icons come from the style sheet: `<IconButton icon={null} className="icon-more [--icon:20px]" />`.
 
 **Read data.** Use the hooks in `lib/queries.ts`. Guests, storages and the node come from
 ONE shared poll (`useResources`, `useGuests`, `useStorages`, `useGuest(type, vmid)`): never

@@ -368,12 +368,38 @@
     content-visibility: auto;
     contain-intrinsic-size: auto var(--row-h, 60.5px);
   }
+  /* Icons for buttons there are hundreds of: drawn by the browser from the style sheet, and only where
+     they are seen. An element per icon, however it is made, costs a list of 1000 guests a quarter of
+     its time. `icon-mask.test.ts` compares the shapes with Lucide's. */
+  :is(.icon-more, .icon-console, .icon-play)::before {
+    content: "";
+    width: var(--icon);
+    height: var(--icon);
+    background: currentColor;
+    mask: var(--shape) center / contain no-repeat;
+    print-color-adjust: exact;
+  }
+  @media (forced-colors: active) {
+    :is(.icon-more, .icon-console, .icon-play)::before {
+      forced-color-adjust: none;
+      background: ButtonText;
+    }
+  }
+  .icon-more::before {
+    --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='1'/%3E%3Ccircle cx='19' cy='12' r='1'/%3E%3Ccircle cx='5' cy='12' r='1'/%3E%3C/svg%3E");
+  }
+  .icon-console::before {
+    --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 11 2-2-2-2'/%3E%3Cpath d='M11 13h4'/%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3C/svg%3E");
+  }
+  .icon-play::before {
+    --shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z'/%3E%3C/svg%3E");
+  }
   /* Rows of a live log: a new line does not lay out or repaint the others. */
   .row-own {
     contain: layout style paint;
   }
   /* Both clip what is painted outside the row: draw the keyboard focus ring inside. */
-  :is(.row-cv, .row-own) :focus-visible {
+  :is(.row-cv, .grouped-rows, .row-own) :focus-visible {
     outline-offset: -2px;
   }
   .no-scrollbar {
