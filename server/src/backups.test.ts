@@ -383,11 +383,11 @@ describe("coverage cache", () => {
     };
     const host = { id: "home", pve, mounts: null } as unknown as BackupHost;
     const coverage = createBackupCoverage();
-    const seen = async (opts?: { staleDays?: number; fresh?: boolean }) => (await coverage.get(host, opts)).orphans.map((o) => o.vmid);
+    const seen = async (opts?: { staleDays?: number; fresh?: boolean; maxAgeMs?: number }) => (await coverage.get(host, opts)).orphans.map((o) => o.vmid);
     expect(await seen({ staleDays: 7 })).toEqual([900]);
     let release!: () => void;
     hold = new Promise((r) => (release = r));
-    const early = seen(); // still out when the backup is deleted
+    const early = seen({ maxAgeMs: 0 }); // still out when the backup is deleted
     await new Promise((r) => setTimeout(r, 5));
     volumes = [];
     hold = null;
@@ -396,6 +396,79 @@ describe("coverage cache", () => {
     expect(await early).toEqual([900]);
     expect(await seen()).toEqual([]);
     expect(await seen({ staleDays: 7 })).toEqual([]);
+  });
+});
+
+describe("what is asked of the host", () => {
+  const SMART = { status: 200, data: { health: "PASSED" } };
+  /** One node with a disk, guests 100 to 103 and these jobs. `fail`: paths that answer an error. */
+  function host(jobs: object[], { pools = [] as string[], fail = (_path: string): boolean => false } = {}) {
+    const asked: string[] = [];
+    const guests = [100, 101, 102, 103].map((vmid, i) => ({ type: "qemu", vmid, node: "pve", ...(pools[i] ? { pool: pools[i] } : {}) }));
+    const pve = {
+      localNode: async () => "pve",
+      request: async (_method: string, path: string) => {
+        asked.push(path);
+        if (fail(path)) throw new Error("no");
+        if (path === "cluster/resources") return { status: 200, data: [{ type: "node", node: "pve", status: "online" }, ...[...new Set(pools)].map((pool) => ({ type: "pool", pool })), ...guests] };
+        if (path === "storage") return { status: 200, data: [{ storage: "a", type: "dir", content: "backup", path: "/mnt/a" }, { storage: "b", type: "dir", content: "backup", path: "/mnt/a/b" }] };
+        if (path === "cluster/backup") return { status: 200, data: jobs };
+        if (path.startsWith("pools/")) return { status: 200, data: { members: [{ vmid: 103 }] } };
+        if (path.includes("included_volumes")) return { status: 200, data: { children: guests.map((g) => ({ id: g.vmid, children: [{ id: "mp0", name: "/x", included: 0, reason: "disabled" }] })) } };
+        if (path.includes("disks/list")) return { status: 200, data: [{ devpath: "/dev/sda", serial: "S", health: "PASSED" }, { devpath: "/dev/sda1", parent: "/dev/sda" }] };
+        return path.includes("disks/smart") ? SMART : { status: 200, data: [] };
+      },
+    };
+    const mounts = async () => "/dev/sda1 /mnt/a";
+    const of = (text: string) => asked.filter((p) => p.includes(text));
+    return { asked, of, host: { id: "home", pve, mounts } as unknown as BackupHost };
+  }
+  const all = (id: string, more: object = {}) => ({ id, all: 1, ...more });
+
+  it("is read once for every age, and told apart only in the verdicts", async () => {
+    const h = host([all("a")]);
+    const coverage = createBackupCoverage();
+    const [two, seven] = await Promise.all([coverage.get(h.host), coverage.get(h.host, { staleDays: 7 })]);
+    const before = h.asked.length;
+    expect([two.staleDays, seven.staleDays, (await coverage.get(h.host, { staleDays: 30 })).staleDays]).toEqual([2, 7, 30]);
+    expect(h.asked).toHaveLength(before);
+    expect(new Set(h.asked).size).toBe(before);
+    // The same object until something changes: it is written out and compressed once.
+    expect(await coverage.get(h.host)).toBe(two);
+  });
+
+  it("reads the disks again when asked to read everything, not after a change to the backups", async () => {
+    const h = host([all("a")]);
+    const coverage = createBackupCoverage();
+    const first = await coverage.get(h.host);
+    expect(first.storages.map((s) => s.device?.disks.map((d) => d.devpath))).toEqual([["/dev/sda"], ["/dev/sda"]]);
+    expect([h.of("disks/list").length, h.of("disks/smart").length, h.of("/content").length]).toEqual([1, 1, 2]);
+    expect(await coverage.get(h.host, { fresh: "backups" })).toMatchObject({ storages: first.storages });
+    expect([h.of("disks/").length, h.of("/content").length]).toEqual([2, 4]);
+    await coverage.get(h.host, { fresh: true });
+    expect([h.of("disks/").length, h.of("/content").length]).toEqual([4, 6]);
+  });
+
+  it("asks what is left out once for guests that several jobs take, and another job when one fails", async () => {
+    const jobs = [{ id: "some", vmid: "100,101" }, all("a"), all("b", { exclude: "100" }), all("off", { enabled: 0 })];
+    const h = host(jobs);
+    const c = await createBackupCoverage().get(h.host);
+    expect(h.of("included_volumes")).toEqual(["cluster/backup/a/included_volumes"]);
+    expect(c.guests.map((g) => g.excludedVolumes.length)).toEqual([1, 1, 1, 1]);
+    const ill = host(jobs, { fail: (p) => p.includes("backup/a/") });
+    expect((await createBackupCoverage().get(ill.host)).guests).toEqual(c.guests);
+    expect(ill.of("included_volumes")).toHaveLength(4);
+  });
+
+  it("takes a pool's guests from the guest list, and asks only for a pool that is not in it", async () => {
+    const jobs = [{ id: "p", pool: "prod" }, { id: "g", pool: "gone" }];
+    const h = host(jobs, { pools: ["prod", "prod", "lab"] });
+    const c = await createBackupCoverage().get(h.host);
+    expect(h.of("pools/")).toEqual(["pools/gone"]);
+    expect(c.guests.map((g) => g.jobs)).toEqual([["p"], ["p"], [], ["g"]]);
+    expect(c.unreadPools).toEqual([]);
+    const closed = host(jobs, { pools: ["prod"], fail: (p) => p.startsWith("pools/") });
+    expect((await createBackupCoverage().get(closed.host)).unreadPools).toEqual(["gone"]);
   });
 });
 

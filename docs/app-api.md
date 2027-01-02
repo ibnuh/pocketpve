@@ -1011,14 +1011,17 @@ storage on each host card of the all-hosts Home.
 `GET /api/backups?days=2&fresh=1` answers, for the selected host, when each guest was last
 backed up, where, by which job, what is left out and what is at risk. `days` (1-90, default 2)
 is the age after which a guest counts as `stale`; `fresh=1` skips the cache. The server reads
-`cluster/resources`, `storage`, `cluster/backup` (and each job's `included_volumes`, and
-`pools/<id>` for pool jobs), the backup content of every enabled storage that allows `backup`
+`cluster/resources`, `storage`, `cluster/backup` (and the `included_volumes` of as few jobs as
+take every guest: what is left out of a guest's backup is the same for each job, so another one is
+asked only when one fails; and `pools/<id>` for the pool of a job that `cluster/resources` does not
+list), the backup content of every enabled storage that allows `backup`
 on every online node (a shared storage once), and `nodes/<node>/tasks?typefilter=vzdump`; it
 reads the logs of the newest 4 job runs per node (a finished log is kept for good). At most 2 of
-these reads run at once on one node, and 3 through one host. The answer is cached for 60 s per
-host; concurrent callers share one read. `fresh=1` starts a new read and drops everything cached
-for the host, whatever its `days`; a read that was already running is neither reused nor cached.
-The app asks for it after changing backups, jobs or storages.
+these reads run at once on one node, and 3 through one host. What was read is cached for 60 s per
+host and serves every `days`; concurrent callers share one read. `fresh=1` starts a new read and
+drops everything cached for the host; a read that was already running is neither reused nor cached.
+`fresh=backups` does the same but keeps what is known of the disks: the app asks for it after
+changing backups, jobs or what a storage may hold.
 
 Disks: for the host's own node, a dir storage's `path` is mapped to its mount with a fixed
 `findmnt -rn -o SOURCE,TARGET` over SSH (`SSH_TARGET`; nothing from the request reaches the

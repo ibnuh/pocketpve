@@ -2,6 +2,7 @@
  * Collects what backup coverage needs from one host (backups.ts does the thinking) and caches it:
  * the volumes, jobs and tasks for COVERAGE_TTL_MS, the disks under the storages (SMART, and the
  * mounts read over SSH with a fixed `findmnt`) for DEVICES_TTL_MS, finished job logs for good.
+ * What was read does not depend on when a backup counts as old, so one read serves every `staleDays`.
  * Reads run side by side, at most READS_PER_NODE on one node and READS_PER_HOST through one host.
  * `GET /api/backups` and the alert checker both read from here.
  */
@@ -9,6 +10,8 @@ import { get, smartCounters, str } from "./alerts/service.ts";
 import {
   computeCoverage,
   disksFor,
+  jobSelector,
+  mapperVg,
   mountFor,
   parseMounts,
   parseVzdumpLog,
@@ -19,13 +22,14 @@ import {
   type CovTask,
   type CovVolume,
   type Coverage,
+  type CoverageInput,
   type DiskHealth,
   type DiskListEntry,
   type ExcludedVolume,
   type RunResult,
   type StorageDevice,
 } from "./backups.ts";
-import { applySkips } from "./backup-skips.ts";
+import { applySkips, type BackupSkip } from "./backup-skips.ts";
 import type { BackupSkipStore } from "./backup-skip-store.ts";
 import type { Host } from "./hosts.ts";
 import { createLimit } from "./limit.ts";
@@ -104,6 +108,40 @@ export function mapGuests(resources: unknown): { guests: CovGuest[]; nodes: stri
   return { guests, nodes, offlineNodes };
 }
 
+/**
+ * The members of every pool that is listed here, which saves asking for each pool. Proxmox lists the
+ * pools the token may audit (an empty one too), and names a guest's pool on the same condition.
+ */
+export function mapPools(resources: unknown): Record<string, number[]> {
+  const rows = list(resources);
+  const pools: Record<string, number[]> = {};
+  for (const r of rows) if (r.type === "pool" && typeof r.pool === "string") pools[r.pool] = [];
+  for (const r of rows) if ((r.type === "qemu" || r.type === "lxc") && typeof r.vmid === "number" && typeof r.pool === "string") pools[r.pool]?.push(r.vmid);
+  return pools;
+}
+
+/**
+ * Jobs whose `included_volumes` say all there is to know. What is left out of a guest's backup is in
+ * the guest's own config, so one job answers for all others that take the same guests, and for each
+ * of them Proxmox reads the config of every guest. First the jobs to ask, then the ones to try if
+ * one of those fails. A job whose pool is not known may hold any guest.
+ */
+export function jobsToAsk(jobs: readonly CovJob[], guests: readonly CovGuest[], pools: Record<string, number[]>, known: ReadonlySet<number> = new Set()): CovJob[] {
+  const missing = new Set(guests.map((g) => g.vmid).filter((id) => !known.has(id)));
+  const sized = jobs.map((job) => {
+    const covers = jobSelector(job, pools);
+    return { job, vmids: guests.filter(covers).map((g) => g.vmid), open: !!job.pool && !pools[job.pool] };
+  });
+  return sized
+    .sort((a, b) => b.vmids.length - a.vmids.length)
+    .filter(({ vmids, open }) => {
+      const adds = vmids.some((id) => missing.has(id));
+      for (const id of vmids) missing.delete(id);
+      return adds || open;
+    })
+    .map(({ job }) => job);
+}
+
 export function mapVolumes(node: string, storage: string, data: unknown): CovVolume[] {
   return list(data)
     .filter((v) => str(v.content || "backup") === "backup" && typeof v.volid === "string")
@@ -149,6 +187,19 @@ function createTurns(): InTurn {
   };
 }
 
+/** What was read of a host: everything coverage needs but the age that counts as old. */
+type Facts = Omit<CoverageInput, "staleDays">;
+interface Collected {
+  at: number;
+  facts: Facts;
+  /** By `staleDays`, worked out when first asked for. */
+  coverage: Map<number, Coverage>;
+}
+
+/** `true` reads everything anew; "backups" everything but the disks, which no change to backups,
+ *  jobs or a storage's settings moves, and whose SMART data takes the host longest. */
+export type Fresh = boolean | "backups";
+
 interface Devices {
   at: number;
   list: StorageDevice[];
@@ -157,10 +208,12 @@ interface Devices {
 
 /** `skips`: the guests that need no backup; null when they cannot be kept. */
 export function createBackupCoverage({ now = Date.now, skips = null }: { now?: () => number; skips?: BackupSkipStore | null } = {}) {
-  const cache = new Map<string, { at: number; coverage: Coverage }>();
+  const cache = new Map<string, Collected>();
+  /** The coverage last handed out, and the skipped guests it was made for. */
+  const shown = new WeakMap<Coverage, { skipped: readonly BackupSkip[]; coverage: Coverage }>();
   const devicesCache = new Map<string, Devices>();
   const logs = new Map<string, RunResult[]>();
-  const pending = new Map<string, { generation: number; job: Promise<Coverage> }>();
+  const pending = new Map<string, { generation: number; job: Promise<Collected> }>();
   /** Per host, raised by a fresh read: what started before it may describe what has since changed. */
   const generations = new Map<string, number>();
   const generationOf = (id: string) => generations.get(id) ?? 0;
@@ -189,68 +242,67 @@ export function createBackupCoverage({ now = Date.now, skips = null }: { now?: (
     if (!host.mounts) return { at, list: [], note: "Disks under the storages are not known: this host has no SSH_TARGET, so its mount points cannot be read." };
     if (!localNode) return { at, list: [], note: "Disks under the storages are not known: the host's node name is unknown." };
     try {
-      const mounts = parseMounts(await host.mounts());
       const node = enc(localNode);
-      const disks: DiskListEntry[] = list(await read(null, `nodes/${node}/disks/list?include-partitions=1`)).map((d) => ({
+      // None of these waits for another: the disk list takes longest, and each disk's SMART data needs it.
+      const listing = read(null, `nodes/${node}/disks/list?include-partitions=1`);
+      const readLvm = async () => {
+        const vgs: Record<string, string[]> = {};
+        try {
+          const lvm = await read(null, `nodes/${node}/disks/lvm`);
+          for (const vg of isRecord(lvm) ? list(lvm.children) : []) vgs[str(vg.name)] = list(vg.children).map((pv) => str(pv.name));
+        } catch {
+          // No LVM: mapper sources stay unknown.
+        }
+        return vgs;
+      };
+      const here = storages.filter((st) => !st.shared && (!st.nodes.length || st.nodes.includes(localNode)));
+      const onLvm = (st: CovStorage) => !st.path && (st.type === "lvm" || st.type === "lvmthin") && !!st.vgname;
+      const lvm = here.some(onLvm) ? readLvm() : null;
+      listing.catch(() => {});
+      const mounts = parseMounts(await host.mounts());
+      const disks: DiskListEntry[] = list(await listing).map((d) => ({
         devpath: str(d.devpath),
         ...(typeof d.parent === "string" ? { parent: d.parent } : {}),
         serial: str(d.serial),
         ...(typeof d.model === "string" ? { model: d.model } : {}),
         health: str(d.health),
       }));
-      const vgs: Record<string, string[]> = {};
-      try {
-        const lvm = await read(null, `nodes/${node}/disks/lvm`);
-        for (const vg of isRecord(lvm) ? list(lvm.children) : []) vgs[str(vg.name)] = list(vg.children).map((pv) => str(pv.name));
-      } catch {
-        // No LVM: mapper sources stay unknown.
-      }
-      const health = new Map<string, DiskHealth>();
-      const healthOf = async (devpath: string): Promise<DiskHealth | null> => {
-        const known = health.get(devpath);
-        if (known) return known;
-        const d = disks.find((x) => x.devpath === devpath);
-        if (!d) return null;
-        const h: DiskHealth = { devpath, serial: d.serial ?? "", health: d.health ?? "", ...(d.model ? { model: d.model } : {}) };
+      const sources = here.flatMap((st) => {
+        if (onLvm(st)) return [{ st, source: `LVM ${st.vgname}`, device: `/dev/mapper/${st.vgname!.replaceAll("-", "--")}-lv` }];
+        const source = st.path ? mountFor(st.path, mounts)?.source : undefined;
+        return source ? [{ st, source, device: source }] : [];
+      });
+      const vgs = await (lvm ?? (sources.some((s) => mapperVg(s.device)) ? readLvm() : {}));
+      const healthOf = async (d: DiskListEntry): Promise<DiskHealth> => {
+        const h: DiskHealth = { devpath: d.devpath, serial: d.serial ?? "", health: d.health ?? "", ...(d.model ? { model: d.model } : {}) };
         if (!["", "UNKNOWN"].includes((d.health ?? "").toUpperCase())) {
           try {
-            const smart = await read(null, `nodes/${node}/disks/smart?disk=${enc(devpath)}`);
+            const smart = await read(null, `nodes/${node}/disks/smart?disk=${enc(d.devpath)}`);
             Object.assign(h, smartCounters(smart));
             if (isRecord(smart) && typeof smart.health === "string" && smart.health) h.health = smart.health;
           } catch {
             // Health from the list only.
           }
         }
-        health.set(devpath, h);
         return h;
       };
-      const out: StorageDevice[] = [];
-      for (const st of storages) {
-        if (st.shared || (st.nodes.length && !st.nodes.includes(localNode))) continue;
-        let source: string | null = null;
-        let whole: string[] = [];
-        if (st.path) {
-          source = mountFor(st.path, mounts)?.source ?? null;
-          if (source) whole = disksFor(source, disks, vgs);
-        } else if ((st.type === "lvm" || st.type === "lvmthin") && st.vgname) {
-          source = `LVM ${st.vgname}`;
-          whole = disksFor(`/dev/mapper/${st.vgname.replaceAll("-", "--")}-lv`, disks, vgs);
-        }
-        if (!source || !whole.length) continue;
-        const healths: DiskHealth[] = [];
-        for (const dev of whole) {
-          const h = await healthOf(dev);
-          if (h) healths.push(h);
-        }
-        out.push({ node: localNode, storage: st.storage, source, disks: healths });
-      }
+      const mapped = sources.map((s) => ({ ...s, whole: disksFor(s.device, disks, vgs) })).filter((s) => s.whole.length);
+      // Once per disk, however many storages are on it.
+      const health = new Map<string, DiskHealth>();
+      await Promise.all(
+        [...new Set(mapped.flatMap((s) => s.whole))].map(async (devpath) => {
+          const d = disks.find((x) => x.devpath === devpath);
+          if (d) health.set(devpath, await healthOf(d));
+        }),
+      );
+      const out: StorageDevice[] = mapped.map(({ st, source, whole }) => ({ node: localNode, storage: st.storage, source, disks: whole.flatMap((dev) => health.get(dev) ?? []) }));
       return { at, list: out, note: null };
     } catch (e) {
       return { at, list: [], note: `Disks under the storages are not known: ${(e as Error).message.slice(0, 160)}` };
     }
   }
 
-  async function collect(host: BackupHost, staleDays: number, generation: number): Promise<Coverage> {
+  async function collect(host: BackupHost, generation: number): Promise<Facts> {
     const { pve } = host;
     const inTurn = turns.get(host.id) ?? createTurns();
     turns.set(host.id, inTurn);
@@ -260,7 +312,8 @@ export function createBackupCoverage({ now = Date.now, skips = null }: { now?: (
     const local = inTurn(null, () => pve.localNode()).catch(() => null);
     // The first one to fail, in this order, is the answer; the others may fail unheard.
     for (const p of first) p.catch(() => {});
-    const { guests, nodes, offlineNodes } = mapGuests(await first[0]);
+    const resources = await first[0];
+    const { guests, nodes, offlineNodes } = mapGuests(resources);
     await skips?.prune(host.id, guests).catch((e: Error) => console.warn(`Cannot save the guests that need no backup: ${e.message}`));
     const storages = mapStorages(await first[1]);
     const jobs = mapJobs(await first[2]);
@@ -286,8 +339,8 @@ export function createBackupCoverage({ now = Date.now, skips = null }: { now?: (
       return lists.flat();
     };
 
-    const pools: Record<string, number[]> = {};
-    const readPools = () => Promise.all([...new Set(jobs.map((j) => j.pool).filter((p): p is string => !!p))].map(async (pool) => {
+    const pools = mapPools(resources);
+    const readPools = () => Promise.all([...new Set(jobs.map((j) => j.pool).filter((p): p is string => !!p && !pools[p]))].map(async (pool) => {
       try {
         const data = await ask(null, `pools/${enc(pool)}`);
         pools[pool] = (isRecord(data) ? list(data.members) : []).map((m) => num(m.vmid)).filter((v): v is number => v !== undefined);
@@ -297,14 +350,26 @@ export function createBackupCoverage({ now = Date.now, skips = null }: { now?: (
       }
     }));
 
-    const readExcluded = () => Promise.all(jobs.map(async (j) => {
-      try {
-        return mapIncluded(await ask(null, `cluster/backup/${enc(j.id)}/included_volumes`));
-      } catch {
-        // Older PVE or no permission: mount point exclusions are just not shown.
-        return [];
-      }
-    }));
+    const readExcluded = async (): Promise<ExcludedVolume[]> => {
+      await readPools();
+      const known = new Set<number>();
+      const found: ExcludedVolume[] = [];
+      const askAbout = (some: CovJob[]) => Promise.all(some.map(async (j) => {
+        try {
+          const answer = mapIncluded(await ask(null, `cluster/backup/${enc(j.id)}/included_volumes`));
+          for (const g of guests.filter(jobSelector(j, pools))) known.add(g.vmid);
+          return answer;
+        } catch {
+          // Older PVE or no permission: mount point exclusions are just not shown.
+          return [];
+        }
+      }));
+      const asked = jobsToAsk(jobs, guests, pools);
+      found.push(...(await askAbout(asked)).flat());
+      const others = jobs.filter((j) => !asked.includes(j) && guests.some((g) => !known.has(g.vmid) && jobSelector(j, pools)(g)));
+      if (others.length) found.push(...(await askAbout(others)).flat());
+      return found;
+    };
 
     const runLogs: Record<string, RunResult[]> = {};
     const readTasks = async (node: string): Promise<CovTask[]> => {
@@ -342,15 +407,14 @@ export function createBackupCoverage({ now = Date.now, skips = null }: { now?: (
       return devices;
     };
 
-    const [devices, volumes, , excluded, tasks] = await Promise.all([
+    const [devices, volumes, excluded, tasks] = await Promise.all([
       devicesNow(),
       readVolumes(),
-      readPools(),
       readExcluded(),
       Promise.all(nodes.map(readTasks)),
     ]);
 
-    return computeCoverage({
+    return {
       now: now(),
       guests,
       offlineNodes,
@@ -361,45 +425,52 @@ export function createBackupCoverage({ now = Date.now, skips = null }: { now?: (
       pools,
       tasks: tasks.flat(),
       runLogs,
-      excludedVolumes: excluded.flat(),
+      excludedVolumes: excluded,
       devices: devices.list,
       deviceNote: devices.note,
-      staleDays,
-    });
+    };
   }
 
-  async function read(host: BackupHost, staleDays: number, maxAgeMs: number, fresh: boolean): Promise<Coverage> {
-    const key = `${host.id}\n${staleDays}`;
+  async function read(host: BackupHost, maxAgeMs: number, fresh: Fresh): Promise<Collected> {
+    const { id } = host;
     if (fresh) {
-      generations.set(host.id, generationOf(host.id) + 1);
-      devicesCache.delete(host.id);
-      for (const k of cache.keys()) if (k.startsWith(`${host.id}\n`)) cache.delete(k);
+      generations.set(id, generationOf(id) + 1);
+      if (fresh !== "backups") devicesCache.delete(id);
+      cache.delete(id);
     }
-    const generation = generationOf(host.id);
-    const hit = cache.get(key);
-    if (hit && now() - hit.at < maxAgeMs) return hit.coverage;
-    const running = pending.get(key);
+    const generation = generationOf(id);
+    const hit = cache.get(id);
+    if (hit && now() - hit.at < maxAgeMs) return hit;
+    const running = pending.get(id);
     if (running?.generation === generation) return running.job;
-    const job: Promise<Coverage> = collect(host, staleDays, generation)
-      .then((coverage) => {
-        if (generation === generationOf(host.id)) cache.set(key, { at: now(), coverage });
-        return coverage;
+    const job: Promise<Collected> = collect(host, generation)
+      .then((facts) => {
+        const collected = { at: now(), facts, coverage: new Map<number, Coverage>() };
+        if (generation === generationOf(id)) cache.set(id, collected);
+        return collected;
       })
       .finally(() => {
-        if (pending.get(key)?.job === job) pending.delete(key);
+        if (pending.get(id)?.job === job) pending.delete(id);
       });
-    pending.set(key, { generation, job });
+    pending.set(id, { generation, job });
     return job;
   }
 
   return {
     skips,
-    /** Coverage of one host, at most `maxAgeMs` old; concurrent callers share one read.
-     *  `fresh` reads anew and forgets everything read before, for every `staleDays`.
-     *  The skipped guests are always those of now. */
-    async get(host: BackupHost, { staleDays = DEFAULT_STALE_DAYS, maxAgeMs = COVERAGE_TTL_MS, fresh = false } = {}): Promise<Coverage> {
-      const coverage = await read(host, staleDays, maxAgeMs, fresh);
-      return applySkips(coverage, skips?.list(host.id) ?? []);
+    /** Coverage of one host, at most `maxAgeMs` old; concurrent callers share one read, whatever
+     *  their `staleDays`. `fresh` reads anew and forgets what was read before.
+     *  The skipped guests are always those of now. While nothing changes the answer is the same object. */
+    async get(host: BackupHost, { staleDays = DEFAULT_STALE_DAYS, maxAgeMs = COVERAGE_TTL_MS, fresh = false as Fresh } = {}): Promise<Coverage> {
+      const { facts, coverage } = await read(host, maxAgeMs, fresh);
+      let of = coverage.get(staleDays);
+      if (!of) coverage.set(staleDays, (of = computeCoverage({ ...facts, staleDays })));
+      const skipped = skips?.list(host.id) ?? [];
+      const last = shown.get(of);
+      if (last?.skipped === skipped) return last.coverage;
+      const result = applySkips(of, skipped);
+      shown.set(of, { skipped, coverage: result });
+      return result;
     },
   };
 }
