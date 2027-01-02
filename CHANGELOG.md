@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The app opens sooner, most of all on a slow or distant connection: it downloads less to start, a
+  repeat visit over plain HTTP waits for one round trip less, and the server itself starts faster.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
