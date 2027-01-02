@@ -10,6 +10,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - Consoles and other screens no longer stall while someone searches, filters or exports a long
   activity log, or pages back in it. Old pages open at once, and searches need far less memory.
+- Updated dependencies, among them the ones that send email (nodemailer 11.2) and serve the app
+  (@hono/node-server 2.2).
 
 ## [0.3.0] - 2027-01-02
 
