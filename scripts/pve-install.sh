@@ -572,7 +572,7 @@ token_desc() {
 }
 
 edit_plan() {
-  local reply
+  local reply password=""
   ask CTID "Container ID" "$CTID"
   ask HOSTNAME_CT "Host name" "$HOSTNAME_CT"
   ask CORES "CPU cores" "$CORES"
@@ -594,7 +594,8 @@ edit_plan() {
     VM_MONITOR=0
     warn "--vm-monitor only goes with the least token: left out"
   fi
-  ask_secret PASSWORD "Login password (hidden; Enter = generate one)"
+  ask_secret password "Login password (hidden; Enter = $([ -n "$PASSWORD" ] && echo "keep the one given" || echo "generate one"))"
+  PASSWORD="${password:-$PASSWORD}"
 }
 
 confirm_plan() {
@@ -930,6 +931,7 @@ setup_ssh() {
     if grep -q "^SSH_TARGET=" "$1/.env"; then
       [ "$(sed -n "s/^SSH_TARGET=//p" "$1/.env" | head -n 1)" = "$2" ] || echo "other"
     else
+      [ -z "$(tail -c 1 "$1/.env")" ] || echo >>"$1/.env"
       printf "SSH_TARGET=%s\n" "$2" >>"$1/.env"
       echo "added"
     fi' _ "$APP_DIR" "root@$PVE_IP" >"$WORK/ssh.out"
@@ -1057,7 +1059,9 @@ EOF
     # /root/.ssh/authorized_keys is a link into /etc/pve on Proxmox: rewrite in place.
     real="$(readlink -f "$ak")"
     tmp="$WORK/ak"
-    grep -v " pocketpve-$CTID (PocketPVE" "$real" >"$tmp" || true
+    # 1 is "no line left"; anything else means the copy is not whole, and root's keys stay.
+    grep -v " pocketpve-$CTID (PocketPVE" "$real" >"$tmp" || [ $? -eq 1 ] \
+      || die "could not rewrite $ak: remove the line ending in \"pocketpve-$CTID\" by hand"
     cat "$tmp" >"$real"
     ok "SSH key removed from $ak"
   fi

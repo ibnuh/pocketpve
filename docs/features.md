@@ -202,6 +202,9 @@ containers never create it).
 - **Terminal settings**, per device and applied live: colour schemes (or match the app),
   bundled JetBrains Mono and Fira Code, size (also by pinch), line height, letter spacing,
   cursor, scrollback, bell, copy on select, Alt as Meta, keep the screen awake.
+- **Keyboard and screen reader**: Shift+F6 moves between the console and the buttons above it, since
+  Tab goes to the shell. "Screen reader support" in the terminal settings lets VoiceOver, TalkBack
+  and others read the screen and new output.
 - **Quick on a slow link**: typing shows at once, dimmed until the host has echoed it (never at
   a password prompt), and Ctrl+C stops a runaway command without waiting for what it had
   already printed; a note says how much was left out. Both the GPU drawing and the instant

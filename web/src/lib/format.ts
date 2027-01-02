@@ -105,7 +105,9 @@ export function formatDuration(seconds: number | null | undefined): string {
 export function formatRelative(tsMs: number | null | undefined, nowMs: number = Date.now()): string {
   if (!ok(tsMs) || tsMs <= 0) return DASH;
   const diff = Math.round((nowMs - tsMs) / 1000);
-  if (diff < 0) return "in the future";
+  // The screen's clock ticks every 15 to 60 s and the host's runs its own way: what happened a
+  // moment "after now" happened just now.
+  if (diff < -120) return "in the future";
   if (diff < 5) return "just now";
   if (diff < 60) return `${diff} s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;

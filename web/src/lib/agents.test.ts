@@ -105,5 +105,9 @@ describe("a card that moved", () => {
       expect(cards.settling()).toBe(true);
       now += 1;
     }
+    cards.moved(); // the page scrolled to the request a push opened
+    expect(cards.settling()).toBe(true);
+    now += SETTLE_MS;
+    expect(cards.settling()).toBe(false);
   });
 });

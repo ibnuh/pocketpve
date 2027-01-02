@@ -349,6 +349,13 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
     early.delete(source.id);
     overtaken.delete(source.id);
     const alertInfo = alertSummary(alerts, source.id);
+    const settle = <T>(p: Promise<T>) => until(p, signal).catch(() => null);
+    const readNode = async () => {
+      const node = await settle(source.pve.localNode());
+      return { node, status: node ? await settle(source.pve.request("GET", `nodes/${encodeURIComponent(node)}/status`, { timeoutMs, maxAgeMs: SHARED_MAX_AGE_MS })) : null };
+    };
+    // Together with the resources, which need nothing from it. A host that was down is asked one thing.
+    const ahead = down.get(source.id) ? null : readNode();
     let resources: unknown;
     try {
       // A host remembered as down is asked itself: this is how it is seen to be back.
@@ -366,15 +373,13 @@ export function createOverview({ hosts, openAlerts = () => null, handledGuests =
       const f = soonestFull(forecasts.cached(source.id));
       if (f && f.daysTo100 !== null) soonest = { storage: f.storage, node: f.node, daysTo100: f.daysTo100, full100At: f.full100At, bytesPerDay: f.bytesPerDay };
     }
-    const settle = <T>(p: Promise<T>) => until(p, signal).catch(() => null);
     // The reboot check runs over SSH and is cached for a minute: when that runs out, the last
     // answer is shown while a new one is read in the background, so the card never waits for it.
     const rebootRead = source.rebootRequired.read();
     rebootRead.catch(() => undefined);
     const lastReboot = source.rebootRequired.peek?.() ?? null;
-    const node = await settle(source.pve.localNode());
-    const [status, reboot] = await Promise.all([
-      node ? settle(source.pve.request("GET", `nodes/${encodeURIComponent(node)}/status`, { timeoutMs, maxAgeMs: SHARED_MAX_AGE_MS })) : null,
+    const [{ node, status }, reboot] = await Promise.all([
+      ahead ?? readNode(),
       lastReboot ?? settle(rebootRead),
     ]);
     const base = summarize(source, resources, node, status?.data);

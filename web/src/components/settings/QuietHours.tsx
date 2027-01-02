@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { errorMessage } from "../../lib/api.ts";
 import { useAlertSettings, useUpdateAlertSettings, type AlertSettings } from "../../lib/alerts.ts";
 import { toast } from "../../lib/toast.ts";
-import { Card, ErrorState, Skeleton, Switch, TextField } from "../ui/index.ts";
+import { Card, ErrorState, Skeleton, Switch } from "../ui/index.ts";
+import { TimeField } from "./TimeField.tsx";
 
 export function QuietHours() {
   const q = useAlertSettings();
@@ -36,7 +37,7 @@ export function QuietHours() {
     );
   };
   const time = (key: "start" | "end", label: string, error?: string) => (
-    <TextField label={label} type="time" value={draft[key]} onChange={(v) => /^\d{2}:\d{2}$/.test(v) && change({ [key]: v })} error={error} />
+    <TimeField label={label} value={draft[key]} saving={update.isPending} onSave={(v) => change({ [key]: v })} error={error} />
   );
 
   return (

@@ -25,9 +25,9 @@ import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { useHasSerial } from "../../lib/task-queries.ts";
 import { wsUrl } from "../../lib/term-socket.ts";
 import { Button, ConfirmSheet, IconButton } from "../ui/index.ts";
-import { ConsoleFrame, ConsoleOverlay } from "./ConsoleFrame.tsx";
+import { ConsoleFrame, ConsoleOverlay, LEAVE_HINT } from "./ConsoleFrame.tsx";
 import type { ConnState } from "./ConsoleFrame.tsx";
-import { KEYSYM, charKeysym, diffInput, namedKeysym } from "./keysym.ts";
+import { KEYSYM, charKeysym, diffInput, keyPress } from "./keysym.ts";
 import { HARBOR } from "./term-schemes.ts";
 import { useWakeLock } from "./useWakeLock.ts";
 
@@ -277,26 +277,13 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath,
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // 229 / "Unidentified" / "Process": a soft keyboard or IME; the input event has the text.
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    const named = namedKeysym(e.key);
-    if (named) {
-      e.preventDefault();
-      tapKey(named.keysym, named.code);
-      return;
-    }
-    // Hardware keyboard shortcuts (Ctrl+C ...) produce no input event.
-    if ((e.ctrlKey || e.altKey || e.metaKey) && [...e.key].length === 1) {
-      const sym = charKeysym(e.key);
-      const r = rfb.current;
-      if (sym === undefined || !r) return;
-      e.preventDefault();
-      const held: Mod[] = [];
-      if (e.ctrlKey) held.push("ctrl");
-      if (e.altKey) held.push("alt");
-      if (e.metaKey) held.push("super");
-      for (const m of held) r.sendKey(MOD_KEYS[m].keysym, MOD_KEYS[m].code, true);
-      r.sendKey(sym, e.code || null);
-      for (const m of held.reverse()) r.sendKey(MOD_KEYS[m].keysym, MOD_KEYS[m].code, false);
-    }
+    const r = rfb.current;
+    const press = r && keyPress(e.nativeEvent);
+    if (!press) return;
+    e.preventDefault();
+    for (const m of press.held) r.sendKey(m.keysym, m.code, true);
+    tapKey(press.keysym, press.code);
+    for (const m of press.held.reverse()) r.sendKey(m.keysym, m.code, false);
   };
   const toggleKeyboard = () => {
     const ta = input.current;
@@ -430,6 +417,7 @@ export default function VncView({ node, vmid, title, detail, backTo, serialPath,
               ref={input}
               data-testid="vnc-input"
               aria-label="Keyboard input for the display"
+              aria-description={LEAVE_HINT}
               autoCapitalize="none"
               autoCorrect="off"
               autoComplete="off"

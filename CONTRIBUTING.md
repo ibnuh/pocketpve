@@ -47,6 +47,7 @@ its contents into issues or pull requests.
 | `pnpm build:demo` | Builds the in-browser demo (simulated backend) into `site/demo/` |
 | `pnpm e2e:demo` | End-to-end check of the built demo at phone width (needs `pnpm build:demo` first and a Chromium Playwright can launch, or `CHROME_PATH`) |
 | `pnpm e2e:desktop` | The same build with a mouse at desktop widths: guest table, host switcher, console, no screen overflowing sideways |
+| `pnpm e2e:trouble` | The real build and server against fake Proxmox hosts, one switched off (needs `pnpm build` and `openssl`; not run by CI) |
 | `pnpm bench:shift` | How far each screen of the same build jumps while it loads on a slow, uneven network, on a phone and a desktop; CI fails above 0.025. `--only=<text> --verbose` names what moved, `--shard=1/2` runs half of it |
 | `pnpm start` | Production server, serving `dist/` |
 | `pnpm typecheck` | `tsc` for `server/` and `web/` |
@@ -68,7 +69,7 @@ of yours, or to `0` to skip those steps.
 
 `node web/scripts/term-bench.mjs` (after `pnpm build`) measures the terminal on a slow phone and
 a slow link, with a local bash and no host: opening, typing, Ctrl+C in a flood, a full-screen
-program, a flood of output and scrolling. `--root=<other checkout>` measures another build, to
+program, a flood of output, a long paste and scrolling. `--root=<other checkout>` measures another build, to
 compare before and after. `node web/scripts/perf.mjs` does the same for the other screens, with
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 `node scripts/bench/net-drop.ts` measures how soon the app has fresh data after its connections

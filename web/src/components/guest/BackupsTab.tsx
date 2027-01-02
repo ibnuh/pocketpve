@@ -347,7 +347,8 @@ export function BackupsTab({ g }: GuestTabProps) {
       )}
     </>
   );
-  const unlisted = backups.failed.length > 0 && list.length > 0 && !holding && (
+  // With nothing listed at all, this takes the place of "No backups" for the storages that failed.
+  const unlisted = backups.failed.length > 0 && backups.error === undefined && !holding && (
     <Notice tone="warn" className="mb-5" copyable>
       Could not list {backups.failed.map((f) => f.storage).join(", ")}: {errorMessage(backups.failed[0]?.error)}
     </Notice>
@@ -357,7 +358,12 @@ export function BackupsTab({ g }: GuestTabProps) {
     <EmptyState
       icon={<Archive size={22} aria-hidden />}
       title="No backups"
-      description={`No backup of ${name} was found on ${storages.map((s) => s.storage).join(", ") || "any storage"}.`}
+      description={`No backup of ${name} was found on ${
+        storages
+          .map((s) => s.storage)
+          .filter((s) => !backups.failed.some((f) => f.storage === s))
+          .join(", ") || "any storage"
+      }.`}
     />
   );
   const count = `${list.length} ${list.length === 1 ? "backup" : "backups"}`;

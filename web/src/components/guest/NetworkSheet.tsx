@@ -14,7 +14,6 @@ import { BottomSheet, Button, ConfirmSheet, Meta, Select, Switch, TextField } fr
 import { bridgesOf } from "./create.ts";
 import {
   NIC_MODELS,
-  STALE_CONFIG,
   applyIpconfig,
   applyNet,
   formFromNet,
@@ -22,7 +21,6 @@ import {
   freeNetIndex,
   gatewayWarning,
   hasCloudInit,
-  isStaleConfig,
   macOf,
   newNet,
   newNicForm,
@@ -32,7 +30,7 @@ import {
 } from "./netconfig.ts";
 import type { FieldChange, IpMode, NicForm } from "./netconfig.ts";
 import { pendingChanges } from "./parse.ts";
-import { Notice } from "./shared.tsx";
+import { Notice, staleConfig } from "./shared.tsx";
 
 export interface NetworkSheetProps {
   open: boolean;
@@ -79,7 +77,7 @@ async function writeConfig(gref: GuestRef, label: string, body: Record<string, s
     await pve.put(guestApi(gref, "config"), body);
   } catch (e) {
     const text = errorMessage(e);
-    return isStaleConfig(text) ? STALE_CONFIG : text;
+    return staleConfig(text) ?? text;
   } finally {
     void queryClient.invalidateQueries({ queryKey: ["pve"] });
   }

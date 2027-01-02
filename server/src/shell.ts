@@ -59,6 +59,8 @@ export function sshShellCommand(target: string, port: number | null, remote?: st
   return [
     "ssh",
     "-tt",
+    // No escape character: a pasted line that starts with "~." would hang up, and "~^Z" stop ssh.
+    "-o", "EscapeChar=none",
     "-o", "BatchMode=yes",
     "-o", "ConnectTimeout=8",
     "-o", "ServerAliveInterval=30",
@@ -91,6 +93,10 @@ export function stop(ws: WebSocket | undefined): void {
   if (ws.readyState === WebSocket.OPEN) ws.close();
   else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
 }
+
+/** ssh's own exit status. A shell can end with it too: then ssh says no more than its goodbye. */
+const SSH_FAILED = 255;
+const SSH_GOODBYE = /^Connection to \S+ closed\.\r?$/gm;
 
 /** The last thing the command said on stderr, made safe to show. */
 function lastLine(stderr: string): string {
@@ -237,6 +243,7 @@ export function createShells(options: ShellOptions): Shells {
           if (stderr.length < MAX_STDERR) stderr += chunk.toString("utf8");
           return;
         }
+        stderr = (stderr + chunk.toString("utf8")).slice(-MAX_STDERR);
         // Later diagnostics ("Connection to host closed.") belong on the terminal.
         output.send(Buffer.from(chunk.toString("utf8").replace(/\r?\n/g, "\r\n")), proc.stderr!);
       });
@@ -249,12 +256,15 @@ export function createShells(options: ShellOptions): Shells {
         children.delete(proc);
         const how = signal ? `signal ${signal}` : `exit ${code}`;
         if (ready) {
+          output.close(); // what a skip kept back goes out before the last line
           if (report && browser.readyState === WebSocket.OPEN) {
             const note = code === 0 ? "finished" : `ended with ${signal ? `signal ${signal}` : `exit status ${code}`}`;
             browser.send(Buffer.from(`\r\n\x1b[1m--- ${report} ${note} ---\x1b[0m\r\n`), { binary: true });
           }
           ended?.();
-          return close(how);
+          // The link broke, nobody left the shell: the page connects again after an error.
+          const lost = code === SSH_FAILED && lastLine(stderr.replace(SSH_GOODBYE, ""));
+          return lost ? failWith(`Connection to the host lost: ${lost}`) : close(how);
         }
         const said = lastLine(stderr);
         failWith(said ? `${name} failed: ${said}` : `${name} ended before it was ready (${how})`);

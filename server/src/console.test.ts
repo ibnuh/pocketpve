@@ -864,6 +864,81 @@ describe("resource limits", () => {
   });
 });
 
+describe("a Proxmox host that vanishes", () => {
+  /** A console on its own Proxmox stand-in, whose answers to pings the test switches off. */
+  async function consoleOn(pongs: () => boolean) {
+    const pve = new WebSocketServer({ port: 0, host: "127.0.0.1", autoPong: false });
+    await new Promise((r) => pve.once("listening", r));
+    let pings = 0;
+    pve.on("connection", (ws) => {
+      ws.once("message", () => ws.send(Buffer.from("OKwelcome")));
+      ws.on("ping", () => {
+        pings++;
+        if (pongs()) ws.pong();
+      });
+    });
+    const client: Pve = {
+      request: async () => ({ status: 200, data: { port: 5900, ticket: "T", user: "root@pam!t" } }),
+      websocket: (path) => new WebSocket(`ws://127.0.0.1:${(pve.address() as AddressInfo).port}/${path}`, ["binary"]),
+      localNode: async () => "proxmox",
+      close: async () => {},
+    };
+    const own = createConsoles(config, hostsWith(client), { heartbeatMs: 400 });
+    const http = createServer().on("upgrade", own.handleUpgrade);
+    await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+    const at = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+    const ws = new WebSocket(`${at.replace("http", "ws")}/api/console/term?kind=lxc&node=proxmox&vmid=109`, { headers: { cookie }, origin: at });
+    const stop = () => {
+      own.closeAll();
+      http.close();
+      for (const c of pve.clients) c.terminate();
+      pve.close();
+    };
+    const print = () => pve.clients.forEach((c) => c.send(Buffer.from("output")));
+    return { ws, pings: () => pings, print, stop };
+  }
+
+  it("closes the console with a reason once an answer stays out", async () => {
+    let answers = true;
+    const { ws, pings, stop } = await consoleOn(() => answers);
+    try {
+      const done = collect(ws);
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(3);
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+      answers = false;
+      expect((await done).control).toEqual(['{"type":"ready"}', '{"type":"error","message":"Console connection failed: the Proxmox host stopped answering"}']);
+    } finally {
+      stop();
+    }
+  });
+
+  it("keeps a console whose answers are stuck behind its output", async () => {
+    let answers = true;
+    const { ws, pings, print, stop } = await consoleOn(() => answers);
+    const printing = setInterval(print, 20);
+    try {
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(2);
+      answers = false;
+      const before = pings();
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(before + 4);
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      clearInterval(printing);
+      stop();
+    }
+  });
+
+  it("keeps the console of one that never answers pings", async () => {
+    const { ws, pings, stop } = await consoleOn(() => false);
+    try {
+      await expect.poll(pings, { timeout: 15_000 }).toBeGreaterThan(5);
+      expect(ws.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      stop();
+    }
+  });
+});
+
 describe("activity log", () => {
   it("records each console's open and close with its target, host and duration", async () => {
     recorded.length = 0;

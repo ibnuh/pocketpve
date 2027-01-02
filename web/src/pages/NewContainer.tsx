@@ -104,6 +104,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
     [tmplQs],
   );
   const templatesLoading = !storagesQ.data || tmplQs.some((q) => q.isPending);
+  // A storage that cannot be listed may hold the template: "none" would not be true.
+  const tmplFailed = tmplQs.filter((q) => q.isError);
 
   const diskStores = useMemo(() => storagesFor(storagesQ.data, "rootdir"), [storagesQ.data]);
   const bridges = useMemo(() => bridgesOf(net.data), [net.data]);
@@ -291,6 +293,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
               <span className={FILE}>debian-12-standard_12.7-1_amd64.tar.zst</span> on local. <span className="font-medium">More templates</span>
             </p>
           </div>
+        ) : templates.length === 0 && tmplFailed[0] ? (
+          <ErrorState error={tmplFailed[0].error} onRetry={() => tmplFailed.forEach((q) => void q.refetch())} retrying={tmplFailed.some((q) => q.isFetching)} />
         ) : templates.length === 0 ? (
           <EmptyState
             icon={<PackageOpen size={22} aria-hidden />}
@@ -341,6 +345,9 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
             value={password}
             onChange={setPassword}
             autoComplete="new-password"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
             error={show("password", password !== "")}
             hint="At least 5 characters. Optional with an SSH key."
             trailing={
@@ -354,6 +361,9 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
               value={confirm}
               onChange={setConfirm}
               autoComplete="new-password"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
               error={show("confirm", confirm !== "")}
             />
           )}
@@ -384,8 +394,8 @@ function NewContainerForm({ onStartOver }: { onStartOver: () => void }) {
 
       <FormSection id="ct-resources" title="Resources">
         <Pair>
-          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
-          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
+          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} hint={limits.cpuHint} />
+          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} hint={limits.memHint} />
           <MemoryStepper label="Swap" value={swap} onChange={setSwap} min={0} max={Math.min(limits.memMiB, 65536)} />
         </Pair>
       </FormSection>

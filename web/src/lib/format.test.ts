@@ -107,6 +107,10 @@ describe("formatAge", () => {
 
 describe("formatRelative", () => {
   const now = 1_800_000_000_000;
+  it("reads an event newer than a clock that ticks now and then as just now", () => {
+    expect(formatRelative(now + 45_000, now)).toBe("just now");
+    expect(formatRelative(now + 10 * 60_000, now)).toBe("in the future");
+  });
   it("describes the age", () => {
     expect(formatRelative(now - 1000, now)).toBe("just now");
     expect(formatRelative(now - 12_000, now)).toBe("12 s ago");

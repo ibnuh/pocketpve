@@ -265,6 +265,9 @@ on the request's host (its `url` in `HOSTS_FILE`).
   on timeout (15 s default, 60 s for non-GET). One exception: a `401` from PVE means
   the server's API token was rejected, and is reported as `502` so the browser never
   mistakes it for an expired PocketPVE session.
+- A cluster node that is off: pveproxy answers `595` after some seconds of trying to connect to it.
+  Every other read under `nodes/<node>/` gets that same answer at once for the next 5 s, then one
+  asks again. Writes are always sent, and so are reads of a guest's firewall, which need no node.
 - `GET cluster/resources` is cached for 1.5 s and concurrent identical GETs are
   de-duplicated, so many components can poll it cheaply. The cache is the host's shared read
   cache, also used by the alert checker, the overview and the storage-forecast route (at
@@ -333,7 +336,8 @@ on the request's host (its `url` in `HOSTS_FILE`).
       `unusedN`, `mpN`, `rootfs`) names a volume of a protected guest.
     - a protected guest's disk attached to another guest: that guest's `move_disk` /
       `move_volume` of it (copy, move or reassign) and the writes that would delete it
-      (`unlink`, `config` with `delete`) are refused. The server reads the guest's config to
+      (`unlink`, `config` with `delete`), rewrite it (rollback to a snapshot that holds it) or
+      rename it (`template`) are refused. The server reads the guest's config to
       see whose volume a key names, and refuses when it cannot.
     - bulk actions `nodes/<node>/(stopall|suspendall|migrateall)` and
       `cluster/bulk-action/guest/(shutdown|suspend|migrate)` need a `vms` list that names at
@@ -464,7 +468,9 @@ Terminal (xterm.js), for the node shell, containers and VMs with a serial port:
   message first and then closes.
 - Limits: a browser frame may be at most 1 MiB; input queued before `ready` is capped at
   64 KiB (the rest is dropped); the server pings every 30 s and drops a socket that did not
-  answer the previous ping; at most 16 console websockets are open at a time (the upgrade
+  answer the previous ping. It pings Proxmox too: a host that answered pings before and then leaves
+  two in a row unanswered, while printing nothing, is gone, and its consoles close with an `error`.
+  At most 16 console websockets are open at a time (the upgrade
   for a 17th answers `503`). The limits count consoles of all hosts together; the 4 SSH
   shells below are per host.
 - The upgrade itself is refused with a plain HTTP status when the request target is
@@ -486,7 +492,8 @@ Node shell (`kind=node`), two modes, reported as `features.nodeShell`:
   - If ssh ends before any output (unknown host key, rejected key, host down), the server
     sends `{ "type": "error", "message": "Node shell failed: <last line ssh printed>" }`
     and closes.
-  - The socket closes when the shell exits; closing the socket ends the SSH session.
+  - The socket closes when the shell exits; closing the socket ends the SSH session. When the
+    connection to the host broke instead, an `error` (`"Connection to the host lost: …"`) comes first.
   - At most 4 such shells are open at a time; a fifth gets
     `{ "type": "error", "message": "Too many shells are open (limit 4). …" }` and is closed.
   - `node` must be a valid node name. In a cluster only the node that `PVE_URL` points at
@@ -677,9 +684,9 @@ When `DATA_DIR` is not usable every route below answers `503 { message }`.
 | `POST /api/alerts/ack` | Body `{ id }` (the alert's `id`; in the body because it holds `/`, `:` and sometimes a UPID). Answers the alert. `404` unknown id, `409` already resolved. `POST /api/alerts/unack` undoes it |
 | `POST /api/alerts/snooze` | Body `{ id, duration: "1h" \| "8h" \| "1d" \| "1w" }`; replaces an acknowledgement (and an acknowledgement replaces a snooze). `POST /api/alerts/unsnooze` `{ id }` ends it now |
 | `POST /api/alerts/dismiss` | Body `{ id }`; events only (`409` for a condition, which clears by itself) |
-| `POST /api/alerts/mute` | Body `{ id }`: mutes the alert's subject on its host (the server derives it). `{ mute: { host, rule, subject, label, createdAt }, settings }`; `409` when the alert cannot be muted. Unmute by `PUT /api/alerts/settings` with `muted` minus the entry |
+| `POST /api/alerts/mute` | Body `{ id }`: mutes the alert's subject on its host (the server derives it). `{ mute: { host, rule, subject, label, createdAt }, settings }`; `409` when the alert cannot be muted. Unmute by `PUT /api/alerts/settings` with `unmute` |
 | `GET /api/alerts/settings` | `{ guestStopped: { enabled }, taskFailed: { enabled, backupsOnly }, storage: { enabled, warnPct, critPct }, smart: { enabled }, temperature: { enabled, threshold: "crit" \| "high" }, rebootRequired: { enabled }, unreachable: { enabled, checks }, storageForecast: { enabled, warnDays, critDays }, backupAge: { enabled, days }, backupDegraded: { enabled }, notifyResolved, muted: { host, rule, subject, label, createdAt }[], quietHours: { enabled, start: "HH:MM", end: "HH:MM" } }` |
-| `PUT /api/alerts/settings` | Partial object of the same shape, merged; `muted`, when given, replaces the whole list (at most 500). `400 { message, errors }` with keys like `storage.critPct` or `muted.0` (warnPct 50-99, critPct 51-100 and above warnPct, checks 1-60, warnDays 2-90, critDays 1-60 and fewer than warnDays, backupAge.days 1-60, quietHours.start and end different) |
+| `PUT /api/alerts/settings` | Partial object of the same shape, merged; `muted`, when given, replaces the whole list (at most 500); `unmute: { host, rule, subject }` instead removes that one mute and keeps the rest. `400 { message, errors }` with keys like `storage.critPct` or `muted.0` (warnPct 50-99, critPct 51-100 and above warnPct, checks 1-60, warnDays 2-90, critDays 1-60 and fewer than warnDays, backupAge.days 1-60, quietHours.start and end different) |
 | `GET /api/alerts/push/key` | `{ publicKey }`: the VAPID key (base64url) for `pushManager.subscribe` |
 | `POST /api/alerts/push/subscription` | Body: `PushSubscription.toJSON()`. Only `https` endpoints of FCM, Mozilla, Apple and WNS push services are accepted (`400` otherwise); at most 20 devices, the oldest is dropped |
 | `DELETE /api/alerts/push/subscription` | Body `{ endpoint }`. `{ removed: boolean }` |
@@ -1251,8 +1258,8 @@ brotli- or gzip-compressed (`Vary: Accept-Encoding`). `pnpm build` makes the com
 when it unpacks to exactly the file, and otherwise makes its own once in the background. The copies
 that browsers asked for are kept in memory (at most 24 MB).
 
-`GET /api/health` returns `{ ok: true }` without a session (but is subject to
-`APP_ALLOWED_HOSTS`, so probe it with a listed `Host`).
+`GET /api/health` returns `{ ok: true }` without a session, under any `Host` (the one path
+`APP_ALLOWED_HOSTS` does not cover).
 
 `GET /api/health?requests=<id>,<id>` also says which of those requests arrived, answered or not:
 `{ ok: true, received: id[] }` (with `Connection: close`). An id is 16 hex digits, chosen at

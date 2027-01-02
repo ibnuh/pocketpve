@@ -209,3 +209,12 @@ describe("restoreBody", () => {
     expect(restoreBody({ mode: "new", type: "lxc", vmid: 9001, volid: ct, storage: "local-lvm", name: "  " })).not.toHaveProperty("hostname");
   });
 });
+
+describe("disks the backup does not hold", () => {
+  it("marks a VM disk with backup=0 and a mount point without backup=1", () => {
+    const vm = parseBackupConfig("scsi0: local-lvm:vm-1-disk-0,size=8G\nscsi1: local-lvm:vm-1-disk-1,backup=0,size=8G\n", "qemu");
+    expect(vm.disks.map((d) => !!d.excluded)).toEqual([false, true]);
+    const ct = parseBackupConfig("rootfs: local-lvm:vm-2-disk-0,size=8G\nmp0: local-lvm:vm-2-disk-1,mp=/a,size=1G\nmp1: local-lvm:vm-2-disk-2,mp=/b,backup=1,size=1G\n", "lxc");
+    expect(ct.disks.map((d) => !!d.excluded)).toEqual([false, true, false]);
+  });
+});

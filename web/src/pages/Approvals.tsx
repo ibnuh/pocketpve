@@ -3,7 +3,7 @@
  * request, once, on the server; deny drops it. Pending ones first, then the recent decisions.
  */
 import { Check, ChevronRight, Hand, X } from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { errorMessage } from "../lib/api.ts";
 import { RISKY_ACTIONS, SHOWN_AT_FIRST, VAGUE_ACTIONS, approvalTimeLeft, cardSettler, hasUnseen, approvalTitle, shortened, sortApprovals, spellOut, useApprovals, useDecideApproval, type Approval, type ApprovalStatus } from "../lib/agents.ts";
@@ -23,6 +23,11 @@ const STATUS: Record<ApprovalStatus, { tone: Tone; label: string }> = {
   expired: { tone: "off", label: "timed out" },
   cancelled: { tone: "off", label: "cancelled" },
 };
+
+/** How it ended. A task has only started when the request is through: the task itself says how it went. */
+const badge = (a: Approval) => (a.status === "executed" && a.result?.upid ? { ...STATUS.executed, label: "started" } : STATUS[a.status]);
+
+const cardId = (id: string) => `approval-${id}`;
 
 function taskLink(a: Approval): string | null {
   const upid = a.result?.upid;
@@ -95,15 +100,16 @@ function ApprovalCard({ a, now, highlight, settling }: { a: Approval; now: numbe
     }
   };
 
-  const st = STATUS[a.status];
+  const titleId = useId();
+  const st = badge(a);
   // The host has its own line, so a summary that ends with it is cut there.
   const suffix = ` on ${a.hostName}`;
   const what = approvalTitle(a.summary, suffix);
   return (
-    <Card className={cx(highlight && "ring-2 ring-accent")}>
+    <Card id={cardId(a.id)} role="group" aria-labelledby={titleId} className={cx("scroll-mt-20 scroll-mb-24", highlight && "ring-2 ring-accent")}>
       <div className="space-y-2">
         <div className="flex items-start justify-between gap-3">
-          <p className="min-w-0 text-15 font-semibold leading-snug [overflow-wrap:anywhere]">{what}</p>
+          <p id={titleId} className="min-w-0 text-15 font-semibold leading-snug [overflow-wrap:anywhere]">{what}</p>
           {/* The section already says these wait; a badge is for how it ended. */}
           {!pending && <StatusBadge tone={st.tone} label={st.label} className="shrink-0" />}
         </div>
@@ -181,6 +187,21 @@ export default function Approvals() {
   // Before the paint, so no press reaches a moved card first.
   useLayoutEffect(() => settler.show(places), [settler, places.join()]);
 
+  // A push opens one request: the newest, so the last of the list and maybe below the screen.
+  const { refetch } = q;
+  const there = list.some((a) => a.id === focus);
+  const [lookedFor, setLookedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (focus) void refetch({ cancelRefetch: false }).then((r) => r.isSuccess && setLookedFor(focus));
+  }, [focus, refetch]);
+  const scrolledTo = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!focus || !there || scrolledTo.current === focus) return;
+    scrolledTo.current = focus;
+    document.getElementById(cardId(focus))?.scrollIntoView({ block: "nearest" });
+    settler.moved();
+  }, [focus, there, settler]);
+
   return (
     <Page title="Approvals" back="/settings" inSidebar desk>
       {!q.data && q.isError ? (
@@ -191,6 +212,11 @@ export default function Approvals() {
         </Card>
       ) : (
         <>
+          {focus && !there && lookedFor === focus && (
+            <p role="status" className="mb-4 px-1 text-13 text-fg-2">
+              That request is no longer here. Requests still waiting when the server restarts are dropped and never run.
+            </p>
+          )}
           <Section title="Waiting for you">
             {waiting.length ? (
               <div className={GRID}>

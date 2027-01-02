@@ -299,7 +299,10 @@ export function registerCore(r: Router): void {
   }
   r.get("alerts/settings", (c) => c.state.alertSettings);
   r.put("alerts/settings", (c) => {
-    const result = applySettingsPatch(c.state.alertSettings, c.body);
+    const { unmute, ...body } = c.body as { unmute?: { host: string; rule: string; subject: string } };
+    // As the server does it: one mute out of the list as it is now.
+    const muted = unmute && c.state.alertSettings.muted.filter((m) => m.host !== unmute.host || m.rule !== unmute.rule || m.subject !== unmute.subject);
+    const result = applySettingsPatch(c.state.alertSettings, muted ? { ...body, muted } : body);
     if ("errors" in result) throw new HttpError(400, "Invalid alert settings", result.errors);
     c.state.alertSettings = result.settings;
     record(c.server, { kind: "settings", action: "alerts.settings", ok: true, fields: { keys: Object.keys(c.body).join(", ") }, summary: `Changed alert settings (${Object.keys(c.body).join(", ")})` });

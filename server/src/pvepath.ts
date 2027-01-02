@@ -130,14 +130,14 @@ export function idList(value: unknown): number[] {
 
 /**
  * Guests a volume id belongs to: disks (`vm-103-disk-0`, `base-`, `subvol-`, `basevol-`),
- * directory layouts (`local:103/...`), vzdump archives and PBS snapshots (`backup/vm/103/...`).
+ * directory layouts (`local:103/...`, also without the storage), vzdump archives and PBS snapshots (`backup/vm/103/...`).
  */
 export function volumeOwners(volid: string): number[] {
   const owners: number[] = [];
   const patterns = [
     /(?:^|[/:])(?:vm|base|subvol|basevol)-(\d+)-/g,
     /(?:^|[/:])vzdump-(?:qemu|lxc|openvz)-(\d+)-/g,
-    /^[^:/]+:(\d+)\//g,
+    /^(?:[^:/]+:)?(\d+)\//g,
     /(?:^|[/:])backup\/(?:vm|ct)\/(\d+)(?:\/|$)/g,
   ];
   for (const re of patterns) for (const m of volid.matchAll(re)) owners.push(Number(m[1]));

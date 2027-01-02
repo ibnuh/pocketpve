@@ -12,8 +12,7 @@ import { useNodeStorages } from "../../lib/storage-queries.ts";
 import { runTask } from "../../lib/tasks.ts";
 import { BottomSheet, Button, ConfirmSheet, Gap, Meta, Select, Switch, SheetFooter } from "../ui/index.ts";
 import { fit, movableVolume, moveRequest, moveTargets, ownedBy, snapshotVolumes, unusedVolume } from "./movedisk.ts";
-import { STALE_CONFIG, isStaleConfig } from "./netconfig.ts";
-import { Notice } from "./shared.tsx";
+import { Notice, staleConfig } from "./shared.tsx";
 
 export interface DiskSheetProps {
   open: boolean;
@@ -101,7 +100,7 @@ function MoveDisk({ open, onClose, g, gref, cfg, diskKey, name, idLabel, block }
       onClose();
     } catch (e) {
       const text = errorMessage(e);
-      setMessage(isStaleConfig(text) ? STALE_CONFIG : text);
+      setMessage(staleConfig(text) ?? text);
     } finally {
       setBusy(false);
     }
@@ -212,7 +211,8 @@ function DeleteUnused({ open, onClose, g, gref, cfg, diskKey, name, idLabel, blo
       try {
         return await pve.put(guestApi(gref, "config"), { delete: diskKey, ...(typeof start.digest === "string" ? { digest: start.digest } : {}) });
       } catch (e) {
-        throw isStaleConfig(errorMessage(e)) ? new Error(STALE_CONFIG) : e;
+        const stale = staleConfig(errorMessage(e));
+        throw stale ? new Error(stale) : e;
       }
     });
 

@@ -470,6 +470,8 @@ describe("guardDecision", () => {
 
   it("refuses copying a volume under a protected guest's name", () => {
     expect(check("POST", "nodes/a/storage/local/content/local:iso/x.iso", { target: "vm-103-disk-9" })).toMatch(/protected/);
+    // PVE takes the target without its storage too.
+    expect(check("POST", "nodes/a/storage/local/content/local:iso/x.iso", { target: "103/custom.raw" })).toMatch(/protected/);
     expect(check("POST", "nodes/a/storage/local/content/local:104/vm-104-disk-0.qcow2", { target: "local:104/vm-104-disk-1.qcow2" })).toBeNull();
   });
 });

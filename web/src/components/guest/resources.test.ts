@@ -16,6 +16,7 @@ import {
   parseSizeBytes,
   resizableDisks,
   resourceChanges,
+  newErrors,
   resourceErrors,
   stepMemory,
   usageAfterGrow,
@@ -232,5 +233,19 @@ describe("disk resize", () => {
     expect(usageAfterGrow({ used: 80, total: 100 }, 15)).toBeCloseTo(0.95);
     expect(usageAfterGrow(undefined, 5)).toBeUndefined();
     expect(usageAfterGrow({ total: 0, used: 0 }, 5)).toBeUndefined();
+  });
+});
+
+describe("errors the configuration already has", () => {
+  const cfg = { cores: 2, sockets: 8, cpulimit: 32, memory: 2048 };
+  const limits = { cpus: 64, memMiB: 65536 };
+  it("do not stop another value from being saved", () => {
+    const f = { ...formFromConfig("qemu", cfg), memory: 4096, balloon: 4096 };
+    expect(newErrors("qemu", cfg, f, limits)).toEqual({});
+  });
+  it("still report what the user makes wrong", () => {
+    const f = { ...formFromConfig("qemu", cfg), memory: 8 };
+    expect(Object.keys(newErrors("qemu", cfg, f, limits))).toContain("memory");
+    expect(newErrors("qemu", cfg, { ...formFromConfig("qemu", cfg), sockets: 9 }, limits)).toHaveProperty("sockets");
   });
 });

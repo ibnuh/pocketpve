@@ -21,17 +21,17 @@ import {
   growParam,
   memoryPresets,
   memoryUnit,
+  newErrors,
   parseGrowGiB,
   resizableDisks,
   resourceChanges,
-  resourceErrors,
   stepMemory,
   totalCpus,
   usageAfterGrow,
   withMemory,
 } from "./resources.ts";
 import type { ResourceForm } from "./resources.ts";
-import { Notice } from "./shared.tsx";
+import { Notice, staleConfig } from "./shared.tsx";
 import { Stepper } from "./Stepper.tsx";
 
 interface SheetProps {
@@ -76,11 +76,15 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
   // Keep enabled while closed so host limits are ready when the sheet opens; poll only while open.
   const node = useNodeStatus(gref.node, undefined, { interval: open ? POLL_MS : false }).data;
   const limits = { cpus: node?.cpuinfo?.cpus, memMiB: node?.memory?.total ? Math.floor(node.memory.total / 1024 ** 2) : undefined };
+  // Read once on opening: the form's changes and the digest belong to these values. Against
+  // the polled configuration, a change made elsewhere would count as one of the user's.
+  const [start, setStart] = useState(cfg);
   const [form, setForm] = useState<ResourceForm>(() => formFromConfig(type, cfg));
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   useOnOpen(open, () => {
+    setStart(cfg);
     setForm(formFromConfig(type, cfg));
     setServerErrors({});
     setMessage(undefined);
@@ -88,13 +92,14 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
   });
 
   const running = isRunning(g);
-  const hotCpu = type === "qemu" && (cfg.vcpus !== undefined || applyTiming(type, true, cfg, "vcpus") === "now");
-  const changes = useMemo(() => resourceChanges(type, cfg, form), [type, cfg, form]);
+  const hotCpu = type === "qemu" && (start.vcpus !== undefined || applyTiming(type, true, start, "vcpus") === "now");
+  const changes = useMemo(() => resourceChanges(type, start, form), [type, start, form]);
   const changedKeys = [...Object.keys(changes).filter((k) => k !== "delete"), ...String(changes.delete ?? "").split(",").filter(Boolean)];
-  const errors = { ...resourceErrors(type, form, limits), ...serverErrors };
-  const invalid = Object.keys(resourceErrors(type, form, limits)).length > 0;
-  const later = running ? changedKeys.filter((k) => applyTiming(type, true, cfg, k) === "reboot") : [];
-  const badge = (key: string) => (running ? (applyTiming(type, true, cfg, key) === "now" ? "applies now" : "after a reboot") : undefined);
+  const own = newErrors(type, start, form, limits);
+  const errors = { ...own, ...serverErrors };
+  const invalid = Object.keys(own).length > 0;
+  const later = running ? changedKeys.filter((k) => applyTiming(type, true, start, k) === "reboot") : [];
+  const badge = (key: string) => (running ? (applyTiming(type, true, start, key) === "now" ? "applies now" : "after a reboot") : undefined);
   const set = (patch: Partial<ResourceForm>) => {
     setForm((f) => ({ ...f, ...patch }));
     setServerErrors((e) => {
@@ -116,12 +121,13 @@ export function EditResourcesSheet({ open, onClose, g, gref, cfg, subtitle, name
     setMessage(undefined);
     try {
       const label = later.length ? `${name}: saved, ${later.join(", ")} pending until reboot` : `${name}: resources saved`;
-      await runTask(label, () => pve.put(guestApi(gref, "config"), changes), { rethrow: true });
+      const digest = typeof start.digest === "string" ? { digest: start.digest } : {};
+      await runTask(label, () => pve.put(guestApi(gref, "config"), { ...changes, ...digest }), { rethrow: true });
       onClose();
     } catch (e) {
       const split = splitError(e, ["cores", "sockets", "vcpus", "cpulimit", "memory", "balloon", "swap"]);
       setServerErrors(split.fields);
-      setMessage(split.message);
+      setMessage(split.message && (staleConfig(split.message) ?? split.message));
     } finally {
       setBusy(false);
     }

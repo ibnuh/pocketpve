@@ -40,6 +40,9 @@ function savePreference(minutes: number): void {
   }
 }
 
+/** Nothing offered because nothing is known yet, which the screen must not call "no way in". */
+const UNKNOWN_UNLOCK: LockedMe["unlock"] & { unknown: true } = { passkey: false, password: false, oidc: null, unknown: true };
+
 /** Shows the lock screen now and drops what the app had loaded: every cached answer but
  *  `me`, and the followed tasks (their polls would only get 423 and mark them failed).
  *  `refetch: false` leaves asking `me` again to the caller (see lockNow). */
@@ -51,7 +54,7 @@ export function showLocked(opts?: { refetch?: boolean }): void {
       locked: true,
       lock: { minutes: prev.lock?.minutes ?? null, locked: true, unlockedUntil: null },
       // Until /me answers with what this server offers.
-      unlock: { passkey: false, password: false, oidc: null },
+      unlock: UNKNOWN_UNLOCK,
     };
     // A `me` already under way may still answer "unlocked". Cancelling puts back what was
     // there before it, at once, so this has to come before the write.
