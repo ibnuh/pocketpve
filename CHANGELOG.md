@@ -10,6 +10,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 - "All hosts" knows three to four times sooner which stopped guests should have started at boot, on a
   single host with many of them over a slow connection.
+- Updated dependencies, among them the ones that send email (nodemailer 11.2) and serve the app
+  (@hono/node-server 2.2).
 
 ## [0.3.0] - 2027-01-02
 
