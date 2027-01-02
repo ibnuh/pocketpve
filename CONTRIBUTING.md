@@ -74,7 +74,8 @@ compare before and after. `node web/scripts/perf.mjs` does the same for the othe
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 `node scripts/bench/net-drop.ts` measures how soon the app has fresh data after its connections
 died without a word, and what it sends to a server that is only slow.
-`node web/scripts/quick-bench.mjs` times the quick switcher with 20 to 5000 guests.
+`node web/scripts/quick-bench.mjs` times the quick switcher with 20 to 5000 guests
+(`--root=<before>,<after>` measures two builds in turns).
 
 `node web/scripts/guest-list-bench.mjs` (after `pnpm build`) times opening the guest list with 20, 100
 and 1,000 guests; `--check` tests that every guest stays reachable while the list fills.
