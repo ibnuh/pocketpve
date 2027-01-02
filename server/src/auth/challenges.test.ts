@@ -6,25 +6,31 @@ const now = 1_800_000_000_000;
 describe("ChallengeStore", () => {
   it("hands each challenge out once", () => {
     const s = new ChallengeStore(60_000);
-    s.add("c1", "unlock", "pocket.example.dev", "https://pocket.example.dev", now);
-    expect(s.take("c1", "unlock", "pocket.example.dev", now + 1000)).toMatchObject({ origin: "https://pocket.example.dev" });
-    expect(s.take("c1", "unlock", "pocket.example.dev", now + 1000)).toBeNull();
+    s.add("c1", "unlock", "pocket.example.dev", "https://pocket.example.dev", now, "s1");
+    expect(s.take("c1", "unlock", "pocket.example.dev", "s1", now + 1000)).toMatchObject({ origin: "https://pocket.example.dev" });
+    expect(s.take("c1", "unlock", "pocket.example.dev", "s1", now + 1000)).toBeNull();
   });
 
   it("expires challenges", () => {
     const s = new ChallengeStore(60_000);
-    s.add("c1", "unlock", "a.test", "https://a.test", now);
-    expect(s.take("c1", "unlock", "a.test", now + 60_000)).toBeNull();
+    s.add("c1", "unlock", "a.test", "https://a.test", now, "s1");
+    expect(s.take("c1", "unlock", "a.test", "s1", now + 60_000)).toBeNull();
   });
 
   it("binds a challenge to its kind and relying party, and burns it on a wrong use", () => {
     const s = new ChallengeStore(60_000);
-    s.add("c1", "register", "a.test", "https://a.test", now);
-    expect(s.take("c1", "unlock", "a.test", now)).toBeNull();
-    expect(s.take("c1", "register", "a.test", now)).toBeNull();
-    s.add("c2", "unlock", "a.test", "https://a.test", now);
-    expect(s.take("c2", "unlock", "b.test", now)).toBeNull();
-    expect(s.take("c2", "unlock", "a.test", now)).toBeNull();
+    s.add("c1", "register", "a.test", "https://a.test", now, "s1");
+    expect(s.take("c1", "unlock", "a.test", "s1", now)).toBeNull();
+    expect(s.take("c1", "register", "a.test", "s1", now)).toBeNull();
+    s.add("c2", "unlock", "a.test", "https://a.test", now, "s1");
+    expect(s.take("c2", "unlock", "b.test", "s1", now)).toBeNull();
+    expect(s.take("c2", "unlock", "a.test", "s1", now)).toBeNull();
+  });
+
+  it("binds a challenge to the session that asked", () => {
+    const s = new ChallengeStore(60_000);
+    s.add("c1", "unlock", "a.test", "https://a.test", now, "s1");
+    expect(s.take("c1", "unlock", "a.test", "s2", now)).toBeNull();
   });
 
   it("keeps a few per session: asking for many does not push out another session's", () => {
@@ -33,21 +39,21 @@ describe("ChallengeStore", () => {
     add("mine", "owner");
     for (let i = 0; i < 100; i++) add(`n${i}`, "other");
     expect(s.size).toBe(1 + CHALLENGES_PER_OWNER);
-    expect(s.take("mine", "unlock", "a.test", now)).not.toBeNull();
+    expect(s.take("mine", "unlock", "a.test", "owner", now)).not.toBeNull();
     // The session's own oldest went first.
-    expect(s.take(`n${99 - CHALLENGES_PER_OWNER}`, "unlock", "a.test", now)).toBeNull();
-    expect(s.take(`n${100 - CHALLENGES_PER_OWNER}`, "unlock", "a.test", now)).not.toBeNull();
+    expect(s.take(`n${99 - CHALLENGES_PER_OWNER}`, "unlock", "a.test", "other", now)).toBeNull();
+    expect(s.take(`n${100 - CHALLENGES_PER_OWNER}`, "unlock", "a.test", "other", now)).not.toBeNull();
   });
 
   it("stays bounded: expired entries are swept and the oldest give way", () => {
     const s = new ChallengeStore(60_000, 3);
-    for (let i = 0; i < 3; i++) s.add(`old${i}`, "unlock", "a.test", "https://a.test", now);
-    s.add("new", "unlock", "a.test", "https://a.test", now + 120_000);
+    for (let i = 0; i < 3; i++) s.add(`old${i}`, "unlock", "a.test", "https://a.test", now, "s1");
+    s.add("new", "unlock", "a.test", "https://a.test", now + 120_000, "s1");
     expect(s.size).toBe(1);
-    for (let i = 0; i < 5; i++) s.add(`n${i}`, "unlock", "a.test", "https://a.test", now + 120_000);
+    for (let i = 0; i < 5; i++) s.add(`n${i}`, "unlock", "a.test", "https://a.test", now + 120_000, "s1");
     expect(s.size).toBe(3);
-    expect(s.take("n0", "unlock", "a.test", now + 120_000)).toBeNull();
-    expect(s.take("n4", "unlock", "a.test", now + 120_000)).not.toBeNull();
+    expect(s.take("n0", "unlock", "a.test", "s1", now + 120_000)).toBeNull();
+    expect(s.take("n4", "unlock", "a.test", "s1", now + 120_000)).not.toBeNull();
   });
 });
 

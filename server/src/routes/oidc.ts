@@ -23,7 +23,7 @@ import { OidcError, TX_COOKIE, accessRefusal, identityOf, signTx, txCookie, veri
 import { OIDC_CALLBACK_PATH } from "../config.ts";
 import type { AppEnv, Ctx, Deps } from "../http.ts";
 import { isHttps, requestHost } from "../http.ts";
-import { readCookie } from "../session.ts";
+import { readCookies } from "../session.ts";
 import { currentSession, oidcHere, signedOutLock, startSession } from "./auth.ts";
 
 const back = (c: Ctx, error?: OidcError["code"]) => c.redirect(error ? `/?oidc_error=${error}` : "/", 303);
@@ -106,10 +106,12 @@ export function oidcRoutes(deps: Deps, kit: AuthKit, refusals: RefusalBudget | n
 
   app.get("/callback", async (c) => {
     const secure = isHttps(c.env?.incoming, config.trustedProxies);
-    const tx = verifyTx(config.sessionKey, readCookie(c.req.header("cookie"), TX_COOKIE));
+    const query = new URL(c.req.url).searchParams;
+    // A sibling subdomain can put a cookie of its own in front: the one this answer is for counts.
+    const sent = readCookies(c.req.header("cookie"), TX_COOKIE).map((v) => verifyTx(config.sessionKey, v)).filter((t) => t !== null);
+    const tx = sent.find((t) => t.state === query.get("state")) ?? sent[0];
     // Single use: the transaction cookie goes whatever happens next.
     c.header("Set-Cookie", txCookie("", secure, 0), { append: true });
-    const query = new URL(c.req.url).searchParams;
     const purpose = tx?.purpose ?? "signin";
     let user: OidcUser | undefined;
     try {

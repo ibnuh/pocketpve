@@ -29,6 +29,8 @@ export interface Tamper {
   authTimeIn?: number;
   /** Leave these claims out of the ID token (userinfo still has them). */
   omit?: string[];
+  /** Claims the userinfo endpoint answers differently. */
+  userinfo?: Partial<MockUser>;
   /** Sign with a key that is not in the JWKS. */
   foreignKey?: boolean;
 }
@@ -188,7 +190,7 @@ export class MockProvider {
         const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
         const user = token ? this.tokens.get(token) : undefined;
         if (!user) return json(401, { error: "invalid_token" });
-        return json(200, user);
+        return json(200, { ...user, ...this.tamper.userinfo });
       }
       json(404, { error: "not_found" });
     } catch (e) {

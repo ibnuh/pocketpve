@@ -165,12 +165,19 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
 
   app.use("/api/*", async (c, next) => {
     if (c.get("agent")) return next();
+    // The body first (the routes get this same copy): a request that holds it back is judged by
+    // the session as it is once the change can be made, not as it was before a sign-out or a lock.
+    const safe = c.req.method === "GET" || c.req.method === "HEAD";
+    if (!safe && auth.sessions.fromCookies(c.req.header("cookie"))) await c.req.text().catch(() => {});
     const session = currentSession(c, auth);
     if (!session) return fail(c, 401, "unauthenticated");
     // The app lock: a locked session gets nothing until it unlocks. A refused request is
     // not activity; an accepted one moves the lock timer on, when it comes from the app itself:
     // a page elsewhere on the same site can send plain reads, but not this header.
     if (auth.lock.state(session).locked) return fail(c, 423, "This device is locked");
+    // The old cookie after "Sign out other devices" passes for reads already on their way. A copy
+    // of it in other hands must not use those seconds to change anything.
+    if (session.ending && !safe) return fail(c, 409, "Other devices were just signed out: try again");
     if (c.req.header(CSRF_HEADER) === CSRF_VALUE) auth.lock.touch(session);
     c.set("session", session);
     await next();

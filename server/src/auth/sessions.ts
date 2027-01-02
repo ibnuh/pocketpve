@@ -232,6 +232,11 @@ export class Sessions {
     return sid && this.spared?.sid === sid && now < this.spared.until ? "ending" : "ended";
   }
 
+  /** Waits for the saves already asked for (shutdown). */
+  flush(): Promise<void> {
+    return this.chain;
+  }
+
   /** Calls are serialized; each writes the newest data. Never rejects. */
   private save(): Promise<void> {
     const file = this.file;

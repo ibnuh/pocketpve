@@ -99,7 +99,11 @@ export function clientIp(
 ): string {
   const peer = remote ?? "unknown";
   if (!isTrustedProxy(remote, trustedProxies)) return peer;
-  return lastHop(forwardedFor) ?? peer;
+  const hop = lastHop(forwardedFor);
+  if (!hop) return peer;
+  // Some proxies add the client's port, which is new for each connection: kept, every attempt
+  // would count as another client.
+  return /^\[([^\]]+)\](?::\d+)?$/.exec(hop)?.[1] ?? /^(\d+(?:\.\d+){3}):\d+$/.exec(hop)?.[1] ?? hop;
 }
 
 type HeaderValue = string | string[] | undefined;

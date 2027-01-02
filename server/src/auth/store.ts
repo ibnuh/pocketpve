@@ -124,6 +124,7 @@ export class AuthStore {
   readonly file: string | null;
   data: AuthData;
   private readonly write: () => Promise<void>;
+  private last: Promise<void> = Promise.resolve();
 
   private constructor(file: string | null, data: AuthData) {
     this.file = file;
@@ -152,7 +153,12 @@ export class AuthStore {
 
   /** Saves the current data. Calls are serialized; each writes the newest data. */
   save(): Promise<void> {
-    return this.write();
+    return (this.last = this.write());
+  }
+
+  /** Waits for the saves already asked for (shutdown): a used code must not work again after it. */
+  flush(): Promise<void> {
+    return this.last.catch(() => {});
   }
 
   passkey(id: string): StoredPasskey | undefined {

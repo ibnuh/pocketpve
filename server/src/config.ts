@@ -80,7 +80,25 @@ export interface Config {
 
 export class ConfigError extends Error {}
 
-const truthy = (v: string | undefined) => /^(1|true|yes|on)$/i.test(v?.trim() ?? "");
+/**
+ * A switch: 1, true, yes or on, or 0, false, no or off. Anything else stops the start: read as
+ * "off", a `READ_ONLY="1"` whose quotes `docker run --env-file` keeps would turn a guard off unseen.
+ */
+function readSwitch(env: Record<string, string | undefined>, name: string, unset: boolean, problems: string[]): boolean {
+  const v = env[name]?.trim() ?? "";
+  if (/^(1|true|yes|on)$/i.test(v)) return true;
+  if (v && !/^(0|false|no|off)$/i.test(v)) problems.push(`${name} must be 1 (on) or 0 (off), without quotes or a comment behind it`);
+  return v ? false : unset;
+}
+
+/**
+ * A proxy address spelled the way Node names the peer of a connection: an IPv6 address in its
+ * short form, an IPv4-mapped one as IPv4. One with a zone (fe80::1%eth0) stays as it is.
+ */
+function peerSpelling(ip: string): string {
+  const plain = ip.replace(/^::ffff:(?=\d+\.)/, "");
+  return isIP(plain) === 6 && !plain.includes("%") ? new URL(`http://[${plain}]/`).hostname.slice(1, -1) : plain;
+}
 
 /** Normalises `AA:BB:..`, `aabb..` or `sha256:...` to 64 upper-case hex chars. */
 export function normalizeFingerprint(raw: string): string | null {
@@ -387,6 +405,7 @@ export function loadOidc(get: (name: string) => string | undefined, allowedHosts
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = [];
   const get = (name: string) => env[name]?.trim() || undefined;
+  const flag = (name: string, unset = false) => readSwitch(env, name, unset, problems);
   const need = (name: string) => {
     const v = get(name);
     if (!v) problems.push(`${name} is required`);
@@ -412,7 +431,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
           tokenSecret: get("PVE_TOKEN_SECRET") ?? "",
           caFile: get("PVE_CA_FILE"),
           fingerprint: get("PVE_FINGERPRINT"),
-          insecure: truthy(env.PVE_INSECURE),
+          insecure: flag("PVE_INSECURE"),
           sshTarget: get("SSH_TARGET"),
           sshPort: get("SSH_PORT"),
           protectedVmids: (get("PROTECTED_VMIDS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
@@ -443,7 +462,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 
   const trustedProxies: string[] = [];
   for (const part of (get("TRUSTED_PROXIES") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)) {
-    if (isIP(part)) trustedProxies.push(part);
+    if (isIP(part)) trustedProxies.push(peerSpelling(part));
     else problems.push(`TRUSTED_PROXIES contains "${part}", which is not an IP address`);
   }
 
@@ -452,10 +471,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push("VAPID_SUBJECT must be an https:// URL or a mailto: address (not localhost)");
 
   const oidc = loadOidc(get, allowedHosts, problems);
-  const oidcOnly = truthy(env.OIDC_ONLY);
+  const oidcOnly = flag("OIDC_ONLY");
   if (oidcOnly && !oidc) problems.push("OIDC_ONLY=1 needs OIDC_ISSUER (and the other OIDC_* settings)");
 
-  const require2fa = truthy(env.AUTH_REQUIRE_2FA);
+  const require2fa = flag("AUTH_REQUIRE_2FA");
+
+  const readOnly = flag("READ_ONLY");
+  const allowAccessWrites = flag("ALLOW_ACCESS_WRITES");
+  const activityLog = flag("ACTIVITY_LOG", true);
 
   if (problems.length) throw new ConfigError(`Invalid configuration:\n  - ${problems.join("\n  - ")}`);
 
@@ -465,15 +488,15 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     sessionKey: deriveSessionKey(sessionSecret, appPassword, signInPolicy(oidc, oidcOnly, require2fa)),
     port,
     host: get("HOST") ?? "127.0.0.1",
-    readOnly: truthy(env.READ_ONLY),
-    allowAccessWrites: truthy(env.ALLOW_ACCESS_WRITES),
+    readOnly,
+    allowAccessWrites,
     allowedHosts,
     trustedProxies,
     staticDir: get("STATIC_DIR") ?? null,
     dataDir: get("DATA_DIR") ?? "./data",
     vapidSubject,
     require2fa,
-    activityLog: !/^(0|false|no|off)$/i.test(env.ACTIVITY_LOG?.trim() ?? ""),
+    activityLog,
     oidc,
     oidcOnly,
   };

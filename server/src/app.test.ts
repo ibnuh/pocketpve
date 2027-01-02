@@ -68,6 +68,53 @@ describe("a protected guest's disk attached to another guest", () => {
   });
 });
 
+describe("a body that arrives after the session ended", () => {
+  /** Sends a request without its body; the answer comes after `finish`. */
+  const hold = (app: ReturnType<typeof setup>["app"], method: string, path: string, cookie: string, body: unknown) => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const bytes = new TextEncoder().encode(JSON.stringify(body));
+    const init = {
+      method,
+      headers: { cookie, "x-requested-with": "pocketpve", "content-type": "application/json", "content-length": String(bytes.length) },
+      body: new ReadableStream<Uint8Array>({ start: (controller) => void (stream = controller) }),
+      duplex: "half",
+    } as RequestInit;
+    const answer = Promise.resolve(app.request(path, init, { incoming: { url: path, headers: {}, socket: {} } as unknown as IncomingMessage }));
+    return { answer, finish: () => (stream.enqueue(bytes), stream.close()) };
+  };
+  const cookieOf = (res: Response) => res.headers.getSetCookie()[0]!.split(";")[0]!;
+
+  it("changes nothing, on any route", async () => {
+    for (const [end, status] of [["/api/auth/logout", 401], ["/api/lock/lock", 423], ["/api/security/sign-out-others", 401]] as const) {
+      const { app, calls, send } = setup();
+      // Just verified, as making a token asks; one session for the owner, one whose cookie was copied.
+      const signIn = async () => cookieOf(await send("POST", "/api/auth/login", { password: "correct horse" }, { cookie: "" }));
+      const owner = await signIn();
+      const copied = cookieOf(await send("POST", "/api/lock/settings", { minutes: 5 }, { cookie: await signIn() }));
+      const made = (await (await send("POST", "/api/agents", { name: "bot", scope: "read" }, { cookie: owner })).json()) as { token: { id: string } };
+      const requests = [
+        ["POST", "/api/agents", { name: "mine", scope: "admin" }],
+        ["PUT", `/api/agents/${made.token.id}`, { name: "bot", scope: "admin" }],
+        ["POST", `/api/agents/${made.token.id}/revoke`, {}],
+        ["DELETE", `/api/agents/${made.token.id}`, {}],
+        ["POST", "/api/approvals/none/approve", {}],
+        ["POST", "/api/approvals/none/deny", {}],
+        ["POST", "/api/pve/nodes/proxmox/qemu/104/status/stop", {}],
+        ["POST", "/api/console/vnc", { node: "proxmox", vmid: 104 }],
+      ] as const;
+      const held = requests.map(([method, path, body]) => ({ path, ...hold(app, method, path, copied, body) }));
+      await new Promise((r) => setTimeout(r, 20));
+      const by = end === "/api/security/sign-out-others" ? owner : copied;
+      expect((await send("POST", end, { password: "correct horse" }, { cookie: by })).status).toBe(200);
+      for (const h of held) h.finish();
+      for (const h of held) expect([end, h.path, (await h.answer).status]).toEqual([end, h.path, status]);
+      expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+      const { tokens } = (await (await send("GET", "/api/agents", undefined, { cookie: owner })).json()) as { tokens: unknown[] };
+      expect(tokens).toEqual([expect.objectContaining({ name: "bot", scope: "read", revokedAt: null })]);
+    }
+  });
+});
+
 describe("config", () => {
   it("lists every problem at once", () => {
     expect(() => loadConfig({ PVE_URL: "http://x", SESSION_SECRET: "short", PORT: "0" })).toThrow(
@@ -572,6 +619,14 @@ describe("request helpers", () => {
     expect(clientIp("10.20.0.146", "100.64.0.7", ["10.20.0.146"])).toBe("100.64.0.7");
     expect(clientIp("::ffff:10.20.0.146", "1.1.1.1, 100.64.0.7", ["10.20.0.146"])).toBe("100.64.0.7");
     expect(clientIp("10.20.0.147", "100.64.0.7", ["10.20.0.146"])).toBe("10.20.0.147");
+  });
+
+  it("leaves out a port the proxy adds, so that each connection is not another client", () => {
+    expect(clientIp("127.0.0.1", "192.0.2.7:51234")).toBe("192.0.2.7");
+    expect(clientIp("127.0.0.1", "[2001:db8::7]:51234")).toBe("2001:db8::7");
+    expect(clientIp("127.0.0.1", "[2001:db8::7]")).toBe("2001:db8::7");
+    expect(clientIp("127.0.0.1", "2001:db8::7")).toBe("2001:db8::7");
+    expect(clientIp("127.0.0.1", "::ffff:192.0.2.7")).toBe("::ffff:192.0.2.7");
   });
 
   it("matches allowed hosts by name, with or without a port", () => {
