@@ -1,5 +1,6 @@
-import { defineConfig } from "vite";
+import { defineConfig, minifySync } from "vite";
 import type { Plugin } from "vite";
+import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import react from "@vitejs/plugin-react";
@@ -48,6 +49,43 @@ function packedCopies(): Plugin {
   };
 }
 
+/**
+ * theme.js runs before the first paint and asks for the first data, so whatever it waits for, all
+ * of the app waits for. Under its own name it must be checked with the server on every visit, a
+ * whole round trip. The page names a copy by its content instead, which the browser just has.
+ *
+ * It also learns which files the login screen needs: with a session to check and no screen yet, it
+ * is the first to know that they are wanted.
+ */
+function startScript(): Plugin {
+  const source = minifySync("theme.js", readFileSync("web/public/theme.js", "utf8"), { sourcemap: false }).code;
+  const fileName = `assets/theme-${createHash("sha256").update(source).digest("base64url").slice(0, 8)}.js`;
+  return {
+    name: "pocketpve:start-script",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName, source });
+    },
+    transformIndexHtml: { order: "post", handler(html, { bundle = {} }) {
+      // Every file the page already starts with, and every file the login screen adds.
+      const files = (name: string, seen = new Set<string>()): Set<string> => {
+        const chunk = bundle[name];
+        if (chunk?.type !== "chunk" || seen.has(name)) return seen;
+        seen.add(name);
+        for (const other of chunk.imports) files(other, seen);
+        return seen;
+      };
+      const chunks = Object.values(bundle).filter((c) => c.type === "chunk");
+      const start = files(chunks.find((c) => c.isEntry)?.fileName ?? "");
+      const login = [...files(chunks.find((c) => c.facadeModuleId?.endsWith("/pages/Login.tsx"))?.fileName ?? "")].filter((f) => !start.has(f));
+      if (!login.length) throw new Error("the login screen's files were not found");
+      const out = html.replace(/src="(\.?\/)theme\.js"/, (_, base: string) => `src="${base}${fileName}" data-login="${login.map((f) => base + f).join(" ")}"`);
+      if (out === html) throw new Error("index.html does not load theme.js");
+      return out;
+    } },
+  };
+}
+
 /** licenses.txt gets the npm packages in the build from Vite (build.license); this adds the fonts. */
 function fontLicenses(): Plugin {
   return {
@@ -67,7 +105,7 @@ export default defineConfig(({ mode }) => {
   root: "web",
   base,
   define: { __APP_VERSION__: JSON.stringify(pkg.version), "import.meta.env.VITE_DEMO": JSON.stringify(demo) },
-  plugins: [react(), tailwindcss(), fontLicenses(), ...(demo ? [demoPublicFiles()] : [packedCopies()])],
+  plugins: [react(), tailwindcss(), startScript(), fontLicenses(), ...(demo ? [demoPublicFiles()] : [packedCopies()])],
   build: {
     outDir: demo ? "../site/demo" : "../dist",
     emptyOutDir: true,

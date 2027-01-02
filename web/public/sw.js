@@ -8,7 +8,7 @@
  *   only once its entry assets are cached: a shell without them starts to a blank screen.
  * - /assets/* are content-hashed by Vite: cache-first, capped (oldest entries dropped, except
  *   those the cached shell starts with).
- * - Everything else same-origin (icons, manifest, theme.js): stale-while-revalidate.
+ * - Everything else same-origin (icons, manifest): stale-while-revalidate.
  * - Web Push: `push` shows the alert ({ title, body, url }); tapping it focuses an open
  *   window and sends it to the url, or opens a new window there.
  *
@@ -24,7 +24,7 @@ const MAX_ASSETS = 120;
 const NAV_TIMEOUT_MS = 2500;
 /** "/" for the app, "/demo/" (or deeper) for the demo build. */
 const BASE = new URL("./", self.location.href).pathname;
-const SHELL_URLS = ["", "manifest.webmanifest", "theme.js", "icons/icon.svg", "icons/icon-192.png"].map((u) => BASE + u);
+const SHELL_URLS = ["", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"].map((u) => BASE + u);
 
 async function precache() {
   const shell = await caches.open(SHELL);

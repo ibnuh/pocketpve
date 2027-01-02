@@ -9,13 +9,16 @@ import { REQUEST_HEADER } from "./stuck.ts";
 const src = readFileSync(new URL("../../public/theme.js", import.meta.url), "utf8");
 
 /** Runs web/public/theme.js and returns what it sent. */
-function run(stored: Record<string, string>, { pathname = "/", search = "", early = true } = {}) {
+function run(stored: Record<string, string>, { pathname = "/", search = "", early = true, session = {} as unknown } = {}) {
   const sent: { url: string; init: RequestInit }[] = [];
   const window: { ppEarly?: Window["ppEarly"] } = {};
+  const preloads: string[] = [];
   const document = {
+    createElement: () => ({}),
+    head: { appendChild: (link: { rel: string; href: string }) => preloads.push(`${link.rel} ${link.href}`) },
     documentElement: { setAttribute() {}, removeAttribute() {} },
     querySelector: () => null,
-    currentScript: { hasAttribute: () => early },
+    currentScript: { hasAttribute: () => early, getAttribute: () => "/assets/Login-a.js /assets/ui-b.js" },
   };
   runInNewContext(src, {
     localStorage: { getItem: (k: string) => stored[k] ?? null },
@@ -24,10 +27,10 @@ function run(stored: Record<string, string>, { pathname = "/", search = "", earl
     location: { pathname, search },
     fetch: (url: string, init: RequestInit) => {
       sent.push({ url, init });
-      return Promise.resolve(new Response("{}"));
+      return Promise.resolve(new Response(JSON.stringify(session)));
     },
   });
-  return { sent, early: window.ppEarly };
+  return { sent, preloads, window, early: window.ppEarly };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -70,6 +73,41 @@ describe("theme.js asks ahead", () => {
 
   it("asks only for the session without a sign-in", () => {
     expect(run({}).sent.map((s) => s.url)).toEqual(["/api/auth/me"]);
+  });
+
+  describe("with nothing remembered, goes by the session's answer", () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const signedIn = (hosts: number) => ({ authenticated: true, hosts: Array.from({ length: hosts }, (_, i) => ({ id: `h${i}` })) });
+    const urls = ({ sent }: ReturnType<typeof run>) => sent.map((s) => s.url).slice(1);
+
+    it.each([
+      ["Home with several hosts", "/", signedIn(2), ["/api/overview"]],
+      ["Home with one host", "/", signedIn(1), ["/api/pve/cluster/resources"]],
+      ["another screen", "/guests", signedIn(2), ["/api/pve/cluster/resources"]],
+      ["a console", "/console/node", signedIn(1), []],
+      ["a locked device", "/", { ...signedIn(2), locked: true }, []],
+      ["signed out", "/", { authenticated: false }, []],
+    ])("%s", async (_, pathname, session, expected) => {
+      const r = run({}, { pathname, session });
+      await settle();
+      expect(urls(r)).toEqual(expected);
+      expect(r.preloads).toEqual("locked" in session || session.authenticated ? [] : ["modulepreload /assets/Login-a.js", "modulepreload /assets/ui-b.js"]);
+    });
+
+    it("leaves the answer itself for the app", async () => {
+      const r = run({}, { session: signedIn(2) });
+      await settle();
+      expect(await (await r.early!.sent["/api/auth/me"]!).json()).toEqual(signedIn(2));
+    });
+
+    it("asks for nothing once the app has taken over", async () => {
+      const taken = run({}, { session: signedIn(2) });
+      delete taken.early!.sent["/api/auth/me"];
+      const dropped = run({}, { session: signedIn(2) });
+      delete dropped.window.ppEarly;
+      await settle();
+      expect([urls(taken), urls(dropped)]).toEqual([[], []]);
+    });
   });
 
   it("leaves a console's data alone", () => {
