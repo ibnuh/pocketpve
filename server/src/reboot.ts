@@ -131,8 +131,9 @@ export async function checkViaApi(pve: Pve, now?: () => number): Promise<RebootS
   let node = await pve.localNode();
   if (!node) {
     const { data } = await pve.request("GET", "nodes");
-    const first = Array.isArray(data) ? data.find(isRecord) : undefined;
-    node = typeof first?.node === "string" ? first.node : null;
+    // One of several could be another host, whose kernel says nothing about this one.
+    const only = Array.isArray(data) && data.length === 1 && isRecord(data[0]) ? data[0].node : null;
+    node = typeof only === "string" ? only : null;
   }
   if (!node) throw new Error("no node found");
   const base = `nodes/${encodeURIComponent(node)}`;

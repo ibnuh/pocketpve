@@ -75,6 +75,37 @@ describe("diskRefusal", () => {
     expect(await foreignDiskRefusal(fake(new Error("timeout")).pve, () => true, "POST", at("qemu", "move_disk"), move)).toMatch(/could not check/);
   });
 
+  it("looks up every disk of a guest that is rolled back or made a template", async () => {
+    const cfg = (volume: string) => ({ name: "x", scsi0: "local-lvm:vm-105-disk-0,size=8G", scsi1: volume, unused0: "local-lvm:vm-103-disk-7" });
+    for (const [path, lookups] of [
+      ["snapshot/before/rollback", ["nodes/pve/qemu/105/snapshot/before/config"]],
+      ["template", ["nodes/pve/qemu/105/config", "nodes/pve/qemu/105/config?current=1"]],
+    ] as const) {
+      const segments = ["nodes", "pve", "qemu", "105", ...path.split("/")];
+      const other = fake(cfg("local-lvm:vm-103-disk-0"));
+      expect(await diskRefusal(other.pve, [103], "POST", segments, {})).toMatch(/scsi1 is a protected/);
+      expect(other.asked).toEqual(lookups);
+      expect(await diskRefusal(fake(cfg("local-lvm:vm-105-disk-1")).pve, [103], "POST", segments, {})).toBeNull();
+      expect(await diskRefusal(fake(new Error("timeout")).pve, [103], "POST", segments, {})).toMatch(/could not check/);
+      expect(await foreignDiskRefusal(fake(cfg("local-lvm:vm-107-disk-0")).pve, (id) => id === 105, "POST", segments, {})).toMatch(/may not use guest 107/);
+    }
+    // Taking or deleting a snapshot leaves the content alone.
+    const quiet = fake(cfg("local-lvm:vm-103-disk-0"));
+    expect(await diskRefusal(quiet.pve, [103], "DELETE", ["nodes", "pve", "qemu", "105", "snapshot", "before"], {})).toBeNull();
+    expect(await diskRefusal(quiet.pve, [103], "POST", ["nodes", "pve", "qemu", "105", "snapshot"], { snapname: "b" })).toBeNull();
+    expect(quiet.asked).toEqual([]);
+  });
+
+  it("lets a linked clone be rolled back: its volume names the template, which stays as it is", async () => {
+    const back = ["nodes", "pve", "qemu", "105", "snapshot", "before", "rollback"];
+    for (const volume of ["local-lvm:base-103-disk-0/vm-105-disk-0", "local:103/base-103-disk-0.qcow2/105/vm-105-disk-0.qcow2", "zfs:basevol-103-disk-0/subvol-105-disk-0"])
+      expect(await diskRefusal(fake({ scsi0: `${volume},size=8G` }).pve, [103], "POST", back, {}), volume).toBeNull();
+    // A clone of the protected guest's own, attached here.
+    expect(await diskRefusal(fake({ scsi0: "local-lvm:base-107-disk-0/vm-103-disk-0" }).pve, [103], "POST", back, {})).toMatch(/protected/);
+    // The template's volume itself.
+    expect(await diskRefusal(fake({ scsi0: "local-lvm:base-103-disk-0" }).pve, [103], "POST", back, {})).toMatch(/protected/);
+  });
+
   it("refuses when it cannot look", async () => {
     expect(await run(fake(new Error("timeout")).pve)).toMatch(/could not check/);
   });

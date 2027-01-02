@@ -129,8 +129,30 @@ describe("createOverview", () => {
     const { hosts } = await createOverview({ hosts: [down, host("a", healthy)] }).read();
     expect(hosts[0]).toMatchObject({ id: "down", ok: false, error: "Proxmox is unreachable (ECONNREFUSED)", alerts: null });
     expect(hosts[1]).toMatchObject({ id: "a", ok: true });
-    // No further reads on a host that did not answer cluster/resources.
-    expect(down.pve.calls).toEqual(["cluster/resources"]);
+    expect([...down.pve.calls].sort()).toEqual(["cluster/resources", "nodes/pve1/status"]);
+  });
+
+  it("asks for the node status along with the resources, but a host that was down only one thing", async () => {
+    let t = 0;
+    let answer = () => {};
+    let on = true;
+    const a = host("a", async (path) => {
+      if (!on) throw new PveError(502, "Proxmox is unreachable (ECONNREFUSED)", undefined, "unreachable");
+      if (path === "cluster/resources") await new Promise<void>((r) => (answer = r));
+      return healthy(path);
+    });
+    const ov = createOverview({ hosts: [a], now: () => t });
+    const first = ov.read();
+    await expect.poll(() => a.pve.calls).toContain("nodes/pve1/status");
+    answer();
+    expect((await first).hosts[0]).toMatchObject({ ok: true, uptime: STATUS.uptime });
+    on = false;
+    for (const expected of [["cluster/resources", "nodes/pve1/status"], ["cluster/resources"]]) {
+      t += 6000;
+      a.pve.calls.length = 0;
+      expect((await ov.read()).hosts[0]!.ok).toBe(false);
+      expect([...a.pve.calls].sort()).toEqual(expected);
+    }
   });
 
   it("says whether a down host has Wake-on-LAN, and nothing more about it", async () => {

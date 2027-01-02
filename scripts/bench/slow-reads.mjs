@@ -5,7 +5,7 @@
 //   node scripts/bench/slow-reads.mjs
 //
 // Options: --root=<other checkout, installed> (compare before and after)
-//          --only=home|sweep|healthy (one part)  --runs=5
+//          --only=home|sweep|offline|healthy (one part)  --runs=5
 //          --workers=3 (calls the mock's pvedaemon does at a time, 0: no limit)  --rtt=0,80 (healthy part)
 //
 // home:    20 VMs with silent agents: nothing else, an address search, three guest pages with it, and
@@ -13,6 +13,8 @@
 //          After 1 s a storage that works is opened too: it is a read that may be slow, and stands in line.
 // sweep:   0, 3, 4, 8 and 16 slow storage reads under way, then the same poll and tap. The last
 //          column is the slow reads themselves (first run). --unknown: slow reads the server cannot know to be slow.
+// offline: a cluster whose second node is off, and pveproxy takes 3 s to say so (595). Its page is open
+//          (8 reads, again after 4 s) while a guest page of the node that is on is opened: until its last read.
 // healthy: screens that ask several things at once, every answer fast: time until the last one, and
 //          the connections opened, each after a pause that let the old connections go.
 //
@@ -51,6 +53,7 @@ if (!isMainThread) {
   const server = createServer({ key, cert }, (req, res) => {
     const path = req.url.replace("/api2/json/", "").split("?")[0];
     const done = () => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: path === "cluster/resources" ? vms : [] }));
+    if (path.startsWith("nodes/off/")) return setTimeout(() => res.writeHead(595, "No route to host", { "content-type": "application/json" }).end('{"data":null}'), 3000);
     if (own.test(path)) return setTimeout(done, 2);
     queue.push({ ms: delay(path), done });
     next();
@@ -170,6 +173,28 @@ if (!isMainThread) {
       }
       console.log(`sweep, ${n} slow${unknown ? " unknown" : ""} reads: poll ${mid(polls)} ms  Start ${mid(taps)} ms${n ? `  the slow reads ${mid(slow)} ms${odd(slowSeen)}` : ""}${odd(seen)}`);
     }
+  }
+
+  if (!ONLY || ONLY === "offline") {
+    const page = ["status", "rrddata", "services", "version", "network", "dns", "time", "tasks"].map((p) => `pve/nodes/off/${p}`);
+    const guest = ["status/current", "config", "pending", "rrddata", "snapshot"].map((p) => `pve/nodes/pve/qemu/101/${p}`);
+    const [first, again, off, seen] = [[], [], [], []];
+    await Promise.all(
+      Array.from({ length: RUNS }, async () => {
+        const s = await start();
+        await s.home();
+        for (const times of [first, again]) {
+          const reads = page.map((p) => s.ask(p));
+          await sleep(100);
+          times.push(Math.max(...(await Promise.all(guest.map((p) => s.ask(p, { seen }))))));
+          const slowest = Math.max(...(await Promise.all(reads)));
+          if (times === first) off.push(slowest);
+          await sleep(times === first ? 4000 : 0);
+        }
+        await s.stop();
+      }),
+    );
+    console.log(`offline node: a guest page of the other node ${mid(first)} ms, at the next poll ${mid(again)} ms; the offline node's own page ${mid(off)} ms${odd(seen)}`);
   }
 
   if (!ONLY || ONLY === "healthy") {

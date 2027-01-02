@@ -262,6 +262,23 @@ describe("createGuestFind", () => {
     expect((await find.read(true)).guests.find((g) => g.vmid === 101)?.addresses).toEqual(["10.0.0.5"]);
   });
 
+  it("keeps the addresses of a cluster node's guests while the node is off", async () => {
+    let t = 0;
+    let off = false;
+    const a = host("a", (path) => {
+      if (off && path.startsWith("nodes/")) throw new PveError(595, "No route to host");
+      return healthy(path);
+    });
+    const find = createGuestFind({ hosts: [a], now: () => t });
+    const found = async () => (await find.read(true)).guests.find((g) => g.vmid === 101)?.addresses;
+    expect(await found()).toEqual(["10.0.0.5"]);
+    off = true;
+    t += ADDRESS_TTL_MS;
+    await found();
+    // Back a moment later: neither forgotten, nor "no address" for the next five minutes.
+    expect(await found()).toEqual(["10.0.0.5"]);
+  });
+
   it("does not wait for a host the overview holds to be down", async () => {
     const b = host("b", never);
     const started = performance.now();
