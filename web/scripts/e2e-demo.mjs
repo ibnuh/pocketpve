@@ -391,7 +391,10 @@ async function forms() {
     const open = async (kind) => {
       await nav.getByRole("link", { name: "Guests" }).tap();
       await p.getByRole("button", { name: "New guest" }).tap();
-      await p.getByRole("dialog").getByRole("button", { name: kind }).tap();
+      const choice = p.getByRole("dialog").getByRole("button", { name: kind });
+      // While the sheet slides in, the tap can land on the row below.
+      await stillBox(choice);
+      await choice.tap();
     };
     await p.goto(BASE);
     await open(/New container/);
@@ -443,6 +446,7 @@ async function reasons() {
     await page.getByRole("group", { name: "Power" }).waitFor();
     if (await why(/Start failed|Shut down .* by|Stopped .* by/).count()) throw new Error("a running guest has the line");
     await page.getByRole("group", { name: "Power" }).getByRole("button", { name: /^Shutdown/ }).tap();
+    await stillBox(dialog().getByRole("button", { name: "Shutdown CT 112" }));
     await dialog().getByRole("button", { name: "Shutdown CT 112" }).tap();
     await why(/Shut down .* by /).waitFor({ timeout: 20_000 });
     await page.getByRole("button", { name: /^Start/ }).first().tap();
