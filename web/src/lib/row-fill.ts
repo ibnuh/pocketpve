@@ -10,11 +10,12 @@ export const screenRows = (height: number, rowHeight: number): number => Math.ce
  *  the end: the rows that were there stay, and a guest that comes or goes hides nothing. */
 export const fitLimit = (limit: number, total: number, screen: number): number => Math.min(limit, total + screen);
 
-/** How many rows of a long list to draw: `screen` of them in the first frame, and in the next one all of
- *  them, so find in page, screen readers and the keyboard reach every row. Until then the caller
- *  keeps the room of the missing rows. Going back draws all at once: the scroll position may be
- *  anywhere. */
-export function useRowFill(total: number, screen: number): number {
+/** How many rows of a long list to draw: a screen and a half of them in the first frame, and in the
+ *  next one all of them, so find in page, screen readers and the keyboard reach every row. Until
+ *  then the caller keeps the room of the missing rows. Going back draws all at once: the scroll
+ *  position may be anywhere. `rowHeight` is that of the lowest row. */
+export function useRowFill(total: number, rowHeight: number): number {
+  const [screen] = useState(() => screenRows(window.innerHeight, rowHeight));
   const back = useNavigationType() === "POP" && total > 0;
   const [drawn, setDrawn] = useState(back ? Infinity : screen);
   const limit = fitLimit(drawn, total, screen);

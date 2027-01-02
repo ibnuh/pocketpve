@@ -133,7 +133,7 @@ export function DataTable<T>({ label, rows, columns, rowKey, to, onOpen, actions
     setSort((cur) => (cur?.key !== c.key ? { key: c.key, dir: first } : cur.dir === first ? { key: c.key, dir: first === "asc" ? "desc" : "asc" } : initialSort?.key === c.key ? initialSort : undefined));
   };
 
-  const all = useRowFill(long ? (shown?.length ?? 0) : 0);
+  const all = useRowFill(long ? (shown?.length ?? 0) : 0, ROW_PX);
   const limit = long ? all : Infinity;
 
   return (

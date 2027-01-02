@@ -176,7 +176,7 @@ export function GuestRows({ c, filter, setFilter, ageLimit }: { c: Coverage; fil
     return (g: Pick<GuestCoverage, "type" | "vmid">) => byGuest.get(`${g.type}/${g.vmid}`);
   }, [results]);
   const list = useMemo(() => filterGuests(c.guests, filter), [c.guests, filter]);
-  const limit = useRowFill(desk ? 0 : list.length);
+  const limit = useRowFill(desk ? 0 : list.length, ROW_PX);
   const counts = useMemo(
     () => ({ attention: filterGuests(c.guests, "attention").length, stale: c.summary.stale, nojob: c.summary.noJob, single: filterGuests(c.guests, "single").length }),
     [c.guests, c.summary],

@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { sameGuestRows } from "../../lib/guest-row.ts";
 import type { GuestResource } from "../../lib/pve-types.ts";
-import { screenRows, useRowFill } from "../../lib/row-fill.ts";
+import { useRowFill } from "../../lib/row-fill.ts";
 import { groupRows, leaveRows } from "../../lib/row-groups.ts";
 import { writeFigures } from "./figures.ts";
 
@@ -20,8 +20,7 @@ export interface GuestRowsProps extends Omit<HTMLAttributes<HTMLDivElement>, "ch
 /** Every guest as a row. What moves with each poll is written past React (`writeFigures`): it goes
  *  through the rows only when one of them changes or the order does. */
 export function GuestRows({ guests, draw, rowHeight, table = false, ...rest }: GuestRowsProps) {
-  const [screen] = useState(() => screenRows(window.innerHeight, rowHeight));
-  const limit = Math.min(useRowFill(guests.length, screen), guests.length);
+  const limit = Math.min(useRowFill(guests.length, rowHeight), guests.length);
   const list = useRef<HTMLDivElement>(null);
   const drawn = useRef(guests);
   const same = sameGuestRows(drawn.current, guests, table) ? drawn.current : guests;
