@@ -2,6 +2,7 @@
  *
  *  Proxmox refreshes `cluster/resources` only about every 10 s. Without this, "Start CT 104"
  *  is done while the lists still show it stopped, with a Start button, for that long. */
+import { heldOf, hold } from "./delta.ts";
 import { isGuest } from "./pve-types.ts";
 import type { ClusterResource } from "./pve-types.ts";
 
@@ -35,10 +36,12 @@ export const forgetPowerTasks = (): void => known.clear();
 export function withPowerTasks(rows: ClusterResource[], now = Date.now()): ClusterResource[] {
   for (const [vmid, k] of known) if (now - k.at >= TRUST_MS) known.delete(vmid);
   if (known.size === 0) return rows;
-  return rows.map((r) => {
+  const shown = rows.map((r) => {
     const k = isGuest(r) ? known.get(r.vmid) : undefined;
     if (!k || r.status === k.status) return r;
     // Its usage belongs to the state it is no longer in.
     return { ...r, status: k.status, uptime: 0, cpu: 0, mem: 0 };
   });
+  hold(shown, heldOf(rows));
+  return shown;
 }

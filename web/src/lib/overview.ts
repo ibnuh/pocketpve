@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app } from "./api.ts";
+import { heldBy, shareHeld } from "./delta.ts";
 import { forecastLevel, fullHint } from "./forecast.ts";
 import { formatUptime } from "./format.ts";
 import { currentHost, useHostId } from "./host.ts";
@@ -82,7 +83,8 @@ export const overviewKey = ["overview"] as const;
 /** Shared by `useOverview` and the early request at startup, which sets `meta.early`. */
 export const overviewQuery = {
   queryKey: overviewKey,
-  queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Overview>("overview", signal, readAhead(meta)),
+  structuralSharing: shareHeld,
+  queryFn: (context: QueryFunctionContext) => app.get<Overview>("overview", context.signal, { ...readAhead(context.meta), held: heldBy(context) }),
 };
 
 /** The last overview says this host does not answer. False when there is no overview yet. */
