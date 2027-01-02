@@ -19,7 +19,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, checker, chromePath, json, settle, signIn } from "./lib.mjs";
+import { arg, checker, chromePath, json, openLogsFromPages, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const ONLY = String(arg("only", ""));
@@ -136,6 +136,7 @@ async function install(page, state) {
     }
     return route.fallback();
   });
+  await openLogsFromPages(page);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });

@@ -1,5 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { GET_TIMEOUT_MS } from "./api.ts";
 import { applyPatch, heldOf } from "./delta.ts";
 import { setHostId } from "./host.ts";
 import { forgetPowerTasks, notePowerTask, withPowerTasks } from "./power-state.ts";
@@ -120,5 +121,60 @@ describe("a polled answer", () => {
     await s.client.fetchQuery(resourcesQuery);
     expect(heldOf(s.client.getQueryData(qk.resources))).toBeUndefined();
     expect(await s.client.fetchQuery(resourcesQuery)).toEqual(rows(0.9));
+  });
+
+  describe("on a slow link", () => {
+    const whole = () => new Response(JSON.stringify(rows()), { headers: { ETag: '"e.1"' } });
+    const patch = '{"1":{"cpu":0.7}}';
+    /** A patch in pieces with almost the whole limit between them; cut short, it goes silent. */
+    const slowPatch = (pieces: number, init: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          async start(controller) {
+            init.signal?.addEventListener("abort", () => controller.error(init.signal!.reason));
+            for (let i = 0; i < pieces; i++) {
+              await new Promise((resolve) => setTimeout(resolve, GET_TIMEOUT_MS - 1));
+              controller.enqueue(new TextEncoder().encode(patch.slice(i * 6, i * 6 + 6)));
+            }
+            if (pieces * 6 >= patch.length) controller.close();
+          },
+        }),
+        { status: 226, headers: { ETag: '"e.2"' } },
+      );
+    /** The whole answer, then patches of so many pieces. */
+    function slowScreen(...pieces: number[]) {
+      vi.useFakeTimers();
+      const tags: unknown[] = [];
+      vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+        tags.push((init.headers as Record<string, string>)["If-None-Match"]);
+        return tags.length === 1 ? whole() : slowPatch(pieces.shift()!, init);
+      });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      clients.push(client);
+      return { client, tags };
+    }
+    afterEach(() => void vi.useRealTimers());
+
+    it("is patched however long the patch takes", async () => {
+      const { client, tags } = slowScreen(3);
+      await client.fetchQuery(resourcesQuery);
+      const got = client.fetchQuery(resourcesQuery).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(3 * GET_TIMEOUT_MS);
+      expect(await got).toEqual(rows(0.7));
+      expect(tags).toEqual([undefined, '"e.1"']);
+    });
+
+    it("stays what it was when a patch is cut short, and is asked about by the same tag again", async () => {
+      const { client, tags } = slowScreen(2, 3);
+      const before = await client.fetchQuery(resourcesQuery);
+      const cut = client.fetchQuery(resourcesQuery).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(3 * GET_TIMEOUT_MS);
+      expect(await cut).toMatchObject({ status: 0, timedOut: true });
+      expect(client.getQueryData(qk.resources)).toBe(before);
+      const got = client.fetchQuery(resourcesQuery).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(3 * GET_TIMEOUT_MS);
+      expect(await got).toEqual(rows(0.7));
+      expect(tags).toEqual([undefined, '"e.1"', '"e.1"']);
+    });
   });
 });

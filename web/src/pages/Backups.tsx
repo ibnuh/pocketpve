@@ -130,7 +130,7 @@ export default function Backups() {
               c={c}
               filter={filter}
               setFilter={setFilter}
-              limit={
+              ageLimit={
                 <Select compact label="Old after" value={days} onChange={setDays} options={DAYS.map((d) => ({ value: d, label: `Old after ${d} ${d === "1" ? "day" : "days"}` }))} />
               }
             />

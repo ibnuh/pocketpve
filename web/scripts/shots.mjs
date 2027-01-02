@@ -13,7 +13,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath, FAKE_PID, fakeUpid, json, settle, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, openLogsFromPages, settle, signIn } from "./lib.mjs";
 
 const MOCK = !!arg("mock", false);
 const BASE = arg("base", "http://localhost:5173");
@@ -82,6 +82,7 @@ async function install(page, state) {
     }
     return json(route, { message: `no mock for ${path}` }, 404);
   });
+  await openLogsFromPages(page);
 }
 
 const moreButton = (page, nth = 0) => page.getByRole("button", { name: /^Actions for / }).nth(nth);

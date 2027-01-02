@@ -1,6 +1,7 @@
 /** The Backups screen's lists as tables, for `desk:` screens. */
 import { Archive, CircleSlash, ExternalLink, Info, MoreHorizontal, TestTube, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router";
 import { resultShort, resultTone, type TestResult } from "../../lib/backup-tests.ts";
 import { guestTone, setSkipped, type BackupVolume, type Coverage, type GuestCoverage, type StorageCoverage } from "../../lib/backups.ts";
@@ -10,7 +11,7 @@ import { formatBytes, formatDateTime, formatDuration, formatRelative } from "../
 import { GUEST_KIND, guestPath } from "../../lib/guests.ts";
 import { mutationBlock, useSession } from "../../lib/queries.ts";
 import { toast } from "../../lib/toast.ts";
-import { BottomSheet, Button, DataTable, IconButton, SheetAction, StatusDot } from "../ui/index.ts";
+import { BottomSheet, Button, DataTable, IconButton, SheetAction, StatusDot, type Column } from "../ui/index.ts";
 
 export const label = (g: Pick<GuestCoverage, "type" | "vmid" | "name">) => g.name || `${GUEST_KIND[g.type].short} ${g.vmid}`;
 export const kind = (g: Pick<GuestCoverage, "type" | "vmid">) => `${GUEST_KIND[g.type].short} ${g.vmid}`;
@@ -43,6 +44,7 @@ function statusText(g: GuestCoverage, flags: string[]): string {
   return [missing, oneCopy, ...flags].filter(Boolean).join(" · ") || (g.template ? "template" : "ok");
 }
 
+const copies = (g: GuestCoverage) => (g.unread ? (g.copies ? `at least ${g.copies}` : "?") : g.copies);
 const RANK = { err: 3, warn: 2, ok: 1, off: 0 } as const;
 
 export function GuestCoverageTable({ rows, testOf, onOpen, onMenu, onTest }: {
@@ -55,17 +57,9 @@ export function GuestCoverageTable({ rows, testOf, onOpen, onMenu, onTest }: {
   const me = useSession();
   const navigate = useNavigate();
   const block = mutationBlock(me);
-  const copies = (g: GuestCoverage) => (g.unread ? (g.copies ? `at least ${g.copies}` : "?") : g.copies);
-  return (
-    <DataTable
-      label="Guests"
-      rows={rows}
-      rowKey={(g) => `${g.type}/${g.vmid}`}
-      onOpen={onOpen}
-      onMenu={onMenu}
-      muted={(g) => g.template || g.skipped}
-      skeleton={10}
-      columns={[
+  // Stay the same while the rows do, so that a sheet that opens does not draw every row again.
+  const columns = useMemo<Column<GuestCoverage>[]>(
+    () => [
         {
           key: "name",
           label: "Guest",
@@ -118,15 +112,36 @@ export function GuestCoverageTable({ rows, testOf, onOpen, onMenu, onTest }: {
             return <span className={cx(s.tone === "err" ? "text-err" : s.tone === "warn" && "text-warn")} title={text}>{text}</span>;
           },
         },
-      ]}
-      actionsClass="w-30"
-      actions={(g) => (
+    ],
+    [testOf],
+  );
+  const actions = useCallback(
+    (g: GuestCoverage) => (
         <>
           <IconButton label={`Test newest backup of ${label(g)}`} title={block ?? "Test newest backup"} icon={<TestTube size={16} aria-hidden />} className="size-8" disabled={!g.last || !!block} onClick={() => onTest(g)} />
           <IconButton label={`Backups of ${label(g)}`} icon={<Archive size={16} aria-hidden />} className="size-8" onClick={() => void navigate(`/guests/${g.type}/${g.vmid}?tab=backups`)} />
           <IconButton label={`More for ${label(g)}`} icon={<MoreHorizontal size={16} aria-hidden />} className="size-8" onClick={() => onMenu(g)} />
         </>
-      )}
+    ),
+    [block, navigate, onMenu, onTest],
+  );
+  return (
+    <DataTable
+      label="Guests"
+      long
+      rows={rows}
+      rowKey={(g) => `${g.type}/${g.vmid}`}
+      onOpen={onOpen}
+      onMenu={onMenu}
+      muted={(g) => g.template || g.skipped}
+      version={(g) => {
+        const t = testOf(g);
+        return `${ago(g.last?.at)} ${t ? resultShort(t) : ""}`;
+      }}
+      skeleton={10}
+      columns={columns}
+      actionsClass="w-30"
+      actions={actions}
     />
   );
 }

@@ -19,6 +19,7 @@ The letter is the start of the test's name, so a failing `A1` is in the agent to
 | N, X | Every spelling of an address counts as the same address. No request reads a file outside the build | [netguard](../server/src/netguard.invariant.test.ts) |
 | W | What is typed in the browser reaches the terminal byte for byte | [shell](../server/src/shell.invariant.test.ts) |
 | C | After a change, no read returns an answer from before it | [readcache](../server/src/readcache.invariant.test.ts) |
+| K | Backup coverage gives each guest the verdict that looking at every backup and every job for that guest gives | [backups](../server/src/backups.invariant.test.ts) |
 | E | One open alert per subject, and a fuller storage never gets a milder one | [engine](../server/src/alerts/engine.invariant.test.ts) |
 | F, U | A forecast is always a finite number, and does not depend on the order of the samples | [server](../server/src/forecast.invariant.test.ts), [web](../web/src/lib/forecast.invariant.test.ts) |
 | H | Temperature charts stay small, also when the clock jumps | [temp-history](../server/src/temp-history.invariant.test.ts) |

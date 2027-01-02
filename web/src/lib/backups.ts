@@ -51,7 +51,8 @@ export async function rereadCoverage(client: QueryClient): Promise<void> {
   // An answer from before the change must not land on top of the new one.
   await client.cancelQueries(all);
   try {
-    const fresh = await app.get<Coverage>(`backups?days=${days}&fresh=1`);
+    // Not the disks: none of these changes moves them, and their SMART data takes the host longest.
+    const fresh = await app.get<Coverage>(`backups?days=${days}&fresh=backups`);
     if (!current()) return;
     client.setQueryData(coverageKey(days), fresh);
     await client.invalidateQueries({ ...all, predicate: (q) => q.queryKey[2] !== days });

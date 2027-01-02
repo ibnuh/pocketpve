@@ -8,18 +8,22 @@ import { saveBlob } from "../../lib/save-blob.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../console/clipboard.ts";
 import { Button, Skeleton } from "../ui/index.ts";
-import { CHUNK, LogChunk } from "./LogChunk.tsx";
-import { copyableText, lineLevel, takenText, type LineLevel } from "./log-text.ts";
+import { LogLines } from "./LogLines.tsx";
+import { classify, copyableText, newStats, takenText, type LogStats } from "./log-text.ts";
 
 const WRAP_KEY = "pp-log-wrap";
 const LINE_NUMS_KEY = "pp-log-linenums";
 
-const newStats = (lines: readonly string[]) => ({
-  lines,
-  levels: [] as LineLevel[],
-  errorIndices: [] as number[],
-  problemIndices: [] as number[],
-});
+/** The lines with `needle` (lower case) in them: of `among`, or of the first `count`. */
+function matching(lines: TaskLog["lines"], needle: string, among: readonly number[] | undefined, count: number): number[] {
+  const out: number[] = [];
+  const n = among ? among.length : count;
+  for (let k = 0; k < n; k++) {
+    const i = among ? among[k]! : k;
+    if (lines[i]?.toLowerCase().includes(needle)) out.push(i);
+  }
+  return out;
+}
 
 function atBottom(): boolean {
   const doc = document.documentElement;
@@ -55,7 +59,7 @@ export interface LogViewerProps {
  *  jump-to-error, copy, download, and "follow the end" while the task runs (released as
  *  soon as the user scrolls up). The document scrolls, as on every other page. */
 export function LogViewer({ log, running }: LogViewerProps) {
-  const { lines, count } = log;
+  const { lines, count, gap } = log;
   const [wrap, setWrap] = useState(readWrap);
   const [showLineNums, setShowLineNums] = useState(readLineNums);
   const [errorsOnly, setErrorsOnly] = useState(false);
@@ -69,6 +73,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
 
   const stickyRef = useRef<HTMLDivElement>(null);
   const logContainerRef = useRef<HTMLDivElement>(null);
+  const linesHandle = useRef<{ update: () => void }>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const errorCursorRef = useRef(-1);
   const highlightTimerRef = useRef<number | undefined>(undefined);
@@ -82,19 +87,13 @@ export function LogViewer({ log, running }: LogViewerProps) {
   }
 
   // Classify each line once, when it arrives. The arrays only grow and stay the same objects, so
-  // a poll of a running task redraws the last chunk, not every chunk near the screen.
-  const classified = useRef<ReturnType<typeof newStats>>(undefined);
+  // a poll of a running task redraws the last block, not every block near the screen.
+  const classified = useRef<LogStats>(undefined);
   const stats = useMemo(() => {
     let s = classified.current;
-    if (!s || s.lines !== lines || s.levels.length > count) s = classified.current = newStats(lines);
-    for (let i = s.levels.length; i < count; i++) {
-      const lvl = lineLevel(lines[i] ?? "");
-      s.levels.push(lvl);
-      if (lvl === "error") s.errorIndices.push(i);
-      if (lvl) s.problemIndices.push(i);
-    }
+    if (s?.lines !== lines || !classify(s, count, gap)) classify((s = classified.current = newStats(lines)), count, gap);
     return s;
-  }, [lines, count]);
+  }, [lines, count, gap]);
 
   const errorCount = stats.errorIndices.length;
   const problemCount = stats.problemIndices.length;
@@ -103,29 +102,19 @@ export function LogViewer({ log, running }: LogViewerProps) {
   const filtering = activeErrorsOnly || needle.length > 0;
 
   const visibleIndices = useMemo(() => {
-    const base = activeErrorsOnly ? stats.problemIndices : null;
-    if (!needle) return base ?? undefined;
-    const out: number[] = [];
-    if (base) {
-      for (let i = 0; i < base.length; i++) {
-        const idx = base[i]!;
-        if ((lines[idx] ?? "").toLowerCase().includes(needle)) out.push(idx);
-      }
-    } else {
-      for (let i = 0; i < count; i++) {
-        if ((lines[i] ?? "").toLowerCase().includes(needle)) out.push(i);
-      }
-    }
-    return out;
-  }, [activeErrorsOnly, stats.problemIndices, needle, lines, count]);
+    const base = activeErrorsOnly ? stats.problemIndices : undefined;
+    if (!needle) return base;
+    return matching(lines, needle, base, count);
+  }, [activeErrorsOnly, stats.problemIndices, needle, lines, count, gap]);
 
   const visibleCount = visibleIndices ? visibleIndices.length : count;
 
-  // Error positions within the currently visible list (for cycling Jump to error).
+  // Error positions within the currently visible list (for cycling Jump to error). Looked up among
+  // the errors: a word that is in every line would have all of them gone through a second time.
   const jumpableErrors = useMemo(
-    () => (visibleIndices ? visibleIndices.filter((i) => stats.levels[i] === "error") : stats.errorIndices),
+    () => (needle ? matching(lines, needle, stats.errorIndices, count) : stats.errorIndices),
     // `count`: these arrays grow in place.
-    [visibleIndices, stats.errorIndices, stats.levels, count],
+    [needle, lines, stats.errorIndices, count, gap],
   );
 
   // Reset cycle cursor whenever the visible error list changes length.
@@ -160,21 +149,34 @@ export function LogViewer({ log, running }: LogViewerProps) {
 
   const toEnd = useCallback((smooth: boolean) => {
     window.scrollTo({ top: document.documentElement.scrollHeight, behavior: smooth ? scrollMotion() : "instant" });
+    linesHandle.current?.update();
   }, []);
 
   useLayoutEffect(() => {
     if (sawRunning.current && follow.current && count > 0 && !filtering) toEnd(false);
     else setBottom(atBottom());
-  }, [count, filtering, toEnd]);
+  }, [count, gap, filtering, toEnd]);
 
-  // After Jump to error forces its target chunk eager, scroll smoothly to that line.
+  // Jump to error has drawn its target wherever it is: go to that line. The room of lines that were
+  // never drawn is a guess, and they get their real height once they are near the screen. So a far
+  // line is not scrolled to past all of them: be there at once, and aim again when they are drawn.
   useEffect(() => {
     if (jumpToken === 0 || highlightLine === null) return;
-    const el = logContainerRef.current?.querySelector<HTMLElement>(`[data-line="${highlightLine}"]`);
-    if (!el) return;
-    const stickyBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 110;
-    const top = window.scrollY + el.getBoundingClientRect().top - stickyBottom - 16;
-    window.scrollTo({ top: Math.max(0, top), behavior: scrollMotion() });
+    const aim = () => {
+      const el = logContainerRef.current?.querySelector<HTMLElement>(`[data-line="${highlightLine}"]`);
+      if (!el) return 0;
+      const stickyBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 110;
+      return el.getBoundingClientRect().top - stickyBottom - 16;
+    };
+    const by = aim();
+    if (Math.abs(by) < window.innerHeight) {
+      window.scrollBy({ top: by, behavior: scrollMotion() });
+      return;
+    }
+    window.scrollBy({ top: by, behavior: "instant" });
+    linesHandle.current?.update();
+    const frame = requestAnimationFrame(() => window.scrollBy({ top: aim(), behavior: "instant" }));
+    return () => cancelAnimationFrame(frame);
   }, [jumpToken, highlightLine]);
 
   const toggleWrap = () => {
@@ -222,7 +224,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
   };
 
   const copyAll = async () => {
-    const ok = await copyText(copyableText(lines));
+    const ok = await copyText(copyableText(lines.slice(0, count)));
     if (ok) toast(takenText("Copied", count, log.capped), { tone: "ok" });
     else toast("Copy is not available", { tone: "error", detail: "This browser blocks clipboard access on this page. Select the text instead." });
   };
@@ -233,17 +235,9 @@ export function LogViewer({ log, running }: LogViewerProps) {
     toast(takenText("Downloaded", count, log.capped), { tone: "ok" });
   };
 
-  const chunks = Math.ceil(visibleCount / CHUNK);
   const showJump = !bottom && visibleCount > 0;
   const showSubBar = problemCount > 0 || showJump;
   const gutterCh = Math.max(2, String(count).length);
-
-  // Determine which chunk contains the highlighted error line so we can mount it eagerly.
-  let highlightChunk = -1;
-  if (highlightLine !== null) {
-    const pos = visibleIndices ? visibleIndices.indexOf(highlightLine) : highlightLine;
-    if (pos >= 0) highlightChunk = Math.floor(pos / CHUNK);
-  }
 
   const problemTitle = [
     errorCount > 0 ? `${errorCount.toLocaleString()} ${errorCount === 1 ? "error" : "errors"}` : null,
@@ -326,7 +320,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
             type="button"
             aria-label={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
             title={log.capped ? "Copy the loaded lines" : "Copy the whole log"}
-            disabled={count === 0}
+            disabled={count === 0 || !!gap}
             onClick={() => void copyAll()}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"
           >
@@ -336,7 +330,7 @@ export function LogViewer({ log, running }: LogViewerProps) {
             type="button"
             aria-label={log.capped ? "Download the loaded lines" : "Download log"}
             title={log.capped ? "Download the loaded lines" : "Download log"}
-            disabled={count === 0}
+            disabled={count === 0 || !!gap}
             onClick={downloadLog}
             className="inline-flex size-touch shrink-0 items-center justify-center rounded-control text-fg-2 active:bg-surface-2 disabled:opacity-40"
           >
@@ -482,28 +476,23 @@ export function LogViewer({ log, running }: LogViewerProps) {
           tabIndex={wrap ? -1 : 0} // sideways scrolling: keep it reachable with Tab
           className={cx("select-text bg-surface py-1.5 font-mono text-xs leading-[18px] text-fg", !wrap && "overflow-x-auto")}
           data-testid="task-log"
+          aria-busy={!!gap && !log.error}
           data-wrap={wrap}
         >
-          {Array.from({ length: chunks }, (_, c) => {
-            const start = c * CHUNK;
-            const last = c === chunks - 1;
-            return (
-              <LogChunk
-                key={c}
-                lines={lines}
-                levels={stats.levels}
-                indices={visibleIndices}
-                start={start}
-                end={last ? visibleCount : start + CHUNK}
-                wrap={wrap}
-                showLineNums={showLineNums}
-                gutterCh={gutterCh}
-                needle={needle}
-                highlightLine={highlightLine}
-                eager={c === 0 || (last && running) || highlightChunk === c}
-              />
-            );
-          })}
+          <LogLines
+            lines={lines}
+            count={visibleCount}
+            gap={gap}
+            levels={stats.levels}
+            indices={visibleIndices}
+            wrap={wrap}
+            showLineNums={showLineNums}
+            gutterCh={gutterCh}
+            needle={needle}
+            highlightLine={highlightLine}
+            followed={running}
+            handle={linesHandle}
+          />
         </div>
       )}
 

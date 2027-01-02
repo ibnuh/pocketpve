@@ -3,8 +3,10 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { QueryClient, QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TASK_LINES, type LogPart } from "../../../server/src/log-read.ts";
 import type { Reads } from "./ahead.ts";
 import { pve, pvePath } from "./api.ts";
+import { openLog } from "./log-open.ts";
 import { pageVisible } from "./page-visible.ts";
 import type { PveTask, TaskLogLine, TaskStatus } from "./pve-types.ts";
 import { POLL_MS, isRunningTask, queryClient } from "./queries.ts";
@@ -195,16 +197,16 @@ export function useTaskEndTime(upid: string, parsed: ParsedUpid | undefined, sto
 
 /** Lines requested per call while tailing a running task. */
 export const LOG_TAIL_LIMIT = 500;
-/** Lines requested per call while catching up on a long log. */
-export const LOG_BULK_LIMIT = 5000;
 /** Lines loaded without asking; beyond this the viewer offers "Load more". */
-export const LOG_AUTO_CAP = 20_000;
+export const LOG_AUTO_CAP = TASK_LINES;
 const TAIL_MS = 1000;
 
 export interface TaskLog {
-  /** Log text by line; index 0 is line 1. Mutated in place: use `count` as the change signal. */
-  lines: readonly string[];
+  /** Log text by line; index 0 is line 1. Mutated in place: use `count` and `gap` as the change signal. */
+  lines: readonly (string | undefined)[];
   count: number;
+  /** Lines still on their way (undefined in `lines`) while those on screen are there; `to` is exclusive. */
+  gap: { from: number; to: number } | undefined;
   /** First request still in flight. */
   loading: boolean;
   /** Following a running task. */
@@ -219,7 +221,7 @@ export interface TaskLog {
 /** Append rows from `log?start=N` to `lines`. PVE numbers lines from 1 (`n`), and
  *  `start` is the number of lines to skip. Rows that are already present (overlap) are
  *  ignored, gaps are filled with empty lines. Returns how many lines were added. */
-export function appendLogRows(lines: string[], rows: readonly TaskLogLine[]): number {
+export function appendLogRows(lines: (string | undefined)[], rows: readonly TaskLogLine[]): number {
   let added = 0;
   for (const row of rows) {
     const n = Number(row.n);
@@ -235,15 +237,32 @@ export function appendLogRows(lines: string[], rows: readonly TaskLogLine[]): nu
   return added;
 }
 
+/** Puts a part where it belongs in `lines`, which may leave a gap before it or make the one there is
+ *  smaller. Answers the gap that is left. */
+export function placePart(lines: (string | undefined)[], gap: TaskLog["gap"], { from, lines: part }: LogPart): TaskLog["gap"] {
+  const end = from + part.length;
+  const before = lines.length;
+  while (lines.length < from) lines.push(undefined);
+  part.forEach((t, i) => (lines[from + i] = t));
+  if (!gap) return from > before ? { from: before, to: from } : undefined;
+  const left = from <= gap.from ? { from: Math.max(gap.from, end), to: gap.to } : end >= gap.to ? { from: gap.from, to: Math.min(gap.to, from) } : gap;
+  return left.from < left.to ? left : undefined;
+}
+
 /** Incremental task log.
  *  - running: asks only for the lines after the last one it has, every second;
  *  - when the task stops: one more pass so the final "TASK OK/ERROR" lines are not lost;
- *  - long logs: pages of 5000 back to back up to LOG_AUTO_CAP, then on demand.
+ *  - what is there already comes in one answer of the server (lib/log-open.ts), what goes on
+ *    screen first at its front: the start of the log, or its newest lines while the task runs;
+ *  - LOG_AUTO_CAP lines at most, then on demand.
  *  `enabled` should be false until the status call has confirmed the task exists (for an
  *  unknown UPID the log endpoint answers 200 with a fake "unable to open file" line). */
 export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running: boolean, enabled: boolean): TaskLog {
-  const linesRef = useRef<string[]>([]);
+  const linesRef = useRef<(string | undefined)[]>([]);
+  /** Kept when a read fails, like the lines: the next one asks for what is missing. */
+  const gapRef = useRef<TaskLog["gap"]>(undefined);
   const [count, setCount] = useState(0);
+  const [gap, setGap] = useState<TaskLog["gap"]>(undefined);
   const [loading, setLoading] = useState(true);
   const [tailing, setTailing] = useState(false);
   const [capped, setCapped] = useState(false);
@@ -260,6 +279,7 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
   if (keyRef.current !== taskKey) {
     keyRef.current = taskKey;
     linesRef.current = [];
+    gapRef.current = undefined;
     capRef.current = LOG_AUTO_CAP;
   }
 
@@ -269,6 +289,7 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
     let timer: ReturnType<typeof setTimeout> | undefined;
     const lines = linesRef.current;
     setCount(lines.length);
+    setGap(gapRef.current);
     setError(undefined);
     setCapped(false);
     setLoading(lines.length === 0);
@@ -289,19 +310,41 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
         if (abort.signal.aborted) return;
         const isRunning = runningRef.current;
         if (isRunning) sawRunning = true;
-        const limit: number = isRunning && !behind ? LOG_TAIL_LIMIT : LOG_BULK_LIMIT;
-        let rows: TaskLogLine[];
+        const path = pvePath("nodes", node, "tasks", upid, "log");
+        let got = false;
+        let more: boolean;
         try {
-          rows = await pve.get<TaskLogLine[]>(
-            pvePath("nodes", node, "tasks", upid, "log"),
-            { start: lines.length, limit },
-            abort.signal,
-          );
+          if (isRunning && !behind) {
+            const rows = await pve.get<TaskLogLine[]>(path, { start: lines.length, limit: LOG_TAIL_LIMIT }, abort.signal);
+            if (abort.signal.aborted) return;
+            appendLogRows(lines, Array.isArray(rows) ? rows : []);
+            more = Array.isArray(rows) && rows.length >= LOG_TAIL_LIMIT;
+          } else {
+            const hole = gapRef.current;
+            const what = hole ? { ...hole, newest: true } : { from: lines.length, newest: isRunning && lines.length === 0 };
+            const log = await openLog(path, what, {
+              signal: abort.signal,
+              onPart: (part) => {
+                if (abort.signal.aborted) return;
+                got = true;
+                gapRef.current = placePart(lines, gapRef.current, part);
+                setGap(gapRef.current);
+                setCount(lines.length);
+                setLoading(false);
+              },
+            });
+            if (abort.signal.aborted) return;
+            // Nothing there after all: asking again would not change that.
+            if (!got) gapRef.current = undefined;
+            more = log.more && !hole;
+          }
           failures = 0;
         } catch (e) {
           if (abort.signal.aborted) return;
-          // While tailing, a blip must not end the tail: back off and try again.
-          if (sawRunning && ++failures < 6) {
+          // While tailing, a blip must not end the tail: back off and try again. So does a log that
+          // is on its way, as long as each try brings some of it.
+          if (got) failures = 0;
+          if ((sawRunning || got) && ++failures < 6) {
             await sleep(Math.min(8000, TAIL_MS * 2 ** failures));
             continue;
           }
@@ -310,18 +353,16 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
           setTailing(false);
           return;
         }
-        if (abort.signal.aborted) return;
-        // PVE answers an empty log file with one row "no content". Kept, it would pass for
-        // line 1, and the task's real first line would never be asked for.
-        if (lines.length === 0 && Array.isArray(rows) && rows.length === 1 && rows[0]?.t === "no content") rows = [];
-        const added = appendLogRows(lines, Array.isArray(rows) ? rows : []);
-        if (added > 0) setCount(lines.length);
+        setCount(lines.length);
+        setGap(gapRef.current);
         setLoading(false);
 
-        const full: boolean = Array.isArray(rows) && rows.length >= limit;
-        behind = full;
+        const full = more || gapRef.current !== undefined;
+        // A task that has written nothing yet is opened again: PVE answers an empty log file with one
+        // row "no content", which the server takes out. Kept, it would pass for line 1.
+        behind = full || lines.length === 0;
         if (full) {
-          if (lines.length >= capRef.current) {
+          if (more && lines.length >= capRef.current) {
             setCapped(true);
             setTailing(false);
             return;
@@ -359,7 +400,7 @@ export function useTaskLog(upid: string, parsed: ParsedUpid | undefined, running
   }, []);
   const retry = useCallback(() => setRun((n) => n + 1), []);
 
-  return { lines: linesRef.current, count, loading: enabled ? loading : true, tailing, capped, loadMore, error, retry };
+  return { lines: linesRef.current, count, gap, loading: enabled ? loading : true, tailing, capped, loadMore, error, retry };
 }
 
 /** Does this VM have a serial port (so the xterm serial console can be offered)? */
