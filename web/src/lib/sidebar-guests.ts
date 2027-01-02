@@ -13,13 +13,17 @@ export interface SidebarGuest {
   template: boolean;
 }
 
-/** By node (one group per node of a cluster), then by name. Not by state: a row stays where it
- *  is when its guest starts or stops, so it is found where it was last time. Only what a row
- *  draws is kept, so a poll that moves just usage leaves every object as it was. */
-export function sidebarGuests(resources: ClusterResource[]): SidebarGuest[] {
-  return resources
+/** Only what a row draws, so a poll that moves just usage leaves every object, and the list, as
+ *  it was. In the order of the answer: to sort 1000 names takes longer than all else a poll does. */
+export const sidebarRows = (resources: ClusterResource[]): SidebarGuest[] =>
+  resources
     .filter(isGuest)
-    .map((g) => ({ id: g.id, type: g.type, vmid: g.vmid, name: guestName(g), status: g.status ?? "unknown", node: g.node, template: !!g.template }))
+    .map((g) => ({ id: g.id, type: g.type, vmid: g.vmid, name: guestName(g), status: g.status ?? "unknown", node: g.node, template: !!g.template }));
+
+/** By node (one group per node of a cluster), then by name. Not by state: a row stays where it
+ *  is when its guest starts or stops, so it is found where it was last time. */
+export function sidebarGuests(rows: readonly SidebarGuest[]): SidebarGuest[] {
+  return [...rows]
     .sort((a, b) => a.node.localeCompare(b.node) || a.name.localeCompare(b.name, undefined, { numeric: true }) || a.vmid - b.vmid);
 }
 

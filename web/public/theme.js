@@ -63,14 +63,37 @@
     if (!host || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(host)) host = null;
     var headers = { Accept: "application/json", "X-Requested-With": "pocketpve" };
     if (host) headers["X-PocketPVE-Host"] = host;
-    var urls = ["/api/auth/me"]; // answers without a sign-in too
     var path = location.pathname;
-    if ((hosts === "one" || hosts === "many") && path !== "/console" && path.indexOf("/console/") !== 0) urls.push(path === "/" && hosts === "many" ? "/api/overview" : "/api/pve/cluster/resources");
+    var me = "/api/auth/me"; // answers without a sign-in too
     var sent = {};
-    urls.forEach(function (url) {
+    function ask(url) {
       sent[url] = fetch(url, { method: "GET", headers: headers, credentials: "same-origin" });
       sent[url].catch(function () {}); // the app asks again
-    });
+    }
+    function askData(many) {
+      if (path !== "/console" && path.indexOf("/console/") !== 0) ask(path === "/" && many ? "/api/overview" : "/api/pve/cluster/resources");
+    }
     window.ppEarly = { at: Date.now(), host: host, sent: sent };
+    ask(me);
+    if (hosts === "one" || hosts === "many") return askData(hosts === "many");
+    // Nothing remembered: the first visit, or back from a sign-in elsewhere. The session says what
+    // comes next, well before the app's scripts are here.
+    var loginFiles = []; // the build writes their names in here (vite.config.ts)
+    sent[me]
+      .then(function (res) {
+        return res.clone().json();
+      })
+      .then(function (session) {
+        if (!session.authenticated)
+          return loginFiles.forEach(function (file) {
+            var link = document.createElement("link");
+            link.rel = "modulepreload";
+            link.href = file;
+            document.head.appendChild(link);
+          });
+        // Once the app has taken the session's answer it asks by itself.
+        if (sent[me] && window.ppEarly && !session.locked) askData((session.hosts || []).length > 1);
+      })
+      .catch(function () {});
   } catch (e) {}
 })();

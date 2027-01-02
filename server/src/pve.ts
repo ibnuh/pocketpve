@@ -44,6 +44,13 @@ export interface RequestOptions {
   maxAgeMs?: number;
   /** GET only: asks the host even while it counts as down (what finds out that it is back). */
   probe?: boolean;
+  /**
+   * GET only: may be written to a connection behind other such reads, before those are answered
+   * (TOGETHER): many small reads then take one round trip, not one each. Only for what pveproxy
+   * answers itself, never for a path it passes on, to pvedaemon or to another node: before
+   * libpve-http-server-perl 6.0.7 it then mixes up the answers, and one guest gets another's.
+   */
+  together?: boolean;
 }
 
 export const GET_TIMEOUT_MS = 15_000;
@@ -67,6 +74,14 @@ export const SHARED_MAX = 32;
  * storage pages and backup coverage would wait for each of them.
  */
 export const READS = { slow: 2, agent: 1, other: 4, home: 3 };
+/**
+ * Connections for reads sent together, and how many such reads may be under way on each. pveproxy
+ * works through a connection one read at a time, so this asks no more of it at once than
+ * `connections` reads do, and each connection holds one turn of `other`. The depth only hides the
+ * round trip. It is also how many reads one worker may do before it looks at its other connections,
+ * and with 16 Home's reads were seen to wait longer for that.
+ */
+export const TOGETHER = { connections: 2, depth: 8 };
 /** One more than all reads can hold: a write or a probe never waits for a read. */
 export const CONNECTIONS = READS.slow + READS.other + READS.home + 1;
 
@@ -138,6 +153,43 @@ export function withSharedReads(pve: Pve): Pve {
   return Object.assign(Object.create(pve) as Pve, { request });
 }
 
+/**
+ * Turns for reads sent together: those of one connection share one turn of `lane`. `work` is told
+ * which connection: the one with the fewest reads, so that a few reads are not all left to one worker.
+ */
+function sharedTurns(lane: ReturnType<typeof createLimit>, { connections, depth }: typeof TOGETHER) {
+  interface Group { connection: number; size: number; turn: Promise<void>; leave: () => void }
+  const limit = createLimit(connections * depth);
+  const groups: (Group | undefined)[] = Array.from({ length: connections });
+  function open(connection: number): Group {
+    let leave = () => {};
+    const over = new Promise<void>((resolve) => (leave = resolve));
+    const turn = new Promise<void>((granted) => void lane(() => (granted(), over)));
+    return (groups[connection] = { connection, size: 0, turn, leave });
+  }
+  return <T>(work: (connection: number) => Promise<T>, signal: AbortSignal): Promise<T> =>
+    limit(async () => {
+      const sizes = groups.map((g) => g?.size ?? 0);
+      const connection = sizes.indexOf(Math.min(...sizes));
+      const group = groups[connection] ?? open(connection);
+      group.size++;
+      let gaveUp = () => {};
+      try {
+        await Promise.race([group.turn, new Promise<never>((_, reject) => {
+          gaveUp = () => reject(signal.reason as Error);
+          signal.addEventListener("abort", gaveUp, { once: true });
+        })]);
+        return await work(group.connection);
+      } finally {
+        signal.removeEventListener("abort", gaveUp);
+        if (--group.size === 0) {
+          groups[group.connection] = undefined;
+          group.leave();
+        }
+      }
+    }, signal);
+}
+
 /** `p`, or a 504 PveError after `ms` (the work itself goes on for its other callers). */
 function within<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -155,15 +207,16 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
   const base = `${config.pveUrl.origin}/api2/json/`;
 
   const lanes = { slow: createLimit(READS.slow), agent: createLimit(READS.agent), other: createLimit(READS.other), home: createLimit(READS.home) };
-  const dispatcher = new Agent({
-    connections: CONNECTIONS,
-    pipelining: 1,
+  const together = sharedTurns(lanes.other, TOGETHER);
+  const connectionOptions = {
     // pveproxy speaks HTTP/1.1 only. With HTTP/2 on offer, undici connects for one queued
     // request at a time until it knows: six reads to a dead host took six connect timeouts.
     allowH2: false,
     keepAliveTimeout: 4000, // pveproxy drops idle connections after 5 s
     connect: tls.undici,
-  });
+  };
+  const dispatcher = new Agent({ ...connectionOptions, connections: CONNECTIONS, pipelining: 1 });
+  const togetherDispatchers = Array.from({ length: TOGETHER.connections }, () => new Agent({ ...connectionOptions, connections: 1, pipelining: TOGETHER.depth }));
 
   /** The last connect failed; cleared by any answer from the host. */
   let down: { error: PveError; at: number } | null = null;
@@ -221,6 +274,8 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
     const headers: Record<string, string> = { authorization, accept: "application/json" };
     if (options.form !== undefined) headers["content-type"] = "application/x-www-form-urlencoded";
 
+    const waits = isGet && !options.probe;
+    const joins = waits && options.together === true;
     const node = targetNode(path);
     let status = 0;
     let statusText = "";
@@ -256,13 +311,13 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
       for (const [read, of] of waiting) if (of === node) read.abort(error);
     }
 
-    async function exchange(signal: AbortSignal): Promise<void> {
+    async function exchange(signal: AbortSignal, via = dispatcher): Promise<void> {
       try {
         const res = await fetch(base + path, {
           method,
           headers,
           body: options.form,
-          dispatcher: dispatcher.compose((dispatch) => (opts, handler) => {
+          dispatcher: via.compose((dispatch) => (opts, handler) => {
             // Called when the request is about to be written to a connection.
             const start = handler.onRequestStart;
             handler.onRequestStart = function (controller, context) {
@@ -270,7 +325,8 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
               waiting.delete(cancel);
               start?.call(this, controller, context);
             };
-            return dispatch(opts, handler);
+            // undici sends nothing behind a "blocking" request, which every GET is by default.
+            return dispatch(joins ? { ...opts, blocking: false } : opts, handler);
           }),
           redirect: "manual",
           signal,
@@ -306,11 +362,10 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
       return Promise.race([lane === "agent" ? lanes.agent(turn, signal) : turn(), gaveUp]);
     }
 
-    const waits = isGet && !options.probe;
     const lane = waits ? readLane(path) : null;
     if (waits) waiting.set(cancel, node);
     try {
-      await (lane === "slow" || lane === "agent" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
+      await (joins ? together((i) => exchange(signal, togetherDispatchers[i]), signal) : lane === "slow" || lane === "agent" ? slowly() : lane ? lanes[lane](() => exchange(signal), signal) : exchange(signal));
     } catch (e) {
       throw failure(e);
     } finally {
@@ -358,6 +413,6 @@ export function createPve(config: HostConfig, { connectTimeoutMs = CONNECT_TIMEO
         perMessageDeflate: false,
         maxPayload: 16 * 1024 * 1024,
       }),
-    close: () => dispatcher.close(),
+    close: async () => void (await Promise.all([dispatcher, ...togetherDispatchers].map((d) => d.close()))),
   };
 }

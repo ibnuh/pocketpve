@@ -74,14 +74,16 @@ compare before and after. `node web/scripts/perf.mjs` does the same for the othe
 invented data: how often they redraw, long tasks and layout shifts (`--list` names the scenarios).
 `node scripts/bench/net-drop.ts` measures how soon the app has fresh data after its connections
 died without a word, and what it sends to a server that is only slow.
-`node web/scripts/quick-bench.mjs` times the quick switcher with 20 to 5000 guests.
+`node web/scripts/quick-bench.mjs` times the quick switcher with 20 to 5000 guests
+(`--root=<before>,<after>` measures two builds in turns).
 
 `node web/scripts/guest-list-bench.mjs` (after `pnpm build`) times opening the guest list with 20, 100
 and 1,000 guests; `--check` tests that every guest stays reachable while the list fills.
 
-`node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the first visit after a server
-start: time to Home, processor time of the server and bytes sent. `--quota=25%` gives the server a
-small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other checkout>` compares.
+`node scripts/bench/first-visit.mjs` (after `pnpm build`) measures the start of the server and
+the first visit after it: time to Home, processor time of the server and bytes sent. `--quota=25%`
+gives the server a small CPU, `--net=1600` or `--net=400` the phone a slow link,
+`--root=<other checkout>` compares.
 
 `node scripts/bench/backups.ts` measures a cold read of backup coverage against an invented cluster,
 `--roots=<old>,<new>` two checkouts in turns, `--silent` with a node that never answers.
@@ -93,6 +95,9 @@ while some guest agents are silent (`--guests=20 --silent=2`).
 `node scripts/bench/slow-reads.mjs` (no build needed) measures Home's poll and a Start tap while a
 silent guest agent or a dead NAS holds up other reads of the same host, and how many connections
 screens open on a healthy one. `--only=home|sweep|healthy` runs one part, `--root=<other checkout>` compares.
+`node scripts/bench/steady-poll.mjs` measures what an open app costs while nothing, one value or every
+counter changes, with 100 and 1,000 guests: processor time of the server and bytes per poll, and with
+`--phone` (after `pnpm build`) main thread time of Home. `--roots=<old>,<new>` measures two checkouts in turns.
 `node scripts/bench/overview-onboot.mjs` polls the All hosts overview of a large host with many stopped
 guests: how long each answer takes and when the list of those that start at boot is whole.
 `node scripts/bench/ssh-connections.ts` counts the SSH connections of an idle server to an sshd of its
@@ -102,6 +107,11 @@ own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 task log takes to open on a slow phone link, with `--what=follow` what each new line costs, and with
 `--what=filter` each key in the search box. `--lines=300` for a short one, `--mbit=0.128 --noisy`
 for a very slow link, `--scan=12000` for a slow Proxmox, `--root=<other checkout>` compares.
+
+`node scripts/bench/server-stores.ts` measures the server's own stores (activity log, alerts,
+temperature history, sessions) with full files: how long each read and write takes, how long it holds
+up everything else, and memory. `--part=activity --only=search` runs some,
+`--roots=<old>,<new>` compares two checkouts in turns.
 
 ## Project layout
 

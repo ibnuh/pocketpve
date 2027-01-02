@@ -32,7 +32,7 @@ import { serveSpa } from "./static.ts";
 import { createAgents, hostRefusal, type AgentPrincipal, type Agents } from "./agents/service.ts";
 import { AgentStore } from "./agents/tokens.ts";
 import { agentRoutes, ownerAgentRoutes } from "./routes/agents.ts";
-import { mcpRoutes } from "./agents/mcp.ts";
+import { mcpRoutes } from "./routes/mcp.ts";
 
 /** Request bodies: PVE parameters are small; the login body is a password. */
 export const MAX_BODY = 256 * 1024;
@@ -96,6 +96,12 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     await next();
     // Set on the answer's own headers: `c.header` copies a finished response each time.
     const headers = c.res.headers;
+    const api = c.req.path.startsWith("/api/");
+    // "Nothing changed" to a poll: there is no content for the rest to protect.
+    if (api && c.res.status === 304) {
+      headers.set("Cache-Control", "no-store");
+      return;
+    }
     headers.set("Content-Security-Policy", csp(requestHost({ host: c.req.header("host"), "x-forwarded-host": c.req.header("x-forwarded-host") }, c.env?.incoming, config.trustedProxies)));
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("X-Frame-Options", "DENY");
@@ -104,7 +110,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
     headers.set("Permissions-Policy", PERMISSIONS_POLICY);
     // Only on a response that came over HTTPS (directly or through the proxy): browsers ignore it on http.
     if (isHttps(c.env?.incoming, config.trustedProxies)) headers.set("Strict-Transport-Security", "max-age=31536000");
-    if (c.req.path.startsWith("/api/")) headers.set("Cache-Control", "no-store");
+    if (api) headers.set("Cache-Control", "no-store");
     // Path only: query strings and bodies never reach the log. It arrives percent-decoded.
     if (c.res.status >= 400) console.warn(`${c.req.method} ${logSafe(c.req.path)} ${c.res.status} ${Date.now() - started}ms`);
   });
@@ -187,7 +193,7 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
   // Token management and approvals: the owner's session only. What agents call themselves.
   app.route("/api", ownerAgentRoutes(deps, agents, auth.lock));
   app.route("/api/agent", agentRoutes(deps, agents));
-  app.route("/api/mcp", mcpRoutes(deps, agents));
+  app.route("/api/mcp", mcpRoutes(agents));
   // Not tied to one host: a stale X-PocketPVE-Host must not hide the log.
   app.route("/api/activity", activityRoutes(deps.activity));
   // Every host at once, like the overview, which says which ones are down.
