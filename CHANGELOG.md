@@ -6,6 +6,13 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Terminals print as fast as the connection carries (on a fast one to somewhere far away they used
+  a seventh of it), and Ctrl+C in a flood answers sooner on a slow one.
+- A VM's display opens four round trips to the server sooner: half a second on a phone connection
+  with a delay of 120 ms.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
