@@ -128,6 +128,34 @@ async function table() {
     await expect("focused", () => page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Actions for pihole");
   });
 
+  await step(page, "table: the document is titled after the screen", async () => {
+    await expect("title", () => page.title(), "Guests · PocketPVE");
+    await page.goto(`${BASE}#/guests/lxc/112`);
+    await expect("title of a guest", () => page.title(), "jellyfin · PocketPVE");
+    await page.goto(`${BASE}#/guests`);
+    await search.fill("pihole");
+  });
+
+  await step(page, "table: an open menu keeps the page behind it from scrolling", async () => {
+    // Every guest again, so that there is something to scroll.
+    await search.fill("");
+    await page.setViewportSize({ width: 1440, height: 500 });
+    await expect("page scrolls", () => page.evaluate(() => document.documentElement.scrollHeight > innerHeight + 100), true);
+    await actions.click();
+    await dialog(page).waitFor();
+    const top = await page.evaluate(() => scrollY);
+    await page.mouse.move(200, 250);
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => scrollY);
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await search.fill("pihole");
+    await expect("scrolled by", async () => after - top, 0);
+  });
+
   await step(page, "table: a right click opens the same menu at the pointer, arrows move in it", async () => {
     const row = await guestRow(page, "pihole").boundingBox();
     await page.mouse.click(row.x + 300, row.y + 10, { button: "right" });

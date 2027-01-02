@@ -339,6 +339,8 @@ export function BottomSheet({ open, onClose, title, subtitle, footer, locked, pa
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}
+        // From the moment it is closed: while it slides away a double tap would confirm twice.
+        inert={closing || !open}
         tabIndex={-1}
         className={cx(
           "flex flex-col border border-line bg-surface shadow-sheet outline-none",

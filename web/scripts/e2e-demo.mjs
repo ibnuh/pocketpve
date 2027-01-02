@@ -161,6 +161,30 @@ async function changes() {
     await shot("2-stopped");
   });
 
+  await step("2b a double tap on a confirm button acts once", async () => {
+    await go("/guests/lxc/113");
+    await page.getByRole("group", { name: "Power" }).getByRole("button", { name: /^Stop/ }).click();
+    await dialog().getByRole("button", { name: "Stop CT 113" }).waitFor();
+    await page.waitForTimeout(400); // it has slid in
+    // Taps whatever is under the finger in every frame until the sheet is gone.
+    const taken = await page.evaluate(() => new Promise((resolve) => {
+      const button = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Stop CT 113");
+      let n = 0;
+      const tap = () => {
+        if (!button.isConnected) return resolve(n);
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        if (!button.disabled && button.contains(hit)) {
+          n++;
+          hit.click();
+        }
+        requestAnimationFrame(tap);
+      };
+      tap();
+    }));
+    if (taken !== 1) throw new Error(`it took ${taken} taps`);
+  });
+
   await step("3 takes a snapshot", async () => {
     await go("/guests/lxc/112?tab=snapshots");
     await page.getByRole("button", { name: "Take snapshot" }).first().click();
@@ -564,6 +588,56 @@ async function hostDown() {
 }
 
 /** Watching a screen. */
+async function motion() {
+  const { context, page, go, step } = await phone();
+  await step("with reduced motion a tab strip jumps to the chosen tab", async () => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await go("/guests/lxc/112");
+    await page.getByRole("tab", { name: "Summary" }).waitFor();
+    // Pressed from the page: Playwright would scroll the tab into view itself first.
+    const [early, late] = await page.evaluate(async () => {
+      const list = document.querySelector('[role="tablist"]');
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      [...list.querySelectorAll('[role="tab"]')].at(-1).click();
+      // The first place the strip is seen to move to.
+      for (let i = 0; i < 300 && list.scrollLeft === 0; i++) await frame();
+      const early = list.scrollLeft;
+      await new Promise((r) => setTimeout(r, 800));
+      return [early, list.scrollLeft];
+    });
+    // A glide starts a few pixels in. A jump is (nearly) there at once; a count may then widen a tab.
+    if (late === 0 || early < late * 0.6) throw new Error(`first moved to ${early}, ${late} in the end`);
+  });
+
+  await step("text twice as large fits in the header", async () => {
+    await go("/guests");
+    await page.getByRole("heading", { level: 1, name: "Guests" }).waitFor();
+    await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "2"));
+    const spill = await page.evaluate(() => {
+      const h1 = document.querySelector("h1");
+      const row = h1.closest("header").firstElementChild.getBoundingClientRect();
+      const text = h1.parentElement.parentElement.getBoundingClientRect();
+      return Math.round(Math.max(row.top - text.top, text.bottom - row.bottom));
+    });
+    await page.evaluate(() => document.documentElement.style.removeProperty("--text-scale"));
+    if (spill > 0) throw new Error(`${spill}px outside the header`);
+  });
+
+  await step("the Licences link is 44px to touch", async () => {
+    await go("/settings");
+    const link = page.getByRole("link", { name: "Licences" });
+    await link.scrollIntoViewIfNeeded();
+    const missed = await link.evaluate((a) => {
+      a.scrollIntoView({ block: "center" });
+      const r = a.getBoundingClientRect();
+      const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+      return [-21, 21].filter((dy) => document.elementFromPoint(x, y + dy) !== a);
+    });
+    if (missed.length) throw new Error(`no hit at ${missed.join(", ")}px from its middle`);
+  });
+  await context.close();
+}
+
 async function idle() {
   const { context, page, go, step } = await phone();
   // Watching a screen: a poll moves the usage bars without animating them. A width transition
@@ -585,7 +659,7 @@ async function idle() {
   await context.close();
 }
 
-const PARTS = { start, changes, typing, sheetsWatcher: () => sheets(true), sheetsHistory: () => sheets(false), forms, reasons, search, hostDown, idle };
+const PARTS = { start, changes, typing, sheetsWatcher: () => sheets(true), sheetsHistory: () => sheets(false), forms, reasons, search, hostDown, motion, idle };
 const parts = chosenParts(PARTS);
 // Alone: it watches every frame, and a slow machine turns its tap into a long press.
 if (parts.includes("start")) await start();

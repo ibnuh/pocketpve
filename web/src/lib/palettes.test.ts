@@ -43,8 +43,8 @@ describe("palettes", () => {
     for (const fg of ["fg", "fg-2"] as const)
       for (const bg of ["bg", "surface", "surface-2"] as const)
         expect(contrast(t[fg], t[bg]), `${id} ${fg} on ${bg}`).toBeGreaterThanOrEqual(AA);
-    // faint text (hints, units) still has to be readable on cards and the page
-    for (const bg of ["bg", "surface"] as const) expect(contrast(t["fg-3"], t[bg]), `${id} fg-3 on ${bg}`).toBeGreaterThanOrEqual(AA);
+    // faint text (hints, units, placeholders) still has to be readable on cards, fields and the page
+    for (const bg of ["bg", "surface", "surface-2"] as const) expect(contrast(t["fg-3"], t[bg]), `${id} fg-3 on ${bg}`).toBeGreaterThanOrEqual(AA);
     expect(contrast(t["accent-fg"], t.accent), `${id} accent-fg on accent`).toBeGreaterThanOrEqual(AA);
     expect(contrast(t.accent, t.surface), `${id} accent text on surface`).toBeGreaterThanOrEqual(AA);
     expect(contrast(t.accent, t.bg), `${id} accent text on bg`).toBeGreaterThanOrEqual(AA);

@@ -99,6 +99,31 @@ function MorePill({ hidden }: { hidden: TrackedTask[] }) {
   );
 }
 
+/** What to say aloud of the tasks that finished since `seen` was last filled in: the pill that
+ *  shows it is not read, and a successful one is gone again after a few seconds. */
+export function finishedSince(seen: Map<string, TrackedTask["state"]>, tasks: TrackedTask[]): string {
+  const said = tasks
+    .filter((t) => t.state !== "running" && seen.get(t.upid) === "running")
+    .map((t) => `${t.label}: ${t.state === "ok" ? "done" : `failed, ${t.exit ?? "unknown"}`}`);
+  seen.clear();
+  for (const t of tasks) seen.set(t.upid, t.state);
+  return said.join(". ");
+}
+
+function TaskAnnouncer({ tasks }: { tasks: TrackedTask[] }) {
+  const seen = useRef(new Map<string, TrackedTask["state"]>());
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    const next = finishedSince(seen.current, tasks);
+    if (next) setSaid(next);
+  }, [tasks]);
+  return (
+    <div role="status" className="sr-only">
+      {said}
+    </div>
+  );
+}
+
 /** A failure shorter than this is not worth a word: the next try is under way. */
 const UNREACHABLE_AFTER_MS = 2500;
 
@@ -135,7 +160,6 @@ function ConnectionPill() {
         : "Could not update";
   return (
     <div
-      role="status"
       className="pointer-events-auto flex w-full max-w-[420px] items-center gap-2.5 rounded-card border border-warn/40 bg-surface-2 py-1.5 pl-3 pr-1.5 shadow-pop"
     >
       {online ? (
@@ -144,7 +168,10 @@ function ConnectionPill() {
         <WifiOff size={18} className="shrink-0 text-warn" aria-hidden />
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium leading-snug">{title}</span>
+        {/* Only the title is live: the age under it ticks, and would be read out each time. */}
+        <span role="status" className="block">
+          <span className="block truncate text-sm font-medium leading-snug">{title}</span>
+        </span>
         <span className="block truncate text-xs leading-snug text-fg-2">
           {online && why && !why.silent ? (
             why.text
@@ -230,6 +257,7 @@ export function Dock({ nav }: { nav: boolean }) {
           style={{ bottom }}
         >
           <Toaster />
+          <TaskAnnouncer tasks={tasks} />
         </div>,
         document.body,
       )}

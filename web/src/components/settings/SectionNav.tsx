@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 import { cx } from "../../lib/cx.ts";
+import { scrollMotion } from "../../lib/media.ts";
 import { onTapStart } from "../../lib/press.ts";
 import type { TabItem } from "../ui/index.ts";
 
@@ -31,7 +32,7 @@ function useHeadings(content: RefObject<HTMLElement | null>): HTMLHeadingElement
 
 const jumpTo = (heading: HTMLElement) => {
   const header = document.querySelector("[data-page-header]")?.getBoundingClientRect().height ?? 0;
-  window.scrollTo({ top: window.scrollY + heading.getBoundingClientRect().top - header - 16, behavior: "smooth" });
+  window.scrollTo({ top: window.scrollY + heading.getBoundingClientRect().top - header - 16, behavior: scrollMotion() });
 };
 
 /** The settings sections as a list beside their content, at `desk:`: the tabs, then what the
