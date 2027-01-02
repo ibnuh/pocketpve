@@ -14,6 +14,18 @@ export function usageLevel(value: number | undefined, warnAt = 0.75, critAt = 0.
 const FILL: Record<UsageLevel, string> = { normal: "bg-accent", warn: "bg-warn", crit: "bg-err" };
 const TEXT: Record<UsageLevel, string> = { normal: "text-fg", warn: "text-warn", crit: "text-err" };
 
+/** What a bar shows of `value`: shared with the rows that draw theirs without React. */
+export function meterLook(value: number | undefined, warnAt?: number, critAt?: number) {
+  const known = value !== undefined && Number.isFinite(value);
+  const v = known ? Math.min(1, Math.max(0, value)) : 0;
+  return {
+    now: known ? Math.round(v * 100) : undefined,
+    text: known ? formatPercent(v) : "unknown",
+    width: `${v > 0 ? Math.max(2, v * 100) : 0}%`,
+    fill: FILL[usageLevel(v, warnAt, critAt)],
+  };
+}
+
 export interface MeterProps {
   /** Fraction 0..1. undefined renders an empty track. */
   value: number | undefined;
@@ -31,22 +43,20 @@ export interface MeterProps {
 /** Thin usage bar; the track keeps its size when the value is missing. No width transition:
  *  it costs a layout per frame for every bar on screen after every poll. */
 export function Meter({ value, label, warnAt, critAt, neutral, size = "sm", className }: MeterProps) {
-  const known = value !== undefined && Number.isFinite(value);
-  const v = known ? Math.min(1, Math.max(0, value)) : 0;
-  const level = neutral ? "normal" : usageLevel(v, warnAt, critAt);
+  const { now, text, width, fill } = meterLook(value, warnAt, critAt);
   return (
     <div
       role="meter"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={known ? Math.round(v * 100) : undefined}
-      aria-valuetext={known ? formatPercent(v) : "unknown"}
+      aria-valuenow={now}
+      aria-valuetext={text}
       className={cx("overflow-hidden rounded-full bg-track", size === "sm" ? "h-1" : "h-1.5", className ?? "w-full")}
     >
       <div
-        className={cx("h-full rounded-full", FILL[level])}
-        style={{ width: `${v > 0 ? Math.max(2, v * 100) : 0}%` }}
+        className={cx("h-full rounded-full", neutral ? FILL.normal : fill)}
+        style={{ width }}
       />
     </div>
   );
