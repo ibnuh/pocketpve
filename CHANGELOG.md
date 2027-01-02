@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Consoles and other screens no longer stall while someone searches, filters or exports a long
+  activity log, or pages back in it. Old pages open at once, and searches need far less memory.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
