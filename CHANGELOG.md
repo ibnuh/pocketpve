@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The quick switcher (Ctrl+K) keeps up with typing on large clusters. With 5,000 guests on a
+  slow device a key took half a second, often more, and an arrow key a third of a second.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
