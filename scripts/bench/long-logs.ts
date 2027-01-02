@@ -5,6 +5,7 @@
 //
 // Options: --what=open,follow,filter  --kinds=fw,svc,task,done  --lines=300,5000,20000  --runs=5
 //          --rtt=150 (ms, phone to server)  --mbit=1.6  --cpu=4 (slowdown of the page)
+//          --noisy (task lines that hardly compress)  --scan=12000 (ms Proxmox takes for a read)
 //          --verbose (every run)
 //
 // The built app runs in Chromium at phone size behind a TCP proxy with the latency and bandwidth
@@ -13,11 +14,12 @@
 //
 // open: from the tap (or the choice of a service) until the first lines are on screen ("first"; of a
 //   running task its newest) and until all lines are there ("all"). `task` is running, `done` ended.
+//   Infinity: the app gave up.
 // follow: what the page computes while a running task (or a followed service) writes a line a second,
 //   less what it computes while nothing is written, per line, and how much Proxmox goes through.
 // filter: what each key in the task log's search box costs, and the longest the page did not answer.
 import { execFileSync } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttps } from "node:https";
@@ -39,6 +41,8 @@ const VERBOSE = process.argv.includes("--verbose");
 const RTT = Number(arg("rtt", "150"));
 const MBIT = Number(arg("mbit", "1.6"));
 const CPU = Number(arg("cpu", "4"));
+const NOISY = process.argv.includes("--noisy");
+const SCAN = Number(arg("scan", "5"));
 const WHAT = arg("what", "open").split(",");
 type Kind = "fw" | "svc" | "task" | "done";
 
@@ -82,7 +86,7 @@ const LINE: Record<Exclude<Kind, "done">, (n: number) => string> = {
     return `100 6 tap100i0-IN ${c.day}/${c.month}/${c.year}:${c.hms} +0000 policy DROP: IN=fwbr100i0 OUT=fwbr100i0 MAC=bc:24:11:00:00:01 SRC=192.0.2.${n % 250} DST=198.51.100.7 LEN=60 TTL=47 ID=${(n * 7919) % 65536} DF PROTO=TCP SPT=${1024 + ((n * 31) % 60000)} DPT=${[22, 23, 445, 3389][n % 4]} WINDOW=29200 SYN`;
   },
   svc: (n) => `${clock(n).month} ${clock(n).day} ${clock(n).hms} ${NODE} pveproxy[1234]: worker ${n} finished`,
-  task: (n) => `INFO:  ${n % 100}% (${n % 100}.1 GiB of 100.0 GiB) in ${n}s, read: 201.0 MiB/s, write: 180.3 MiB/s`,
+  task: (n) => `INFO:  ${n % 100}% (${n % 100}.1 GiB of 100.0 GiB) in ${n}s, read: 201.0 MiB/s, write: 180.3 MiB/s${NOISY ? ` ${createHash("sha1").update(String(n)).digest("base64url").slice(0, 22)}` : ""}`,
 };
 
 /** Lines are made once, ahead of the clock: making a date takes longer than sending it. */
@@ -113,7 +117,7 @@ const proxmox = createHttps({ key: readFileSync(join(dir, "key.pem")), cert }, (
   } else if (name.endsWith(`${UPID}/status`)) body = JSON.stringify({ data: { upid: UPID, node: NODE, type: "vzdump", id: "100", user: "root@pam", ...(ended ? { status: "stopped", exitstatus: "OK" } : { status: "running" }), pid: 1, pstart: 1, starttime: 0x676bc000 } });
   else if (name.endsWith("/services")) body = JSON.stringify({ data: [{ service: "pveproxy", name: "pveproxy", desc: "PVE API Proxy", state: "running" }] });
   else body = fixtures.answer(world, "GET", path) ?? (/(options|config|subscription)$/.test(name) ? '{"data":{}}' : '{"data":[]}');
-  setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end(body), 5);
+  setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end(body), kind ? SCAN : 5);
 });
 proxmox.listen(0, "127.0.0.1");
 await once(proxmox, "listening");
@@ -137,7 +141,9 @@ const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
 if (!server.listening) await once(server, "listening");
 
 const PACKET = 1448;
-const bytesPerMs = (MBIT * 1e6) / 8 / 1000;
+const rate = (mbit: number) => (mbit * 1e6) / 8 / 1000;
+/** The app itself comes over a link that is not too slow, and the log over the one asked for. */
+let bytesPerMs = rate(Math.max(1.6, MBIT));
 function pipe(a: Socket, b: Socket, link: { free: number }) {
   a.on("data", (chunk) => {
     // In packets, each when its last byte has crossed the link: the page can use the first ones early.
@@ -147,7 +153,8 @@ function pipe(a: Socket, b: Socket, link: { free: number }) {
       setTimeout(() => !b.destroyed && b.write(packet), link.free + RTT / 2 - performance.now());
     }
   });
-  a.on("close", () => setTimeout(() => b.destroy(), RTT));
+  // After what is still on the way.
+  a.on("close", () => setTimeout(() => b.destroy(), Math.max(0, link.free - performance.now()) + RTT));
   a.on("error", () => b.destroy());
 }
 const down = { free: 0 };
@@ -169,6 +176,8 @@ const browser = await chromium.launch({ executablePath: chromePath() });
 
 /** A page of the app, idle on the screen before the log. */
 async function visit(kind: Kind) {
+  bytesPerMs = rate(Math.max(1.6, MBIT));
+  down.free = up.free = 0;
   lineOf(kind === "done" ? "task" : kind, length + 100);
   ended = kind === "done";
   const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
@@ -177,7 +186,7 @@ async function visit(kind: Kind) {
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
   const net = { bytes: 0 };
-  cdp.on("Network.loadingFinished", (e) => (net.bytes += e.encodedDataLength));
+  cdp.on("Network.dataReceived", (e) => (net.bytes += e.encodedDataLength));
   await page.goto(BASE + { fw: "/node?tab=firewall", svc: "/node?tab=logs", task: "/settings", done: "/settings" }[kind]);
   const control = kind === "fw" ? page.getByText("Log", { exact: true }).first() : page.locator("select").first();
   if (kind === "fw" || kind === "svc") await control.waitFor({ timeout: 60_000 });
@@ -189,6 +198,7 @@ async function visit(kind: Kind) {
   } while (net.bytes - quiet > 5000);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU });
   const act = async () => {
+    bytesPerMs = rate(MBIT);
     if (kind === "fw") await control.click();
     else if (kind === "svc") await control.selectOption("pveproxy");
     else
@@ -215,6 +225,7 @@ async function open(kind: Kind): Promise<{ first: number; all: number; reads: nu
             const now = performance.now() - t0;
             if (!seen && new RegExp(first!).test(text)) seen = now;
             if (seen && new RegExp(all!).test(text) && !main?.querySelector("[aria-busy=true]")) done({ first: seen, all: now });
+            else if (/Could not load/.test(text)) done({ first: seen || Infinity, all: Infinity });
             else requestAnimationFrame(look);
           };
           look();

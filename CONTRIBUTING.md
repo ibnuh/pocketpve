@@ -100,8 +100,8 @@ own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 
 `node scripts/bench/long-logs.ts` (after `pnpm build`) measures how long a firewall, service or
 task log takes to open on a slow phone link, with `--what=follow` what each new line costs, and with
-`--what=filter` each key in the search box. `--lines=300` for a short one, `--root=<other checkout>`
-compares.
+`--what=filter` each key in the search box. `--lines=300` for a short one, `--mbit=0.128 --noisy`
+for a very slow link, `--scan=12000` for a slow Proxmox, `--root=<other checkout>` compares.
 
 ## Project layout
 
