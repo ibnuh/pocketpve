@@ -8,6 +8,8 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ### Changed
 
+- "All hosts" knows three to four times sooner which stopped guests should have started at boot, on a
+  single host with many of them over a slow connection.
 - An open app uses far less data and keeps the phone less busy: each refresh of Home, the guest list
   and the tasks now sends only what changed since the last one, and next to nothing when nothing did.
 - The app opens sooner, most of all on a slow or distant connection: it downloads less to start, a
