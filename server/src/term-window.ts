@@ -4,9 +4,10 @@
  * program waits, more only queues up, in front of the answer to a Ctrl+C.
  *
  * As in TCP's BBR, both halves come from the page's own reports. The round trip is the shortest
- * time from sending a piece to hearing that it is drawn. The rate is what was drawn per time, in
- * the best of the last round trips. Only output that was held back says that a lower rate is the
- * link's: otherwise the program had no more to print.
+ * time from sending a piece to hearing that it is drawn. A longer one is believed only when several
+ * in a row say so: one late report is a phone's radio waking up, and not the link. The rate is what
+ * was drawn per time, in the best of the last round trips. Only output that was held back says that
+ * a lower rate is the link's: otherwise the program had no more to print.
  */
 
 /** Until the first flood has been measured. */
@@ -38,17 +39,27 @@ const FIRST_PIECE = 16 * 1024;
 /** A round trip measured this long ago may be another one by now. In a flood the queue hides the
  *  real one, so the window shrinks for a round trip to see it. */
 const ROUND_TRIP_MS = 10_000;
-/** The same as soon as this many round trips in a row took twice as long: the phone changed its
- *  network, or draws slower under load. Without it a window for the old one starves the new one. */
+/** The same as soon as no piece of this many round trips in a row kept up with the rate, each
+ *  measured by what was underway with it: the phone changed its network, or draws slower under load.
+ *  Left alone, a window for the old round trip starves the new one: less is drawn in each, so the
+ *  rate falls, and the window with it. */
 const SLOWER_ROUNDS = 3;
+const SLOWER = 1.15;
+/** Measuring again takes the shortest of this many round trips, each sent after the one before was
+ *  heard of, so that one pause cannot delay them all. */
+const AGAIN_ROUNDS = 3;
+/** The first of them is enough when it says about the same as before. */
+const SAME = 1.25;
 
 interface Piece {
   /** Bytes sent up to and including this piece, and when. */
   end: number;
   at: number;
-  /** Was output being held back then? */
+  /** Was output being held back then, by a window that was not shrunk on purpose? */
   held: boolean;
-  /** Was there nothing underway in front of it? */
+  /** Undrawn bytes then, with this piece. */
+  underway: number;
+  /** Was there nothing in front of it? */
   alone: boolean;
 }
 
@@ -80,34 +91,48 @@ export function createWindow(): Window {
 
   let roundTrip = Infinity;
   let roundTripAt = -Infinity;
-  /** The window shrinks to see the round trip again. `after`: the bytes sent once it had. */
-  let probe: { after: number | null } | null = null;
+  /** The round trip is being measured again, with the window shrunk so that there is no queue.
+   *  `after`: the bytes sent once there was none; only what was sent later counts. */
+  let again: { after: number | null; rounds: number; shortest: number } | null = { after: 0, rounds: 0, shortest: Infinity };
 
   /** Bytes per ms, one for each of the last round trips that were full, and the best of them. */
   let rates: number[] = [];
   let rate = 0;
   let flat = 0;
   /** The round trip being measured: it ends when what was sent after its start has been drawn. */
-  let round = { end: 0, at: 0, drawn: 0, full: false, shortest: Infinity };
+  let round = { end: 0, at: 0, drawn: 0, sentAt: 0, full: false, best: 0 };
   let slower = 0;
+  /** When the last piece that was drawn had been sent. */
+  let drawnSentAt = 0;
 
-  const startRound = (at: number) => (round = { end: sent, at, drawn, full: false, shortest: Infinity });
+  const startRound = (at: number) => (round = { end: sent, at, drawn, sentAt: drawnSentAt, full: false, best: 0 });
+
+  const settle = (took: number, at: number) => {
+    // The rate was measured with a window for a far shorter one: there may be more to find again.
+    if (took > roundTrip * CLIMB_GAIN) flat = 0;
+    roundTrip = took;
+    roundTripAt = at;
+    slower = 0;
+    again = null;
+  };
 
   const endRound = (at: number) => {
-    const seen = (drawn - round.drawn) / Math.max(1, at - round.at);
+    // Reports held up by a pause arrive all at once: no link draws faster than it was sent to.
+    const seen = (drawn - round.drawn) / Math.max(1, at - round.at, drawnSentAt - round.sentAt);
     if (round.full) flat = seen > rate * CLIMBS ? 0 : flat + 1;
     if (round.full || (rate && seen > rate)) {
       rates = [...rates, seen].slice(-RATE_ROUNDS);
       rate = Math.max(...rates);
     }
-    slower = round.shortest > (roundTrip + DRAW_MS / 2) * 2 ? slower + 1 : 0;
+    slower = round.full && round.best * SLOWER < rate ? slower + 1 : 0;
+    if (again && again.shortest < Infinity && ++again.rounds >= AGAIN_ROUNDS) settle(again.shortest, at);
     held = false;
     startRound(at);
   };
 
   const size = () => {
-    if (!rate) return FIRST_WINDOW;
-    if (probe) return Math.max(MIN_WINDOW, (rate * roundTrip) / 2);
+    if (!rate || roundTrip === Infinity) return FIRST_WINDOW;
+    if (again) return Math.max(MIN_WINDOW, (rate * roundTrip) / 2);
     const gain = flat < FLAT_ROUNDS ? CLIMB_GAIN : 1;
     return Math.max(MIN_WINDOW, Math.min(FIRST_WINDOW, rate * DRAW_MS), rate * (roundTrip * gain + ROOM_MS));
   };
@@ -117,15 +142,12 @@ export function createWindow(): Window {
   const measure = (last: Piece, at: number) => {
     const took = at - last.at;
     const stale = at - roundTripAt > ROUND_TRIP_MS || slower >= SLOWER_ROUNDS;
-    const probed = probe !== null && probe.after !== null && last.end > probe.after;
-    if (took <= roundTrip || probed || (stale && last.alone)) {
-      roundTrip = took;
-      roundTripAt = at;
-      slower = 0;
-      probe = null;
-    } else if (stale) probe ??= { after: null };
-    round.shortest = Math.min(round.shortest, took);
-    round.full ||= last.held;
+    if (stale) again ??= { after: last.alone ? last.end - 1 : null, rounds: 0, shortest: Infinity };
+    if (again && again.after !== null && last.end > again.after) again.shortest = Math.min(again.shortest, took);
+    if (roundTrip < Infinity && (took <= roundTrip || (again && again.shortest <= roundTrip * SAME))) settle(took, at);
+    if (!last.held) return;
+    round.full = true;
+    round.best = Math.max(round.best, last.underway / Math.max(1, took));
   };
 
   return {
@@ -136,9 +158,12 @@ export function createWindow(): Window {
     sent(bytes) {
       const at = performance.now();
       const alone = drawn === sent;
-      if (alone) startRound(at); // the time before says nothing
+      if (alone) {
+        drawnSentAt = at; // the time before says nothing
+        startRound(at);
+      }
       sent += bytes;
-      if (reports) underway.push({ end: sent, at, held, alone });
+      if (reports) underway.push({ end: sent, at, held: held && !(again && roundTrip < Infinity), underway: sent - drawn, alone });
     },
     hold() {
       held = true;
@@ -151,9 +176,10 @@ export function createWindow(): Window {
       const last = underway.splice(0, waiting < 0 ? underway.length : waiting).at(-1);
       if (!last) return;
       const at = performance.now();
+      drawnSentAt = last.at;
       measure(last, at);
       if (last.end > round.end) endRound(at);
-      if (probe && probe.after === null && sent - drawn <= size()) probe.after = sent;
+      if (again && again.after === null && sent - drawn <= size()) again.after = sent;
     },
     get reports() {
       return reports;
@@ -162,7 +188,7 @@ export function createWindow(): Window {
       reports = held = false;
       underway = [];
       slower = 0;
-      probe = null;
+      again = roundTrip < Infinity ? null : { after: sent, rounds: 0, shortest: Infinity };
       startRound(performance.now());
     },
   };
