@@ -90,8 +90,9 @@ export function dropEarlyRequests(): void {
 }
 
 /** The answer already on its way for this GET, if there is one: handed out once, only while
- *  fresh and only for the same host. A request that failed is sent again. */
-export function takeEarly(url: string, init: RequestInit = {}): Promise<Response> | undefined {
+ *  fresh and only for the same host. A request that failed is sent again, also when it broke off in
+ *  its body, so the body is read here; `heard` is called for every piece of it. */
+export function takeEarly(url: string, init: RequestInit = {}, heard: () => void = () => {}): Promise<Response> | undefined {
   const early = typeof window === "undefined" ? undefined : window.ppEarly;
   const sent = early?.sent[url];
   if (!early || !sent || init.method !== "GET") return undefined;
@@ -104,8 +105,10 @@ export function takeEarly(url: string, init: RequestInit = {}): Promise<Response
     if (signal?.aborted) return abort();
     signal?.addEventListener("abort", abort);
     sent
-      // The body too, so that the time limit of the caller covers a body that stalls.
-      .then(async (res) => new Response((await res.text()) || null, res))
+      .then(async (res) => {
+        if (!signal?.aborted) heard();
+        return new Response((await readBody(res, heard, undefined, signal)) || null, res);
+      })
       .catch(() => fetch(url, init))
       .then(resolve, reject)
       .finally(() => signal?.removeEventListener("abort", abort));
@@ -141,14 +144,19 @@ const timeoutFor = (url: string) => SLOW_GETS.find(([prefix]) => url.startsWith(
 
 const notOurs = (status: number) => new ApiError(status, "The answer did not come from PocketPVE");
 
-/** The body as text, or line by line. `heard` is called for every piece of it. */
-async function readBody(res: Response, heard: () => void, onLine: ((line: string) => void) | undefined): Promise<string> {
+/** The body as text, or line by line. `heard` is called for every piece of it. `signal` stops a body
+ *  whose request has none of its own: what is returned then is of no use. */
+async function readBody(res: Response, heard: () => void, onLine?: (line: string) => void, signal?: AbortSignal | null): Promise<string> {
   if (!res.body) return res.text();
   const reader = res.body.getReader();
+  const stop = () => void reader.cancel().catch(() => {});
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop);
   const decoder = new TextDecoder();
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();
+    if (signal?.aborted) return "";
     heard();
     text += decoder.decode(value, { stream: !done });
     if (onLine) {
@@ -199,7 +207,7 @@ async function exchange(url: string, init: RequestInit, timeoutMs: number | unde
     );
   try {
     // One that public/theme.js sent has no id to ask about.
-    const res = await (timeoutMs === undefined ? apiFetch(url, init) : (takeEarly(url, init) ?? read()));
+    const res = await (timeoutMs === undefined ? apiFetch(url, init) : (takeEarly(url, init, heard) ?? read()));
     heard();
     return { res, text: await readBody(res, heard, res.ok ? onLine : undefined) };
   } catch (e) {
