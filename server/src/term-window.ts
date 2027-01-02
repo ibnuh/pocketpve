@@ -48,7 +48,8 @@ const SLOWER = 1.15;
 /** Measuring again takes the shortest of this many round trips, each sent after the one before was
  *  heard of, so that one pause cannot delay them all. */
 const AGAIN_ROUNDS = 3;
-/** The first of them is enough when it says about the same as before. */
+/** The first of them is enough when it says about the same as before, give or take the time that a
+ *  piece itself needs: the one before may have been a single character. */
 const SAME = 1.25;
 
 interface Piece {
@@ -132,7 +133,7 @@ export function createWindow(): Window {
 
   const size = () => {
     if (!rate || roundTrip === Infinity) return FIRST_WINDOW;
-    if (again) return Math.max(MIN_WINDOW, (rate * roundTrip) / 2);
+    if (again) return Math.max(MIN_WINDOW, rate * roundTrip * 0.75); // no queue, and little of the link idle
     const gain = flat < FLAT_ROUNDS ? CLIMB_GAIN : 1;
     return Math.max(MIN_WINDOW, Math.min(FIRST_WINDOW, rate * DRAW_MS), rate * (roundTrip * gain + ROOM_MS));
   };
@@ -144,7 +145,7 @@ export function createWindow(): Window {
     const stale = at - roundTripAt > ROUND_TRIP_MS || slower >= SLOWER_ROUNDS;
     if (stale) again ??= { after: last.alone ? last.end - 1 : null, rounds: 0, shortest: Infinity };
     if (again && again.after !== null && last.end > again.after) again.shortest = Math.min(again.shortest, took);
-    if (roundTrip < Infinity && (took <= roundTrip || (again && again.shortest <= roundTrip * SAME))) settle(took, at);
+    if (roundTrip < Infinity && (took <= roundTrip || (again && again.shortest <= roundTrip * SAME + PIECE_MS))) settle(took, at);
     if (!last.held) return;
     round.full = true;
     round.best = Math.max(round.best, last.underway / Math.max(1, took));
@@ -153,8 +154,9 @@ export function createWindow(): Window {
   return {
     size,
     piece,
-    // Once measured, the whole next piece has to fit.
-    open: () => sent - drawn + (rate ? piece() : 0) <= size(),
+    // Once measured, as many pieces as come closest: always one less would leave the link idle.
+    // While measuring again all of them have to fit, or the queue would never be gone.
+    open: () => sent - drawn + (rate ? piece() / (again ? 1 : 2) : 0) <= size(),
     sent(bytes) {
       const at = performance.now();
       const alone = drawn === sent;
