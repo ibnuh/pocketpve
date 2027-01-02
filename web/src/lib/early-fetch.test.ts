@@ -6,7 +6,9 @@ import { overviewQuery } from "./overview.ts";
 import { resourcesQuery } from "./queries.ts";
 import { REQUEST_HEADER } from "./stuck.ts";
 
-const src = readFileSync(new URL("../../public/theme.js", import.meta.url), "utf8");
+const src = readFileSync(new URL("../../public/theme.js", import.meta.url), "utf8")
+  // As the build does.
+  .replace("var loginFiles = [];", 'var loginFiles = ["/assets/Login-a.js", "/assets/ui-b.js"];');
 
 /** Runs web/public/theme.js and returns what it sent. */
 function run(stored: Record<string, string>, { pathname = "/", search = "", early = true, session = {} as unknown } = {}) {
@@ -18,7 +20,7 @@ function run(stored: Record<string, string>, { pathname = "/", search = "", earl
     head: { appendChild: (link: { rel: string; href: string }) => preloads.push(`${link.rel} ${link.href}`) },
     documentElement: { setAttribute() {}, removeAttribute() {} },
     querySelector: () => null,
-    currentScript: { hasAttribute: () => early, getAttribute: () => "/assets/Login-a.js /assets/ui-b.js" },
+    currentScript: { hasAttribute: () => early },
   };
   runInNewContext(src, {
     localStorage: { getItem: (k: string) => stored[k] ?? null },

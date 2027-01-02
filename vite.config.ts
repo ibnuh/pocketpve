@@ -54,19 +54,15 @@ function packedCopies(): Plugin {
  * of the app waits for. Under its own name it must be checked with the server on every visit, a
  * whole round trip. The page names a copy by its content instead, which the browser just has.
  *
- * It also learns which files the login screen needs: with a session to check and no screen yet, it
- * is the first to know that they are wanted.
+ * The copy also has the names of the files the login screen needs: with a session to check and no
+ * screen yet, it is the first to know that they are wanted.
  */
 function startScript(): Plugin {
-  const source = minifySync("theme.js", readFileSync("web/public/theme.js", "utf8"), { sourcemap: false }).code;
-  const fileName = `assets/theme-${createHash("sha256").update(source).digest("base64url").slice(0, 8)}.js`;
   return {
     name: "pocketpve:start-script",
     apply: "build",
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName, source });
-    },
-    transformIndexHtml: { order: "post", handler(html, { bundle = {} }) {
+    // After Vite's own, which writes the page.
+    generateBundle: { order: "post", handler(_, bundle) {
       // Every file the page already starts with, and every file the login screen adds.
       const files = (name: string, seen = new Set<string>()): Set<string> => {
         const chunk = bundle[name];
@@ -79,9 +75,18 @@ function startScript(): Plugin {
       const start = files(chunks.find((c) => c.isEntry)?.fileName ?? "");
       const login = [...files(chunks.find((c) => c.facadeModuleId?.endsWith("/pages/Login.tsx"))?.fileName ?? "")].filter((f) => !start.has(f));
       if (!login.length) throw new Error("the login screen's files were not found");
-      const out = html.replace(/src="(\.?\/)theme\.js"/, (_, base: string) => `src="${base}${fileName}" data-login="${login.map((f) => base + f).join(" ")}"`);
-      if (out === html) throw new Error("index.html does not load theme.js");
-      return out;
+      const page = bundle["index.html"];
+      if (page?.type !== "asset") throw new Error("index.html was not built");
+      const html = String(page.source);
+      const base = /src="(\.?\/)theme\.js"/.exec(html)?.[1];
+      if (base === undefined) throw new Error("index.html does not load theme.js");
+      const original = readFileSync("web/public/theme.js", "utf8");
+      const filled = original.replace("var loginFiles = [];", () => `var loginFiles = ${JSON.stringify(login.map((f) => base + f))};`);
+      if (filled === original) throw new Error("theme.js has no place for the login screen's files");
+      const source = minifySync("theme.js", filled, { sourcemap: false }).code;
+      const fileName = `assets/theme-${createHash("sha256").update(source).digest("base64url").slice(0, 8)}.js`;
+      this.emitFile({ type: "asset", fileName, source });
+      page.source = html.replace(`src="${base}theme.js"`, () => `src="${base}${fileName}"`);
     } },
   };
 }

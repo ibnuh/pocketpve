@@ -78,15 +78,14 @@
     if (hosts === "one" || hosts === "many") return askData(hosts === "many");
     // Nothing remembered: the first visit, or back from a sign-in elsewhere. The session says what
     // comes next, well before the app's scripts are here.
-    var login = (document.currentScript.getAttribute("data-login") || "").split(" ");
+    var loginFiles = []; // the build writes their names in here (vite.config.ts)
     sent[me]
       .then(function (res) {
         return res.clone().json();
       })
       .then(function (session) {
         if (!session.authenticated)
-          return login.forEach(function (file) {
-            if (!file) return;
+          return loginFiles.forEach(function (file) {
             var link = document.createElement("link");
             link.rel = "modulepreload";
             link.href = file;
