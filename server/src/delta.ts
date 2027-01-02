@@ -35,7 +35,8 @@ const valueOf = (v: unknown, m: Mark): unknown => (typeof m === "number" ? v : m
 
 function copy(value: unknown, version: number): Mark {
   if (!isContainer(value)) return version;
-  const keys = Array.isArray(value) ? null : Object.keys(value).filter((k) => value[k] !== undefined).sort();
+  // "__proto__" is a field of nothing Proxmox sends, and writing it would not make one here.
+  const keys = Array.isArray(value) ? null : Object.keys(value).filter((k) => value[k] !== undefined && k !== "__proto__").sort();
   const own = (keys ? {} : []) as Json;
   const marks: Mark[] = [];
   const size = keys ? keys.length : (value.length as number);
@@ -58,7 +59,8 @@ function update(part: Part, next: unknown, version: number): boolean {
   for (let i = 0; i < size; i++) {
     const k = keys ? keys[i]! : i;
     const b = next[k];
-    if (b === undefined) return false;
+    // A function: `next` has no such field, and "constructor" found the one every object inherits.
+    if (b === undefined || typeof b === "function") return false;
     const m = marks[i]!;
     if (typeof m === "number" ? b === value[k] : update(m, b, version)) {
       if (typeof m !== "number" && m.at === version) part.at = version;
@@ -91,7 +93,8 @@ function inOrder(old: unknown, next: unknown, key: string): unknown {
   const keyOf = (row: unknown) => (isContainer(row) ? row[key] : undefined);
   if (next.every((row, i) => keyOf(row) === keyOf(old[i]))) return next;
   const rows = new Map(next.map((row) => [keyOf(row), row]));
-  if (rows.size !== next.length || !old.every((row) => rows.has(keyOf(row)))) return next;
+  // Both without repeats: an old list that names a row twice would take the place of another.
+  if (rows.size !== next.length || new Set(old.map(keyOf)).size !== old.length || !old.every((row) => rows.has(keyOf(row)))) return next;
   return old.map((row) => rows.get(keyOf(row)));
 }
 

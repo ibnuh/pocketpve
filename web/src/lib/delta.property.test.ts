@@ -13,7 +13,7 @@ const { json } = fc.letrec((tie) => ({
     { maxDepth: 4, depthSize: "small" },
     tie("leaf"),
     fc.array(tie("json"), { maxLength: 4 }),
-    fc.dictionary(fc.constantFrom("id", "cpu", "mem", "0", "1"), tie("json"), { maxKeys: 4 }),
+    fc.dictionary(fc.constantFrom("id", "cpu", "mem", "0", "1", "constructor"), tie("json"), { maxKeys: 4 }),
   ),
 }));
 
@@ -42,7 +42,7 @@ function follow(values: unknown[], key?: string) {
 
 describe("a patch (property)", () => {
   it("turns any earlier value into the current one", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(fc.array(json, { minLength: 2, maxLength: 6 }), (values) => {
         const seen = follow(values.map(wire));
         seen.forEach((s, i) => expect(s.value).toEqual(wire(values[i])));
@@ -53,7 +53,7 @@ describe("a patch (property)", () => {
 
   it("does so for lists of rows, and has every row whatever the order", () => {
     const byId = (list: unknown) => [...(list as { id: string }[])].sort((a, b) => a.id.localeCompare(b.id));
-    fc.assert(
+    return fc.assert(
       fc.property(fc.array(rows, { minLength: 2, maxLength: 6 }), (values) => {
         const seen = follow(values.map(wire), "id");
         seen.forEach((s, i) => expect(byId(s.value)).toEqual(byId(wire(values[i]))));
@@ -62,8 +62,25 @@ describe("a patch (property)", () => {
     );
   });
 
+  it("does so for lists that repeat a row, or have some without a name", () => {
+    const loose = fc.array(fc.record({ id: fc.constantFrom("a", "b", "c", "d"), cpu: fc.integer({ min: 0, max: 2 }) }, { requiredKeys: ["cpu"] }), { maxLength: 4 });
+    const sorted = (list: unknown) => (list as unknown[]).map((r) => JSON.stringify(Object.entries(r as object).sort())).sort();
+    return fc.assert(
+      fc.property(fc.array(loose, { minLength: 2, maxLength: 6 }), (values) => {
+        const seen = follow(values.map(wire), "id");
+        seen.forEach((s, i) => expect(sorted(s.value)).toEqual(sorted(values[i])));
+      }),
+      { numRuns: 2000 },
+    );
+  });
+
+  it("is never more than the other fields beside one called __proto__", () => {
+    const seen = follow([JSON.parse('{"__proto__":{"a":1},"z":1}'), JSON.parse('{"__proto__":{"a":2},"z":2}')]);
+    expect(seen.map((s) => JSON.stringify(s.value))).toEqual(['{"z":1}', '{"z":2}']);
+  });
+
   it("is not needed when only the order of rows and keys changed", () => {
-    fc.assert(
+    return fc.assert(
       fc.property(rows.chain((list) => fc.tuple(fc.constant(list), fc.shuffledSubarray(list, { minLength: list.length }))), ([list, shuffled]) => {
         const tracker = createTracker("id");
         tracker.take(wire(list));
