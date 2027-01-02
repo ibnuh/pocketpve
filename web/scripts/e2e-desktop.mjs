@@ -1,7 +1,7 @@
 // The desktop layout of the in-browser demo with a mouse, against the static files of
 // site/demo: the guest table (sorting, "/" search, action dialog, row links), the sidebar's
 // host switcher, the icon rail below the breakpoint, scrollbars that move nothing, Ctrl+K, actions on several guests, the console without and with its key
-// bar (and a phone, which keeps it), and no page overflow or page error on any screen.
+// bar (and a phone, which keeps it), the guest list in an older browser, and no page overflow or page error on any screen.
 //
 //   pnpm build:demo && pnpm e2e:desktop
 //
@@ -553,6 +553,43 @@ async function consoleOnPhone() {
   await context.close();
 }
 
+// --- an older browser ---------------------------------------------------------------------
+/** Safari before 16.4 cannot give rows to a slot: the guest list then does without its groups. */
+async function olderBrowser() {
+  for (const [name, options] of [["desktop", undefined], ["phone", { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true }]]) {
+    const { context, page } = await open(options);
+    await context.addInitScript(() => {
+      delete HTMLSlotElement.prototype.assign;
+      const attach = Element.prototype.attachShadow;
+      Element.prototype.attachShadow = function ({ slotAssignment, ...init }) {
+        return attach.call(this, init);
+      };
+    });
+    await page.goto(`${BASE}#/guests`);
+    await step(page, `older browser: every guest is shown, with its numbers, on a ${name}`, async () => {
+      await guestRows(page).first().waitFor();
+      const look = () =>
+        page.evaluate(() => {
+          const rows = [...document.querySelectorAll("main .guest-row")];
+          const meters = rows.flatMap((e) => [...e.querySelectorAll("[role=meter]")]);
+          return {
+            hidden: rows.filter((e) => !e.checkVisibility() || e.getBoundingClientRect().height < 20).length,
+            wrong: meters.filter((m) => !m.closest(".guest-row").textContent.includes(m.ariaValueText)).length,
+            rows: rows.length,
+            figures: meters.map((m) => m.ariaValueText).join(),
+          };
+        });
+      const all = Number(/\d+/.exec(await page.getByRole("button", { name: /^All\s*\d/ }).innerText())[0]);
+      await expect("rows", async () => (await look()).rows, all);
+      const first = await look();
+      await expect("numbers after a poll are others", async () => (await look()).figures !== first.figures, true);
+      const { hidden, wrong } = await look();
+      if (hidden || wrong || !first.figures) throw new Error(`${hidden} rows hidden, ${wrong} numbers wrong`);
+    });
+    await context.close();
+  }
+}
+
 // --- every screen -------------------------------------------------------------------------
 const ROUTES = [
   "/",
@@ -591,7 +628,7 @@ async function screens(width) {
   await context.close();
 }
 
-const PARTS = { table, hosts, scrollbars, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, screens1200: () => screens(1200), screens1440: () => screens(1440) };
+const PARTS = { table, hosts, scrollbars, quickSwitcher, bulk, consoleWithMouse, consoleOnPhone, olderBrowser, screens1200: () => screens(1200), screens1440: () => screens(1440) };
 const parts = chosenParts(PARTS);
 await Promise.all(parts.map((p) => PARTS[p]()));
 check("no page or console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
