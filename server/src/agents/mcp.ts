@@ -4,15 +4,15 @@
  * same token (agents.dispatch), so scopes, host and guest limits, the Proxmox guards and the
  * approval flow apply exactly as they do to a REST call. There is no tool that runs a command
  * or opens a console or shell, and none can be added through a parameter.
+ *
+ * routes/mcp.ts loads this file with the first message of an agent: the MCP library and its schema
+ * checks are half a megabyte of source that a server without agents never needs.
  */
-import { Hono } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { HOST_HEADER } from "../hosts.ts";
-import type { AppEnv, Deps } from "../http.ts";
-import { fail } from "../http.ts";
 import { taskGuest } from "./policy.ts";
 import { INTERNAL_ORIGIN, type AgentPrincipal, type Agents } from "./service.ts";
 
@@ -570,31 +570,14 @@ export function buildMcpServer(agents: Agents, principal: AgentPrincipal, signal
   return server;
 }
 
-/** `POST /api/mcp`: one stateless MCP exchange; GET (an SSE stream) and DELETE are not offered. */
-export function mcpRoutes(_deps: Deps, agents: Agents) {
-  const app = new Hono<AppEnv>();
-  app.post("/", async (c) => {
-    const principal = agents.agentOf(c);
-    if (!principal) return fail(c, 401, "MCP needs an agent token: Authorization: Bearer ppa_…");
-    // One JSON-RPC message per request: a batch would run many tool calls for one charge
-    // against the token's rate limit (tool calls are internal requests, never counted again).
-    let parsedBody: unknown;
-    try {
-      parsedBody = JSON.parse(await c.req.text());
-    } catch {
-      return c.json({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error: Invalid JSON" }, id: null }, 400);
-    }
-    if (Array.isArray(parsedBody))
-      return c.json({ jsonrpc: "2.0", error: { code: -32600, message: "Batch requests are not supported" }, id: null }, 400);
-    const server = buildMcpServer(agents, principal, c.req.raw.signal);
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    await server.connect(transport);
-    try {
-      return await transport.handleRequest(c.req.raw, { parsedBody });
-    } finally {
-      void server.close().catch(() => {});
-    }
-  });
-  app.on(["GET", "DELETE"], "/", (c) => c.json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed: this MCP server is stateless (POST only)" }, id: null }, 405));
-  return app;
+/** One stateless exchange: the answer to one message, already parsed. */
+export async function answerMcp(agents: Agents, principal: AgentPrincipal, request: Request, parsedBody: unknown): Promise<Response> {
+  const server = buildMcpServer(agents, principal, request.signal);
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(request, { parsedBody });
+  } finally {
+    void server.close().catch(() => {});
+  }
 }

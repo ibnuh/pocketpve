@@ -1,8 +1,9 @@
 import { QueryClient, focusManager, keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryFunctionContext, QueryKey, UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect } from "react";
 import { ApiError, app, dropEarlyRequests, pve, pvePath, setUnauthorizedHandler } from "./api.ts";
 import type { ReadOptions } from "./api.ts";
+import { heldBy, shareHeld } from "./delta.ts";
 import { currentHost, getHostId, reconcileHost, useHostId, withHost } from "./host.ts";
 import { forgetHosts } from "./host-memory.ts";
 import type { ClusterStatusItem } from "./node-queries.ts";
@@ -215,8 +216,10 @@ export const readAhead = (meta: QueryFunctionContext["meta"]): ReadOptions => ({
 
 export const resourcesQuery = {
   queryKey: qk.resources,
-  queryFn: async ({ signal, meta }: QueryFunctionContext) => {
-    const rows = await pve.get<ClusterResource[]>("cluster/resources", undefined, signal, readAhead(meta));
+  structuralSharing: shareHeld,
+  queryFn: async (context: QueryFunctionContext) => {
+    const { signal, meta } = context;
+    const rows = await pve.get<ClusterResource[]>("cluster/resources", undefined, signal, { ...readAhead(meta), held: heldBy(context) });
     // Followed tasks are the selected host's, so another host's rows are left alone.
     return meta?.host === undefined ? withPowerTasks(rows) : rows;
   },
@@ -235,7 +238,9 @@ export const nodeRrdQuery = (node: string, timeframe: RrdTimeframe) => ({
 
 export const clusterTasksQuery = {
   queryKey: qk.clusterTasks,
-  queryFn: ({ signal, meta }: QueryFunctionContext) => pve.get<PveTask[]>("cluster/tasks", undefined, signal, readAhead(meta)),
+  structuralSharing: shareHeld,
+  queryFn: (context: QueryFunctionContext) =>
+    pve.get<PveTask[]>("cluster/tasks", undefined, context.signal, { ...readAhead(context.meta), held: heldBy(context) }),
 };
 
 /** The cluster's name and quorum. */
@@ -344,8 +349,7 @@ export const useStorages = (): UseQueryResult<StorageResource[]> => useResources
 
 /** One guest out of the shared poll (no extra request). */
 export function useGuest(type: string | undefined, vmid: number | undefined): GuestResource | undefined {
-  const { data } = useGuests();
-  return useMemo(() => data?.find((g) => g.vmid === vmid && g.type === type), [data, type, vmid]);
+  return useResources(useCallback((d: ClusterResource[]) => d.find((g): g is GuestResource => isGuest(g) && g.vmid === vmid && g.type === type), [type, vmid])).data;
 }
 
 /** Whether this cluster node is offline: nothing on it can be read or controlled. */
@@ -423,13 +427,16 @@ const sortTasks = (d: PveTask[]): PveTask[] => [...d].sort((a, b) => (b.starttim
 /** Recent tasks of the whole cluster (running ones have no `endtime`/`status`).
  *  The shell's nav badge drives polling with `useShellPoll` (POLL_MS while a non-console task
  *  runs, SLOW_POLL_MS otherwise), so screens that show it pass `interval: false`. */
-export function useClusterTasks({ interval = POLL_MS }: { interval?: number | false } = {}): UseQueryResult<PveTask[]> {
-  return useQuery({
+export function useClusterTasks(options?: { interval?: number | false }): UseQueryResult<PveTask[]>;
+/** `select` narrows what the caller renders on, as in `useNodeStatus`. */
+export function useClusterTasks<T>(options: { interval?: number | false; select: (tasks: PveTask[]) => T }): UseQueryResult<T>;
+export function useClusterTasks<T>({ interval = POLL_MS, select }: { interval?: number | false; select?: (tasks: PveTask[]) => T } = {}): UseQueryResult<T | PveTask[]> {
+  return useQuery<PveTask[], Error, T | PveTask[]>({
     ...clusterTasksQuery,
     refetchInterval: interval,
     placeholderData: keepPreviousData,
     // Stable, so the sort runs once per answer instead of on every render of every observer.
-    select: sortTasks,
+    select: select ?? sortTasks,
   });
 }
 

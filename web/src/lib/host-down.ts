@@ -1,7 +1,7 @@
 /** Whether the selected host gives no answer: the one place that decides it. */
 import { ApiError } from "./api.ts";
 import { getHostId, useHostId, currentHost } from "./host.ts";
-import { useOverview } from "./overview.ts";
+import { useOverview, type Overview } from "./overview.ts";
 import type { HostInfo } from "./pve-types.ts";
 import { qk, queryClient, useResources, useSession } from "./queries.ts";
 import { createStore, useStore } from "./store.ts";
@@ -37,9 +37,9 @@ export function useHostDown(): HostDownState | null {
   const me = useSession();
   const id = useHostId();
   const host = me ? currentHost(me, id) : undefined;
-  const summary = useOverview({ enabled: (me?.hosts?.length ?? 0) > 1, interval: false, select: (o) => o.hosts.find((h) => h.id === host?.id) }).data;
+  const silent = (o: Overview) => o.hosts.some((h) => h.id === host?.id && !h.ok && !!h.noAnswer);
+  const overview = useOverview({ enabled: (me?.hosts?.length ?? 0) > 1, interval: false, select: silent }).data === true;
   const failed = useStore(unanswered);
   const cached = useResources(loaded, { interval: false }).data === true;
-  const overview = !!summary && !summary.ok && !!summary.noAnswer;
   return host && (overview || (failed !== null && failed.host === id)) ? { host, cached } : null;
 }

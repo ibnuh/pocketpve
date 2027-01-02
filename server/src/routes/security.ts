@@ -12,7 +12,6 @@
  */
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
-import { generateRegistrationOptions, verifyRegistrationResponse } from "@simplewebauthn/server";
 import type { RegistrationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_TTL_MS, clientChallenge } from "../auth/challenges.ts";
 import { checkCode, commit, requestIp, type AuthKit } from "../auth/kit.ts";
@@ -197,6 +196,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const rp = relyingParty(c.req.header(), config.allowedHosts, c.env?.incoming, config.trustedProxies);
     if (typeof rp === "string") return fail(c, 400, rp);
     if (store.data.passkeys.length >= MAX_PASSKEYS) return fail(c, 409, `At most ${MAX_PASSKEYS} passkeys`);
+    const { generateRegistrationOptions } = await import("@simplewebauthn/server"); // loaded on first use, see checkAssertion
     const options = await generateRegistrationOptions({
       rpName: "PocketPVE",
       rpID: rp.rpId,
@@ -224,6 +224,7 @@ export function securityRoutes(kit: AuthKit, alerts?: AlertsDep) {
     const challenge = clientChallenge(response);
     const entry = challenge ? challenges.take(challenge, "register", rp.rpId, c.var.session.sid) : null;
     if (!challenge || !entry || entry.origin !== rp.origin) return fail(c, 400, "The passkey request expired. Try again.");
+    const { verifyRegistrationResponse } = await import("@simplewebauthn/server");
     let verified;
     try {
       verified = await verifyRegistrationResponse({

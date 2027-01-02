@@ -39,7 +39,7 @@ too: an image or link on another service of the same domain carries the session 
 Request bodies under `/api` are limited to 256 KiB (`413 { message }`). Responses under `/api` are `Cache-Control: no-store`
 and gzip-compressed when the client accepts it and the answer is 1 KiB or more.
 
-Every response (the SPA included) carries `Content-Security-Policy` (scripts only from the
+Every response (the SPA included; a `304` under `/api` needs none of these) carries `Content-Security-Policy` (scripts only from the
 app's own origin, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options:
 nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin` and
 `Permissions-Policy` (camera, microphone, geolocation, payment, USB, MIDI and display capture
@@ -60,6 +60,27 @@ listed `X-Forwarded-Host` if that header is present. Only `/api/health` is exemp
 container and systemd health checks can use any local address. Anything else is answered
 `421 { message }` before any other check; websocket upgrades get a plain `421`. This is
 DNS-rebinding protection for a server that listens on localhost behind a reverse proxy.
+
+### Polled answers
+
+`GET /api/pve/cluster/resources`, `GET /api/pve/cluster/tasks` (both without a query string) and
+`GET /api/overview` carry an `ETag` that names their value. Send it back in `If-None-Match`:
+
+- nothing changed: `304` without a body;
+- something did, and the request also says `A-IM: pocketpve-patch`: `226` with `IM:
+  pocketpve-patch`, the new `ETag`, and a patch to the answer that the sent tag names;
+- otherwise, and for a tag the server does not know (it restarted, or it is another host's): `200`
+  with the whole answer.
+
+A patch mirrors the answer. An object holds what changed, by key or array index; an array of one
+element is a new object or array in that place; anything else is the new value. `{ "4": { "cpu":
+0.2, "ha": [{ "managed": 1 }] } }` sets two fields of row 4. An object that lost or gained a key,
+and a list that got longer or shorter, come whole.
+
+The server asks Proxmox as it always does, after every check, and compares what it got with what it
+got last time. Equal means equal values: Proxmox writes the keys of a row in a new order each time.
+In these two Proxmox lists the keys are sorted, and rows keep their places while the same ones are
+listed. The answer to an agent token that is limited to some guests is always whole, without a tag.
 
 ### Passkeys
 
