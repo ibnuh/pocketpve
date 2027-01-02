@@ -30,7 +30,7 @@ import {
 import { formatRelative } from "../../lib/format.ts";
 import { toast } from "../../lib/toast.ts";
 import { copyText } from "../guest/shared.tsx";
-import { Note, dateFormat } from "./Security.tsx";
+import { Note, dateFormat } from "./security-parts.tsx";
 import {
   BottomSheet,
   Button,

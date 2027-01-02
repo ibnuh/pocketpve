@@ -60,6 +60,18 @@ export function startOidc(purpose: "signin" | "unlock" = "signin"): void {
   window.location.assign(purpose === "unlock" ? "/api/auth/oidc/start?purpose=unlock" : "/api/auth/oidc/start");
 }
 
+/**
+ * Runs `fn` when this page is shown again from the browser's back/forward cache: it comes back
+ * as it was left, so a button that started a navigation would still be busy. Returns the undo.
+ */
+export function onPageRestored(fn: () => void, target: EventTarget = window): () => void {
+  const show = (e: Event) => {
+    if ((e as PageTransitionEvent).persisted) fn();
+  };
+  target.addEventListener("pageshow", show);
+  return () => target.removeEventListener("pageshow", show);
+}
+
 const OIDC_ERRORS: Record<string, string> = {
   denied: "This account is not allowed to use PocketPVE.",
   failed: "The sign-in with your identity provider could not be verified. Try again.",
@@ -172,6 +184,34 @@ export const startTotp = (password: string) => app.post<{ secret: string; uri: s
 export const enableTotp = (code: string) => app.post<{ recoveryCodes: string[] }>("security/totp/enable", { code });
 export const disableTotp = (password: string) => app.post("security/totp/disable", { password });
 export const newRecoveryCodes = (password: string) => app.post<{ recoveryCodes: string[] }>("security/totp/recovery-codes", { password });
+
+/** What turning the authenticator codes off means on this server, for the confirmation. */
+export function totpOffMessage(s: Pick<SecurityState, "require2fa" | "passkeys" | "rpId" | "oidc">): string {
+  const rest = "The recovery codes stop working. Signed-in sessions stay signed in.";
+  // OIDC_ONLY: the password does not sign in either way.
+  if (s.oidc?.only) return rest;
+  // AUTH_REQUIRE_2FA with a passkey left: the password alone does not come back.
+  if (s.require2fa && s.passkeys.length > 0) {
+    const elsewhere = s.passkeys.some((p) => p.rpId === s.rpId) ? "" : " None of yours works on this address: add one here first.";
+    return `AUTH_REQUIRE_2FA is on, so without codes the password stops signing in: only a passkey will.${elsewhere} ${rest}`;
+  }
+  return `Signing in with the password will no longer ask for a code. ${rest}`;
+}
+
+/**
+ * What to say where the password is off and nothing else on the screen may work: the server
+ * refuses it (OIDC_ONLY, AUTH_REQUIRE_2FA) and a passkey only works at the address it was added
+ * at. `passkey`: the screen has a passkey button. `unknown`: the server has not said yet.
+ */
+export function noPasswordHint(screen: "sign-in" | "unlock", can: { password: boolean; passkey: boolean; oidc: object | null; unknown?: boolean }): string | null {
+  if (can.password || can.oidc || can.unknown) return null;
+  if (screen === "unlock")
+    return can.passkey ? null : "Nothing can unlock it at this address. Open PocketPVE at the address you signed in at, or the one your passkey was added at.";
+  // Signed out, the server does not say whether a passkey exists for this address.
+  return can.passkey
+    ? "Only a passkey signs in here. If yours was added at another address, open PocketPVE there."
+    : "Passkeys need HTTPS and a host name. Open PocketPVE at the address your passkey was added at.";
+}
 
 /** What the login screen says when a sign-in is refused. */
 export function loginError(e: unknown, step: "password" | "code"): string {
