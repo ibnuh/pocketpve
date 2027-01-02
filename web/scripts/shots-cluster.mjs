@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import * as cx from "./fixtures-cluster.mjs";
 import * as fx from "./fixtures.mjs";
-import { arg, chromePath, FAKE_PID, fakeUpid, json, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, openLogsFromPages, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/cluster");
@@ -125,6 +125,7 @@ async function install(page, state) {
     if (res && typeof res === "object" && "status" in res && "body" in res && typeof res.status === "number") return json(route, res.body, res.status);
     return json(route, res);
   });
+  await openLogsFromPages(page);
 }
 
 async function settle(page, ms = 500) {

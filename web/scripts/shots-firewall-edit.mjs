@@ -17,7 +17,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, json, settle, signIn } from "./lib.mjs";
+import { arg, chromePath, json, openLogsFromPages, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/firewall-edit");
@@ -122,6 +122,7 @@ async function install(page, state) {
     if (state.scenario === "live") return json(route, { message: "blocked by shots-firewall-edit.mjs (not on the allow-list)" }, 403);
     return json(route, null);
   });
+  await openLogsFromPages(page);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });

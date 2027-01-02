@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { QueryClient } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { EARLY_MS, request, takeEarly } from "./api.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EARLY_MS, GET_TIMEOUT_MS, app, request, takeEarly } from "./api.ts";
 import { overviewQuery } from "./overview.ts";
 import { resourcesQuery } from "./queries.ts";
 import { REQUEST_HEADER } from "./stuck.ts";
@@ -12,7 +12,7 @@ const src = readFileSync(new URL("../../public/theme.js", import.meta.url), "utf
   .replace("var loginFiles = [];", 'var loginFiles = ["/assets/Login-a.js", "/assets/ui-b.js"];');
 
 /** Runs web/public/theme.js and returns what it sent. */
-function run(stored: Record<string, string>, { pathname = "/", search = "", early = true, session = {} as unknown } = {}) {
+function run(stored: Record<string, string>, { pathname = "/", search = "", early = true, session = {} as unknown, answer = () => new Response(JSON.stringify(session)) } = {}) {
   const sent: { url: string; init: RequestInit }[] = [];
   const window: { ppEarly?: Window["ppEarly"] } = {};
   const preloads: string[] = [];
@@ -30,7 +30,7 @@ function run(stored: Record<string, string>, { pathname = "/", search = "", earl
     location: { pathname, search },
     fetch: (url: string, init: RequestInit) => {
       sent.push({ url, init });
-      return Promise.resolve(new Response(JSON.stringify(session)));
+      return Promise.resolve(answer());
     },
   });
   return { sent, preloads, window, early: window.ppEarly };
@@ -151,5 +151,95 @@ describe("takeEarly", () => {
     const res = takeEarly("/api/auth/me", { ...get, signal: controller.signal })!;
     controller.abort();
     await expect(res).rejects.toThrow("aborted");
+  });
+});
+
+describe("an early answer on a slow link", () => {
+  /** A response that sends a piece every `ms`, then ends, breaks off or goes silent. */
+  function slow(pieces: string[], ms: number, then: "end" | "break" | "silence") {
+    const cancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (const piece of pieces) {
+          await new Promise((resolve) => setTimeout(resolve, ms));
+          controller.enqueue(new TextEncoder().encode(piece));
+        }
+        if (then === "end") controller.close();
+        else if (then === "break") controller.error(new TypeError("network error"));
+      },
+      cancel: cancelled,
+    });
+    return { response: new Response(body), cancelled };
+  }
+  const put = (response: Response) => vi.stubGlobal("window", { ppEarly: { at: Date.now(), host: null, sent: { "/api/overview": Promise.resolve(response) } } });
+  const session = { authenticated: true, hosts: [{ id: "a" }, { id: "b" }] };
+  const pieces = ['{"a":', "1,", '"b"', ":2}"];
+  const NEAR = GET_TIMEOUT_MS - 1;
+
+  const again = vi.fn(async () => new Response('{"again":true}'));
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", again.mockClear());
+  });
+  afterEach(() => {
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it("takes as long as it needs, and is not asked for again", async () => {
+    put(slow(pieces, NEAR, "end").response);
+    // Some of it was there before the app's code was.
+    await vi.advanceTimersByTimeAsync(EARLY_MS - 1);
+    const got = app.get("overview").catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(4 * NEAR);
+    expect(await got).toEqual({ a: 1, b: 2 });
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it("is given up, and no longer downloaded, once it goes silent", async () => {
+    const { response, cancelled } = slow(pieces.slice(0, 2), NEAR, "silence");
+    put(response);
+    let error: unknown;
+    void app.get("overview").catch((e: unknown) => (error = e));
+    await vi.advanceTimersByTimeAsync(3 * GET_TIMEOUT_MS - 3);
+    expect(error).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(error).toMatchObject({ status: 0, timedOut: true });
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it("stops when the screen that asked is left", async () => {
+    const { response, cancelled } = slow(pieces, 1000, "silence");
+    put(response);
+    const controller = new AbortController();
+    const got = app.get("overview", controller.signal).catch((e: Error) => e.name);
+    await vi.advanceTimersByTimeAsync(1500);
+    controller.abort();
+    expect(await got).toBe("AbortError");
+    expect(cancelled).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it("is asked for once more, whole, when it breaks off", async () => {
+    put(slow(pieces.slice(0, 2), 1000, "break").response);
+    const got = app.get("overview");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await got).toEqual({ again: true });
+    expect(again).toHaveBeenCalledOnce();
+  });
+
+  it("reaches both the app and theme.js, which reads a copy of the session", async () => {
+    const text = JSON.stringify(session);
+    const r = run({}, { answer: () => slow([text.slice(0, 20), text.slice(20, 40), text.slice(40)], NEAR, "end").response });
+    vi.stubGlobal("window", r.window);
+    // Taken while it is on its way: from then on the app asks by itself.
+    await vi.advanceTimersByTimeAsync(10);
+    const got = app.get("auth/me").catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(3 * NEAR);
+    expect(await got).toEqual(session);
+    expect(r.sent.map((s) => s.url)).toEqual(["/api/auth/me"]);
+    expect(again).not.toHaveBeenCalled();
   });
 });

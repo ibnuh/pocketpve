@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { logReader } from "../../server/src/log-read.ts";
 
 /** `--name=value` (or a bare `--name`, which gives true) from the command line. */
 export const arg = (name, fallback) => {
@@ -67,6 +68,37 @@ export async function signIn(page, base) {
 }
 
 export const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+
+/** What `GET /api/host/log` answers to `url`, over Proxmox's own pages: `read(path, query)`. */
+export async function openedLog(url, read) {
+  const log = logReader(async (segments, query) => read(segments.join("/"), query), url.searchParams.get("path").split("/").map(decodeURIComponent), (name) => url.searchParams.get(name))();
+  for (let text = ""; ; ) {
+    const { done, value } = await log.next();
+    if (value) text += `${JSON.stringify(value)}\n`;
+    if (done) return { status: 200, contentType: "application/x-ndjson", body: text };
+  }
+}
+
+/** Opens logs as the server does, from whatever this page or context answers for Proxmox's log pages.
+ *  Call it after the script's own routes: the last one added is asked first. */
+export const openLogsFromPages = (target) =>
+  target.route("**/api/host/log?*", async (route) => {
+    const page = route.request().frame();
+    const body = await openedLog(new URL(route.request().url()), (path, query) =>
+      page.evaluate(async (url) => {
+        const res = await fetch(url);
+        const data = await res.json();
+        return { ok: res.ok, status: res.status, data, total: Number(res.headers.get("x-pve-total")) || undefined };
+      }, `/api/pve/${path}?${query}`).then((page) => {
+        if (!page.ok) throw Object.assign(new Error(page.data?.message), { answer: page });
+        return page;
+      }),
+    ).catch((e) => {
+      if (!e.answer) throw e;
+      return { status: e.answer.status, contentType: "application/json", body: JSON.stringify(e.answer.data) };
+    });
+    return route.fulfill(body);
+  });
 
 export async function settle(page, ms = 600) {
   await page.waitForLoadState("networkidle").catch(() => {});

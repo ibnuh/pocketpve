@@ -15,6 +15,7 @@ vi.mock("react", () => ({
   useEffect: (fn: () => void) => hooks.effects.push(fn),
 }));
 vi.mock("./api.ts", () => ({ pve: { getWithTotal: vi.fn() } }));
+vi.mock("./log-open.ts", async () => ({ openLog: (await import("./test-log-server.ts")).openLogOver((path, params) => pve.getWithTotal(path, params as never)) }));
 
 const get = vi.mocked(pve.getWithTotal);
 const rows = (from: number, count: number): FwLogRow[] => Array.from({ length: count }, (_, i) => ({ n: from + i, t: `0 5 - line ${from + i}` }));
@@ -57,7 +58,7 @@ describe("useFirewallLog after a failed load", () => {
     expect(lines()).toEqual(tail(total));
   });
 
-  it.each([700, 20_000])("starts over when a first load failed on its second page (%i lines)", async (total) => {
+  it.each([2700, 20_000])("starts over when a first load failed on its second page (%i lines)", async (total) => {
     get.mockImplementationOnce(serve(total)).mockRejectedValueOnce(new Error("offline"));
     const log = await mount();
     expect(get).toHaveBeenCalledTimes(2);

@@ -4,23 +4,24 @@ import { createPortal } from "react-dom";
 import { pve, pvePath } from "../../lib/api.ts";
 import { cx } from "../../lib/cx.ts";
 import { START_CURSOR } from "../../lib/firewall-log.ts";
-import type { TailCursor } from "../../lib/firewall-log.ts";
 import { useVisibleInterval } from "../../lib/hooks.ts";
+import { openLog } from "../../lib/log-open.ts";
 import {
   LOG_KEPT,
   SERVICE_TAIL,
   appendLog,
+  followServiceLog,
   datesBefore,
   filterTerms,
   logSeverity,
   matchesTerms,
   parseLogLine,
-  readServiceLog,
+  serviceCursor,
   serviceName,
   splitJournal,
   useServices,
 } from "../../lib/node-queries.ts";
-import type { LogBlock } from "../../lib/node-queries.ts";
+import type { LogBlock, ServiceCursor } from "../../lib/node-queries.ts";
 import { useTrackedTasks } from "../../lib/tasks.ts";
 import { EmptyState, ErrorState, Freshness, Gap, IconButton, SearchInput, Select, Skeleton } from "../ui/index.ts";
 import { useDebouncedUrlParam, useUrlParam } from "./url.ts";
@@ -39,6 +40,7 @@ interface Stream {
   /** The last read failed: the lines here are not the newest. */
   failing: boolean;
 }
+const START: ServiceCursor = { ...START_CURSOR, overlap: [], misses: 0 };
 const EMPTY: Stream = { blocks: [], nextId: 0, status: "loading", updatedAt: 0, busy: true, truncated: false, failing: false };
 
 /** YYYY-MM-DD of two days ago, for the syslog `since` filter. */
@@ -52,9 +54,9 @@ function sinceDate(): string {
  *  Appends go through `appendLog`, so finished blocks keep their identity. */
 export function useLogStream(node: string, service: string, follow: boolean) {
   const [state, setState] = useState<Stream>(EMPTY);
-  const pos = useRef<{ gen: number; cursor?: string; tail: TailCursor; since: string; busy: boolean }>({
+  const pos = useRef<{ gen: number; cursor?: string; tail: ServiceCursor; since: string; busy: boolean }>({
     gen: 0,
-    tail: START_CURSOR,
+    tail: START,
     since: sinceDate(),
     busy: false,
   });
@@ -78,15 +80,19 @@ export function useLogStream(node: string, service: string, follow: boolean) {
           const { lines, cursor } = splitJournal(Array.isArray(raw) ? raw : []);
           if (cursor) p.cursor = cursor;
           add = lines;
+        } else if (initial || p.tail.lastN === 0) {
+          const { from, lines, more } = await openLog(pvePath("nodes", node, "syslog"), { service, since: p.since });
+          if (gen !== p.gen) return;
+          p.tail = lines.length ? serviceCursor({ lastN: from + lines.length, lastText: lines.at(-1) }, lines, from === 0) : START;
+          add = lines;
+          replace = true;
+          truncated = more;
         } else {
-          const end = await readServiceLog(
-            async (start, limit) => {
-              const page = await pve.getWithTotal(pvePath("nodes", node, "syslog"), { service, since: p.since, start, limit });
-              if (gen !== p.gen) throw new Error("No longer shown"); // ends the reads
-              return page;
-            },
-            initial ? START_CURSOR : p.tail,
-          );
+          const end = await followServiceLog(async (start, limit, since) => {
+            const page = await pve.getWithTotal(pvePath("nodes", node, "syslog"), { service, since: since ?? p.since, start, limit });
+            if (gen !== p.gen) throw new Error("No longer shown"); // ends the reads
+            return page;
+          }, p.tail);
           p.tail = end.cursor;
           add = end.fresh.map((r) => r.t);
           replace = end.replace;
@@ -112,7 +118,7 @@ export function useLogStream(node: string, service: string, follow: boolean) {
     const p = pos.current;
     p.gen++;
     delete p.cursor;
-    p.tail = START_CURSOR;
+    p.tail = START;
     p.busy = false;
     setState(EMPTY);
     void fetchMore(true);

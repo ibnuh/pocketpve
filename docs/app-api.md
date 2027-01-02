@@ -408,6 +408,40 @@ on the request's host (its `url` in `HOSTS_FILE`).
     does refuse them, like every other write. Note also that the node shell in `"ssh"` mode is a
     root shell on the host: `PROTECTED_VMIDS` and `ALLOW_ACCESS_WRITES` are no boundary there.
 
+### Opening a log
+
+`GET /api/host/log?path=<path>` reads a log of the request's host beside Proxmox and answers all of
+it at once. `path` is the log's Proxmox path; anything else answers `400`:
+
+| `path` | Other parameters | Answer |
+|---|---|---|
+| `nodes/<node>/firewall/log`, `nodes/<node>/<qemu\|lxc>/<vmid>/firewall/log` | | the newest 1500 lines |
+| `nodes/<node>/syslog` | `service`, `since` (`YYYY-MM-DD`), both needed | the newest 200 lines of the service |
+| `nodes/<node>/tasks/<upid>/log` | `from` (lines to skip, default 0), `to` (stop after this many), `newest=1` (the last lines first) | up to 20,000 lines |
+
+The answer is JSON Lines (`application/x-ndjson`), and each line is sent as soon as it is there:
+
+- `{ from, lines }`: a part of the log; `from` is how many lines of the log come before it. The first
+  part is what the screen shows first (about 200 lines), the others hold about 2000 each. With
+  `newest=1`, and for firewall and service logs, they go from the end of the log up, otherwise down.
+- an empty line: one more read of Proxmox is done, but there is nothing to show yet.
+- `{ end, more }`, always the last line: `end` is how many lines there are up to the last one of the
+  answer, `more` says that the log goes on. Without it the answer was cut off; the parts before it
+  are good.
+- `{ error: { status, message, code? } }`, in place of the last line: Proxmox failed after the answer
+  had begun. Before that the failure is the answer's own status, as everywhere.
+
+So something arrives after every read of Proxmox, and a client can tell a slow answer (wait) from a
+dead connection (silence for longer than Proxmox's 15 s). The app waits 20 s for the next piece,
+however long the whole takes, and after a break asks for what is missing with `from` and `to`.
+When a later read of a task log fails, the answer ends there with `more: true`.
+
+Proxmox goes through the whole log for every page it answers, so the server asks for few and large
+ones, and for smaller ones only where a page is longer than the 32 MB it takes. New lines are read from
+Proxmox's own routes, through the passthrough: a firewall or task log with `start`, a service's with
+`since` set to the second of its newest line, for which `journalctl` reads only the end of the
+journal. Agent tokens cannot use this route; the passthrough answers them.
+
 ### Downloads onto a storage
 
 **Outbound requests from the Proxmox node.** `query-url-metadata`, `download-url`,
@@ -1033,14 +1067,17 @@ storage on each host card of the all-hosts Home.
 `GET /api/backups?days=2&fresh=1` answers, for the selected host, when each guest was last
 backed up, where, by which job, what is left out and what is at risk. `days` (1-90, default 2)
 is the age after which a guest counts as `stale`; `fresh=1` skips the cache. The server reads
-`cluster/resources`, `storage`, `cluster/backup` (and each job's `included_volumes`, and
-`pools/<id>` for pool jobs), the backup content of every enabled storage that allows `backup`
+`cluster/resources`, `storage`, `cluster/backup` (and the `included_volumes` of as few jobs as
+take every guest: what is left out of a guest's backup is the same for each job, so another one is
+asked only when one fails; and `pools/<id>` for the pool of a job that `cluster/resources` does not
+list), the backup content of every enabled storage that allows `backup`
 on every online node (a shared storage once), and `nodes/<node>/tasks?typefilter=vzdump`; it
 reads the logs of the newest 4 job runs per node (a finished log is kept for good). At most 2 of
-these reads run at once on one node, and 3 through one host. The answer is cached for 60 s per
-host; concurrent callers share one read. `fresh=1` starts a new read and drops everything cached
-for the host, whatever its `days`; a read that was already running is neither reused nor cached.
-The app asks for it after changing backups, jobs or storages.
+these reads run at once on one node, and 3 through one host. What was read is cached for 60 s per
+host and serves every `days`; concurrent callers share one read. `fresh=1` starts a new read and
+drops everything cached for the host; a read that was already running is neither reused nor cached.
+`fresh=backups` does the same but keeps what is known of the disks: the app asks for it after
+changing backups, jobs or what a storage may hold.
 
 Disks: for the host's own node, a dir storage's `path` is mapped to its mount with a fixed
 `findmnt -rn -o SOURCE,TARGET` over SSH (`SSH_TARGET`; nothing from the request reaches the

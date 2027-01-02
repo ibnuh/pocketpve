@@ -10,8 +10,9 @@
 // Drives createBackupCoverage through the real Proxmox client over TLS. The mock has three workers
 // per node, as Proxmox does, and a relay adds the round trip. Every service time is INVENTED:
 // 150 ms for a backup listing, 30 ms for a task log, 500 ms for the disk list and so on (`cost`).
-// "poll" is another screen asking the same host every 100 ms during the read; "answer" is a hash of
-// the result, which has to be the same for every checkout.
+// "poll" is another screen asking the same host every 100 ms during the read; "again" is the read after
+// the cached one has expired, and "other age" the same facts with another number of days; "answer" is a
+// hash of the results, which has to be the same for every checkout.
 import { execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -30,11 +31,12 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 const spread = (xs: number[]) => `${median(xs).toFixed(0)} (${Math.min(...xs).toFixed(0)}-${Math.max(...xs).toFixed(0)}) ms`;
 
-interface Spec { name: string; nodes: number; guests: number; local: number; shared: number; jobs: number; rtt: number; silent?: boolean }
+interface Spec { name: string; nodes: number; guests: number; local: number; shared: number; jobs: number; pools?: boolean; rtt: number; silent?: boolean }
 const SETUPS = [
   { name: "1 node, 20 guests", nodes: 1, guests: 20, local: 1, shared: 0, jobs: 1 },
   { name: "1 node, 100 guests", nodes: 1, guests: 100, local: 2, shared: 1, jobs: 2 },
   { name: "3 nodes, 100 guests", nodes: 3, guests: 100, local: 1, shared: 1, jobs: 3 },
+  { name: "3 nodes, 100 guests, a job per pool", nodes: 3, guests: 100, local: 1, shared: 1, jobs: 6, pools: true },
   { name: "10 nodes, 1000 guests", nodes: 10, guests: 1000, local: 3, shared: 1, jobs: 10 },
 ];
 const NOW = 1_790_000_000;
@@ -52,15 +54,17 @@ const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(":", "")
 
 async function mockHost(spec: Spec) {
   const nodes = Array.from({ length: spec.nodes }, (_, i) => `pve${i + 1}`);
-  const guests = Array.from({ length: spec.guests }, (_, i) => ({ type: i % 3 ? "qemu" : "lxc", vmid: 100 + i, node: nodes[i % spec.nodes]!, name: `guest-${100 + i}`, status: "running" }));
+  const guests = Array.from({ length: spec.guests }, (_, i) => ({ type: i % 3 ? "qemu" : "lxc", vmid: 100 + i, node: nodes[i % spec.nodes]!, name: `guest-${100 + i}`, status: "running", ...(spec.pools ? { pool: `pool${i % spec.jobs}` } : {}) }));
+  const pools = spec.pools ? Array.from({ length: spec.jobs }, (_, i) => `pool${i}`) : [];
   const local = Array.from({ length: spec.local }, (_, i) => `disk${i + 1}`);
   const shared = Array.from({ length: spec.shared }, (_, i) => `nas${i + 1}`);
   const answer = (p: string): unknown => {
     const [, node, , store] = p.split("/");
-    if (p === "cluster/resources") return [...nodes.map((n) => ({ type: "node", node: n, status: "online" })), ...guests];
+    if (p === "cluster/resources") return [...nodes.map((n) => ({ type: "node", node: n, status: "online" })), ...pools.map((pool) => ({ type: "pool", pool })), ...guests];
+    if (p.startsWith("pools/")) return { members: guests.filter((g) => `pools/${g.pool}` === p) };
     if (p === "cluster/status") return nodes.map((name, i) => ({ type: "node", name, local: i ? 0 : 1 }));
     if (p === "storage") return [...local.map((s) => ({ storage: s, type: "dir", content: "backup", path: `/mnt/${s}` })), ...shared.map((s) => ({ storage: s, type: "nfs", content: "backup", path: `/mnt/pve/${s}` }))];
-    if (p === "cluster/backup") return Array.from({ length: spec.jobs }, (_, i) => ({ id: `job${i}`, type: "vzdump", all: 1, enabled: 1 }));
+    if (p === "cluster/backup") return Array.from({ length: spec.jobs }, (_, i) => ({ id: `job${i}`, type: "vzdump", ...(spec.pools ? { pool: pools[i] } : { all: 1 }), enabled: 1 }));
     if (/\/content/.test(p))
       return guests.filter((g) => shared.includes(store!) || g.node === node).flatMap((g) => [1, 2, 3].map((d) => ({ content: "backup", volid: `${store}:backup/vzdump-${g.type}-${g.vmid}-${d}.zst`, vmid: g.vmid, ctime: NOW - d * 86_400, size: 1e9 })));
     if (/\/tasks\?/.test(p)) return Array.from({ length: 20 }, (_, i) => ({ upid: `UPID:${node}:${i}:vzdump::root@pam:`, id: "", starttime: NOW - i * 86_400, endtime: NOW - i * 86_400 + 600, status: "OK" }));
@@ -153,13 +157,24 @@ async function coldRead(root: string, spec: Spec, poll: boolean) {
     }
   })();
   const host = { id: "h", pve: { ...pve, request: timed }, mounts: ssh ? async () => (await sleep(100 + spec.rtt * 4), mock.disks) : null };
-  const t = performance.now();
-  const coverage = await createBackupCoverage({ now: () => NOW * 1000 }).get(host);
-  const ms = performance.now() - t;
+  let now = NOW * 1000;
+  const reads = () => Object.values(mock.spent).reduce((s, x) => s + x.n, 0);
+  const backups = createBackupCoverage({ now: () => now });
+  const time = async (options?: object) => {
+    const [before, t] = [reads(), performance.now()];
+    const coverage = await backups.get(host, options);
+    return { ms: performance.now() - t, reads: reads() - before, coverage };
+  };
+  const cold = await time();
+  const spent = structuredClone(mock.spent);
   done = true;
   await poller;
+  const load = mock.load();
+  now += 61_000;
+  const again = await time();
+  const other = await time({ staleDays: 7 });
   mock.close();
-  return { ms, polls, spent: mock.spent, ...mock.load(), sha: createHash("sha1").update(JSON.stringify(coverage)).digest("hex").slice(0, 8) };
+  return { ms: cold.ms, polls, spent, ...load, again, other, sha: createHash("sha1").update(JSON.stringify([cold, again, other].map((x) => x.coverage))).digest("hex").slice(0, 8) };
 }
 
 const roots = arg("roots", resolve(import.meta.dirname, "../..")).split(",").map((r) => resolve(r));
@@ -174,7 +189,7 @@ for (const setup of SETUPS)
     for (let i = 0; i < rounds; i++) for (const [r, root] of roots.entries()) runs[r]!.push(await coldRead(root, spec, true));
     for (const [r, list] of runs.entries()) {
       const last = list.at(-1)!;
-      console.log(`${spec.name} [${r}]: ${spread(list.map((x) => x.ms))} | ${Object.values(last.spent).reduce((s, x) => s + x.n, 0)} reads, at most ${last.most} at once (${last.mostOnNode} on one node) | poll ${spread(list.flatMap((x) => x.polls))} | answer ${[...new Set(list.map((x) => x.sha))].join(" ")}`);
+      console.log(`${spec.name} [${r}]: ${spread(list.map((x) => x.ms))} | ${Object.values(last.spent).reduce((s, x) => s + x.n, 0)} reads, at most ${last.most} at once (${last.mostOnNode} on one node) | poll ${spread(list.flatMap((x) => x.polls))} | again ${spread(list.map((x) => x.again.ms))}, ${last.again.reads} reads | other age ${spread(list.map((x) => x.other.ms))}, ${last.other.reads} reads | answer ${[...new Set(list.map((x) => x.sha))].join(" ")}`);
       if (arg("breakdown", "")) for (const [k, s] of Object.entries(last.spent)) console.log(`    ${k}: ${s.n} reads, ${s.ms.toFixed(0)} ms`);
     }
   }

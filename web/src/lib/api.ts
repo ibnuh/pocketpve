@@ -60,8 +60,9 @@ export interface RequestOptions {
   /** A 401 or 423 is only an error: no sign-out, no lock screen (the login call, and reads
    *  sent before `auth/me` has answered). */
   noAuthRedirect?: boolean;
-  /** Time limit of a GET, body included. Writes never have one: they change the hypervisor,
-   *  and giving up here would hide what happened. */
+  /** How long a GET may be silent: until its answer begins, and between any two pieces of it. A slow
+   *  link takes as long as it needs. Writes never have a limit: they change the hypervisor, and
+   *  giving up here would hide what happened. */
   timeoutMs?: number;
   /** Reads from this host instead of the selected one (loading a host ahead, lib/warm-host.ts). */
   host?: string;
@@ -69,6 +70,9 @@ export interface RequestOptions {
   held?: Held;
   /** Called with the response headers of a successful request, before it resolves. */
   onHeaders?: (headers: Headers) => void;
+  /** The answer is JSON Lines: called with each value as soon as it is there. The request itself then
+   *  resolves with nothing. */
+  onValue?: (value: unknown) => void;
 }
 
 /** How long an answer to a request public/theme.js sent stays usable. */
@@ -86,8 +90,9 @@ export function dropEarlyRequests(): void {
 }
 
 /** The answer already on its way for this GET, if there is one: handed out once, only while
- *  fresh and only for the same host. A request that failed is sent again. */
-export function takeEarly(url: string, init: RequestInit = {}): Promise<Response> | undefined {
+ *  fresh and only for the same host. A request that failed is sent again, also when it broke off in
+ *  its body, so the body is read here; `heard` is called for every piece of it. */
+export function takeEarly(url: string, init: RequestInit = {}, heard: () => void = () => {}): Promise<Response> | undefined {
   const early = typeof window === "undefined" ? undefined : window.ppEarly;
   const sent = early?.sent[url];
   if (!early || !sent || init.method !== "GET") return undefined;
@@ -100,8 +105,10 @@ export function takeEarly(url: string, init: RequestInit = {}): Promise<Response
     if (signal?.aborted) return abort();
     signal?.addEventListener("abort", abort);
     sent
-      // The body too, so that the time limit of the caller covers a body that stalls.
-      .then(async (res) => new Response((await res.text()) || null, res))
+      .then(async (res) => {
+        if (!signal?.aborted) heard();
+        return new Response((await readBody(res, heard, undefined, signal)) || null, res);
+      })
       .catch(() => fetch(url, init))
       .then(resolve, reject)
       .finally(() => signal?.removeEventListener("abort", abort));
@@ -135,9 +142,35 @@ const SLOW_GETS: readonly [prefix: string, ms: number][] = [
 ];
 const timeoutFor = (url: string) => SLOW_GETS.find(([prefix]) => url.startsWith(prefix))?.[1] ?? GET_TIMEOUT_MS;
 
-/** The response and its whole body. A GET is aborted after `timeoutMs`, and until then sent
+const notOurs = (status: number) => new ApiError(status, "The answer did not come from PocketPVE");
+
+/** The body as text, or line by line. `heard` is called for every piece of it. `signal` stops a body
+ *  whose request has none of its own: what is returned then is of no use. */
+async function readBody(res: Response, heard: () => void, onLine?: (line: string) => void, signal?: AbortSignal | null): Promise<string> {
+  if (!res.body) return res.text();
+  const reader = res.body.getReader();
+  const stop = () => void reader.cancel().catch(() => {});
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop);
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (signal?.aborted) return "";
+    heard();
+    text += decoder.decode(value, { stream: !done });
+    if (onLine) {
+      const lines = text.split("\n");
+      text = done ? "" : lines.pop()!;
+      for (const line of lines) if (line) onLine(line);
+    }
+    if (done) return text;
+  }
+}
+
+/** The response and its whole body. A GET is aborted after `timeoutMs` of silence, and until then sent
  *  again when its connection turns out to be dead (lib/stuck.ts). */
-async function exchange(url: string, init: RequestInit, timeoutMs: number | undefined): Promise<{ res: Response; text: string }> {
+async function exchange(url: string, init: RequestInit, timeoutMs: number | undefined, onLine?: (line: string) => void): Promise<{ res: Response; text: string }> {
   const caller = init.signal;
   // Not AbortSignal.any / timeout(): some iPhones still in use lack them.
   let controller = new AbortController();
@@ -148,13 +181,18 @@ async function exchange(url: string, init: RequestInit, timeoutMs: number | unde
   };
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  if (timeoutMs !== undefined) {
-    if (caller?.aborted) abort();
-    caller?.addEventListener("abort", abort);
+  const heard = () => {
+    clearTimeout(timer);
+    if (timeoutMs === undefined) return;
     timer = setTimeout(() => {
       timedOut = true;
       abort();
     }, timeoutMs);
+  };
+  if (timeoutMs !== undefined) {
+    if (caller?.aborted) abort();
+    caller?.addEventListener("abort", abort);
+    heard();
     init = { ...init, signal: controller.signal };
   }
   const following = follow();
@@ -169,9 +207,15 @@ async function exchange(url: string, init: RequestInit, timeoutMs: number | unde
     );
   try {
     // One that public/theme.js sent has no id to ask about.
-    const res = await (timeoutMs === undefined ? apiFetch(url, init) : (takeEarly(url, init) ?? read()));
-    return { res, text: await res.text() };
+    const res = await (timeoutMs === undefined ? apiFetch(url, init) : (takeEarly(url, init, heard) ?? read()));
+    heard();
+    return { res, text: await readBody(res, heard, res.ok ? onLine : undefined) };
   } catch (e) {
+    // What was made of a line; the rest of the answer is of no use.
+    if (e instanceof ApiError) {
+      controller.abort();
+      throw e;
+    }
     if (caller?.aborted) throw new DOMException("The request was aborted", "AbortError");
     if (timedOut) {
       const error = new ApiError(0, "The PocketPVE server did not answer in time");
@@ -207,7 +251,20 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
   }
 
   const limit = method === "GET" ? (opts.timeoutMs ?? timeoutFor(url)) : undefined;
-  const { res, text } = await exchange(url + query(opts.params), init, limit);
+  const { onValue } = opts;
+  const onLine =
+    onValue &&
+    ((line: string) => {
+      if (getHostId() !== host) return;
+      let value: unknown;
+      try {
+        value = JSON.parse(line);
+      } catch {
+        throw notOurs(200);
+      }
+      onValue(value);
+    });
+  const { res, text } = await exchange(url + query(opts.params), init, limit, onLine);
   // A read that was sent to the previous host must not land in the cache of the new one.
   // (Writes still resolve: they did happen, on the host they were sent to.) Only reads of
   // the selected host are dropped; the rest (session, overview, alerts, agents...) are the
@@ -220,7 +277,7 @@ export async function request<T>(method: string, url: string, opts: RequestOptio
       data = JSON.parse(text);
     } catch {
       // A proxy's or a captive portal's page: the request never reached PocketPVE.
-      if (res.ok) throw new ApiError(res.status, "The answer did not come from PocketPVE");
+      if (res.ok) throw notOurs(res.status);
     }
   }
 

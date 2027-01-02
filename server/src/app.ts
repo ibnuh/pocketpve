@@ -24,6 +24,7 @@ import { guestRoutes } from "./routes/guest-find.ts";
 import { forecastRoutes } from "./routes/forecast.ts";
 import { backupRoutes } from "./routes/backups.ts";
 import { restoreTestRoutes } from "./routes/restore-tests.ts";
+import { logRoutes } from "./routes/log.ts";
 import { pveRoutes } from "./routes/pve.ts";
 import { sensorRoutes } from "./routes/sensors.ts";
 import { wolRoutes } from "./routes/wol.ts";
@@ -216,6 +217,8 @@ export function createApp(deps: Deps): Hono<AppEnv> & { agents: Agents; warm: ()
 
   app.route("/api/pve", pveRoutes(deps, agents, overview.configWritten));
   app.route("/api/console", consoleRoutes(deps));
+  // Not on the agent allowlist (agents/service.ts): agents read logs through /api/pve.
+  app.route("/api/host/log", logRoutes());
   app.route("/api/host", sensorRoutes(deps));
   app.route("/api/host/updates", ctUpdateRoutes(deps));
   app.route("/api/hosts", wolRoutes(deps));

@@ -87,6 +87,9 @@ gives the server a small CPU, `--net=1600` or `--net=400` the phone a slow link,
 
 `node scripts/bench/backups.ts` measures a cold read of backup coverage against an invented cluster,
 `--roots=<old>,<new>` two checkouts in turns, `--silent` with a node that never answers.
+`node scripts/bench/coverage-cpu.ts` measures what the coverage of up to 4,000 guests costs the
+server's processor, and `node web/scripts/backups-bench.mjs` (after `pnpm build`) the Backups screen
+with 20 to 1,000 guests: opening it, a filter and a guest's sheet.
 `node scripts/bench/address-search.mjs` (after `pnpm build`) does the same for searching an IP address
 while some guest agents are silent (`--guests=20 --silent=2`).
 `node scripts/bench/slow-reads.mjs` (no build needed) measures Home's poll and a Start tap while a
@@ -101,8 +104,9 @@ guests: how long each answer takes and when the list of those that start at boot
 own, in 12 real minutes (`--no-sensors`: a host without `lm-sensors`).
 
 `node scripts/bench/long-logs.ts` (after `pnpm build`) measures how long a firewall, service or
-running task's log takes to open on a slow phone link. `--lines=300` for a short one,
-`--root=<other checkout>` compares.
+task log takes to open on a slow phone link, with `--what=follow` what each new line costs, and with
+`--what=filter` each key in the search box. `--lines=300` for a short one, `--mbit=0.128 --noisy`
+for a very slow link, `--scan=12000` for a slow Proxmox, `--root=<other checkout>` compares.
 
 `node scripts/bench/server-stores.ts` measures the server's own stores (activity log, alerts,
 temperature history, sessions) with full files: how long each read and write takes, how long it holds

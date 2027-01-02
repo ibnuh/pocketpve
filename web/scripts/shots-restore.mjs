@@ -22,7 +22,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { arg, chromePath, FAKE_PID, fakeUpid, json, pinThemeAndHost, postBody, readOnly, settle, signIn } from "./lib.mjs";
+import { arg, chromePath, FAKE_PID, fakeUpid, json, openLogsFromPages, pinThemeAndHost, postBody, readOnly, settle, signIn } from "./lib.mjs";
 
 const BASE = arg("base", "http://localhost:5173");
 const OUT = arg("out", "shots/restore");
@@ -90,6 +90,7 @@ async function install(page, state) {
     if (method !== "GET" && !path.startsWith("auth/")) return json(route, { message: "blocked by shots-restore.mjs" }, 403);
     return route.fallback();
   });
+  await openLogsFromPages(page);
 }
 
 const browser = await chromium.launch({ executablePath: chromePath() });
