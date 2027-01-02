@@ -28,7 +28,7 @@ export function leaveRows(list: HTMLElement): void {
 export function groupRows(list: HTMLElement, ids: readonly string[], rowHeight: number): void {
   // Safari before 16.4 cannot give rows to a slot, and a shadow tree would hide them all. Without
   // groups it draws every row, which is only slower.
-  if (!("assign" in HTMLSlotElement.prototype)) return;
+  if (!("slotAssignment" in ShadowRoot.prototype && "assign" in HTMLSlotElement.prototype)) return;
   let groups = groupsOf.get(list);
   if (!groups) {
     groups = { root: list.attachShadow({ mode: "open", slotAssignment: "manual" }), rows: [], ids: [] };

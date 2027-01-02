@@ -559,7 +559,8 @@ async function olderBrowser() {
   for (const [name, options] of [["desktop", undefined], ["phone", { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true }]]) {
     const { context, page } = await open(options);
     await context.addInitScript(() => {
-      delete HTMLSlotElement.prototype.assign;
+      // Not `assign`: one table has it in Safari 16.0, where it would only throw.
+      delete ShadowRoot.prototype.slotAssignment;
       const attach = Element.prototype.attachShadow;
       Element.prototype.attachShadow = function ({ slotAssignment, ...init }) {
         return attach.call(this, init);

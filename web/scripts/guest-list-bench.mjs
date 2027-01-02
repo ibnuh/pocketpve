@@ -125,6 +125,7 @@ const problems = [];
 /** A browser that cannot give rows to a slot, such as Safari before 16.4. */
 const WITHOUT_SLOTS = () => {
   delete HTMLSlotElement.prototype.assign;
+  delete ShadowRoot.prototype.slotAssignment;
   const attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function ({ slotAssignment, ...init }) {
     return attach.call(this, init);
