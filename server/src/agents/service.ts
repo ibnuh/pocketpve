@@ -463,7 +463,9 @@ export function createAgents(deps: AgentsDeps) {
       if (!scopeAllows(t.scope, scope))
         return real === asked
           ? `This needs a token with the ${scope} scope`
-          : `Stopping a guest by force (forceStop, or a timeout under 60 seconds) needs a token with the ${scope} scope`;
+          : asked === "guest.start"
+            ? `Starting a guest with any parameter but timeout needs a token with the ${scope} scope`
+            : `Stopping a guest by force (forceStop, or a timeout under 60 seconds) needs a token with the ${scope} scope`;
     }
     if (t.guests) {
       const targets = guestTargets(method, segments, params);
@@ -500,7 +502,10 @@ export function createAgents(deps: AgentsDeps) {
    * approved run is matched and consumed, a risky one is held.
    */
   async function holdPve(c: Ctx, p: AgentPrincipal, info: { method: string; target: string; body: string; described: PveDescription; params: Record<string, string> }) {
-    const request: StoredRequest = { method: info.method, target: info.target, body: info.body, hostId: c.var.host.id };
+    // As a URL spells it (`'` in a query becomes `%27`): the approved run goes through one, and
+    // has to match what was stored.
+    const url = new URL(info.target, INTERNAL_ORIGIN);
+    const request: StoredRequest = { method: info.method, target: url.pathname + url.search, body: info.body, hostId: c.var.host.id };
     // Judged, and shown to the owner, as what it does: a shutdown by force is a stop.
     const action = agentAction(info.described.action, info.params);
     const refused = lapsed(c, p, c.var.host.id, action) ?? consumeOrRefuse(c, p, request);
