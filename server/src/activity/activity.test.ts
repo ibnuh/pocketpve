@@ -290,7 +290,7 @@ describe("ActivityLog", () => {
       expect(s.mode & 0o777).toBe(0o600);
     }
     await expect(stat(join(dir, `${ACTIVITY_FILE}.3`))).rejects.toThrow();
-    const exported = (await log.exportText()).trim().split("\n").map((l) => JSON.parse(l) as ActivityEvent);
+    const exported = (await new Response((await log.exportStream()).stream).text()).trim().split("\n").map((l) => JSON.parse(l) as ActivityEvent);
     const ids = exported.map((e) => e.id);
     expect(ids).toEqual([...ids].sort((a, b) => a - b));
     expect(ids.at(-1)).toBe(40);

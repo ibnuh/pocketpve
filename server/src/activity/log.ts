@@ -1,16 +1,19 @@
 /**
  * The activity log: an append-only JSON Lines file in DATA_DIR (`activity.jsonl`, mode 600),
- * rotated by size (`activity.jsonl.1` … `.N`, the oldest dropped), plus the newest events in
- * memory for fast reads.
+ * rotated by size (`activity.jsonl.1` … `.N`, the oldest dropped), plus the newest lines in
+ * memory for fast reads. Older ones are read from the files when asked for (files.ts).
  *
  * `record` is synchronous and never throws: the event goes into memory at once and is written
  * in the background, batched. A write that fails is reported in the server log and dropped;
  * the request that caused the event never waits for the disk or sees the error.
  */
-import { appendFile, chmod, mkdir, readFile, rename, stat, unlink, open } from "node:fs/promises";
+import { appendFile, chmod, mkdir, rename, stat, unlink, open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { summarise } from "./describe.ts";
-import { ACTIVITY_KINDS, type ActivityEvent, type ActivityInput, type ActivityKind } from "./types.ts";
+import { IdOrder, readBack } from "./files.ts";
+import { eachEvent, idOfLine, marksOf, matcher, type ActivityFilter, type Marks } from "./search.ts";
+import type { ActivityEvent, ActivityInput } from "./types.ts";
 
 export const ACTIVITY_FILE = "activity.jsonl";
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -21,11 +24,7 @@ export const MAX_LIMIT = 200;
 /** A line longer than this is not written (it cannot come from `record`'s capped fields). */
 const MAX_LINE = 8 * 1024;
 
-export interface ActivityQuery {
-  host?: string;
-  /** One kind or a comma list. */
-  kind?: string;
-  q?: string;
+export interface ActivityQuery extends ActivityFilter {
   /** Only events with a smaller id (the previous page's `nextBefore`). */
   before?: number;
   limit?: number;
@@ -50,48 +49,10 @@ export interface ActivityLogOptions {
   warn?: (message: string) => void;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const EXPORT_BLOCK = 256 * 1024;
 
-/** A parsed line, or null when it is not one of ours. */
-export function parseLine(line: string): ActivityEvent | null {
-  if (!line.trim()) return null;
-  try {
-    const v = JSON.parse(line) as unknown;
-    if (!isRecord(v) || typeof v.id !== "number" || typeof v.ts !== "number" || typeof v.action !== "string") return null;
-    if (!ACTIVITY_KINDS.includes(v.kind as ActivityKind) || typeof v.ok !== "boolean") return null;
-    return v as unknown as ActivityEvent;
-  } catch {
-    return null;
-  }
-}
-
-function matcher(query: ActivityQuery): (e: ActivityEvent) => boolean {
-  const kinds = query.kind ? new Set(query.kind.split(",").map((k) => k.trim()).filter(Boolean)) : null;
-  const needle = query.q?.trim().toLowerCase().slice(0, 100) || "";
-  return (e) => {
-    if (query.host && e.host !== query.host) return false;
-    if (kinds && !kinds.has(e.kind)) return false;
-    if (!needle) return true;
-    const hay = [
-      summarise(e),
-      e.action,
-      e.host,
-      e.hostName,
-      e.node,
-      e.path,
-      e.device,
-      e.session,
-      e.ip,
-      e.upid,
-      e.guest ? `${e.guest.vmid} ${e.guest.name ?? ""}` : "",
-      ...Object.values(e.fields ?? {}).map(String),
-    ]
-      .filter(Boolean)
-      .join("\n")
-      .toLowerCase();
-    return hay.includes(needle);
-  };
-}
+/** The id of a line in memory: `record` and `open` wrote it, so it has one. */
+const idOf = (line: string): number => idOfLine(line) ?? 0;
 
 async function endsWithNewline(file: string, size: number): Promise<boolean> {
   const handle = await open(file, "r");
@@ -110,8 +71,11 @@ export class ActivityLog implements Activity {
   private readonly keep: number;
   private readonly tailSize: number;
   private readonly warn: (message: string) => void;
-  /** Oldest first. */
-  private tail: ActivityEvent[] = [];
+  /** The newest events as their lines in the file, oldest first. */
+  private tail: string[] = [];
+  /** Whether their ids only grow: not when the files were written by two servers, or by hand. */
+  private tailGrows = true;
+  private readonly order = new IdOrder();
   /** True once events older than `tail[0]` exist only on disk. */
   private truncated = false;
   private nextId = 1;
@@ -141,21 +105,19 @@ export class ActivityLog implements Activity {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
-    // Newest file first, until the tail is full.
-    const loaded: ActivityEvent[] = [];
-    let unread = false;
-    const files = log.files();
-    for (let i = 0; i < files.length; i++) {
-      loaded.unshift(...(await log.readFile(files[i]!)));
-      if (loaded.length >= log.tailSize) {
-        unread = i < files.length - 1;
-        break;
-      }
-    }
-    log.truncated = unread || loaded.length > log.tailSize;
-    log.tail = loaded.slice(-log.tailSize);
-    log.nextId = loaded.reduce((max, e) => Math.max(max, e.id), 0) + 1;
-    log.touchParsed();
+    const newest: ActivityEvent[] = [];
+    const all = { before: Infinity, above: Infinity, marks: null, order: log.order };
+    log.truncated = !(await readBack(log.files(), { ...all, check: true }, (e) => newest.push(e) < log.tailSize));
+    log.tail = newest.toReversed().map((e) => JSON.stringify(e));
+    log.tailGrows = newest.every((e, i) => i === 0 || e.id <= newest[i - 1]!.id);
+    let max = newest.reduce((n, e) => Math.max(n, e.id), 0);
+    // The largest id can then be anywhere, and a new event must not get one that is taken.
+    if (!log.order.everywhere)
+      await readBack(log.files(), all, (e) => {
+        max = Math.max(max, e.id);
+        return true;
+      });
+    log.nextId = max + 1;
     return log;
   }
 
@@ -164,48 +126,16 @@ export class ActivityLog implements Activity {
     return [this.file, ...Array.from({ length: this.keep }, (_, i) => `${this.file}.${i + 1}`)];
   }
 
-  /** Parsed files by path, valid while size and mtime match: paging and the app's poll
-   *  through old events do not re-read megabytes of unchanged rotated files. Dropped a minute
-   *  after the last read that needed the files, so an idle server does not hold them. */
-  private parsed = new Map<string, { size: number; mtimeMs: number; events: ActivityEvent[] }>();
-  private dropParsed: NodeJS.Timeout | undefined;
-
-  private touchParsed(): void {
-    clearTimeout(this.dropParsed);
-    this.dropParsed = setTimeout(() => this.parsed.clear(), 60_000);
-    this.dropParsed.unref();
-  }
-
-  private async readFile(file: string): Promise<ActivityEvent[]> {
-    let text: string;
-    let info: { size: number; mtimeMs: number };
-    try {
-      info = await stat(file);
-      const hit = this.parsed.get(file);
-      if (hit && hit.size === info.size && hit.mtimeMs === info.mtimeMs) return hit.events;
-      text = await readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-        this.parsed.delete(file);
-        return [];
-      }
-      throw e;
-    }
-    const events = text.split("\n").map(parseLine).filter((e): e is ActivityEvent => e !== null);
-    this.parsed.set(file, { size: info.size, mtimeMs: info.mtimeMs, events });
-    return events;
-  }
-
   record(input: ActivityInput): void {
     try {
       const { ts, ...rest } = input;
       const event: ActivityEvent = { id: this.nextId++, ts: ts ?? Date.now(), ...rest };
-      this.tail.push(event);
+      const line = JSON.stringify(event);
+      this.tail.push(line);
       if (this.tail.length > this.tailSize) {
-        this.tail.splice(0, this.tail.length - this.tailSize);
+        this.tail.shift();
         this.truncated = true;
       }
-      const line = JSON.stringify(event);
       if (line.length <= MAX_LINE) this.pending.push(line);
       this.kick();
     } catch (e) {
@@ -265,25 +195,15 @@ export class ActivityLog implements Activity {
     const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(query.limit ?? DEFAULT_LIMIT)));
     const before = query.before ?? Number.POSITIVE_INFINITY;
     const match = matcher(query);
+    const marks = marksOf(query);
     const out: ActivityEvent[] = [];
-    for (let i = this.tail.length - 1; i >= 0 && out.length <= limit; i--) {
-      const e = this.tail[i]!;
-      if (e.id < before && match(e)) out.push(e);
-    }
-    if (out.length <= limit && this.truncated) {
-      this.touchParsed();
-      // Older than memory: read the files (newest first) for what the tail no longer holds.
-      const oldestInTail = this.tail[0]?.id ?? Number.POSITIVE_INFINITY;
-      const bound = Math.min(before, oldestInTail);
-      for (const file of this.files()) {
-        if (out.length > limit) break;
-        const events = await this.readFile(file).catch(() => []);
-        for (let i = events.length - 1; i >= 0 && out.length <= limit; i--) {
-          const e = events[i]!;
-          if (e.id < bound && match(e)) out.push(e);
-        }
-      }
-    }
+    // One more than the page holds tells whether there is a next one.
+    const take = (e: ActivityEvent) => !match(e) || out.push(e) <= limit;
+    const { tail, truncated, nextId } = this;
+    const oldest = tail.length ? idOf(tail[0]!) : Infinity;
+    if (before > oldest || !this.tailGrows) await this.searchTail(before, marks, take);
+    if (out.length <= limit && truncated)
+      await readBack(this.files(), { before: Math.min(before, oldest), above: nextId, marks, order: this.order, lenient: true }, take);
     const more = out.length > limit;
     const page = out.slice(0, limit);
     return {
@@ -292,17 +212,74 @@ export class ActivityLog implements Activity {
     };
   }
 
-  /** Every file, oldest first, as one JSON Lines text (the export). */
-  async exportText(): Promise<string> {
-    await this.flush();
-    const parts: string[] = [];
-    for (const file of this.files().reverse()) {
-      try {
-        parts.push(await readFile(file, "utf8"));
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      }
+  /** The events in memory below `before`, newest first, until `take` answers false. */
+  private async searchTail(before: number, marks: Marks | null, take: (e: ActivityEvent) => boolean): Promise<void> {
+    const tail = this.tail.slice();
+    let [lo, hi] = [0, tail.length];
+    while (this.tailGrows && lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (idOf(tail[mid]!) < before) lo = mid + 1;
+      else hi = mid;
     }
-    return parts.join("");
+    // A page's worth of lines at a time: often the first is all it takes, and between two the event loop has its turn.
+    for (const count = MAX_LIMIT; hi > 0; hi -= count) {
+      if (hi < tail.length) await setImmediate();
+      const text = Buffer.from(tail.slice(Math.max(0, hi - count), hi).join("\n"));
+      if (!eachEvent(text, 0, text.length, marks, (e) => e.id >= before || take(e))) return;
+    }
+  }
+
+  /**
+   * Every file, oldest first, as one JSON Lines text (the export), read as it is sent. What is
+   * in the files now is what comes, also when they are rotated meanwhile.
+   */
+  async exportStream(): Promise<{ bytes: number; stream: ReadableStream<Uint8Array> }> {
+    await this.flush();
+    // Newest first: a rotation in between shows a file a second time, it does not hide one.
+    const parts = new Map<number, { file: FileHandle; size: number }>();
+    const close = () => Promise.allSettled([...parts.values()].map((p) => p.file.close()));
+    try {
+      for (const path of this.files()) {
+        const file = await open(path, "r").catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== "ENOENT") throw e;
+        });
+        if (!file) continue;
+        const { ino, size } = await file.stat();
+        if (parts.has(ino)) await file.close();
+        else parts.set(ino, { file, size });
+      }
+    } catch (e) {
+      await close();
+      throw e;
+    }
+    const left = [...parts.values()].reverse();
+    let at = 0;
+    return {
+      bytes: left.reduce((n, p) => n + p.size, 0),
+      stream: new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            while (left.length && at >= left[0]!.size) {
+              left.shift();
+              at = 0;
+            }
+            if (!left.length) {
+              await close();
+              return controller.close();
+            }
+            const { file, size } = left[0]!;
+            const block = new Uint8Array(Math.min(EXPORT_BLOCK, size - at));
+            const { bytesRead } = await file.read(block, 0, block.length, at);
+            if (!bytesRead) throw new Error("a file of the activity log became shorter while it was exported");
+            at += bytesRead;
+            controller.enqueue(block.subarray(0, bytesRead));
+          } catch (e) {
+            await close();
+            throw e;
+          }
+        },
+        cancel: async () => void (await close()),
+      }),
+    };
   }
 }

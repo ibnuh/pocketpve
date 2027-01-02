@@ -178,14 +178,14 @@ export class AlertStore {
    * Opens (or creates) the store. Throws when the directory is not writable or the file is damaged.
    * With `sessionKey`, push subscriptions end together with the sessions when it changes.
    */
-  static async open(dir: string, generateKeys: () => VapidKeys, sessionKey?: string): Promise<AlertStore> {
+  static async open(dir: string, generateKeys: () => VapidKeys | Promise<VapidKeys>, sessionKey?: string): Promise<AlertStore> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, STORE_FILE);
     const text = await readIfThere(file);
     if (text === null) {
       const store = new AlertStore(file, {
         version: 1,
-        vapid: generateKeys(),
+        vapid: await generateKeys(),
         subscriptions: [],
         settings: normalizeSettings(undefined),
         engines: {},

@@ -1,11 +1,11 @@
 import type { ComponentType } from "react";
-import { createBrowserRouter, createHashRouter } from "react-router";
 import type { RouteObject } from "react-router";
 import { AppShell, Splash } from "./components/AppShell.tsx";
 import { RouteError } from "./components/RouteError.tsx";
 import type { LoadPage } from "./lib/ahead.ts";
 import { pageAt } from "./lib/early.ts";
 import type { PageLoader, PageModule } from "./lib/early.ts";
+import { startPageRouter } from "./lib/page-router.ts";
 import * as home from "./pages/Home.tsx";
 
 /** One lazily loaded page with its own error boundary.
@@ -34,9 +34,6 @@ function page(path: string, load: PageLoader): RouteObject {
   };
   return { path, ...common };
 }
-
-// The demo (a static site under any sub-path, no fallback route) keeps the route in the hash.
-const createRouter = import.meta.env.VITE_DEMO ? createHashRouter : createBrowserRouter;
 
 /** Home is where the app (and the installed PWA) opens: part of the startup bundle. */
 const homeRoute: RouteObject = {
@@ -77,7 +74,8 @@ const routes: RouteObject[] = [
   },
 ];
 
-export const router = createRouter(routes);
+// The demo (a static site under any sub-path, no fallback route) keeps the route in the hash.
+export const router = startPageRouter(routes, !!import.meta.env.VITE_DEMO);
 
 /** Fetches a screen's code ahead of the navigation, and hands what the screen reads first to
  *  `read`. A failure is ignored: the navigation itself loads again and handles it. */

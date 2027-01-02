@@ -975,8 +975,12 @@ describe.concurrent("a Proxmox host that vanishes", () => {
     const pve = new WebSocketServer({ port: 0, host: "127.0.0.1", autoPong: false });
     await new Promise((r) => pve.once("listening", r));
     let pings = 0;
+    const welcomed = new Set<WebSocket>();
     pve.on("connection", (ws) => {
-      ws.once("message", () => ws.send(Buffer.from("OKwelcome")));
+      ws.once("message", () => {
+        ws.send(Buffer.from("OKwelcome"));
+        welcomed.add(ws);
+      });
       ws.on("ping", () => {
         pings++;
         if (pongs()) ws.pong();
@@ -999,7 +1003,8 @@ describe.concurrent("a Proxmox host that vanishes", () => {
       for (const c of pve.clients) c.terminate();
       pve.close();
     };
-    const print = () => pve.clients.forEach((c) => c.send(Buffer.from("output")));
+    // Like Proxmox, nothing before the answer to the ticket: the console would refuse it.
+    const print = () => welcomed.forEach((c) => c.send(Buffer.from("output")));
     return { ws, pings: () => pings, print, stop };
   }
 

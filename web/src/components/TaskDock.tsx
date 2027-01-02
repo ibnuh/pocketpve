@@ -127,15 +127,42 @@ function TaskAnnouncer({ tasks }: { tasks: TrackedTask[] }) {
 /** A failure shorter than this is not worth a word: the next try is under way. */
 const UNREACHABLE_AFTER_MS = 2500;
 
+const loaded = () => true;
+
+/** How old what is on screen is. Apart, like the button: what moves with every poll is followed
+ *  only while there is something to say. */
+function LastAnswer() {
+  const res = useResources(loaded, { interval: false });
+  const overview = useOverview({ enabled: false, select: loaded });
+  const updatedAt = res.dataUpdatedAt || overview.dataUpdatedAt;
+  return updatedAt ? <Freshness updatedAt={updatedAt} afterMs={0} className="text-fg-2" /> : "No data yet";
+}
+
+function RetryNow() {
+  const res = useResources(loaded, { interval: false });
+  return (
+    <button
+      type="button"
+      onClick={() => void res.refetch()}
+      disabled={res.isFetching}
+      className="relative h-9 shrink-0 rounded-control px-3 before:absolute before:inset-x-0 before:-inset-y-1 text-13 font-medium text-accent active:bg-surface-3 disabled:opacity-50"
+    >
+      {res.isFetching ? "Retrying…" : "Retry"}
+    </button>
+  );
+}
+
 /** Says who does not answer. Data on screen stays; this says how old it is. */
 function ConnectionPill() {
   const online = useOnline();
   // Screens with live figures from the resources poll them every POLL_MS; elsewhere (Tasks,
   // Storage, all-hosts Home, Settings) the pill checks the server every SLOW_POLL_MS on its own.
-  const res = useResources(undefined, { interval: false });
+  // Every change of these goes with a change of whether it fails: an answer that follows an
+  // answer is none.
+  const res = useResources(loaded, { interval: false, notifyOnChangeProps: ["data", "error", "failureCount", "errorUpdatedAt"] });
   useShellPoll(qk.resources, SLOW_POLL_MS);
   // Whatever the all-hosts Home last fetched; never fetched from here.
-  const overview = useOverview({ enabled: false });
+  const seen = useOverview({ enabled: false, select: loaded }).data;
   const me = useSession();
   const id = useHostId();
   const blockShown = useStore(blocksShown) > 0;
@@ -146,11 +173,10 @@ function ConnectionPill() {
   const failing = res.errorUpdatedAt > res.dataUpdatedAt || (res.failureCount > 0 && res.isFetching);
   const why = failing && last.current ? explainError(last.current) : undefined;
   // With no data at all the page itself shows an ErrorState; do not say it twice.
-  const hasData = !!res.data || !!overview.data;
+  const hasData = !!res.data || !!seen;
   const show = !online || (failing && hasData && !(why?.silent === "proxmox" && blockShown));
   if (!useLasting(show, UNREACHABLE_AFTER_MS)) return null;
 
-  const updatedAt = res.dataUpdatedAt || overview.dataUpdatedAt;
   const title = !online
     ? "You are offline"
     : why?.silent === "server"
@@ -178,21 +204,14 @@ function ConnectionPill() {
           ) : (
             <Meta
               items={[
-                updatedAt ? <Freshness updatedAt={updatedAt} afterMs={0} className="text-fg-2" /> : "No data yet",
+                <LastAnswer />,
                 online && why?.silent === "server" && "Check Wi-Fi or VPN",
               ]}
             />
           )}
         </span>
       </span>
-      <button
-        type="button"
-        onClick={() => void res.refetch()}
-        disabled={res.isFetching}
-        className="relative h-9 shrink-0 rounded-control px-3 before:absolute before:inset-x-0 before:-inset-y-1 text-13 font-medium text-accent active:bg-surface-3 disabled:opacity-50"
-      >
-        {res.isFetching ? "Retrying…" : "Retry"}
-      </button>
+      <RetryNow />
     </div>
   );
 }

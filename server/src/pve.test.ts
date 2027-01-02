@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vitest";
 import { createGuestFind } from "./guest-find.ts";
-import { CONNECTIONS, createPve, DOWN_WINDOW_MS, PveError, READS, readLane, withSharedReads } from "./pve.ts";
+import { CONNECTIONS, createPve, DOWN_WINDOW_MS, PveError, READS, readLane, TOGETHER, withSharedReads } from "./pve.ts";
 import { pveTls } from "./tls.ts";
 
 /** Long enough for a TLS handshake on a busy machine: the tests wait for it side by side. */
@@ -20,8 +20,12 @@ async function fakeHost(dir: string) {
     on: false, status: 200, statusText: undefined as string | undefined, hang: false, connects: 0, data: "ok" as unknown, total: undefined as unknown,
     /** Every path asked for, and the answers held back (`hold`) until `release` or `drop`. */
     asked: [] as string[],
-    open: [] as { path: string; answer: () => void; drop: () => void }[],
+    open: [] as { path: string; socket: unknown; answer: () => void; drop: () => void }[],
     hold: (_path: string): boolean => false,
+    /** Answers with the path. */
+    echo: false,
+    /** Answered with 500 and a closed connection, as pveproxy does. */
+    refuse: (_path: string): boolean => false,
     release: () => state.open.splice(0).forEach((o) => o.answer()),
     drop: () => state.open.splice(0).forEach((o) => o.drop()),
   };
@@ -34,9 +38,13 @@ async function fakeHost(dir: string) {
       res.statusCode = state.status;
       if (state.statusText) res.statusMessage = state.statusText;
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ data: state.data, total: state.total }));
+      if (state.refuse(path)) {
+        res.statusCode = 500;
+        res.setHeader("connection", "close");
+      }
+      res.end(JSON.stringify({ data: state.echo ? path : state.data, total: state.total }));
     };
-    if (state.hold(path)) state.open.push({ path, answer, drop: () => req.socket.destroy() });
+    if (state.hold(path)) state.open.push({ path, socket: req.socket, answer, drop: () => req.socket.destroy() });
     else answer();
   });
   await new Promise<void>((r) => https.listen(0, "127.0.0.1", r));
@@ -334,6 +342,70 @@ describe.concurrent("the turns of reads", () => {
     expect(all.map((o) => o.result)).toEqual(all.map(() => "502 unreachable"));
     expect(Math.max(...all.map((o) => o.ms))).toBeLessThan(CONNECT_MS * 2);
     expect(host.state.connects).toBe(READS.slow);
+  });
+
+  const config = (i: number) => `nodes/pve/lxc/${i}/config`;
+  const most = TOGETHER.connections * TOGETHER.depth;
+
+  it("writes reads sent together behind each other on few connections, each with its own answer", async (t) => {
+    const { host, open, pve } = await holding(t);
+    host.state.echo = true;
+    const reads = Array.from({ length: most + 10 }, (_, i) => pve.request("GET", config(i), { together: true }));
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(most);
+    expect(host.state.connects).toBe(TOGETHER.connections);
+    host.state.hold = () => false;
+    host.state.release();
+    expect((await Promise.all(reads)).map((r) => r.data)).toEqual(reads.map((_, i) => config(i)));
+    expect(host.state.connects).toBe(TOGETHER.connections);
+    expect(host.state.asked).toHaveLength(reads.length);
+  });
+
+  it("spreads a few reads over the connections", async (t) => {
+    const { host, open, pve } = await holding(t);
+    const reads = Array.from({ length: 2 * TOGETHER.connections }, (_, i) => pve.request("GET", config(i), { together: true }));
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(reads.length);
+    const sockets = [...new Set(open.map((o) => o.socket))];
+    expect(sockets.map((s) => open.filter((o) => o.socket === s).length)).toEqual(Array(TOGETHER.connections).fill(2));
+    host.state.release();
+    await Promise.all(reads);
+  });
+
+  it("takes one turn for each connection of those, and gives it back", async (t) => {
+    const { host, open, pve } = await holding(t);
+    const ask = (i: number, together: boolean) => outcome(pve.request("GET", config(i), { together }));
+    const hanging = Array.from({ length: most }, (_, i) => ask(i, true));
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(most);
+    hanging.push(...Array.from({ length: READS.other }, (_, i) => ask(100 + i, false)));
+    const left = READS.other - TOGETHER.connections;
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(most + left);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(open.length).toBe(most + left);
+    host.state.hold = (path) => !/start|cluster/.test(path);
+    expect((await outcome(pve.request("POST", "nodes/pve/qemu/100/status/start"))).result).toBe("ok");
+    expect((await outcome(pve.request("GET", "cluster/resources"))).result).toBe("ok");
+    host.state.hold = () => false;
+    host.state.release();
+    expect((await Promise.all(hanging)).every((o) => o.result === "ok")).toBe(true);
+    // All turns are there again.
+    host.state.hold = () => true;
+    const again = Array.from({ length: READS.other }, (_, i) => ask(200 + i, false));
+    await t.expect.poll(() => open.length, { timeout: PATIENT_MS }).toBe(READS.other);
+    // And one that waits for a turn gives up in time.
+    expect((await outcome(pve.request("GET", config(300), { together: true, timeoutMs: 200 }))).result).toBe("504 unreachable");
+    host.state.hold = () => false;
+    host.state.release();
+    await Promise.all(again);
+    expect((await ask(301, true)).result).toBe("ok");
+    expect(host.state.asked).not.toContain(config(300));
+  });
+
+  it("asks again for what was behind a read whose answer closed the connection", async (t) => {
+    const { host, pve } = await holding(t);
+    host.state.hold = () => false;
+    host.state.echo = true;
+    host.state.refuse = (path) => path === config(3);
+    const all = await Promise.all(Array.from({ length: 2 * most }, (_, i) => pve.request("GET", config(i), { together: true }).then((r) => r.data, (e: PveError) => e.status)));
+    expect(all).toEqual(all.map((_, i) => (i === 3 ? 500 : config(i))));
   });
 
   it("goes with the limit of the address search: all guests are read, none twice", async (t) => {

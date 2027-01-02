@@ -2,6 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { QueryFunctionContext, UseQueryResult } from "@tanstack/react-query";
 import { app } from "./api.ts";
+import { heldBy, shareHeld } from "./delta.ts";
 import { forecastLevel, fullHint } from "./forecast.ts";
 import { formatUptime } from "./format.ts";
 import { currentHost, useHostId } from "./host.ts";
@@ -82,7 +83,8 @@ export const overviewKey = ["overview"] as const;
 /** Shared by `useOverview` and the early request at startup, which sets `meta.early`. */
 export const overviewQuery = {
   queryKey: overviewKey,
-  queryFn: ({ signal, meta }: QueryFunctionContext) => app.get<Overview>("overview", signal, readAhead(meta)),
+  structuralSharing: shareHeld,
+  queryFn: (context: QueryFunctionContext) => app.get<Overview>("overview", context.signal, { ...readAhead(context.meta), held: heldBy(context) }),
 };
 
 /** The last overview says this host does not answer. False when there is no overview yet. */
@@ -127,6 +129,24 @@ export function hostCardView(h: HostSummary): HostCardView {
 }
 
 export const hostCardViews = (o: Overview): HostCardView[] => o.hosts.map(hostCardView);
+
+/** What a list of hosts shows of each: the dot, the alert count, and in the picker a line of text. */
+export interface HostBrief {
+  id: string;
+  ok: boolean;
+  alerts: { open: number; critical: number } | null;
+  /** Of a host that answers. */
+  guests?: HostUp["guests"];
+  rebootRequired?: boolean | null;
+}
+
+export const hostBriefs = (o: Overview): HostBrief[] =>
+  o.hosts.map((h) => ({
+    id: h.id,
+    ok: h.ok,
+    alerts: h.alerts && { open: h.alerts.open, critical: h.alerts.critical },
+    ...(h.ok ? { guests: h.guests, rebootRequired: h.rebootRequired } : {}),
+  }));
 
 /** The resolved id of the selected host ("default" on a single-host server). */
 export function useCurrentHostId(): string | undefined {
