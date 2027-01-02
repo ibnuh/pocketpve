@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { pve, pvePath } from "../../lib/api.ts";
 import { useLast } from "../../lib/hooks.ts";
-import { serviceLevel, serviceName, serviceRisk, sortServices, useServices } from "../../lib/node-queries.ts";
+import { serviceLevel, serviceName, serviceRisk, sortServices, stopIsOneWay, useServices } from "../../lib/node-queries.ts";
 import type { NodeService, ServiceLevel } from "../../lib/node-queries.ts";
 import { useIsCluster } from "../../lib/cluster-queries.ts";
 import { useDesk } from "../../lib/media.ts";
@@ -260,6 +260,9 @@ export function ServicesTab({ node }: { node: string }) {
             <>
               {COMMAND[c.cmd].consequence}
               {c.cmd !== "start" && serviceRisk(c.s.service) && <span className="mt-1.5 block font-medium text-warn">{serviceRisk(c.s.service)}</span>}
+              {c.cmd === "stop" && stopIsOneWay(c.s.service) && (
+                <span className="mt-1.5 block font-medium text-err">PocketPVE cannot start it again: that takes SSH or a console on the host.</span>
+              )}
             </>
           }
           confirmLabel={`${COMMAND[c.cmd].label} ${serviceName(c.s)}`}

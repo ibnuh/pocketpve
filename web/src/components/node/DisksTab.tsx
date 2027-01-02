@@ -38,6 +38,7 @@ import {
   Skeleton,
   SkeletonRows,
   StatusBadge,
+  usageLevel,
 } from "../ui/index.ts";
 import { useSettled } from "./layout-memory.ts";
 
@@ -327,6 +328,21 @@ function SmartSheet({ node, disk, onClose }: { node: string; disk: Disk | undefi
   );
 }
 
+/** A thin pool's metadata. Full metadata breaks the pool while its data meter still looks fine. */
+function Metadata({ used, size }: { used: number | undefined; size: number }) {
+  const full = ratio(used, size);
+  const level = usageLevel(full);
+  return (
+    <div className="num flex justify-between text-xs text-fg-2">
+      <span className={cx("flex items-center gap-1", level === "crit" ? "text-err" : level === "warn" ? "text-warn" : undefined)}>
+        {level !== "normal" && <TriangleAlert size={12} aria-label={level === "crit" ? "critical" : "warning"} />}
+        Metadata {formatPercent(full)} used
+      </span>
+      <span>{formatBytesPair(used, size)}</span>
+    </div>
+  );
+}
+
 function Pools({ node }: { node: string }) {
   const zfsQ = useZfs(node);
   const thinQ = useLvmThin(node);
@@ -343,9 +359,11 @@ function Pools({ node }: { node: string }) {
           <Card pad="none">
             {zfs.map((p) => (
               <div key={p.name} className="px-gutter py-3">
+                {/* A pool that is not whole must not look like the others. */}
+                {healthTone(p.health) !== "ok" && <StatusBadge className="mb-1.5" tone={healthTone(p.health)} label={healthWord(p.health)} />}
                 <MeterRow
                   label={p.name}
-                  hint={healthWord(p.health)}
+                  hint={healthTone(p.health) === "ok" ? healthWord(p.health) : undefined}
                   value={ratio(p.alloc, p.size)}
                   detail={formatBytesPair(p.alloc, p.size)}
                   detailRight={<Meta items={[`${formatBytes(p.free)} free`, p.frag !== undefined && `${p.frag}% fragmented`]} />}
@@ -367,12 +385,7 @@ function Pools({ node }: { node: string }) {
                   detail={formatBytesPair(p.used, p.lv_size)}
                   detailRight={p.lv_size !== undefined && p.used !== undefined ? `${formatBytes(Math.max(0, p.lv_size - p.used))} free` : undefined}
                 />
-                {p.metadata_size !== undefined && (
-                  <div className="num flex justify-between text-xs text-fg-2">
-                    <span>Metadata {formatPercent(ratio(p.metadata_used, p.metadata_size))} used</span>
-                    <span>{formatBytesPair(p.metadata_used, p.metadata_size)}</span>
-                  </div>
-                )}
+                {p.metadata_size !== undefined && <Metadata used={p.metadata_used} size={p.metadata_size} />}
               </div>
             ))}
           </Card>

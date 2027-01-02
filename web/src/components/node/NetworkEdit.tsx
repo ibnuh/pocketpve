@@ -6,6 +6,7 @@ import { useNow } from "../../lib/hooks.ts";
 import { useDesk } from "../../lib/media.ts";
 import type { NetIface } from "../../lib/node-queries.ts";
 import {
+  APPLY_LATE_MS,
   APPLY_WAIT_MS,
   BRIDGE_NAME,
   applyNetwork,
@@ -16,6 +17,7 @@ import {
   ifacePutBody,
   lockReason,
   lockedEdit,
+  managementTouched,
   nextBridgeName,
   portsOf,
   revertNetwork,
@@ -94,17 +96,20 @@ export function PendingActions({ node, changes, locks }: { node: string; changes
   const me = useSession();
   const block = mutationBlock(me);
   const [confirm, setConfirm] = useState<"apply" | "revert" | null>(null);
-  const touched = changedIfaces(changes.diff);
-  const mgmtTouched = locks?.mgmt.filter((m) => touched.has(m)) ?? [];
+  const unmatched = changedIfaces(changes.diff).has("?");
+  const mgmtTouched = managementTouched(changes.diff, locks);
+  // One apply at a time, and no revert under one that is running.
+  const phase = useApplyState(node)?.phase;
+  const running = phase === "sending" || phase === "waiting";
   const url = me?.pve.url ?? "its Proxmox URL";
 
   return (
     <>
       <div className="mt-3 flex gap-3 desk:justify-end desk:[&>button]:w-auto desk:[&>button]:px-6">
-        <Button variant="secondary" full icon={<RotateCcw size={18} />} disabled={!!block} onClick={() => setConfirm("revert")}>
+        <Button variant="secondary" full icon={<RotateCcw size={18} />} disabled={!!block || running} onClick={() => setConfirm("revert")}>
           Revert
         </Button>
-        <Button variant="primary" full icon={<Upload size={18} />} disabled={!!block} onClick={() => setConfirm("apply")}>
+        <Button variant="primary" full icon={<Upload size={18} />} disabled={!!block || running} onClick={() => setConfirm("apply")}>
           Apply changes
         </Button>
       </div>
@@ -128,12 +133,14 @@ export function PendingActions({ node, changes, locks }: { node: string; changes
             </span>
             {mgmtTouched.length > 0 && (
               <span className="mt-2 block rounded-control bg-warn-soft p-2 text-warn">
-                These changes touch {mgmtTouched.join(", ")}, the interface with the management IP. They were not made in
-                PocketPVE: check them line by line.
+                These changes touch {mgmtTouched.join(", ")}, which the management IP {mgmtTouched.length === 1 ? "depends" : "depend"} on. Check
+                them line by line.
               </span>
             )}
-            {touched.has("?") && (
-              <span className="mt-2 block text-13">Some changed lines are outside any interface stanza: read the whole diff.</span>
+            {unmatched && (
+              <span className="mt-2 block text-13">
+                Some changed lines could not be matched to an interface, so they may affect the management one: read the whole diff.
+              </span>
             )}
             <span className="mt-3 block text-13 font-medium text-fg">This will be applied ({"/etc/network/interfaces.new"} replaces the live file):</span>
             <span className="mt-1.5 block">
@@ -232,8 +239,8 @@ export function ApplyStatus({ node }: { node: string }) {
           <div className="text-15 font-semibold text-fg">{node} has not come back</div>
           <p>
             No answer from <span tabIndex={-1} className="select-text font-mono [overflow-wrap:anywhere]">{url ?? "the host"}</span> for {APPLY_WAIT_MS / 1000} s
-            after applying. It may still be reloading (give it another minute, and longer if it is reached over Tailscale or a VPN),
-            or the new configuration cut it off.
+            after applying. It may still be reloading, longer if it is reached over Tailscale or a VPN (PocketPVE goes on asking
+            until {APPLY_LATE_MS / 60_000} minutes after the apply), or the new configuration cut it off.
           </p>
           <p className="font-medium text-fg">To recover:</p>
           <ol className="list-decimal space-y-1 pl-5">

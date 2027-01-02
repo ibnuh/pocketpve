@@ -225,12 +225,22 @@ export function changedIfaces(diff: string): Set<string> {
   return out;
 }
 
+/** Interfaces of the management path (the one with the IP and what it sits on) that a
+ *  pending diff changes. */
+export function managementTouched(diff: string, locks: NetLocks | undefined): string[] {
+  return [...changedIfaces(diff)].filter((i) => locks?.locked.has(i));
+}
+
 // ---------------------------------------------------------------------------------------
 // Apply, and watch the host come back
 // ---------------------------------------------------------------------------------------
 
 export const APPLY_WAIT_MS = 60_000;
+/** After that the host counts as lost, and is still asked now and then until this long after
+ *  the apply: a slow reload or a VPN can take more than a minute. */
+export const APPLY_LATE_MS = 5 * 60_000;
 const POLL_EVERY_MS = 2_000;
+const LATE_POLL_MS = 10_000;
 const PROBE_TIMEOUT_MS = 5_000;
 
 export interface ApplyState {
@@ -253,6 +263,7 @@ export const useApplyState = (node: string): ApplyState | null => {
   return s && s.node === node && s.host === getHostId() ? s : null;
 };
 export const dismissApply = () => applyStore.set(null);
+export const applyPhase = () => applyStore.get()?.phase;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -290,7 +301,7 @@ function hiddenTime(now: () => number) {
 }
 
 /**
- * `PUT nodes/<node>/network`, then poll for up to a minute in view (a hidden page asks nothing:
+ * `PUT nodes/<node>/network`, then poll (every few seconds for a minute, then slower) in view (a hidden page asks nothing:
  * every request counts as use for the app lock; nor does it while another host is selected). The host counts as back when the
  * reload task has stopped (when its status can be read at all) and a fresh read of the
  * network config answers. A dropped connection or a 5xx on the apply itself means "sent,
@@ -331,12 +342,15 @@ export async function applyNetwork(node: string, diff: string, now: () => number
     away = 0;
     set({ startedAt: next });
     startedAt = next;
-    if (now() - startedAt >= APPLY_WAIT_MS) break;
-    await sleep(POLL_EVERY_MS);
+    const elapsed = now() - startedAt;
+    if (elapsed >= APPLY_LATE_MS) break;
+    const late = elapsed >= APPLY_WAIT_MS;
+    if (late) set({ phase: "lost" });
+    await sleep(late ? LATE_POLL_MS : POLL_EVERY_MS);
     await pageVisible();
     if (!mine()) break;
     if (getHostId() !== host) {
-      away = POLL_EVERY_MS;
+      away = late ? LATE_POLL_MS : POLL_EVERY_MS;
       continue;
     }
     try {

@@ -150,10 +150,10 @@ export function rrd() {
 
 export const haStatus = [
   { id: "quorum", type: "quorum", quorate: 1, status: "OK", node: "pve1" },
-  { id: "master", type: "master", node: "pve2", status: "active (1763600000)", timestamp: 1763600000 },
-  { id: "lrm:pve1", type: "lrm", node: "pve1", status: "active (1763600000)", timestamp: 1763600000 },
-  { id: "lrm:pve2", type: "lrm", node: "pve2", status: "active (1763600000)", timestamp: 1763600000 },
-  { id: "lrm:pve3", type: "lrm", node: "pve3", status: "idle (1763600000)", timestamp: 1763600000 },
+  { id: "master", type: "master", node: "pve2", status: "pve2 (active, Fri Nov 20 00:53:20 2026)", timestamp: 1763600000 },
+  { id: "lrm:pve1", type: "lrm", node: "pve1", status: "pve1 (active, watchdog active, Fri Nov 20 00:53:20 2026)", timestamp: 1763600000 },
+  { id: "lrm:pve2", type: "lrm", node: "pve2", status: "pve2 (active, watchdog active, Fri Nov 20 00:53:20 2026)", timestamp: 1763600000 },
+  { id: "lrm:pve3", type: "lrm", node: "pve3", status: "pve3 (idle, watchdog standby, Fri Nov 20 00:53:20 2026)", timestamp: 1763600000 },
   { id: "service:vm:100", type: "service", sid: "vm:100", node: "pve1", state: "started", request_state: "started", crm_state: "started", status: "started", max_restart: 1, max_relocate: 1 },
   { id: "service:vm:104", type: "service", sid: "vm:104", node: "pve2", state: "started", request_state: "started", crm_state: "started", status: "started" },
   { id: "service:ct:110", type: "service", sid: "ct:110", node: "pve1", state: "started", request_state: "started", crm_state: "started", status: "started" },

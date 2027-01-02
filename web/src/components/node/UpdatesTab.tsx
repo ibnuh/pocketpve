@@ -17,12 +17,11 @@ import { RebootBanner } from "./RebootBanner.tsx";
 const CtUpdatesSection = lazy(() => import("../guest/CtUpdates.tsx").then((m) => ({ default: m.CtUpdatesSection })));
 const CtUpdatesTable = lazy(() => import("./CtUpdatesTable.tsx").then((m) => ({ default: m.CtUpdatesTable })));
 
-function PackageRow({ p, onOpen }: { p: AptPackage; onOpen: () => void }) {
+export function PackageRow({ p, onOpen }: { p: AptPackage; onOpen: () => void }) {
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={`${p.Package}: changelog`}
       className="row-cv pressable block [--row-h:80px] w-full px-gutter py-2.5 text-left"
     >
       <div className="flex items-baseline gap-2">
@@ -42,6 +41,7 @@ function PackageRow({ p, onOpen }: { p: AptPackage; onOpen: () => void }) {
           </>
         )}
       </div>
+      <span className="sr-only">Changelog</span>
     </button>
   );
 }

@@ -204,8 +204,8 @@ export function registerCluster(r: Router): void {
     const t = Math.floor(c.now / 1000);
     return [
       { id: "quorum", type: "quorum", node: h.nodes[0]!.node, quorate: 1, status: "OK" },
-      { id: "master", type: "master", node: h.nodes[0]!.node, status: `active (${t - 3})`, timestamp: t - 3 },
-      ...h.nodes.map((n) => ({ id: `lrm:${n.node}`, type: "lrm", node: n.node, status: `${n.online ? (haGuests(h).some((g) => g.node === n.node) ? "active" : "idle") : "old timestamp - dead?"} (${t - 5})` })),
+      { id: "master", type: "master", node: h.nodes[0]!.node, status: `${h.nodes[0]!.node} (active, ${new Date((t - 3) * 1000).toDateString()})`, timestamp: t - 3 },
+      ...h.nodes.map((n) => ({ id: `lrm:${n.node}`, type: "lrm", node: n.node, status: `${n.node} (${n.online ? (haGuests(h).some((g) => g.node === n.node) ? "active" : "idle") : "old timestamp - dead?"}, ${new Date((t - 5) * 1000).toDateString()})` })),
       ...haGuests(h).map((g) => ({
         id: `service:${sid(g)}`,
         type: "service",

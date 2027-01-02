@@ -15,6 +15,7 @@ import {
   parseHaGroups,
   parseHaResources,
   parseHaRules,
+  clusterMembers, lrmTone,
   parseHaStatus,
   parseMigratePrecheck,
   pickNode,
@@ -272,20 +273,46 @@ describe("migration request body", () => {
   });
 });
 
+describe("cluster members", () => {
+  const nodes = [{ node: "pve1", status: "online" }, { node: "pve2", status: "offline" }] as NodeResource[];
+  it("come from the resources poll while cluster/status has no answer", () => {
+    expect(clusterMembers(undefined, nodes)).toEqual([
+      { id: "node/pve1", name: "pve1", online: true },
+      { id: "node/pve2", name: "pve2", online: false },
+    ]);
+  });
+  it("are cluster/status's node rows once it has", () => {
+    const status = [{ type: "cluster", name: "lab" }, { type: "node", name: "pve2", ip: "192.0.2.2" }, { type: "node", name: "pve1", ip: "192.0.2.1" }];
+    expect(clusterMembers(status, nodes).map((m) => m.ip)).toEqual(["192.0.2.1", "192.0.2.2"]);
+  });
+});
+
 describe("HA", () => {
+  it("tones an LRM by its state", () => {
+    expect(["active", "idle", "maintenance mode", "lost_agent_lock", "old timestamp - dead?", "unable to read lrm status"].map(lrmTone)).toEqual(["ok", "off", "warn", "err", "err", "warn"]);
+  });
+
   it("parses the status: quorum, manager, LRMs, services and PVE 9 fencing", () => {
+    // The wording of pve-ha-manager's PVE/API2/HA/Status.pm: "<node> (<state>, ..., <date>)".
+    const when = "Fri Jan  1 10:00:00 2027";
     const s = parseHaStatus([
       { id: "quorum", type: "quorum", quorate: 1, status: "OK", node: "pve1" },
-      { id: "master", type: "master", node: "pve2", status: "active (1700000000)", timestamp: 1700000000 },
-      { id: "lrm:pve3", type: "lrm", node: "pve3", status: "idle (1700000000)" },
-      { id: "lrm:pve1", type: "lrm", node: "pve1", status: "active (1700000000)" },
-      { id: "service:vm:100", type: "service", sid: "vm:100", node: "pve1", state: "started", request_state: "started", crm_state: "started", status: "started" },
-      { id: "fencing", type: "fencing", "armed-state": "armed", status: "armed", node: "pve1" },
+      { id: "master", type: "master", node: "pve2", status: `pve2 (active, ${when}) - static load CRS`, timestamp: 1700000000 },
+      { id: "lrm:pve3", type: "lrm", node: "pve3", status: `pve3 (idle, watchdog standby, ${when})` },
+      { id: "lrm:pve1", type: "lrm", node: "pve1", status: `pve1 (active, watchdog active, ${when})` },
+      { id: "lrm:pve4", type: "lrm", node: "pve4", status: `pve4 (old timestamp - dead?, ${when})` },
+      { id: "lrm:pve5", type: "lrm", node: "pve5", status: "pve5 (unable to read lrm status)" },
+      { id: "service:vm:100", type: "service", sid: "vm:100", node: "pve1", state: "started", request_state: "started", crm_state: "started", status: "vm:100 (pve1, started)" },
+      { id: "fencing", type: "fencing", "armed-state": "armed", status: "armed (CRM watchdog active)", node: "pve1" },
     ]);
     expect(s.quorate).toBe(true);
     expect(s.master).toEqual({ node: "pve2", status: "active" });
-    expect(s.lrms.map((l) => l.status)).toEqual(["active", "idle"]);
-    expect(s.lrms.map((l) => l.node)).toEqual(["pve1", "pve3"]);
+    expect(s.lrms.map((l) => [l.node, l.status])).toEqual([
+      ["pve1", "active"],
+      ["pve3", "idle"],
+      ["pve4", "old timestamp - dead?"],
+      ["pve5", "unable to read lrm status"],
+    ]);
     expect(s.services).toEqual([{ sid: "vm:100", node: "pve1", state: "started", requested: "started", crm: "started" }]);
     expect(s.fencing).toBe("armed");
   });
