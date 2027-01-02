@@ -339,7 +339,6 @@ function useClusterGet<T>(path: string[], staleTime: number, interval: number | 
 }
 export const useBackupJobs = () => useClusterGet<BackupJob[]>(["backup"], MIN, 5 * MIN);
 export const useNotBackedUp = () => useClusterGet<NotBackedUp[]>(["backup-info", "not-backed-up"], MIN, 5 * MIN);
-export const useClusterStatus = () => useClusterGet<ClusterStatusItem[]>(["status"], MIN, MIN);
 
 /** What a tab of the Node screen asks for first (lib/ahead.ts). Not the log, which is a stream,
  *  nor the firewall (firewall-queries.ts). */

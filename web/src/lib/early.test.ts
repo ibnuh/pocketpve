@@ -1,7 +1,8 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLockedHandler, setUnauthorizedHandler } from "./api.ts";
-import { linkHref, pageAt, startEarlyData } from "./early.ts";
+import type { LoadPage } from "./ahead.ts";
+import { linkHref, pageAt, startEarlyData, startScreenData } from "./early.ts";
 import { getHostId, setHostId } from "./host.ts";
 import { overviewKey, overviewQuery } from "./overview.ts";
 import { clearSession, hostsHint, prefetchMe, qk, resourcesQuery } from "./queries.ts";
@@ -153,6 +154,28 @@ describe("startEarlyData", () => {
     expect(calls).toContain(`${RESOURCES} @gone`);
     expect(client.getQueryData(qk.resources)).toBeUndefined();
     expect(client.getQueryState(qk.resources)?.error ?? null).toBeNull();
+  });
+});
+
+describe("startScreenData", () => {
+  /** A screen that reads one thing about whatever the resources name. */
+  const load: LoadPage = async (href, read) => {
+    const node = client.getQueryData<{ node: string }[]>(qk.resources)?.[0]?.node;
+    await read([!!node && { queryKey: ["pve", href, node], queryFn: async () => calls.push(`${href} of ${node}`) }]);
+  };
+
+  it("reads the screen in the address once the session and the resources are there", async () => {
+    store.set("pocketpve.hosts", "one");
+    serve({ "/api/auth/me": json(signedIn("a")), [RESOURCES]: () => tick().then(json([{ node: "n" }])) });
+    await startScreenData(load, Promise.all([prefetchMe(client), startEarlyData(client, "/guests/lxc/1")]), client, "/guests/lxc/1?tab=tasks");
+    expect(calls).toEqual([RESOURCES, "/api/auth/me", "/guests/lxc/1?tab=tasks of n"]);
+  });
+
+  it.each([{ authenticated: false }, { authenticated: true, locked: true }])("reads nothing when `me` says %o", async (me) => {
+    serve({ "/api/auth/me": json(me) });
+    const loaded = vi.fn(load);
+    await startScreenData(loaded, prefetchMe(client), client, "/guests");
+    expect(loaded).not.toHaveBeenCalled();
   });
 });
 

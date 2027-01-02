@@ -5,7 +5,7 @@
  * checked against a standalone PVE 9.2 where possible; anything optional is treated as unknown.
  */
 import type { ClusterResource, GuestResource, GuestType, NodeResource, StorageResource } from "./pve-types.ts";
-import { toNum } from "./storage-queries.ts";
+import { toNum } from "./pve-types.ts";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);

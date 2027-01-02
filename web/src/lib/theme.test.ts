@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { ACCENTS, PALETTES } from "./palettes.ts";
-import { DEFAULTS, KEYS, parseAppearance, resolveAppearance } from "./theme.ts";
+import { ACCENT_IDS, BACKGROUNDS, DEFAULTS, KEYS, parseAppearance, resolveAppearance } from "./theme.ts";
 
 const fromMap = (m: Record<string, string>) => (k: string) => m[k] ?? null;
 
@@ -30,6 +30,11 @@ describe("parseAppearance", () => {
       }),
     ).toEqual(DEFAULTS);
   });
+});
+
+it("theme.ts lists every palette and accent of palettes.ts", () => {
+  expect(BACKGROUNDS).toEqual(Object.fromEntries(PALETTES.map((p) => [p.id, [p.dark?.bg ?? null, p.light?.bg ?? null]])));
+  expect(ACCENT_IDS).toEqual(ACCENTS.map((a) => a.id));
 });
 
 describe("resolveAppearance", () => {

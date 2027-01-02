@@ -2,7 +2,7 @@
  *
  *  DOM-free on purpose. web/src/palettes.css is generated from this file
  *  (`node web/scripts/gen-palettes.ts`) and a test fails when the two drift. The bg colours
- *  are mirrored in web/public/theme.js (pre-paint) and checked by a test as well.
+ *  are mirrored in web/public/theme.js (pre-paint) and theme.ts and checked by a test as well.
  *  The terminal (components/console) keeps its own colours and ignores palettes. */
 
 export const TOKENS = [
