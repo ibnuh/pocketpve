@@ -90,6 +90,9 @@ while some guest agents are silent (`--guests=20 --silent=2`).
 `node scripts/bench/slow-reads.mjs` (no build needed) measures Home's poll and a Start tap while a
 silent guest agent or a dead NAS holds up other reads of the same host, and how many connections
 screens open on a healthy one. `--only=home|sweep|healthy` runs one part, `--root=<other checkout>` compares.
+`node scripts/bench/steady-poll.mjs` measures what an open app costs while nothing, one value or every
+counter changes, with 100 and 1,000 guests: processor time of the server and bytes per poll, and with
+`--phone` (after `pnpm build`) main thread time of Home. `--roots=<old>,<new>` measures two checkouts in turns.
 `node scripts/bench/overview-onboot.mjs` polls the All hosts overview of a large host with many stopped
 guests: how long each answer takes and when the list of those that start at boot is whole.
 `node scripts/bench/ssh-connections.ts` counts the SSH connections of an idle server to an sshd of its

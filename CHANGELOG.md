@@ -6,6 +6,11 @@ All notable changes to PocketPVE are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- An open app uses far less data and battery: each refresh of Home, the guest list and the tasks now
+  sends only what changed since the last one, and nothing at all when nothing did.
+
 ## [0.3.0] - 2027-01-02
 
 Upgrade soon: this closes several security holes. It also fixes many smaller faults across the
