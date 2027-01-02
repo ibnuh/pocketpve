@@ -301,8 +301,8 @@ function NewVmForm({ onStartOver }: { onStartOver: () => void }) {
 
       <FormSection id="vm-resources" title="Resources">
         <Pair>
-          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} />
-          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} min={128} hint={`The host has ${formatMiB(limits.memMiB)} of RAM.`} />
+          <CoresStepper value={cores} onChange={setCores} max={limits.cpus} hint={limits.cpuHint} />
+          <MemoryStepper value={memory} onChange={setMemory} max={limits.memMiB} min={128} hint={limits.memHint} />
         </Pair>
       </FormSection>
 

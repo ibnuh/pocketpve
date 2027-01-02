@@ -379,7 +379,7 @@ export function FirewallTab({ g, gref, block }: GuestTabProps) {
         onConfirm={() => (deleting ? deleteGuestRule(gref, `Delete rule #${deleting.pos} on ${name}`, deleting) : undefined)}
         title="Delete rule?"
         subject={deleting ? `Rule #${deleting.pos}: ${deleting.action} ${ruleMatch(deleting)}` : ""}
-        subjectDetail={deleting?.comment ? <Meta items={[deleting.comment, who]} /> : `${who} on ${g.node}`}
+        subjectDetail={<Meta items={[name, who, deleting?.comment]} />}
         message="The rules below it move up one place. This cannot be undone here."
         confirmLabel={deleting ? `Delete rule #${deleting.pos}` : "Delete rule"}
         tone="danger"

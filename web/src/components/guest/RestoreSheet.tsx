@@ -157,6 +157,9 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
   const picked = targets.find((s) => s.storage === storage);
   const fits = storage === FROM_BACKUP ? undefined : fitsStorage(picked, need);
   const isProtectedBackup = isProtected(b);
+  const excluded = summary?.disks.filter((d) => d.excluded).map((d) => d.key) ?? [];
+  // The guest was renamed, or its VMID now belongs to another one.
+  const otherName = existing && summary?.name && summary.name !== guestName(existing) ? summary.name : undefined;
   const subjectName = existing ? guestName(existing) : `${kind.short} ${sourceVmid ?? ""}`;
   const label = effMode === "replace" ? `${kind.short} ${existing?.vmid}` : `${kind.short} ${vmid ?? ""}`.trim();
 
@@ -257,6 +260,16 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
               <Notice tone="warn">
                 {guestName(existing)} is overwritten with the backup: its current disks and configuration are destroyed. Snapshots taken since are lost.
               </Notice>
+              {otherName && (
+                <Notice tone="warn">
+                  The backup is of a guest named "{otherName}". {kind.short} {existing.vmid} may be another guest now: check before you replace it.
+                </Notice>
+              )}
+              {excluded.length > 0 && (
+                <Notice tone="warn">
+                  Not in this backup: {excluded.join(", ")}. Restoring does not bring {excluded.length === 1 ? "its" : "their"} data back.
+                </Notice>
+              )}
               {running && !block && (
                 <div className="rounded-control border border-line p-3">
                   <p className="text-13 leading-snug text-fg-2">
@@ -338,7 +351,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
         <KeyValue
           className="border-y border-line"
           items={[
-            { label: "Backup of", value: existing ? `${guestName(existing)} (${kind.short} ${sourceVmid})` : `${kind.long} ${sourceVmid ?? "?"}`, wrap: true },
+            { label: "Backup of", value: existing ? `${otherName ?? guestName(existing)} (${kind.short} ${sourceVmid})` : `${kind.long} ${sourceVmid ?? "?"}`, wrap: true },
             { label: "Created", value: <span className="num">{formatDateTime(toNum(b.ctime))}</span> },
             { label: "Size", value: formatBytes(archiveSize) },
             { label: "Format", value: b.format, mono: true },
@@ -373,6 +386,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
                         {d.size ?? "?"}
                         {d.storage ? ` on ${d.storage}` : ""}
                         {d.mountpoint && d.key !== "rootfs" ? ` at ${d.mountpoint}` : ""}
+                        {d.excluded ? ", data not backed up" : ""}
                       </span>
                     ),
                     wrap: true,
@@ -396,7 +410,7 @@ export function RestoreSheet({ open, onClose, node, backup, type, sourceVmid }: 
           title="Replace the guest with this backup?"
           subject={guestName(existing)}
           subjectDetail={`${kind.short} ${existing.vmid} on ${node}`}
-          message={`Its current disks and configuration are destroyed and replaced by the backup of ${formatDateTime(toNum(b.ctime))}. This cannot be undone.`}
+          message={`Its current disks and configuration are destroyed and replaced by the backup of ${otherName ? `"${otherName}" from ` : ""}${formatDateTime(toNum(b.ctime))}. This cannot be undone.`}
           confirmLabel={`Restore ${kind.short} ${existing.vmid}`}
           typeToConfirm={guestName(existing)}
           blocked={mutationBlock(me, existing.vmid) ?? (isRunning(existing) ? "Stop the guest first." : undefined)}

@@ -195,6 +195,17 @@ export function resourceErrors(type: GuestType, f: ResourceForm, limits: NodeLim
   return e;
 }
 
+/** The errors that keep the form from being saved: not those the configuration already has
+ *  as it is. Proxmox accepts more than the form offers (5 sockets, a CPU limit above the
+ *  vCPUs), and such a value must not stop another from being changed. */
+export function newErrors(type: GuestType, cfg: Record<string, unknown>, f: ResourceForm, limits: NodeLimits): Record<string, string> {
+  const before = formFromConfig(type, cfg);
+  const had = resourceErrors(type, before, limits);
+  return Object.fromEntries(
+    Object.entries(resourceErrors(type, f, limits)).filter(([key, text]) => had[key] !== text || f[key as keyof ResourceForm] !== before[key as keyof ResourceForm]),
+  );
+}
+
 /** The `PUT config` body for what changed: only touched keys, removals in one `delete`. */
 export function resourceChanges(type: GuestType, cfg: Record<string, unknown>, f: ResourceForm): Record<string, string | number> {
   const before = formFromConfig(type, cfg);
