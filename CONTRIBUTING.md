@@ -85,6 +85,9 @@ small CPU, `--net=1600` or `--net=400` the phone a slow link, `--root=<other che
 
 `node scripts/bench/backups.ts` measures a cold read of backup coverage against an invented cluster,
 `--roots=<old>,<new>` two checkouts in turns, `--silent` with a node that never answers.
+`node scripts/bench/coverage-cpu.ts` measures what the coverage of up to 4,000 guests costs the
+server's processor, and `node web/scripts/backups-bench.mjs` (after `pnpm build`) the Backups screen
+with 20 to 1,000 guests: opening it, a filter and a guest's sheet.
 `node scripts/bench/address-search.mjs` (after `pnpm build`) does the same for searching an IP address
 while some guest agents are silent (`--guests=20 --silent=2`).
 `node scripts/bench/slow-reads.mjs` (no build needed) measures Home's poll and a Start tap while a
